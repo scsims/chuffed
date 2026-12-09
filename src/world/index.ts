@@ -1,0 +1,19 @@
+import { poseAlong, type Track } from '../sim';
+import type { Vec2 } from './city';
+
+export * from './city';
+export * from './random';
+export * from './PointField';
+
+/** Points every `step` metres along every piece of track, to keep the city off the railway. */
+export function sampleTrack(track: Track, step = 5): Vec2[] {
+  const out: Vec2[] = [];
+  for (const seg of track.segments) {
+    const n = Math.max(1, Math.ceil(seg.length / step));
+    for (let i = 0; i <= n; i++) {
+      const p = poseAlong(seg.geometry, (seg.length * i) / n);
+      out.push({ x: p.x, z: p.z });
+    }
+  }
+  return out;
+}

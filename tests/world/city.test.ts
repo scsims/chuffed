@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest';
+import { buildSmallYard } from '../../src/sim';
+import { CANAL_CLEARANCE, generateCity, PointField, RAIL_CLEARANCE, sampleTrack, type Building, type City, type Vec2 } from '../../src/world';
+
+const rail = sampleTrack(buildSmallYard().track);
+const cache = new Map<number, City>();
+const cityFor = (seed: number) => {
+  if (!cache.has(seed)) cache.set(seed, generateCity({ seed, rail }));
+  return cache.get(seed)!;
+};
+
+/** The corners of a building's footprint. */
+function corners(b: { x: number; z: number; length: number; depth: number; angle: number }): Vec2[] {
+  const c = Math.cos(b.angle);
+  const s = Math.sin(b.angle);
+  return [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1],
+  ].map(([i, j]) => {
+    const lx = (i! * b.length) / 2;
+    const lz = (j! * b.depth) / 2;
+    return { x: b.x + lx * c - lz * s, z: b.z + lx * s + lz * c };
+  });
+}
+
+/** Points round a footprint's edge, every couple of metres. */
+function outline(b: Building): Vec2[] {
+  const cs = corners(b);
+  return cs.flatMap((a, i) => {
+    const e = cs[(i + 1) % 4]!;
+    const n = Math.ceil(Math.hypot(e.x - a.x, e.z - a.z) / 2);
+    return Array.from({ length: n }, (_, k) => ({ x: a.x + ((e.x - a.x) * k) / n, z: a.z + ((e.z - a.z) * k) / n }));
+  });
+}
+
+/** Separating-axis test for two footprints, shrunk slightly so touching doesn't count. */
+function overlaps(a: Vec2[], b: Vec2[]): boolean {
+  for (const poly of [a, b]) {
+    for (let i = 0; i < 4; i++) {
+      const p = poly[i]!;
+      const q = poly[(i + 1) % 4]!;
+      const nx = -(q.z - p.z);
+      const nz = q.x - p.x;
+      const len = Math.hypot(nx, nz);
+      const project = (pts: Vec2[]) => pts.map((v) => (v.x * nx + v.z * nz) / len);
+      const pa = project(a);
+      const pb = project(b);
+      if (Math.max(...pa) - 0.05 <= Math.min(...pb) || Math.max(...pb) - 0.05 <= Math.min(...pa)) return false;
+    }
+  }
+  return true;
+}
+
+describe('city generator', () => {
+  it('builds the same city from the same seed, and a different one from another', () => {
+    const a = generateCity({ seed: 1930, rail });
+    const b = generateCity({ seed: 1930, rail });
+    expect(JSON.stringify(a)).toBe(JSON.stringify(b));
+    const c = cityFor(42);
+    expect(c.buildings.length).not.toBe(a.buildings.length);
+  });
+
+  it.each([1930, 42, 7])('has every kind of district and landmark (seed %i)', (seed) => {
+    const city = cityFor(seed);
+    const kinds = new Set(city.buildings.map((b) => b.kind));
+    for (const k of ['terrace', 'tenement', 'mill', 'warehouse', 'church', 'townHall'] as const) expect(kinds).toContain(k);
+    expect(city.chimneys.length).toBeGreaterThan(10);
+    expect(city.gasholders.length).toBeGreaterThan(0);
+    expect(city.buildings.length).toBeGreaterThan(1000);
+  });
+
+  it.each([1930, 42, 7])('keeps clear of the railway and the canal (seed %i)', (seed) => {
+    const city = cityFor(seed);
+    const railField = new PointField(20);
+    for (const p of rail) railField.add(p.x, p.z);
+    const canal = new PointField(20);
+    for (const p of city.canal.path) canal.add(p.x, p.z);
+    // Blocks are checked every few metres; allow a little for the spaces between samples.
+    const railMin = RAIL_CLEARANCE - 5;
+    const canalMin = CANAL_CLEARANCE - 6;
+    for (const b of city.buildings) {
+      for (const p of outline(b)) {
+        expect(railField.distance(p.x, p.z, 50)).toBeGreaterThan(railMin);
+        expect(canal.distance(p.x, p.z, 50)).toBeGreaterThan(canalMin);
+      }
+    }
+    for (const c of [...city.chimneys, ...city.gasholders]) {
+      expect(railField.distance(c.x, c.z, 80)).toBeGreaterThan(railMin + ('radius' in c ? c.radius : 0));
+    }
+  });
+
+  it.each([1930, 42])('never builds one building into another (seed %i)', (seed) => {
+    const city = cityFor(seed);
+    // Chimneys and gasholders as square footprints too.
+    const things = [
+      ...city.buildings.map((b) => ({ what: b.kind as string, pts: corners(b) })),
+      ...city.chimneys.map((c) => ({ what: 'chimney', pts: corners({ ...c, length: c.baseRadius * 2, depth: c.baseRadius * 2, angle: 0 }) })),
+      ...city.gasholders.map((g) => ({ what: 'gasholder', pts: corners({ ...g, length: g.radius * 2, depth: g.radius * 2, angle: 0 }) })),
+    ];
+    // Bucket by position so this stays quick.
+    const grid = new Map<string, number[]>();
+    things.forEach((t, i) => {
+      const xs = t.pts.map((p) => p.x);
+      const zs = t.pts.map((p) => p.z);
+      for (let gx = Math.floor(Math.min(...xs) / 50); gx <= Math.floor(Math.max(...xs) / 50); gx++) {
+        for (let gz = Math.floor(Math.min(...zs) / 50); gz <= Math.floor(Math.max(...zs) / 50); gz++) {
+          const k = `${gx},${gz}`;
+          if (!grid.has(k)) grid.set(k, []);
+          grid.get(k)!.push(i);
+        }
+      }
+    });
+    const clashes = new Set<string>();
+    for (const bucket of grid.values()) {
+      for (let i = 0; i < bucket.length; i++) {
+        for (let j = i + 1; j < bucket.length; j++) {
+          const a = things[bucket[i]!]!;
+          const b = things[bucket[j]!]!;
+          if (overlaps(a.pts, b.pts)) clashes.add(`${a.what}#${bucket[i]} / ${b.what}#${bucket[j]}`);
+        }
+      }
+    }
+    expect([...clashes]).toEqual([]);
+  });
+
+  it('is quick enough to build at load', () => {
+    const t0 = performance.now();
+    generateCity({ seed: 99, rail });
+    expect(performance.now() - t0).toBeLessThan(1500);
+  });
+});

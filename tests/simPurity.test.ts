@@ -32,4 +32,19 @@ describe('simulation purity', () => {
     }
     expect(offenders).toEqual([]);
   });
+
+  it('src/world imports only from itself and the simulation', () => {
+    const worldRoot = join(simRoot, '..', 'world');
+    const offenders: string[] = [];
+    for (const file of files(worldRoot)) {
+      const src = readFileSync(file, 'utf8');
+      for (const m of src.matchAll(/(?:import|export)[^'"]*from\s*['"]([^'"]+)['"]/g)) {
+        const spec = m[1]!;
+        const resolved = spec.startsWith('.') ? relative(worldRoot, join(file, '..', spec)) : spec;
+        const ok = spec.startsWith('.') && (!resolved.startsWith('..') || resolved.startsWith(join('..', 'sim')));
+        if (!ok) offenders.push(`${relative(worldRoot, file)} imports '${spec}'`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
 });

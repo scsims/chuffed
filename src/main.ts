@@ -25,6 +25,9 @@ import { ExhaustBeats, LocoEffects } from './render/locoEffects';
 import { Soundscape } from './audio/Soundscape';
 import { RailJoints } from './audio/RailJoints';
 import { Rain } from './render/rain';
+import { createCityMesh } from './render/cityMesh';
+import { CitySmoke } from './render/citySmoke';
+import { generateCity, sampleTrack } from './world';
 import { createSignalBoxBuilding, SignalViews } from './render/signalMesh';
 import { describeSignallingEvent, renderSignalBox } from './ui/signalbox';
 
@@ -82,6 +85,10 @@ const views = railway.vehicles.map((v) => {
 });
 const couplingViews = new CouplingViews();
 world.scene.add(couplingViews.group);
+// The city round the railway: the same seed always builds the same city (?seed=N for another).
+const citySeed = Number(new URLSearchParams(location.search).get('seed') ?? 1930);
+const city = generateCity({ seed: citySeed, rail: sampleTrack(track) });
+world.scene.add(createCityMesh(city));
 const signalViews = new SignalViews(box, track);
 world.scene.add(signalViews.group);
 // The box stands beside the main, looking across the junction.
@@ -98,6 +105,7 @@ const particles = new ParticleSystem();
 world.scene.add(particles.mesh);
 const locoEffects = new LocoEffects(particles, railway, loco);
 const exhaustBeats = new ExhaustBeats();
+const citySmoke = new CitySmoke(particles, city.chimneys);
 
 // ---- Weather ----------------------------------------------------------------
 
@@ -329,7 +337,7 @@ const footplate = document.getElementById('footplate')!;
 const signalboxPanel = document.getElementById('signalbox')!;
 
 // Handle for poking at the simulation from the browser console during development.
-if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine, sound, particles, box, signalman, yard, world, signalViews } });
+if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine, sound, particles, box, signalman, yard, world, signalViews, city } });
 
 // ---- Loop -------------------------------------------------------------------
 
@@ -363,6 +371,7 @@ world.renderer.setAnimationLoop(() => {
   // Smoke, steam and sound.
   const beats = exhaustBeats.update(loco, dt);
   locoEffects.update(dt, beats);
+  citySmoke.update(dt, world.camera.position);
   particles.update(dt);
   const right = new THREE.Vector3().setFromMatrixColumn(world.camera.matrixWorld, 0);
   sound.setListener(world.camera.position, right.x, right.z);

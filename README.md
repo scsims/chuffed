@@ -47,6 +47,12 @@ signal back once you've passed it, and the points once you're clear. Pass a
 signal at danger and it's reported; pass 7 at danger and the trap points
 will put you in the sand.
 
+Around the railway stands a procedurally generated city: red-brick
+terraces, sandstone tenements, cotton mills along the canal with their
+chimneys smoking, sawtooth-roofed works, a gasworks, churches and a town
+hall. The same seed always builds the same city; add `?seed=N` to the URL
+for another.
+
 In a dev build, `window.chuffed` exposes the railway, track and engine for poking at
 from the browser console.
 
@@ -64,6 +70,9 @@ from the browser console.
   - `signalling/` – mechanical signal box: lever frame, locking table and
     detection (`SignalBox`), the automatic `Signalman` (routes, whistle
     calls, replacement, SPAD detection), and the Blackbrook Sidings box.
+- `src/world/` – the procedural city: seeded districts, blocks and
+  buildings laid out clear of the railway and canal. Pure TypeScript like
+  the simulation (it may use `src/sim`, nothing else).
 - `src/render/` – Three.js (WebGPU renderer, with WebGL2 fallback) scene,
   including instanced smoke and steam particles driven by the exhaust beats.
 - `src/audio/` – procedural Web Audio sound: chuffs, clanks, rail joints,
