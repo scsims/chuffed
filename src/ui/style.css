@@ -1,0 +1,57 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #b9b3a2;
+  font-family: Georgia, 'Times New Roman', serif;
+}
+
+#app,
+#app canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#hud {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  min-width: 260px;
+  padding: 10px 14px;
+  background: rgba(28, 24, 20, 0.78);
+  color: #efe6cf;
+  font-size: 13px;
+  line-height: 1.45;
+  border: 1px solid #6b5a3c;
+  pointer-events: none;
+}
+
+#hud h1 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+#hud .points {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  gap: 0 12px;
+  margin: 6px 0;
+}
+
+#hud .reverse {
+  color: #f2c35b;
+}
+
+#hud .keys,
+#hud .log {
+  margin-top: 6px;
+  color: #c9bd9f;
+}
+
+#hud .warn {
+  color: #ff8a65;
+}

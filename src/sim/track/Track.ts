@@ -1,0 +1,293 @@
+import { endPose, poseAlong, wrapAngle, type Pose, type SegmentGeometry } from './geometry';
+
+/**
+ * The track network as a graph.
+ *
+ * Each segment is a single piece of plain line (straight or curve) with two
+ * ends: A at s = 0 and B at s = length. Segment ends meet either at a plain
+ * rail joint or at a set of points (a turnout). An end connected to nothing
+ * is the end of the line: a buffer stop, in this simulation.
+ *
+ * A set of points has a toe end (where the single line splits) and two legs,
+ * normal and reverse. A movement entering at the toe is "facing" and follows
+ * whichever leg the points are set for. A movement entering from a leg is
+ * "trailing" and always comes out at the toe. Trailing through from the leg
+ * the points are not set for forces the blades over ("running through").
+ * In the 1930s that would damage the points or derail the train, so it is
+ * reported as an event and the caller decides what happens.
+ */
+
+export type SegmentId = number;
+export type PointsId = string;
+export type End = 'A' | 'B';
+export type Direction = 1 | -1;
+export type PointsSetting = 'normal' | 'reverse';
+
+export interface EndRef {
+  seg: SegmentId;
+  end: End;
+}
+
+export interface Segment {
+  readonly id: SegmentId;
+  readonly geometry: SegmentGeometry;
+  readonly length: number;
+  /** Optional name, e.g. "Road 2", for display and debugging. */
+  readonly name?: string;
+}
+
+export interface Points {
+  readonly id: PointsId;
+  readonly toe: EndRef;
+  readonly normal: EndRef;
+  readonly reverse: EndRef;
+  setting: PointsSetting;
+}
+
+/**
+ * A place on the track with an orientation.
+ * dir = 1 means "facing towards the B end" (increasing s).
+ * For a vehicle this is the way its front end points, not its velocity.
+ */
+export interface TrackPosition {
+  seg: SegmentId;
+  s: number;
+  dir: Direction;
+}
+
+export type TrackEvent =
+  | { type: 'points-facing'; points: PointsId; leg: PointsSetting }
+  | { type: 'points-trailing'; points: PointsId; leg: PointsSetting }
+  /** Trailed through from the leg the points were not set for. */
+  | { type: 'points-run-through'; points: PointsId; leg: PointsSetting }
+  | { type: 'end-of-line'; at: EndRef };
+
+export interface MoveResult {
+  position: TrackPosition;
+  /** Signed distance actually moved; less than requested if the line ended. */
+  moved: number;
+  blocked: boolean;
+  events: TrackEvent[];
+}
+
+export interface ConnectionProblem {
+  between: [EndRef, EndRef];
+  gap: number; // metres
+  kink: number; // radians
+}
+
+const keyOf = (e: EndRef): string => `${e.seg}:${e.end}`;
+const sameEnd = (a: EndRef, b: EndRef): boolean => a.seg === b.seg && a.end === b.end;
+
+/** Safety limit on the number of segments crossed in one move. */
+const MAX_SEGMENT_HOPS = 10_000;
+
+export class Track {
+  private readonly segmentList: Segment[] = [];
+  private readonly joints = new Map<string, EndRef>();
+  private readonly pointsByEnd = new Map<string, Points>();
+  private readonly pointsById = new Map<PointsId, Points>();
+
+  // ---- Building ----------------------------------------------------------
+
+  addSegment(geometry: SegmentGeometry, name?: string): SegmentId {
+    const length = geometry.shape.length;
+    if (!(length > 0)) throw new Error(`Segment length must be positive, got ${length}`);
+    const id = this.segmentList.length;
+    this.segmentList.push({ id, geometry, length, ...(name ? { name } : {}) });
+    return id;
+  }
+
+  /** Join two segment ends with a plain rail joint. */
+  connect(a: EndRef, b: EndRef): void {
+    this.assertFree(a);
+    this.assertFree(b);
+    if (sameEnd(a, b)) throw new Error(`Cannot connect ${keyOf(a)} to itself`);
+    this.joints.set(keyOf(a), b);
+    this.joints.set(keyOf(b), a);
+  }
+
+  addPoints(id: PointsId, toe: EndRef, normal: EndRef, reverse: EndRef, setting: PointsSetting = 'normal'): Points {
+    if (this.pointsById.has(id)) throw new Error(`Points ${id} already exist`);
+    for (const e of [toe, normal, reverse]) this.assertFree(e);
+    const p: Points = { id, toe, normal, reverse, setting };
+    this.pointsById.set(id, p);
+    for (const e of [toe, normal, reverse]) this.pointsByEnd.set(keyOf(e), p);
+    return p;
+  }
+
+  private assertFree(e: EndRef): void {
+    this.segment(e.seg); // throws if unknown
+    const k = keyOf(e);
+    if (this.joints.has(k) || this.pointsByEnd.has(k)) {
+      throw new Error(`Segment end ${k} is already connected`);
+    }
+  }
+
+  // ---- Queries -----------------------------------------------------------
+
+  get segments(): readonly Segment[] {
+    return this.segmentList;
+  }
+
+  get allPoints(): Points[] {
+    return [...this.pointsById.values()];
+  }
+
+  segment(id: SegmentId): Segment {
+    const seg = this.segmentList[id];
+    if (!seg) throw new Error(`No segment ${id}`);
+    return seg;
+  }
+
+  points(id: PointsId): Points {
+    const p = this.pointsById.get(id);
+    if (!p) throw new Error(`No points ${id}`);
+    return p;
+  }
+
+  setPoints(id: PointsId, setting: PointsSetting): void {
+    this.points(id).setting = setting;
+  }
+
+  togglePoints(id: PointsId): PointsSetting {
+    const p = this.points(id);
+    p.setting = p.setting === 'normal' ? 'reverse' : 'normal';
+    return p.setting;
+  }
+
+  /** True if nothing is connected to this end (a buffer stop). */
+  isEndOfLine(e: EndRef): boolean {
+    const k = keyOf(e);
+    return !this.joints.has(k) && !this.pointsByEnd.has(k);
+  }
+
+  /** World pose of an end, with heading pointing out of the segment. */
+  endPoseOutward(e: EndRef): Pose {
+    const g = this.segment(e.seg).geometry;
+    if (e.end === 'B') return endPose(g);
+    const p = poseAlong(g, 0);
+    return { ...p, heading: p.heading + Math.PI };
+  }
+
+  /** World pose at a track position; heading is the way the position faces. */
+  poseAt(pos: TrackPosition): Pose {
+    const p = poseAlong(this.segment(pos.seg).geometry, pos.s);
+    return pos.dir === 1 ? p : { ...p, heading: p.heading + Math.PI };
+  }
+
+  /**
+   * The segment end you arrive at after leaving through `exit`, following
+   * the current points settings, or null at the end of the line.
+   */
+  next(exit: EndRef, events?: TrackEvent[]): EndRef | null {
+    const k = keyOf(exit);
+    const p = this.pointsByEnd.get(k);
+    if (p) {
+      if (sameEnd(exit, p.toe)) {
+        events?.push({ type: 'points-facing', points: p.id, leg: p.setting });
+        return p[p.setting];
+      }
+      const leg: PointsSetting = sameEnd(exit, p.normal) ? 'normal' : 'reverse';
+      events?.push({ type: leg === p.setting ? 'points-trailing' : 'points-run-through', points: p.id, leg });
+      return p.toe;
+    }
+    return this.joints.get(k) ?? null;
+  }
+
+  /**
+   * Move a position along the track. Positive distance moves the way the
+   * position faces, negative moves backwards; the facing is kept relative
+   * to the direction of travel, so a vehicle stays the right way round
+   * when it crosses into a segment that runs the other way.
+   */
+  move(from: TrackPosition, distance: number): MoveResult {
+    const events: TrackEvent[] = [];
+    let seg = this.segment(from.seg);
+    let s = Math.min(Math.max(from.s, 0), seg.length);
+    const sign = distance < 0 ? -1 : 1;
+    // Travel direction relative to the current segment's s axis.
+    let travel: Direction = (from.dir * sign) as Direction;
+    let remaining = Math.abs(distance);
+    let moved = 0;
+
+    for (let hops = 0; hops < MAX_SEGMENT_HOPS; hops++) {
+      const available = travel === 1 ? seg.length - s : s;
+      if (remaining <= available) {
+        s += travel * remaining;
+        moved += remaining;
+        return this.result(seg.id, s, travel, sign, moved, false, events);
+      }
+
+      remaining -= available;
+      moved += available;
+      s = travel === 1 ? seg.length : 0;
+      const exit: EndRef = { seg: seg.id, end: travel === 1 ? 'B' : 'A' };
+      const entry = this.next(exit, events);
+      if (!entry) {
+        events.push({ type: 'end-of-line', at: exit });
+        return this.result(seg.id, s, travel, sign, moved, true, events);
+      }
+      seg = this.segment(entry.seg);
+      if (entry.end === 'A') {
+        s = 0;
+        travel = 1;
+      } else {
+        s = seg.length;
+        travel = -1;
+      }
+    }
+    throw new Error('Track.move crossed too many segments; is there a zero-length loop?');
+  }
+
+  private result(
+    seg: SegmentId,
+    s: number,
+    travel: Direction,
+    sign: number,
+    moved: number,
+    blocked: boolean,
+    events: TrackEvent[],
+  ): MoveResult {
+    return {
+      position: { seg, s, dir: (travel * sign) as Direction },
+      moved: moved * sign,
+      blocked,
+      events,
+    };
+  }
+
+  // ---- Checking ----------------------------------------------------------
+
+  /**
+   * Check that every connection is geometrically continuous: the ends meet
+   * and the rails carry straight on with no kink. Returns any connection
+   * worse than the given tolerances.
+   */
+  checkConnections(maxGap = 0.001, maxKink = 1e-4): ConnectionProblem[] {
+    const problems: ConnectionProblem[] = [];
+    const check = (a: EndRef, b: EndRef) => {
+      const pa = this.endPoseOutward(a);
+      const pb = this.endPoseOutward(b);
+      const gap = Math.hypot(pa.x - pb.x, pa.y - pb.y, pa.z - pb.z);
+      // Outward headings of two joined ends must point opposite ways.
+      const kink = Math.abs(wrapAngle(pa.heading - pb.heading - Math.PI));
+      if (gap > maxGap || kink > maxKink) problems.push({ between: [a, b], gap, kink });
+    };
+
+    const seen = new Set<string>();
+    for (const [k, b] of this.joints) {
+      const [seg, end] = k.split(':');
+      const a: EndRef = { seg: Number(seg), end: end as End };
+      const pair = [keyOf(a), keyOf(b)].sort().join('|');
+      if (seen.has(pair)) continue;
+      seen.add(pair);
+      check(a, b);
+    }
+    for (const p of this.pointsById.values()) {
+      check(p.toe, p.normal);
+      check(p.toe, p.reverse);
+    }
+    return problems;
+  }
+}
