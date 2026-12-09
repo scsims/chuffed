@@ -19,6 +19,9 @@ In the prototype you drive an LMS 3F "Jinty" round a small goods yard:
 - Tab / Shift+Tab select a vehicle; the camera follows it
 - C / X couple or uncouple the selected vehicle's front / rear (buffers must be close)
 - H pin down or release a hand brake, L load or empty a wagon
+- G sanders on or off, K weather (dry, drizzle on a greasy rail, heavy rain).
+  Open up too hard on a bad rail and she'll slip: shut the regulator, then
+  try again gently or with sand. Brake too hard and the wheels lock.
 - Q whistle, M sound on or off (sound starts on the first key press or click)
 - Drag to orbit, scroll to zoom
 

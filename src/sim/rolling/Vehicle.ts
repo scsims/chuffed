@@ -9,6 +9,8 @@ export type VehicleEnd = 'front' | 'rear';
 export interface TractionSpec {
   /** Maximum retarding force of the engine's own steam brake, N. */
   brakeForce: number;
+  /** Sand carried in the sandboxes, kg. */
+  sandCapacity: number;
   steam: SteamSpec;
 }
 
@@ -56,8 +58,23 @@ export class Vehicle {
   /** Payload carried, kg. */
   load = 0;
   handBrakeOn = false;
-  /** Total distance rolled, m (signed), for turning the wheels. */
+  /** Total distance moved along the track, m (signed). */
   odometer = 0;
+  /**
+   * Distance turned by the (driving) wheels' treads, m (signed). Equal to
+   * the odometer unless the wheels have slipped or skidded.
+   */
+  wheelTravel = 0;
+  /** Surface speed of the driving wheels, m/s; differs from velocity while slipping. */
+  wheelSpeed = 0;
+  /** Driving wheels spinning faster than the engine is moving. */
+  slipping = false;
+  /** Wheels locked by the brakes and sliding along the rail. */
+  skidding = false;
+  /** Sanders on (engines only). */
+  sanding = false;
+  /** Sand left in the sandboxes, kg. */
+  sand: number;
   readonly controls: LocoControls | null;
   /** The engine's fire, boiler and cylinders, if it is a locomotive. */
   readonly engine: SteamLocomotive | null;
@@ -75,6 +92,7 @@ export class Vehicle {
     this.position = { ...position };
     this.controls = spec.traction ? { regulator: 0, reverser: 0, brake: 0, whistle: false } : null;
     this.engine = spec.traction ? new SteamLocomotive(spec.traction.steam, spec.wheelDiameter) : null;
+    this.sand = spec.traction?.sandCapacity ?? 0;
     this.label = label ?? `${spec.name} #${this.id}`;
   }
 

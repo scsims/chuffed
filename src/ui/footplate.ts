@@ -1,4 +1,4 @@
-import { PSI, type LocoControls, type SteamEvent, type SteamLocomotive } from '../sim';
+import { adhesion, PSI, RAIL_CONDITION_NAMES, type RailCondition, type SteamEvent, type Vehicle } from '../sim';
 
 /**
  * The footplate panel: the gauges and fittings a crew watches, drawn as
@@ -12,7 +12,9 @@ function bar(fraction: number, cls: string, marks = ''): string {
   return `<span class="bar ${cls}"><span style="width:${(f * 100).toFixed(1)}%"></span>${marks}</span>`;
 }
 
-export function renderFootplate(e: SteamLocomotive, c: LocoControls, auto: boolean): string {
+export function renderFootplate(loco: Vehicle, rail: RailCondition, auto: boolean): string {
+  const e = loco.engine!;
+  const c = loco.controls!;
   const f = e.fireman;
   const t = e.telemetry;
   const psi = e.pressureGauge / PSI;
@@ -48,6 +50,9 @@ export function renderFootplate(e: SteamLocomotive, c: LocoControls, auto: boole
       <span>[F] fire a shovelful</span>
     </div>
     <div>Bunker ${(e.bunkerCoal / 1000).toFixed(2)} t · tanks ${Math.round(e.tankWater / 4.546)} gal</div>
+    <div>[K] ${RAIL_CONDITION_NAMES[rail]} · adhesion ${adhesion(loco.velocity, rail, loco.sanding && loco.sand > 0).toFixed(2)}</div>
+    <div class="${loco.sanding ? 'reverse' : ''}">[G] sanders ${loco.sanding ? (loco.sand > 0 ? 'on' : 'on, but empty!') : 'off'} · ${loco.sand.toFixed(0)} kg sand</div>
+    ${loco.slipping ? `<div class="slip">SLIPPING! wheels ${(Math.abs(loco.wheelSpeed) / 0.447).toFixed(0)} mph: shut the regulator</div>` : ''}
     <div>[Y] auto-fireman: <b>${auto ? 'on' : 'off'}</b></div>
     ${warnings.length ? `<div class="warn">${warnings.join(' · ')}</div>` : ''}`;
 }

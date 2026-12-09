@@ -71,6 +71,15 @@ export class Soundscape {
     this.makeLoop('blower', [['bandpass', 650, 0.8]]);
     this.makeLoop('injector', [['bandpass', 2400, 6]], 1900);
     this.makeLoop('rumble', [['lowpass', 140, 0.7]]);
+    // Steel sliding on steel: a locked wheel's screech, and a spinning wheel's grinding hiss.
+    this.makeLoop('skid', [
+      ['bandpass', 3200, 9],
+      ['peaking', 4700, 6],
+    ]);
+    this.makeLoop('slip', [
+      ['bandpass', 1300, 2.5],
+      ['lowpass', 3000, 0.7],
+    ]);
     this.makeWhistle();
   }
 
@@ -272,7 +281,21 @@ export class Soundscape {
   }
 
   /** Set the continuous sounds for this frame. */
-  update(engineAt: Vec3, state: { safety: boolean; blower: number; injectors: number; speed: number; whistle: boolean; pressure: number }) {
+  update(
+    engineAt: Vec3,
+    state: {
+      safety: boolean;
+      blower: number;
+      injectors: number;
+      speed: number;
+      whistle: boolean;
+      pressure: number;
+      /** How fast the engine's wheels are spinning past the rail, m/s. */
+      slip: number;
+      /** Speed of the fastest skidding vehicle nearby, m/s. */
+      skid: number;
+    },
+  ) {
     const ctx = this.ctx;
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -287,6 +310,8 @@ export class Soundscape {
     set('blower', 0.12 * state.blower);
     set('injector', 0.09 * state.injectors, 0.15);
     set('rumble', Math.min(0.5, Math.abs(state.speed) / 14) * 0.6, 0.2);
+    set('slip', Math.min(1, Math.abs(state.slip) / 6) * 0.35, 0.05);
+    set('skid', Math.min(1, Math.abs(state.skid) / 4) * 0.25, 0.04);
 
     if (this.whistleNodes) {
       const w = this.whistleNodes;

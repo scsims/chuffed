@@ -3,6 +3,10 @@ import type { Pose } from '../track/geometry';
 import type { Direction, PointsId, PointsSetting, SegmentId, Track, TrackPosition } from '../track/Track';
 import { Vehicle, type VehicleEnd, type VehicleSpec } from './Vehicle';
 import type { SteamEvent } from '../steam/SteamLocomotive';
+import { adhesion, crankEffortFactor, KINETIC_FRACTION, type RailCondition } from './adhesion';
+
+/** Sand used while the sanders are on, kg/s. */
+const SAND_FLOW = 0.5;
 
 /**
  * Longitudinal dynamics of everything on the track.
@@ -66,7 +70,9 @@ export type RailwayEvent =
   | { type: 'coupling-snatch'; a: Vehicle; b: Vehicle; speed: number }
   | { type: 'coupling-broken'; a: Vehicle; b: Vehicle }
   | { type: 'points-run-through'; points: PointsId; vehicle: Vehicle }
-  | { type: 'engine'; vehicle: Vehicle; event: SteamEvent };
+  | { type: 'engine'; vehicle: Vehicle; event: SteamEvent }
+  | { type: 'wheelslip'; vehicle: Vehicle; slipping: boolean }
+  | { type: 'skid'; vehicle: Vehicle; skidding: boolean };
 
 export type ThrowResult = { ok: true; setting: PointsSetting } | { ok: false; reason: string };
 
@@ -76,6 +82,8 @@ const endSign = (end: VehicleEnd): Direction => (end === 'front' ? 1 : -1);
 export class Railway {
   readonly vehicles: Vehicle[] = [];
   readonly couplings: Coupling[] = [];
+  /** State of the rail everywhere, for now: one yard, one weather. */
+  railCondition: RailCondition = 'dry';
   /** Neighbour links from the last step, for display and debugging. */
   links: Link[] = [];
   private pendingEvents: RailwayEvent[] = [];
@@ -285,15 +293,60 @@ export class Railway {
     for (const v of this.vehicles) this.integrate(v, force.get(v)!, h);
   }
 
-  /** Run the engine's fire, boiler and cylinders, returning its tractive force. */
+  /**
+   * Run the engine's fire, boiler and cylinders, then the contact between
+   * driving wheels and rail. Returns the force the rail actually gives the
+   * engine, which is less than the cylinders' effort while slipping.
+   */
   private tractionForce(v: Vehicle, h: number): number {
     const engine = v.engine;
     const c = v.controls;
     if (!engine || !c) return 0;
     v.autoFireman?.step(engine, h, c.regulator);
-    engine.step(h, v.velocity, c.regulator, c.reverser, c.whistle);
+    // The cylinders use steam at the rate the wheels turn, slipping or not.
+    engine.step(h, v.slipping ? v.wheelSpeed : v.velocity, c.regulator, c.reverser, c.whistle);
     for (const event of engine.drainEvents()) this.pendingEvents.push({ type: 'engine', vehicle: v, event });
-    return engine.tractiveForce;
+
+    // Sand runs while the sanders are on and there is sand left.
+    const sanded = v.sanding && v.sand > 0;
+    if (sanded) v.sand = Math.max(0, v.sand - SAND_FLOW * h);
+
+    const traction = v.spec.traction!;
+    const load = engine.spec.adhesiveMass * GRAVITY;
+    const grip = adhesion(v.velocity, this.railCondition, sanded) * load;
+    const sliding = grip * KINETIC_FRACTION;
+    const wheelAngle = v.wheelTravel / (v.spec.wheelDiameter / 2);
+    const effort = engine.tractiveForce * crankEffortFactor(wheelAngle);
+    // The wheels' own inertia (and the motion's), as an equivalent mass at the tread.
+    const wheelMass = v.mass * v.spec.rotationalMassFactor;
+
+    if (!v.slipping) {
+      if (Math.abs(effort) <= grip) {
+        v.wheelSpeed = v.velocity;
+        return effort;
+      }
+      v.slipping = true;
+      v.wheelSpeed = v.velocity;
+      this.pendingEvents.push({ type: 'wheelslip', vehicle: v, slipping: true });
+    }
+
+    // Slipping: the wheels spin up on their own, the rail giving only sliding friction.
+    const relative = v.wheelSpeed - v.velocity;
+    const direction = relative !== 0 ? Math.sign(relative) : Math.sign(effort);
+    const railForce = sliding * direction;
+    // The steam brake acts on the spinning wheels, not the rail.
+    const brake = traction.brakeForce * c.brake * direction;
+    v.wheelSpeed += ((effort - railForce - brake) / wheelMass) * h;
+    v.wheelTravel += v.wheelSpeed * h;
+
+    const after = v.wheelSpeed - v.velocity;
+    if ((Math.sign(after) !== direction || Math.abs(after) < 0.02) && Math.abs(effort) <= grip) {
+      // Speeds matched and the effort is within what the rail will take: grip again.
+      v.slipping = false;
+      v.wheelSpeed = v.velocity;
+      this.pendingEvents.push({ type: 'wheelslip', vehicle: v, slipping: false });
+    }
+    return railForce;
   }
 
   /** Gravity along the track, positive towards the vehicle's front. */
@@ -302,12 +355,42 @@ export class Railway {
     return -v.mass * GRAVITY * grade;
   }
 
-  /** Friction and brakes: forces that only ever resist motion. */
+  /**
+   * Friction and brakes: forces that only ever resist motion. Brakes can do
+   * no more than the rail allows: applied harder on a bad rail they lock the
+   * wheels, which then slide at the lower sliding friction.
+   */
   private resistingForce(v: Vehicle): number {
-    let r = v.spec.rollingResistance * v.mass * GRAVITY;
-    if (v.handBrakeOn) r += v.spec.handBrakeForce;
-    if (v.spec.traction && v.controls) r += v.spec.traction.brakeForce * v.controls.brake;
-    return r;
+    const rolling = v.spec.rollingResistance * v.mass * GRAVITY;
+    let brake = v.handBrakeOn ? v.spec.handBrakeForce : 0;
+    // A slipping engine's steam brake is working on its spinning wheels instead.
+    if (v.spec.traction && v.controls && !v.slipping) brake += v.spec.traction.brakeForce * v.controls.brake;
+    if (brake <= 0) {
+      this.setSkidding(v, false);
+      return rolling;
+    }
+
+    const load = v.mass * GRAVITY;
+    const grip = adhesion(v.velocity, this.railCondition, v.sanding && v.sand > 0) * load;
+    const sliding = grip * KINETIC_FRACTION;
+    const moving = Math.abs(v.velocity) >= STOP_SPEED;
+    if (!moving) {
+      // Standing, the brakes hold up to the rail's grip.
+      this.setSkidding(v, false);
+      return rolling + Math.min(brake, grip);
+    }
+    if (v.skidding ? brake >= sliding : brake > grip) {
+      this.setSkidding(v, true);
+      return rolling + sliding;
+    }
+    this.setSkidding(v, false);
+    return rolling + brake;
+  }
+
+  private setSkidding(v: Vehicle, skidding: boolean): void {
+    if (v.skidding === skidding) return;
+    v.skidding = skidding;
+    this.pendingEvents.push({ type: 'skid', vehicle: v, skidding });
   }
 
   private integrate(v: Vehicle, drive: number, h: number): void {
@@ -331,7 +414,10 @@ export class Railway {
     const r = this.track.move(v.position, v.velocity * h);
     v.position = r.position;
     v.odometer += r.moved;
+    // Wheels turn with the motion, unless locked in a skid or spinning in a slip.
+    if (!v.skidding && !v.slipping) v.wheelTravel += r.moved;
     if (r.blocked) v.velocity = 0;
+    if (!v.slipping) v.wheelSpeed = v.skidding ? 0 : v.velocity;
     for (const e of r.events) {
       if (e.type === 'points-run-through') {
         // The flanges force the blades over: the points now lie for this leg.

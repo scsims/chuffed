@@ -34,6 +34,8 @@ export const JINTY: VehicleSpec = {
   couplingSlack: SCREW_SLACK,
   traction: {
     brakeForce: 0.12 * 49.5 * LONG_TON * 9.81,
+    // Gravity sanders ahead of the leading and trailing coupled wheels.
+    sandCapacity: 200,
     // Saturated boiler at 160 psi, 16 sq ft grate, two inside 18 × 26 in
     // cylinders; 1,200 gallons of water in the side tanks, 2¼ tons of coal.
     steam: {

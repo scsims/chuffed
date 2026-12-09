@@ -197,7 +197,8 @@ export function updateVehicleView(view: VehicleView, railway: Railway): void {
   const pose = railway.bodyPose(v);
   view.root.position.set(pose.x, pose.y, pose.z);
   view.root.rotation.y = -pose.heading;
-  const angle = -v.odometer / (v.spec.wheelDiameter / 2);
+  // Wheels turn with their own travel: spinning in a slip, stopped in a skid.
+  const angle = -v.wheelTravel / (v.spec.wheelDiameter / 2);
   for (const ws of view.wheelsets) ws.rotation.z = angle;
   if (view.load) view.load.visible = v.load > 0;
 }

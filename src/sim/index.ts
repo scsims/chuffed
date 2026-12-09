@@ -6,6 +6,7 @@ export * from './track/layouts/smallYard';
 export * from './rolling/Vehicle';
 export * from './rolling/stock';
 export * from './rolling/Railway';
+export * from './rolling/adhesion';
 export * from './steam/steamTables';
 export * from './steam/SteamLocomotive';
 export * from './steam/AutoFireman';

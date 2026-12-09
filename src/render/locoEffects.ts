@@ -17,7 +17,8 @@ export class ExhaustBeats {
     const e = loco.engine;
     if (!e) return [];
     const beatsPerRev = 2 * e.spec.cylinders;
-    const position = (loco.odometer / (Math.PI * loco.spec.wheelDiameter)) * beatsPerRev;
+    // Beats follow the driving wheels, so a slip sends them racing.
+    const position = (loco.wheelTravel / (Math.PI * loco.spec.wheelDiameter)) * beatsPerRev;
     const beat = Math.floor(position);
     this.steamSinceBeat += e.telemetry.exhaust * dt;
     if (this.lastBeat === null) this.lastBeat = beat;

@@ -1,4 +1,4 @@
-import { GRAVITY, PSI } from '../units';
+import { PSI } from '../units';
 import { ATMOSPHERE, hf, hg, pressureFromHf, satTemp, steamDensity, vf, waterEnthalpy } from './steamTables';
 
 /**
@@ -116,8 +116,6 @@ const CONDENSATION = 1.2;
 const CHEST_LEAK = 2e-7;
 /** Exhaust back pressure rises with the square of the flow through the blast pipe, Pa per (kg/s)². */
 const BACK_PRESSURE = 2.8e4;
-/** Coefficient of adhesion, dry rail. */
-const ADHESION = 0.25;
 /** The water must stay off the crown; this long uncovered and the lead plug melts, s. */
 const PLUG_MELT_TIME = 8;
 
@@ -181,7 +179,8 @@ export class SteamLocomotive {
     safetyValveFlow: 0, // kg/s
   };
 
-  tractiveForce = 0; // N, along the engine's front
+  /** Mean force the cylinders put on the wheel treads, N, along the engine's front. */
+  tractiveForce = 0;
   safetyValvesLifted = false;
   whistleSounding = false;
   priming = false;
@@ -264,8 +263,9 @@ export class SteamLocomotive {
   // ---- Simulation -----------------------------------------------------------
 
   /**
-   * Advance by h seconds. `speed` is the engine's speed along the track
-   * (m/s, either direction), which sets how fast the cylinders use steam.
+   * Advance by h seconds. `speed` is the surface speed of the driving
+   * wheels (m/s, either direction; faster than the train when slipping),
+   * which sets how fast the cylinders use steam.
    */
   step(h: number, speed: number, regulator: number, reverser: number, whistle = false): void {
     this.shovelCooldown = Math.max(0, this.shovelCooldown - h);
@@ -409,9 +409,10 @@ export class SteamLocomotive {
     mep = Math.max(0, mep);
     if (this.priming) mep *= 0.6;
     t.meanEffectivePressure = mep;
+    // Mean force at the wheel treads over a revolution; whether the rail can
+    // take it is the railway's business (see adhesion.ts).
     const force = (mep * this.swept * 2 * s.cylinders * s.mechanicalEfficiency) / (Math.PI * this.driverDiameter);
-    const adhesion = ADHESION * s.adhesiveMass * GRAVITY;
-    this.tractiveForce = Math.min(force, adhesion) * Math.sign(reverser);
+    this.tractiveForce = force * Math.sign(reverser);
 
     return inflow;
   }

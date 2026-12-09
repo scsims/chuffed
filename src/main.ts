@@ -8,6 +8,9 @@ import {
   MPH,
   OPEN_WAGON_12T,
   Railway,
+  RAIL_CONDITION_NAMES,
+  RAIL_CONDITIONS,
+  type RailCondition,
   type RailwayEvent,
   type Vehicle,
   type VehicleEnd,
@@ -20,6 +23,7 @@ import { ParticleSystem } from './render/particles';
 import { ExhaustBeats, LocoEffects } from './render/locoEffects';
 import { Soundscape } from './audio/Soundscape';
 import { RailJoints } from './audio/RailJoints';
+import { Rain } from './render/rain';
 
 /**
  * Prototype 2: a Jinty in steam and a yard full of loose-coupled wagons.
@@ -86,6 +90,18 @@ const particles = new ParticleSystem();
 world.scene.add(particles.mesh);
 const locoEffects = new LocoEffects(particles, railway, loco);
 const exhaustBeats = new ExhaustBeats();
+
+// ---- Weather ----------------------------------------------------------------
+
+const rain = new Rain();
+world.scene.add(rain.lines);
+/** How the sky looks for each rail condition: 0 dry, 1 pouring. */
+const WETNESS: Record<RailCondition, number> = { dry: 0, damp: 0.45, wet: 1 };
+function setWeather(condition: RailCondition) {
+  railway.railCondition = condition;
+  world.setWetness(WETNESS[condition]);
+  rain.setIntensity(condition === 'dry' ? 0 : condition === 'damp' ? 0.3 : 1);
+}
 
 // ---- Sound ------------------------------------------------------------------
 
@@ -188,6 +204,16 @@ window.addEventListener('keydown', (e) => {
         engine.fireman.injectors[i] = !engine.fireman.injectors[i];
       }
       break;
+    case 'KeyK':
+      if (!e.repeat) {
+        const next = RAIL_CONDITIONS[(RAIL_CONDITIONS.indexOf(railway.railCondition) + 1) % RAIL_CONDITIONS.length]!;
+        setWeather(next);
+        note(`Weather: ${RAIL_CONDITION_NAMES[next]}`);
+      }
+      break;
+    case 'KeyG':
+      if (!e.repeat) loco.sanding = !loco.sanding;
+      break;
     case 'KeyM':
       if (!e.repeat) {
         sound.setMuted(!sound.muted);
@@ -243,6 +269,10 @@ function describe(e: RailwayEvent): string | null {
       return `<span class="warn">${e.vehicle.label} ran through ${e.points}!</span>`;
     case 'engine':
       return describeSteamEvent(e.event);
+    case 'wheelslip':
+      return e.slipping ? `<span class="warn">${e.vehicle.label} is slipping!</span>` : `${e.vehicle.label} has her feet again`;
+    case 'skid':
+      return e.skidding && Math.abs(e.vehicle.velocity) > 0.5 ? `<span class="warn">${e.vehicle.label}: wheels locked, sliding</span>` : null;
   }
 }
 
@@ -284,7 +314,7 @@ function drawHud() {
       Q whistle · M sound ${sound.muted ? 'off' : sound.started ? 'on' : '(press any key)'}
     </div>
     <div class="log">${log.join('<br>')}</div>`;
-  footplate.innerHTML = renderFootplate(engine, c, loco.autoFireman !== null);
+  footplate.innerHTML = renderFootplate(loco, railway.railCondition, loco.autoFireman !== null);
 }
 const footplate = document.getElementById('footplate')!;
 
@@ -330,7 +360,10 @@ world.renderer.setAnimationLoop(() => {
     speed: loco.velocity,
     whistle: engine.whistleSounding,
     pressure: engine.pressureGauge / engine.spec.workingPressure,
+    slip: loco.slipping ? loco.wheelSpeed - loco.velocity : 0,
+    skid: railway.vehicles.reduce((m, v) => (v.skidding ? Math.max(m, Math.abs(v.velocity)) : m), 0),
   });
+  rain.update(dt, world.camera.position);
 
   const pose = railway.bodyPose(selected);
   marker.position.set(pose.x, pose.y + 5.2, pose.z);
