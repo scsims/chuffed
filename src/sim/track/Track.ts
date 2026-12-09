@@ -70,6 +70,23 @@ export interface MoveResult {
   events: TrackEvent[];
 }
 
+/** A stretch of one segment covered by a walk along the track. */
+export interface Span {
+  seg: SegmentId;
+  from: number;
+  to: number;
+  travel: Direction;
+  /** Distance walked before reaching `from`. */
+  startDistance: number;
+}
+
+export interface WalkResult {
+  /** Set if the walk reached the end of the line before maxDistance. */
+  endOfLine: EndRef | null;
+  /** Distance walked: maxDistance, the distance to the end of the line, or to where the visitor stopped. */
+  distance: number;
+}
+
 export interface ConnectionProblem {
   between: [EndRef, EndRef];
   gap: number; // metres
@@ -238,6 +255,49 @@ export class Track {
       }
     }
     throw new Error('Track.move crossed too many segments; is there a zero-length loop?');
+  }
+
+  /**
+   * Walk along the track from (seg, s) in the given direction, following the
+   * current points settings, calling `visit` for each segment span covered.
+   * The visitor returns true to stop early. Nothing is moved and no events
+   * are raised; this is for looking ahead (neighbours, occupancy).
+   */
+  walk(
+    seg: SegmentId,
+    s: number,
+    travel: Direction,
+    maxDistance: number,
+    visit: (span: Span) => boolean | void,
+  ): WalkResult {
+    let segment = this.segment(seg);
+    let pos = Math.min(Math.max(s, 0), segment.length);
+    let dir = travel;
+    let walked = 0;
+
+    for (let hops = 0; hops < MAX_SEGMENT_HOPS; hops++) {
+      const available = dir === 1 ? segment.length - pos : pos;
+      const step = Math.min(available, maxDistance - walked);
+      const to = pos + dir * step;
+      if (visit({ seg: segment.id, from: pos, to, travel: dir, startDistance: walked })) {
+        return { endOfLine: null, distance: walked + step };
+      }
+      walked += step;
+      if (walked >= maxDistance) return { endOfLine: null, distance: maxDistance };
+
+      const exit: EndRef = { seg: segment.id, end: dir === 1 ? 'B' : 'A' };
+      const entry = this.next(exit);
+      if (!entry) return { endOfLine: exit, distance: walked };
+      segment = this.segment(entry.seg);
+      if (entry.end === 'A') {
+        pos = 0;
+        dir = 1;
+      } else {
+        pos = segment.length;
+        dir = -1;
+      }
+    }
+    throw new Error('Track.walk crossed too many segments; is there a zero-length loop?');
   }
 
   private result(

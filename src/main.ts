@@ -1,94 +1,229 @@
-import { buildSmallYard, type TrackEvent, type TrackPosition } from './sim';
+import * as THREE from 'three/webgpu';
+import {
+  BRAKE_VAN_20T,
+  buildSmallYard,
+  JINTY,
+  LONG_TON,
+  MPH,
+  OPEN_WAGON_12T,
+  Railway,
+  type RailwayEvent,
+  type Vehicle,
+  type VehicleEnd,
+} from './sim';
 import { createWorld } from './render/scene';
 import { createTrackMesh } from './render/trackMesh';
-import { createWagonMarker, placeOnTrack } from './render/wagonMarker';
+import { CouplingViews, createVehicleView, updateVehicleView } from './render/vehicleMesh';
 
 /**
- * Prototype 0: the small yard in 3D, with a wagon you can push around it
- * and points you can throw, to exercise the track graph.
+ * Prototype 1: a Jinty and a yard full of loose-coupled wagons. Drive the
+ * engine, throw points, and play shunter: couple, uncouple, pin down brakes.
  */
-
-const SPEED = 6; // m/s, a brisk shunting pace for the marker
 
 const yard = buildSmallYard();
 const { track } = yard;
+const railway = new Railway(track);
+const seg = (name: string) => track.segments.find((s) => s.name === name)!.id;
+
+// ---- Stock ------------------------------------------------------------------
+
+const loco = railway.addVehicle(JINTY, { seg: seg('Headshunt'), s: 40, dir: 1 }, 'LMS 7456');
+
+const loaded = (v: Vehicle) => ((v.load = 12 * LONG_TON), v);
+railway
+  .placeRake({ seg: seg('Road 2'), s: 60, dir: 1 }, [
+    [OPEN_WAGON_12T, 'Ashworth Coal Co. 112'],
+    [OPEN_WAGON_12T, 'Ardwick Colliery 61'],
+    [OPEN_WAGON_12T, 'Bradshaw & Sons 27'],
+    [OPEN_WAGON_12T, 'LMS 304512'],
+    [BRAKE_VAN_20T, 'LMS brake van 284110'],
+  ])
+  .slice(0, 4)
+  .forEach(loaded);
+
+const road3 = seg('Road 3');
+['Hulme Gas Works 9', 'Irwell Chemical 33', 'Pendlebury Coal 270'].forEach((label, i) => {
+  const w = railway.addVehicle(OPEN_WAGON_12T, { seg: road3, s: 70 + i * 7, dir: 1 }, label);
+  if (i === 2) w.handBrakeOn = true;
+});
+
+railway.placeRake({ seg: seg('Road 4'), s: 55, dir: 1 }, [
+  [OPEN_WAGON_12T, 'Salford Brick 14'],
+  [OPEN_WAGON_12T, 'Ancoats Mill 5'],
+]);
+
+// ---- Scene ------------------------------------------------------------------
+
 const world = await createWorld(document.getElementById('app')!);
 world.scene.add(createTrackMesh(track));
+const views = railway.vehicles.map((v) => {
+  const view = createVehicleView(v);
+  world.scene.add(view.root);
+  return view;
+});
+const couplingViews = new CouplingViews();
+world.scene.add(couplingViews.group);
 
-const wagon = createWagonMarker();
-world.scene.add(wagon);
+const marker = new THREE.Mesh(
+  new THREE.ConeGeometry(0.4, 0.9, 12),
+  new THREE.MeshStandardMaterial({ color: 0xf2c35b, emissive: 0x7a5a10 }),
+);
+marker.rotation.x = Math.PI;
+world.scene.add(marker);
 
-const headshunt = track.segments.find((s) => s.name === 'Headshunt')!;
-let position: TrackPosition = { seg: headshunt.id, s: 60, dir: 1 };
-const log: string[] = [];
+// ---- Input ------------------------------------------------------------------
 
+let selected: Vehicle = loco;
 const held = new Set<string>();
+const log: string[] = [];
+const note = (text: string) => {
+  if (log[0] === text) return;
+  log.unshift(text);
+  log.length = Math.min(log.length, 6);
+};
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+
+function toggleCoupling(end: VehicleEnd) {
+  if (railway.couplingAt(selected, end)) {
+    railway.uncouple(selected, end);
+    note(`Uncoupled ${selected.label} (${end})`);
+  } else {
+    const r = railway.couple(selected, end);
+    note(r.ok ? `Coupled ${r.coupling.a.label} to ${r.coupling.b.label}` : `Can't couple: ${r.reason}`);
+  }
+}
+
 window.addEventListener('keydown', (e) => {
-  held.add(e.key);
-  const n = Number(e.key);
-  const id = yard.ladder[n];
-  if (Number.isInteger(n) && id && !e.repeat) {
-    note(`${id} thrown to ${track.togglePoints(id)}`);
-    drawHud();
+  held.add(e.code);
+  const c = loco.controls!;
+  switch (e.code) {
+    case 'KeyW':
+      c.regulator = clamp(Math.round((c.regulator + 0.1) * 10) / 10, 0, 1);
+      break;
+    case 'KeyS':
+      c.regulator = clamp(Math.round((c.regulator - 0.1) * 10) / 10, 0, 1);
+      break;
+    case 'KeyD':
+      c.reverser = clamp(c.reverser + 0.25, -1, 1);
+      break;
+    case 'KeyA':
+      c.reverser = clamp(c.reverser - 0.25, -1, 1);
+      break;
+    case 'Tab': {
+      e.preventDefault();
+      const i = railway.vehicles.indexOf(selected);
+      const n = railway.vehicles.length;
+      selected = railway.vehicles[(i + (e.shiftKey ? n - 1 : 1)) % n]!;
+      break;
+    }
+    case 'KeyC':
+      if (!e.repeat) toggleCoupling('front');
+      break;
+    case 'KeyX':
+      if (!e.repeat) toggleCoupling('rear');
+      break;
+    case 'KeyH':
+      if (!e.repeat && selected.spec.handBrakeForce > 0) {
+        selected.handBrakeOn = !selected.handBrakeOn;
+        note(`${selected.label}: hand brake ${selected.handBrakeOn ? 'on' : 'off'}`);
+      }
+      break;
+    case 'KeyL':
+      if (!e.repeat && selected.spec.capacity > 0) {
+        selected.load = selected.load > 0 ? 0 : selected.spec.capacity;
+        note(`${selected.label} ${selected.load > 0 ? 'loaded' : 'emptied'}`);
+      }
+      break;
+    default: {
+      const id = e.code.startsWith('Digit') ? yard.ladder[Number(e.code.slice(5))] : undefined;
+      if (id && !e.repeat) {
+        const r = railway.throwPoints(id);
+        note(r.ok ? `${id} thrown to ${r.setting}` : `Can't throw ${r.reason}`);
+      }
+    }
   }
 });
-window.addEventListener('keyup', (e) => held.delete(e.key));
+window.addEventListener('keyup', (e) => held.delete(e.code));
+window.addEventListener('blur', () => held.clear());
 
-function note(text: string) {
-  log.unshift(text);
-  log.length = Math.min(log.length, 5);
-}
-
-function describe(e: TrackEvent): string | null {
+function describe(e: RailwayEvent): string {
+  const mph = (v: number) => `${(v / MPH).toFixed(1)} mph`;
   switch (e.type) {
-    case 'points-facing':
-      return `Facing through ${e.points} (${e.leg})`;
-    case 'points-trailing':
-      return `Trailing through ${e.points} (${e.leg})`;
+    case 'buffer-impact':
+      return e.b ? `Buffered up: ${e.a.label} / ${e.b.label} at ${mph(e.speed)}` : `${e.a.label} hit the stops at ${mph(e.speed)}`;
+    case 'coupling-snatch':
+      return `Snatch: ${e.a.label} / ${e.b.label} at ${mph(e.speed)}`;
+    case 'coupling-broken':
+      return `<span class="warn">Coupling broken between ${e.a.label} and ${e.b.label}!</span>`;
     case 'points-run-through':
-      return `<span class="warn">Ran through ${e.points}! Set for the other leg</span>`;
-    case 'end-of-line':
-      return 'Buffers';
+      return `<span class="warn">${e.vehicle.label} ran through ${e.points}!</span>`;
   }
 }
 
+// ---- HUD --------------------------------------------------------------------
+
 const hud = document.getElementById('hud')!;
+function endState(v: Vehicle, end: VehicleEnd): string {
+  const c = railway.couplingAt(v, end);
+  if (c) return `coupled to ${(c.a === v ? c.b : c.a).label}`;
+  const n = railway.neighbourAt(v, end);
+  if (!n || n.gap > 20) return 'free';
+  return `${n.b ? n.b.label : 'buffer stop'} ${n.gap.toFixed(2)} m away`;
+}
+
 function drawHud() {
-  const seg = track.segment(position.seg);
+  const c = loco.controls!;
+  const gear =
+    c.reverser === 0 ? 'mid gear' : `${c.reverser > 0 ? 'fore' : 'back'} gear ${Math.abs(c.reverser * 100).toFixed(0)}%`;
   const points = yard.ladder
     .map((id, i) => {
       const setting = track.points(id).setting;
-      return `<span>[${i}]</span><span>${id}</span><span class="${setting}">${setting}</span>`;
+      const locked = railway.pointsOccupied(id) ? ' 🔒' : '';
+      return `<span>[${i}]</span><span>${id}</span><span class="${setting}">${setting}${locked}</span>`;
     })
     .join('');
+  const s = selected;
   hud.innerHTML = `
     <h1>Chuffed · goods yard</h1>
-    <div>On: ${seg.name ?? `segment ${seg.id}`} @ ${position.s.toFixed(1)} m</div>
+    <div><b>${loco.label}</b> ${(Math.abs(loco.velocity) / MPH).toFixed(1)} mph</div>
+    <div>Regulator ${(c.regulator * 100).toFixed(0)}% · ${gear} · brake ${(c.brake * 100).toFixed(0)}%</div>
     <div class="points">${points}</div>
-    <div class="keys">↑/↓ push the wagon · 0–3 throw points · drag to orbit</div>
+    <div><b>${s.label}</b>${s.load > 0 ? ' (loaded)' : ''}${s.handBrakeOn ? ' · <span class="reverse">hand brake on</span>' : ''}</div>
+    <div>front: ${endState(s, 'front')}</div>
+    <div>rear: ${endState(s, 'rear')}</div>
+    <div class="keys">
+      W/S regulator · A/D reverser · Space steam brake<br>
+      0–3 throw points · Tab select vehicle<br>
+      C/X couple or uncouple front/rear · H hand brake · L load
+    </div>
     <div class="log">${log.join('<br>')}</div>`;
 }
 
+// Handle for poking at the simulation from the browser console during development.
+if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco } });
+
+// ---- Loop -------------------------------------------------------------------
+
 let last = performance.now();
-let lastSeg = -1;
+let hudTimer = 0;
 world.renderer.setAnimationLoop(() => {
   const now = performance.now();
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
 
-  const dir = (held.has('ArrowUp') ? 1 : 0) - (held.has('ArrowDown') ? 1 : 0);
-  if (dir !== 0) {
-    const r = track.move(position, dir * SPEED * dt);
-    position = r.position;
-    for (const e of r.events) {
-      const text = describe(e);
-      if (text && text !== log[0]) note(text);
-    }
-  }
+  const c = loco.controls!;
+  c.brake = clamp(c.brake + (held.has('Space') ? 1 : -1) * dt, 0, 1);
 
-  const pose = track.poseAt(position);
-  placeOnTrack(wagon, pose);
-  // Keep the camera looking at the wagon, preserving the user's orbit.
+  railway.step(dt);
+  for (const e of railway.drainEvents()) note(describe(e));
+
+  for (const view of views) updateVehicleView(view, railway);
+  couplingViews.update(railway);
+
+  const pose = railway.bodyPose(selected);
+  marker.position.set(pose.x, pose.y + 5.2, pose.z);
+
+  // Keep the camera on the selected vehicle, preserving the user's orbit.
   const dx = pose.x - world.controls.target.x;
   const dz = pose.z - world.controls.target.z;
   world.controls.target.x += dx;
@@ -97,8 +232,10 @@ world.renderer.setAnimationLoop(() => {
   world.camera.position.z += dz;
   world.controls.update();
 
-  if (dir !== 0 || position.seg !== lastSeg || hud.innerHTML === '') drawHud();
-  lastSeg = position.seg;
+  hudTimer -= dt;
+  if (hudTimer <= 0) {
+    drawHud();
+    hudTimer = 0.1;
+  }
   world.renderer.render(world.scene, world.camera);
 });
-drawHud();

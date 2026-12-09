@@ -1,0 +1,473 @@
+import { GRAVITY } from '../units';
+import type { Pose } from '../track/geometry';
+import type { Direction, PointsId, PointsSetting, SegmentId, Track, TrackPosition } from '../track/Track';
+import { Vehicle, type VehicleEnd, type VehicleSpec } from './Vehicle';
+
+/**
+ * Longitudinal dynamics of everything on the track.
+ *
+ * Every vehicle is a single mass moving along the track in one dimension.
+ * Vehicles interact only with their immediate neighbours, found by looking
+ * along the track from each end, through buffers (which push) and, where
+ * coupled, couplings (which pull once their slack is taken up). Because
+ * neighbours are found along the track rather than by train membership,
+ * separate cuts of wagons buffer up and couple exactly like coupled ones.
+ *
+ * Integration is semi-implicit Euler at a fixed internal step, small enough
+ * for the stiff buffer and coupling springs.
+ */
+
+export const SUBSTEP = 1 / 240; // s
+
+/** Buffers: a soft spring over the stroke, then solid. */
+const BUFFER = { stroke: 0.1, stiffness: 1.0e6, solidStiffness: 2.0e7, damping: 5.0e4 };
+/** Three-link and screw couplings once taut. */
+const COUPLING = { stiffness: 5.0e6, damping: 5.0e4, breakingForce: 450_000 };
+/** A fixed buffer stop at the end of the line. */
+const BUFFER_STOP = { stiffness: 2.0e6, damping: 1.0e5 };
+
+/** Below this speed a vehicle counts as stationary for brakes and friction. */
+const STOP_SPEED = 1e-3; // m/s
+/** Closing speed above which buffering up or a snatch is reported. */
+const IMPACT_REPORT_SPEED = 0.3; // m/s
+/** How far apart buffer faces may be for a shunter to drop a coupling on. */
+const COUPLING_REACH = 0.05; // m beyond the coupling's slack
+
+export interface Coupling {
+  a: Vehicle;
+  aEnd: VehicleEnd;
+  b: Vehicle;
+  bEnd: VehicleEnd;
+  slack: number;
+}
+
+/**
+ * Two neighbouring vehicles (or a vehicle and a buffer stop), as seen from
+ * vehicle a looking out of its aEnd.
+ */
+export interface Link {
+  a: Vehicle;
+  aEnd: VehicleEnd;
+  /** null for a buffer stop. */
+  b: Vehicle | null;
+  bEnd: VehicleEnd | null;
+  /** Distance between buffer faces; negative when the buffers are compressed. */
+  gap: number;
+  /** Rate the gap is opening, m/s. */
+  gapRate: number;
+  coupling: Coupling | null;
+  /** Compressive force, N; negative when a coupling is in tension. */
+  force: number;
+}
+
+export type RailwayEvent =
+  | { type: 'buffer-impact'; a: Vehicle; b: Vehicle | null; speed: number }
+  | { type: 'coupling-snatch'; a: Vehicle; b: Vehicle; speed: number }
+  | { type: 'coupling-broken'; a: Vehicle; b: Vehicle }
+  | { type: 'points-run-through'; points: PointsId; vehicle: Vehicle };
+
+export type ThrowResult = { ok: true; setting: PointsSetting } | { ok: false; reason: string };
+
+/** Sign of travel along the segment's s axis for a look out of the given end. */
+const endSign = (end: VehicleEnd): Direction => (end === 'front' ? 1 : -1);
+
+export class Railway {
+  readonly vehicles: Vehicle[] = [];
+  readonly couplings: Coupling[] = [];
+  /** Neighbour links from the last step, for display and debugging. */
+  links: Link[] = [];
+  private pendingEvents: RailwayEvent[] = [];
+  private accumulator = 0;
+  private time = 0;
+  private bySegment = new Map<SegmentId, Vehicle[]>();
+  private maxHalfLength = 0;
+  /** Previous gaps by link key, to detect the moment of impact. */
+  private previousGaps = new Map<string, number>();
+
+  constructor(readonly track: Track) {}
+
+  get elapsed(): number {
+    return this.time;
+  }
+
+  // ---- Stock -------------------------------------------------------------
+
+  addVehicle(spec: VehicleSpec, position: TrackPosition, label?: string): Vehicle {
+    const v = new Vehicle(spec, position, label);
+    this.vehicles.push(v);
+    this.maxHalfLength = Math.max(this.maxHalfLength, v.halfLength);
+    this.index();
+    return v;
+  }
+
+  /**
+   * Place a rake of vehicles nose to tail, starting with its first vehicle's
+   * rear buffers at `rearOf` and extending in the direction `rearOf` faces.
+   * Vehicles all face the same way; adjacent ones are coupled if asked,
+   * standing with half their slack taken up.
+   */
+  placeRake(rearOf: TrackPosition, specs: Array<VehicleSpec | [VehicleSpec, string]>, couple = true): Vehicle[] {
+    const placed: Vehicle[] = [];
+    let cursor = rearOf;
+    for (const item of specs) {
+      const [spec, label] = Array.isArray(item) ? item : [item, undefined];
+      const prev = placed[placed.length - 1];
+      const spacing = prev ? Math.max(prev.spec.couplingSlack, spec.couplingSlack) / 2 : 0;
+      const centre = this.track.move(cursor, spacing + spec.lengthOverBuffers / 2);
+      if (centre.blocked) throw new Error('Rake runs off the end of the line');
+      const v = this.addVehicle(spec, centre.position, label);
+      if (prev && couple) this.addCoupling(prev, 'front', v, 'rear');
+      placed.push(v);
+      cursor = this.track.move(centre.position, spec.lengthOverBuffers / 2).position;
+    }
+    return placed;
+  }
+
+  // ---- Couplings ---------------------------------------------------------
+
+  couplingAt(v: Vehicle, end: VehicleEnd): Coupling | undefined {
+    return this.couplings.find((c) => (c.a === v && c.aEnd === end) || (c.b === v && c.bEnd === end));
+  }
+
+  /**
+   * The nearest vehicle or buffer stop beyond a vehicle's end, looking up
+   * to `lookAhead` metres beyond its buffers.
+   */
+  neighbourAt(v: Vehicle, end: VehicleEnd, lookAhead = 100): Link | undefined {
+    this.index();
+    return this.findLink(v, end, v.halfLength + lookAhead + this.maxHalfLength) ?? undefined;
+  }
+
+  /**
+   * Couple a vehicle to whatever stands beyond the given end, as a shunter
+   * with a pole would: only if the buffers are close enough to reach.
+   */
+  couple(v: Vehicle, end: VehicleEnd): { ok: true; coupling: Coupling } | { ok: false; reason: string } {
+    if (this.couplingAt(v, end)) return { ok: false, reason: 'Already coupled' };
+    const link = this.neighbourAt(v, end);
+    if (!link?.b || !link.bEnd) return { ok: false, reason: 'Nothing there to couple to' };
+    const slack = Math.max(v.spec.couplingSlack, link.b.spec.couplingSlack);
+    if (link.gap > slack + COUPLING_REACH) {
+      return { ok: false, reason: `Too far apart (${link.gap.toFixed(2)} m)` };
+    }
+    return { ok: true, coupling: this.addCoupling(v, end, link.b, link.bEnd) };
+  }
+
+  uncouple(v: Vehicle, end: VehicleEnd): boolean {
+    const c = this.couplingAt(v, end);
+    if (!c) return false;
+    this.couplings.splice(this.couplings.indexOf(c), 1);
+    return true;
+  }
+
+  private addCoupling(a: Vehicle, aEnd: VehicleEnd, b: Vehicle, bEnd: VehicleEnd): Coupling {
+    const c: Coupling = { a, aEnd, b, bEnd, slack: Math.max(a.spec.couplingSlack, b.spec.couplingSlack) };
+    this.couplings.push(c);
+    return c;
+  }
+
+  /** All vehicles connected to this one by couplings, in no particular order. */
+  coupledSet(v: Vehicle): Vehicle[] {
+    const seen = new Set<Vehicle>([v]);
+    const queue = [v];
+    while (queue.length) {
+      const x = queue.pop()!;
+      for (const c of this.couplings) {
+        const other = c.a === x ? c.b : c.b === x ? c.a : null;
+        if (other && !seen.has(other)) {
+          seen.add(other);
+          queue.push(other);
+        }
+      }
+    }
+    return [...seen];
+  }
+
+  // ---- Points ------------------------------------------------------------
+
+  /** Points are locked while any vehicle stands on either leg. */
+  pointsOccupied(id: PointsId): boolean {
+    const p = this.track.points(id);
+    const legs = new Set([p.normal.seg, p.reverse.seg]);
+    return this.vehicles.some((v) => this.occupiedSegments(v).some((s) => legs.has(s)));
+  }
+
+  throwPoints(id: PointsId): ThrowResult {
+    if (this.pointsOccupied(id)) return { ok: false, reason: `${id} is occupied` };
+    return { ok: true, setting: this.track.togglePoints(id) };
+  }
+
+  /** Segments any part of the vehicle stands on, buffer to buffer. */
+  occupiedSegments(v: Vehicle): SegmentId[] {
+    const segs = new Set<SegmentId>();
+    for (const end of ['front', 'rear'] as const) {
+      const travel = (v.position.dir * endSign(end)) as Direction;
+      this.track.walk(v.position.seg, v.position.s, travel, v.halfLength, (span) => {
+        segs.add(span.seg);
+      });
+    }
+    return [...segs];
+  }
+
+  // ---- Geometry for rendering --------------------------------------------
+
+  axlePositions(v: Vehicle): TrackPosition[] {
+    return v.spec.axleOffsets.map((o) => this.track.move(v.position, o).position);
+  }
+
+  /**
+   * Pose of the body: centred and aligned on the chord through the outer
+   * axles, as a rigid vehicle sits on a curve.
+   */
+  bodyPose(v: Vehicle): Pose {
+    const offsets = v.spec.axleOffsets;
+    const axles = this.axlePositions(v);
+    const first = this.track.poseAt(axles[0]!);
+    const last = this.track.poseAt(axles[axles.length - 1]!);
+    const heading = Math.atan2(first.z - last.z, first.x - last.x);
+    const mid = (offsets[0]! + offsets[offsets.length - 1]!) / 2;
+    return {
+      x: (first.x + last.x) / 2 - Math.cos(heading) * mid,
+      y: (first.y + last.y) / 2,
+      z: (first.z + last.z) / 2 - Math.sin(heading) * mid,
+      heading,
+    };
+  }
+
+  // ---- Simulation --------------------------------------------------------
+
+  /** Advance by dt seconds of real time, in fixed substeps. */
+  step(dt: number): void {
+    this.accumulator += dt;
+    while (this.accumulator >= SUBSTEP) {
+      this.substep(SUBSTEP);
+      this.accumulator -= SUBSTEP;
+    }
+  }
+
+  /** Events since the last call, oldest first. */
+  drainEvents(): RailwayEvent[] {
+    const e = this.pendingEvents;
+    this.pendingEvents = [];
+    return e;
+  }
+
+  private substep(h: number): void {
+    this.time += h;
+    this.index();
+    this.links = this.findAllLinks();
+
+    // A coupling whose vehicles are no longer neighbours has parted.
+    for (const c of [...this.couplings]) {
+      if (!this.links.some((l) => l.coupling === c)) {
+        this.couplings.splice(this.couplings.indexOf(c), 1);
+        this.pendingEvents.push({ type: 'coupling-broken', a: c.a, b: c.b });
+      }
+    }
+
+    // Forces along each vehicle's own facing direction.
+    const force = new Map<Vehicle, number>();
+    for (const v of this.vehicles) force.set(v, this.tractionForce(v) + this.gradeForce(v));
+
+    for (const link of this.links) {
+      link.force = this.linkForce(link);
+      const onA = -endSign(link.aEnd) * link.force;
+      force.set(link.a, force.get(link.a)! + onA);
+      if (link.b && link.bEnd) {
+        // b is pushed out of its bEnd, i.e. away from a.
+        force.set(link.b, force.get(link.b)! - endSign(link.bEnd) * link.force);
+      }
+      this.reportImpacts(link);
+    }
+
+    for (const v of this.vehicles) this.integrate(v, force.get(v)!, h);
+  }
+
+  private tractionForce(v: Vehicle): number {
+    const t = v.spec.traction;
+    const c = v.controls;
+    if (!t || !c) return 0;
+    const speed = Math.abs(v.velocity);
+    const effort = Math.min(t.maxTractiveEffort, speed > 0.5 ? t.power / speed : Infinity);
+    return effort * c.regulator * c.reverser;
+  }
+
+  /** Gravity along the track, positive towards the vehicle's front. */
+  private gradeForce(v: Vehicle): number {
+    const grade = this.track.segment(v.position.seg).geometry.grade * v.position.dir;
+    return -v.mass * GRAVITY * grade;
+  }
+
+  /** Friction and brakes: forces that only ever resist motion. */
+  private resistingForce(v: Vehicle): number {
+    let r = v.spec.rollingResistance * v.mass * GRAVITY;
+    if (v.handBrakeOn) r += v.spec.handBrakeForce;
+    if (v.spec.traction && v.controls) r += v.spec.traction.brakeForce * v.controls.brake;
+    return r;
+  }
+
+  private integrate(v: Vehicle, drive: number, h: number): void {
+    const resist = this.resistingForce(v);
+    const m = v.effectiveMass;
+
+    if (Math.abs(v.velocity) < STOP_SPEED) {
+      // Stationary: brakes and friction hold unless overcome.
+      if (Math.abs(drive) <= resist) {
+        v.velocity = 0;
+        return;
+      }
+      v.velocity += ((drive - Math.sign(drive) * resist) / m) * h;
+    } else {
+      const before = v.velocity;
+      v.velocity += ((drive - Math.sign(before) * resist) / m) * h;
+      // Resistance can stop a vehicle but never reverse it.
+      if (Math.sign(v.velocity) !== Math.sign(before) && Math.abs(drive) <= resist) v.velocity = 0;
+    }
+
+    const r = this.track.move(v.position, v.velocity * h);
+    v.position = r.position;
+    v.odometer += r.moved;
+    if (r.blocked) v.velocity = 0;
+    for (const e of r.events) {
+      if (e.type === 'points-run-through') {
+        // The flanges force the blades over: the points now lie for this leg.
+        this.track.setPoints(e.points, e.leg);
+        this.pendingEvents.push({ type: 'points-run-through', points: e.points, vehicle: v });
+      }
+    }
+  }
+
+  private linkForce(link: Link): number {
+    const { gap, gapRate } = link;
+    if (!link.b) {
+      if (gap >= 0) return 0;
+      return Math.max(0, BUFFER_STOP.stiffness * -gap - BUFFER_STOP.damping * gapRate);
+    }
+    if (gap < 0) {
+      const squeeze = -gap;
+      const spring =
+        squeeze <= BUFFER.stroke
+          ? BUFFER.stiffness * squeeze
+          : BUFFER.stiffness * BUFFER.stroke + BUFFER.solidStiffness * (squeeze - BUFFER.stroke);
+      return Math.max(0, spring - BUFFER.damping * gapRate);
+    }
+    const c = link.coupling;
+    if (c && gap > c.slack) {
+      const tension = Math.max(0, COUPLING.stiffness * (gap - c.slack) + COUPLING.damping * gapRate);
+      if (tension > COUPLING.breakingForce) {
+        this.couplings.splice(this.couplings.indexOf(c), 1);
+        this.pendingEvents.push({ type: 'coupling-broken', a: c.a, b: c.b });
+        return 0;
+      }
+      return -tension;
+    }
+    return 0;
+  }
+
+  private reportImpacts(link: Link): void {
+    const key = this.linkKey(link);
+    const before = this.previousGaps.get(key);
+    this.previousGaps.set(key, link.gap);
+    if (before === undefined) return;
+    const closing = -link.gapRate;
+    if (before > 0 && link.gap <= 0 && closing > IMPACT_REPORT_SPEED) {
+      this.pendingEvents.push({ type: 'buffer-impact', a: link.a, b: link.b, speed: closing });
+    }
+    const slack = link.coupling?.slack;
+    if (link.b && slack !== undefined && before < slack && link.gap >= slack && link.gapRate > IMPACT_REPORT_SPEED) {
+      this.pendingEvents.push({ type: 'coupling-snatch', a: link.a, b: link.b, speed: link.gapRate });
+    }
+  }
+
+  // ---- Finding neighbours ------------------------------------------------
+
+  private index(): void {
+    this.bySegment.clear();
+    for (const v of this.vehicles) {
+      const list = this.bySegment.get(v.position.seg);
+      if (list) list.push(v);
+      else this.bySegment.set(v.position.seg, [v]);
+    }
+  }
+
+  private findAllLinks(): Link[] {
+    const found = new Map<string, Link>();
+    for (const v of this.vehicles) {
+      for (const end of ['front', 'rear'] as const) {
+        const link = this.findLink(v, end);
+        if (!link) continue;
+        const key = this.linkKey(link);
+        if (!found.has(key)) found.set(key, link);
+      }
+    }
+    return [...found.values()];
+  }
+
+  /** Look out of one end of a vehicle for the nearest vehicle or buffer stop. */
+  private findLink(v: Vehicle, end: VehicleEnd, range = v.halfLength + this.maxHalfLength + 2): Link | null {
+    const travel = (v.position.dir * endSign(end)) as Direction;
+    let best: { other: Vehicle; distance: number; travelAt: Direction } | null = null;
+
+    const walk = this.track.walk(v.position.seg, v.position.s, travel, range, (span) => {
+      for (const other of this.bySegment.get(span.seg) ?? []) {
+        if (other === v) continue;
+        const along = (other.position.s - span.from) * span.travel;
+        const spanLength = Math.abs(span.to - span.from);
+        if (along < 0 || along > spanLength + 1e-9) continue;
+        const distance = span.startDistance + along;
+        if (distance <= 1e-9) continue;
+        if (!best || distance < best.distance) best = { other, distance, travelAt: span.travel };
+      }
+      return best !== null;
+    });
+
+    // Speed of a vehicle measured along the direction of the look.
+    const outward = endSign(end) * v.velocity;
+
+    const found = best as { other: Vehicle; distance: number; travelAt: Direction } | null;
+    if (found) {
+      const { other, distance, travelAt } = found;
+      // The other faces away from us if its facing matches the look direction.
+      const facesAway = other.position.dir === travelAt;
+      const otherEnd: VehicleEnd = facesAway ? 'rear' : 'front';
+      const otherOutward = (facesAway ? 1 : -1) * other.velocity;
+      const coupling =
+        this.couplings.find(
+          (c) =>
+            (c.a === v && c.aEnd === end && c.b === other && c.bEnd === otherEnd) ||
+            (c.b === v && c.bEnd === end && c.a === other && c.aEnd === otherEnd),
+        ) ?? null;
+      return {
+        a: v,
+        aEnd: end,
+        b: other,
+        bEnd: otherEnd,
+        gap: distance - v.halfLength - other.halfLength,
+        gapRate: otherOutward - outward,
+        coupling,
+        force: 0,
+      };
+    }
+
+    if (walk.endOfLine) {
+      return {
+        a: v,
+        aEnd: end,
+        b: null,
+        bEnd: null,
+        gap: walk.distance - v.halfLength,
+        gapRate: -outward,
+        coupling: null,
+        force: 0,
+      };
+    }
+    return null;
+  }
+
+  private linkKey(link: Link): string {
+    if (!link.b) return `${link.a.id}:${link.aEnd}|stop`;
+    const x = `${link.a.id}:${link.aEnd}`;
+    const y = `${link.b.id}:${link.bEnd}`;
+    return x < y ? `${x}|${y}` : `${y}|${x}`;
+  }
+}
