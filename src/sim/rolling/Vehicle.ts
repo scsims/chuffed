@@ -41,6 +41,8 @@ export interface LocoControls {
   reverser: number;
   /** Steam brake application, 0 to 1. */
   brake: number;
+  /** Whistle cord pulled. */
+  whistle: boolean;
 }
 
 let nextId = 1;
@@ -71,7 +73,7 @@ export class Vehicle {
   ) {
     this.id = nextId++;
     this.position = { ...position };
-    this.controls = spec.traction ? { regulator: 0, reverser: 0, brake: 0 } : null;
+    this.controls = spec.traction ? { regulator: 0, reverser: 0, brake: 0, whistle: false } : null;
     this.engine = spec.traction ? new SteamLocomotive(spec.traction.steam, spec.wheelDiameter) : null;
     this.label = label ?? `${spec.name} #${this.id}`;
   }

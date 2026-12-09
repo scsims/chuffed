@@ -69,7 +69,9 @@ export type SteamEvent =
   | { type: 'injector-knocked-off'; injector: number; reason: string }
   | { type: 'priming' }
   | { type: 'fusible-plug-melted' }
-  | { type: 'fire-out' };
+  | { type: 'fire-out' }
+  /** A shovelful went on, by hand or by the auto-fireman. */
+  | { type: 'fired' };
 
 export interface SteamState {
   pressureGauge: number; // Pa
@@ -95,6 +97,7 @@ const FIREBOX_LAG = 12;
 /** Draught (inches of water) from the blast pipe at a reference exhaust flow. */
 const BLAST = { draught: 4, flow: 1.2, exponent: 1.2 };
 const BLOWER = { draught: 1.6, steam: 0.07 }; // in H2O, kg/s at full
+const WHISTLE_STEAM = 0.1; // kg/s while it sounds
 const NATURAL_DRAUGHT = 0.12; // in H2O, a hot chimney
 /** Air drawn through the fire per sqrt(inch of water) of draught, kg/s. */
 const AIR_PER_ROOT_DRAUGHT = 1.1;
@@ -180,6 +183,7 @@ export class SteamLocomotive {
 
   tractiveForce = 0; // N, along the engine's front
   safetyValvesLifted = false;
+  whistleSounding = false;
   priming = false;
   plugMelted = false;
   private crownExposed = 0;
@@ -249,6 +253,7 @@ export class SteamLocomotive {
     this.bunkerCoal -= coal;
     this.green += coal;
     this.shovelCooldown = SHOVEL_INTERVAL;
+    this.events.push({ type: 'fired' });
     return true;
   }
 
@@ -262,7 +267,7 @@ export class SteamLocomotive {
    * Advance by h seconds. `speed` is the engine's speed along the track
    * (m/s, either direction), which sets how fast the cylinders use steam.
    */
-  step(h: number, speed: number, regulator: number, reverser: number): void {
+  step(h: number, speed: number, regulator: number, reverser: number, whistle = false): void {
     this.shovelCooldown = Math.max(0, this.shovelCooldown - h);
     const p = this.pressure;
     const gauge = p - ATMOSPHERE;
@@ -306,6 +311,8 @@ export class SteamLocomotive {
 
     // ---- Steam users other than the cylinders --------------------------------
     const blowerSteam = blowerOn * BLOWER.steam;
+    const whistleSteam = whistle && gauge > 10 * PSI ? WHISTLE_STEAM : 0;
+    this.whistleSounding = whistleSteam > 0;
 
     let feed = 0; // kg/s into the boiler
     let feedEnergy = 0; // W carried in with it
@@ -349,7 +356,8 @@ export class SteamLocomotive {
 
     // ---- Boiler mass and energy balance ---------------------------------------
     const loss = (BOILER_HEAT_LOSS * (this.waterTemperature - 15)) / 170;
-    const steamLeaving = toCylinders + blowerSteam + injectorSteam + t.safetyValveFlow + Math.max(0, plugLeak);
+    const steamLeaving =
+      toCylinders + blowerSteam + whistleSteam + injectorSteam + t.safetyValveFlow + Math.max(0, plugLeak);
     t.evaporation = steamLeaving;
     this.waterMass += (feed - steamLeaving) * h;
     this.energy += (this.heatToWater - loss - steamLeaving * steamOut + feedEnergy) * h;

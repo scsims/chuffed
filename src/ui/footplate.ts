@@ -52,8 +52,11 @@ export function renderFootplate(e: SteamLocomotive, c: LocoControls, auto: boole
     ${warnings.length ? `<div class="warn">${warnings.join(' · ')}</div>` : ''}`;
 }
 
-export function describeSteamEvent(e: SteamEvent): string {
+/** A line for the HUD log, or null for events not worth logging. */
+export function describeSteamEvent(e: SteamEvent): string | null {
   switch (e.type) {
+    case 'fired':
+      return null;
     case 'safety-valves':
       return e.lifted ? 'Safety valves lifted' : 'Safety valves closed';
     case 'injector-knocked-off':

@@ -19,6 +19,7 @@ In the prototype you drive an LMS 3F "Jinty" round a small goods yard:
 - Tab / Shift+Tab select a vehicle; the camera follows it
 - C / X couple or uncouple the selected vehicle's front / rear (buffers must be close)
 - H pin down or release a hand brake, L load or empty a wagon
+- Q whistle, M sound on or off (sound starts on the first key press or click)
 - Drag to orbit, scroll to zoom
 
 On the fireman's side (the footplate panel, top right):
@@ -45,6 +46,9 @@ from the browser console.
     longitudinal dynamics (buffers, slack couplings, brakes, gradients).
   - `steam/` – steam tables, the engine's fire, boiler, injectors and
     cylinders (`SteamLocomotive`), and the `AutoFireman` assist.
-- `src/render/` – Three.js (WebGPU renderer, with WebGL2 fallback) scene.
+- `src/render/` – Three.js (WebGPU renderer, with WebGL2 fallback) scene,
+  including instanced smoke and steam particles driven by the exhaust beats.
+- `src/audio/` – procedural Web Audio sound: chuffs, clanks, rail joints,
+  safety valves, blower, injectors, whistle. No recordings.
 - `src/ui/` – HUD and styles.
 - `tests/` – Vitest tests, run in Node.

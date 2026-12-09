@@ -291,7 +291,7 @@ export class Railway {
     const c = v.controls;
     if (!engine || !c) return 0;
     v.autoFireman?.step(engine, h, c.regulator);
-    engine.step(h, v.velocity, c.regulator, c.reverser);
+    engine.step(h, v.velocity, c.regulator, c.reverser, c.whistle);
     for (const event of engine.drainEvents()) this.pendingEvents.push({ type: 'engine', vehicle: v, event });
     return engine.tractiveForce;
   }

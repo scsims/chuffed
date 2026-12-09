@@ -16,6 +16,10 @@ import { createWorld } from './render/scene';
 import { createTrackMesh } from './render/trackMesh';
 import { CouplingViews, createVehicleView, updateVehicleView } from './render/vehicleMesh';
 import { describeSteamEvent, renderFootplate } from './ui/footplate';
+import { ParticleSystem } from './render/particles';
+import { ExhaustBeats, LocoEffects } from './render/locoEffects';
+import { Soundscape } from './audio/Soundscape';
+import { RailJoints } from './audio/RailJoints';
 
 /**
  * Prototype 2: a Jinty in steam and a yard full of loose-coupled wagons.
@@ -77,6 +81,24 @@ const marker = new THREE.Mesh(
 );
 marker.rotation.x = Math.PI;
 world.scene.add(marker);
+
+const particles = new ParticleSystem();
+world.scene.add(particles.mesh);
+const locoEffects = new LocoEffects(particles, railway, loco);
+const exhaustBeats = new ExhaustBeats();
+
+// ---- Sound ------------------------------------------------------------------
+
+const sound = new Soundscape();
+const railJoints = new RailJoints();
+// Browsers only allow audio after a gesture: start on the first key or click.
+const startSound = () => sound.start();
+window.addEventListener('keydown', startSound, { once: true });
+window.addEventListener('pointerdown', startSound, { once: true });
+const centreOf = (v: Vehicle) => {
+  const p = railway.bodyPose(v);
+  return { x: p.x, y: p.y + 2, z: p.z };
+};
 
 // ---- Input ------------------------------------------------------------------
 
@@ -166,6 +188,12 @@ window.addEventListener('keydown', (e) => {
         engine.fireman.injectors[i] = !engine.fireman.injectors[i];
       }
       break;
+    case 'KeyM':
+      if (!e.repeat) {
+        sound.setMuted(!sound.muted);
+        note(sound.muted ? 'Sound off' : 'Sound on');
+      }
+      break;
     case 'KeyY':
       if (!e.repeat) {
         loco.autoFireman = loco.autoFireman ? null : autoFireman;
@@ -184,7 +212,25 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => held.delete(e.code));
 window.addEventListener('blur', () => held.clear());
 
-function describe(e: RailwayEvent): string {
+/** Sounds for things that happen in the simulation. */
+function hear(e: RailwayEvent) {
+  switch (e.type) {
+    case 'buffer-impact':
+      sound.clank(centreOf(e.a), e.speed, 'buffer');
+      break;
+    case 'coupling-snatch':
+      sound.clank(centreOf(e.a), e.speed, 'snatch');
+      break;
+    case 'coupling-broken':
+      sound.clank(centreOf(e.a), 2, 'snatch');
+      break;
+    case 'engine':
+      if (e.event.type === 'fired') sound.shovel(centreOf(e.vehicle));
+      break;
+  }
+}
+
+function describe(e: RailwayEvent): string | null {
   const mph = (v: number) => `${(v / MPH).toFixed(1)} mph`;
   switch (e.type) {
     case 'buffer-impact':
@@ -234,7 +280,8 @@ function drawHud() {
     <div class="keys">
       W/S regulator · A/D reverser · Space steam brake<br>
       0–3 throw points · Tab select vehicle<br>
-      C/X couple or uncouple front/rear · H hand brake · L load
+      C/X couple or uncouple front/rear · H hand brake · L load<br>
+      Q whistle · M sound ${sound.muted ? 'off' : sound.started ? 'on' : '(press any key)'}
     </div>
     <div class="log">${log.join('<br>')}</div>`;
   footplate.innerHTML = renderFootplate(engine, c, loco.autoFireman !== null);
@@ -242,7 +289,7 @@ function drawHud() {
 const footplate = document.getElementById('footplate')!;
 
 // Handle for poking at the simulation from the browser console during development.
-if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine } });
+if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine, sound, particles } });
 
 // ---- Loop -------------------------------------------------------------------
 
@@ -255,12 +302,35 @@ world.renderer.setAnimationLoop(() => {
 
   const c = loco.controls!;
   c.brake = clamp(c.brake + (held.has('Space') ? 1 : -1) * dt, 0, 1);
+  c.whistle = held.has('KeyQ');
 
   railway.step(dt);
-  for (const e of railway.drainEvents()) note(describe(e));
+  for (const e of railway.drainEvents()) {
+    hear(e);
+    const text = describe(e);
+    if (text) note(text);
+  }
 
   for (const view of views) updateVehicleView(view, railway);
   couplingViews.update(railway);
+
+  // Smoke, steam and sound.
+  const beats = exhaustBeats.update(loco, dt);
+  locoEffects.update(dt, beats);
+  particles.update(dt);
+  const right = new THREE.Vector3().setFromMatrixColumn(world.camera.matrixWorld, 0);
+  sound.setListener(world.camera.position, right.x, right.z);
+  const engineAt = centreOf(loco);
+  for (const steam of beats) sound.chuff(engineAt, Math.min(1.5, Math.sqrt(steam / 0.4)), loco.velocity);
+  railJoints.update(railway, sound, world.camera.position);
+  sound.update(engineAt, {
+    safety: engine.safetyValvesLifted,
+    blower: engine.fireman.blower,
+    injectors: engine.fireman.injectors.filter(Boolean).length,
+    speed: loco.velocity,
+    whistle: engine.whistleSounding,
+    pressure: engine.pressureGauge / engine.spec.workingPressure,
+  });
 
   const pose = railway.bodyPose(selected);
   marker.position.set(pose.x, pose.y + 5.2, pose.z);
