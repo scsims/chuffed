@@ -7,8 +7,12 @@ import {
   YARD_LENGTH_BEFORE_TOE,
   YARD_TURNOUT,
   yardSignals,
+  type Direction,
   type Pose,
+  type SegmentId,
+  type ServiceRoute,
   type SmallYard,
+  type TrackPosition,
 } from '../sim';
 import type { Building } from './city';
 import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
@@ -52,6 +56,10 @@ export const PLATFORM_EDGE = 1.55;
 export const PLATFORM_WIDTH = 4.5;
 /** Height of a platform above the rails' formation, m. */
 export const PLATFORM_HEIGHT = 0.9;
+/** A stopping train's front stands this far short of the platform's end, m. */
+const STOP_SHORT = 6;
+/** Chainage from each end of the line where trains come on, m. */
+const START_IN = 25;
 
 export interface NetworkYard {
   name: string;
@@ -66,6 +74,8 @@ export interface Station {
   height: number;
   /** Centre line poses along the platforms, every 5 m. */
   path: Pose[];
+  /** Where a stopping train's front comes to rest on each line, facing the way it runs. */
+  stops: { down: TrackPosition; up: TrackPosition };
 }
 
 export interface Network {
@@ -73,6 +83,8 @@ export interface Network {
   track: Track;
   yards: NetworkYard[];
   stations: Station[];
+  /** Where trains start their run on each line: the rear of the train, facing the way it runs. */
+  starts: { down: TrackPosition; up: TrackPosition };
   /** Poses along the centre line between the running lines every 5 m, at formation height, with chainage. */
   centreline: Array<Pose & { chainage: number }>;
   length: number;
@@ -130,8 +142,8 @@ export function generateNetwork(seed: number): Network {
       return r.main;
     },
   }));
-  layLine(track, sections, -HALF, 'Down main', 'backward', hooks);
-  layLine(track, sections, HALF, 'Up main', 'forward', []);
+  const down = layLine(track, sections, -HALF, 'Down main', 'backward', hooks);
+  const up = layLine(track, sections, HALF, 'Up main', 'forward', []);
 
   const centreline: Network['centreline'] = [];
   for (let c = 0; c <= plan.length; c += 5) centreline.push({ ...centreAt(plan.pieces, c), y: heightAt(c), chainage: c });
@@ -144,7 +156,15 @@ export function generateNetwork(seed: number): Network {
     const to = from + PLATFORM_LENGTH;
     const path: Pose[] = [];
     for (let c = from; c <= to + 1e-6; c += 5) path.push({ ...centreAt(plan.pieces, c), y: f.height });
-    stations.push({ name: f.name, from, to, height: f.height, path });
+    stations.push({
+      name: f.name,
+      from,
+      to,
+      height: f.height,
+      path,
+      // Trains draw up to the far end of the platform: east on the Down, west on the Up.
+      stops: { down: down(to - STOP_SHORT, 1), up: up(from + STOP_SHORT, -1) },
+    });
     // The booking office at street level, behind the Down platform.
     const mid = centreAt(plan.pieces, (from + to) / 2);
     const r = rightOf(mid.heading);
@@ -170,10 +190,38 @@ export function generateNetwork(seed: number): Network {
     // West to east: the Down line was laid from the east, so reverse.
     yards: laid.reverse().map((l) => ({ name: l.name, layout: yardSignals(l.yard) })),
     stations,
+    // Trains come on near the start of each line, the rear a little way in from the buffers.
+    starts: { down: down(START_IN, 1), up: up(plan.length - START_IN, -1) },
     centreline,
     length: plan.length,
     buildings,
   };
+}
+
+/**
+ * The stopping service on each line: Down trains east, calling at every
+ * station; Up trains west. One each way every `interval` seconds, the Up
+ * half an interval behind the Down.
+ */
+export function passengerRoutes(network: Network, interval = 360, first = 30): ServiceRoute[] {
+  const dwell = 30;
+  const stations = [...network.stations].sort((a, b) => a.from - b.from);
+  return [
+    {
+      name: 'Down',
+      start: network.starts.down,
+      stops: stations.map((s) => ({ name: s.name, at: s.stops.down, dwell })),
+      first,
+      interval,
+    },
+    {
+      name: 'Up',
+      start: network.starts.up,
+      stops: [...stations].reverse().map((s) => ({ name: s.name, at: s.stops.up, dwell })),
+      first: first + interval / 2,
+      interval,
+    },
+  ];
 }
 
 // ---- Planning the line -------------------------------------------------------
@@ -233,8 +281,9 @@ function planLine(rng: Rng): Plan {
   };
   const rampRoom = (h: number) => Math.abs(h - lastHeight) * RAMP + 80;
 
-  // Room before the first yard for its distant signal and the approach to it.
-  link(350);
+  // Room before the first yard for its distant signal and the approach to it,
+  // and for passenger trains to come on and go off out of sight of it.
+  link(1000);
   const order = ['yard', 'station', 'yard', 'station'] as const;
   order.forEach((kind, i) => {
     const height = kind === 'yard' ? 0 : chance(rng, 0.65) ? VIADUCT_HEIGHT : 0;
@@ -333,8 +382,20 @@ interface Hook {
  * Lay a running line `offset` metres to the right of the centre line (seen
  * from the west), from the west end ('forward') or the east ('backward').
  * Hooks lay points into the line at their chainage, on level straights.
+ * Returns where a chainage falls on the line, facing a given way along it
+ * (1: towards increasing chainage, east).
  */
-function layLine(track: Track, sections: Section[], offset: number, name: string, way: 'forward' | 'backward', hooks: Hook[]): void {
+function layLine(
+  track: Track,
+  sections: Section[],
+  offset: number,
+  name: string,
+  way: 'forward' | 'backward',
+  hooks: Hook[],
+): (c: number, facing: Direction) => TrackPosition {
+  /** Each piece of plain line laid: chainage at its A and B ends, and metres of line per metre of chainage. */
+  const laid: Array<{ seg: SegmentId; cA: number; cB: number; factor: number }> = [];
+  const record = (cA: number, cB: number, factor = 1) => laid.push({ seg: cursor.openEnd!.seg, cA, cB, factor });
   const offsetPose = (p: Pose): Pose => {
     const r = rightOf(p.heading);
     return { ...p, x: p.x + r.x * offset, z: p.z + r.z * offset };
@@ -359,6 +420,8 @@ function layLine(track: Track, sections: Section[], offset: number, name: string
     if (s.curvature !== 0) {
       const turn = way === 'forward' ? k : -k;
       cursor = cursor.curve(1 / Math.abs(turn), radToDeg(length * turn), { grade, name });
+      if (way === 'forward') record(s.c0, s.c0 + s.length, length / s.length);
+      else record(s.c0 + s.length, s.c0, length / s.length);
       continue;
     }
     // A straight: lay up to each hook's points, let it lay them, and go on.
@@ -370,12 +433,25 @@ function layLine(track: Track, sections: Section[], offset: number, name: string
     const sign = way === 'forward' ? 1 : -1;
     for (const h of here) {
       const run = (h.c - at) * sign;
-      if (run > 1e-6) cursor = cursor.straight(run, { name });
+      if (run > 1e-6) {
+        cursor = cursor.straight(run, { name });
+        record(at, h.c);
+      }
       cursor = h.lay(cursor);
       at = h.c + sign * h.consumed;
     }
     const end = way === 'forward' ? s.c0 + s.length : s.c0;
     const run = (end - at) * sign;
-    if (run > 1e-6) cursor = cursor.straight(run, { grade, name });
+    if (run > 1e-6) {
+      cursor = cursor.straight(run, { grade, name });
+      record(at, end);
+    }
   }
+
+  return (c, facing) => {
+    const piece = laid.find((p) => c >= Math.min(p.cA, p.cB) - 1e-9 && c <= Math.max(p.cA, p.cB) + 1e-9);
+    if (!piece) throw new Error(`${name}: no plain line at chainage ${c.toFixed(1)}`);
+    const forward = piece.cB > piece.cA;
+    return { seg: piece.seg, s: Math.abs(c - piece.cA) * piece.factor, dir: (forward ? facing : -facing) as Direction };
+  };
 }

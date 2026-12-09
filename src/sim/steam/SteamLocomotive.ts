@@ -99,8 +99,13 @@ const BLAST = { draught: 4, flow: 1.2, exponent: 1.2 };
 const BLOWER = { draught: 1.6, steam: 0.07 }; // in H2O, kg/s at full
 const WHISTLE_STEAM = 0.1; // kg/s while it sounds
 const NATURAL_DRAUGHT = 0.12; // in H2O, a hot chimney
-/** Air drawn through the fire per sqrt(inch of water) of draught, kg/s. */
+/** Air drawn through the fire per sqrt(inch of water) of draught, kg/s, for the reference grate. */
 const AIR_PER_ROOT_DRAUGHT = 1.1;
+/**
+ * The fire's figures (air, a good thickness of fire) are for a 16 sq ft
+ * grate, the Jinty's; a bigger grate takes proportionally more of both.
+ */
+export const REFERENCE_GRATE = 1.486; // m²
 /** Steam an injector consumes per kg of water it delivers. */
 const INJECTOR_STEAM_RATIO = 1 / 12;
 const INJECTOR_MIN_PRESSURE = 40 * PSI; // gauge
@@ -233,6 +238,11 @@ export class SteamLocomotive {
     return (this.levelAboveCrown - b.glassBottom) / (b.glassTop - b.glassBottom);
   }
 
+  /** Size of the grate relative to the reference: scales the fire. */
+  get grateScale(): number {
+    return this.spec.grateArea / REFERENCE_GRATE;
+  }
+
   get fireMass(): number {
     return this.burning + this.green;
   }
@@ -281,14 +291,15 @@ export class SteamLocomotive {
     const alight = this.burning > 1;
     t.draught = (alight ? NATURAL_DRAUGHT : 0) + blowerOn * BLOWER.draught + blast;
 
-    const thickness = this.fireMass;
+    const grate = this.grateScale;
+    const thickness = this.fireMass / grate;
     const resistance = Math.min(1, Math.max(0.3, 1 - (thickness - 320) / 400));
     // A shut damper still leaks a little air round its edges.
-    const air = AIR_PER_ROOT_DRAUGHT * Math.sqrt(t.draught) * (0.05 + 0.95 * f.damper) * resistance;
+    const air = AIR_PER_ROOT_DRAUGHT * grate * Math.sqrt(t.draught) * (0.05 + 0.95 * f.damper) * resistance;
     const combustion = alight ? Math.min(air / AIR_PER_COAL, this.burning / 60) : 0;
 
     // Fresh coal catches from the fire already burning.
-    const ignition = alight ? (this.green / IGNITION_TIME) * Math.min(1, Math.max(0.1, this.burning / 100)) : 0;
+    const ignition = alight ? (this.green / IGNITION_TIME) * Math.min(1, Math.max(0.1, this.burning / (100 * grate))) : 0;
     this.green -= ignition * h;
     this.burning += (ignition - combustion) * h;
     if (this.burning < 1 && alight) {
@@ -300,7 +311,7 @@ export class SteamLocomotive {
     // with holes in a thin fire, and with the firehole door open.
     const firingRate = (combustion * 3600 * 2.20462) / (this.spec.grateArea * 10.7639);
     let efficiency = Math.min(0.82, Math.max(0.35, 0.82 - 0.0018 * firingRate));
-    if (this.burning < 80) efficiency *= 0.5 + (0.5 * this.burning) / 80;
+    if (this.burning < 80 * grate) efficiency *= 0.5 + (0.5 * this.burning) / (80 * grate);
     if (f.fireholeDoor) efficiency *= 0.88;
     t.combustion = combustion;
     t.efficiency = efficiency;

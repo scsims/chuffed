@@ -26,7 +26,7 @@ export class AutoFireman {
 
     // ---- Fire ----------------------------------------------------------------
     // Fire to the work, but hold off just short of blowing off.
-    const target = 110 + 150 * Math.min(1, this.demand / 1.0);
+    const target = (110 + 150 * Math.min(1, this.demand / engine.grateScale)) * engine.grateScale;
     const holdOff = gauge > set - 4 * PSI || (nearBlowingOff && !working);
     if (this.shovelfulsToGo === 0 && engine.fireMass < target - SHOVELFUL && engine.green < 15 && !holdOff) {
       this.shovelfulsToGo = Math.min(4, Math.ceil((target - engine.fireMass) / SHOVELFUL));

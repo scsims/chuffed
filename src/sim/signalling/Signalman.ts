@@ -57,6 +57,8 @@ const WHISTLE_REACH = 150;
 const APPROACH_RETRY = 15;
 /** Slowest a train can be and still count as approaching, m/s. */
 const APPROACH_SPEED = 0.5;
+/** A train standing this close in rear of a signal is waiting for it, m. */
+const STANDING_REACH = 300;
 
 const spanRange = (s: Span): [number, number] => [Math.min(s.from, s.to), Math.max(s.from, s.to)];
 
@@ -132,6 +134,12 @@ export class Signalman {
   /** Notice every vehicle passing every signal since the last update. */
   private watchTrains(): void {
     const { railway } = this.box;
+    // Forget vehicles that have left the railway.
+    if (this.seen.size > railway.vehicles.length) {
+      const present = new Set(railway.vehicles);
+      for (const v of [...this.seen.keys()]) if (!present.has(v)) this.seen.delete(v);
+      for (const set of this.beyond.values()) for (const v of [...set]) if (!present.has(v)) set.delete(v);
+    }
     for (const v of railway.vehicles) {
       const before = this.seen.get(v);
       this.seen.set(v, { ...v.position, odometer: v.odometer });
@@ -319,12 +327,17 @@ export class Signalman {
         if (v.position.seg !== span.seg || !match(v)) continue;
         const h = v.halfLength;
         if (v.position.s + h < lo || v.position.s - h > hi) continue;
-        if (approaching) {
-          const motion = v.position.dir * Math.sign(v.velocity);
-          if (motion !== -span.travel || Math.abs(v.velocity) < APPROACH_SPEED) continue;
-        }
         const nearEnd = span.travel === 1 ? v.position.s - h : v.position.s + h;
         const d = span.startDistance + Math.max(0, (nearEnd - span.from) * span.travel);
+        if (approaching) {
+          // A train coming towards the signal, or one standing at it (he can see it from the box).
+          const standing = Math.abs(v.velocity) < APPROACH_SPEED;
+          if (standing) {
+            if (d > STANDING_REACH || !railway.coupledSet(v).some((x) => x.engine)) continue;
+          } else if (v.position.dir * Math.sign(v.velocity) !== -span.travel) {
+            continue;
+          }
+        }
         if (best === null || d < best) best = d;
       }
     });

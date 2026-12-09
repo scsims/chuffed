@@ -11,6 +11,7 @@ import {
   Railway,
   RAIL_CONDITION_NAMES,
   RAIL_CONDITIONS,
+  Traffic,
   type RailCondition,
   type RailwayEvent,
   type Vehicle,
@@ -18,7 +19,7 @@ import {
 } from './sim';
 import { createWorld } from './render/scene';
 import { createTrackMesh } from './render/trackMesh';
-import { CouplingViews, createVehicleView, updateVehicleView } from './render/vehicleMesh';
+import { CouplingViews, createVehicleView, disposeVehicleView, updateVehicleView, type VehicleView } from './render/vehicleMesh';
 import { describeSteamEvent, renderFootplate } from './ui/footplate';
 import { ParticleSystem } from './render/particles';
 import { ExhaustBeats, LocoEffects } from './render/locoEffects';
@@ -27,7 +28,7 @@ import { RailJoints } from './audio/RailJoints';
 import { Rain } from './render/rain';
 import { createCityMesh } from './render/cityMesh';
 import { CitySmoke } from './render/citySmoke';
-import { generateCity, generateNetwork, sampleTrack } from './world';
+import { generateCity, generateNetwork, passengerRoutes, sampleTrack } from './world';
 import { createSignalBoxBuilding, SignalViews } from './render/signalMesh';
 import { createRailwayMesh } from './render/railwayMesh';
 import { describeSignallingEvent, renderSignalBox } from './ui/signalbox';
@@ -94,11 +95,17 @@ for (const other of yards.slice(1)) {
 const world = await createWorld(document.getElementById('app')!);
 world.scene.add(createTrackMesh(track));
 world.scene.add(createRailwayMesh(network));
-const views = railway.vehicles.map((v) => {
-  const view = createVehicleView(v);
+const views = new Map<Vehicle, VehicleView>();
+function addView(v: Vehicle) {
+  // A brake coach's van goes at the end away from the rest of its set.
+  const next = railway.couplingAt(v, 'front');
+  const nextVehicle = next ? (next.a === v ? next.b : next.a) : null;
+  const vanEnd = nextVehicle && nextVehicle.spec.kind.endsWith('coach') ? 'rear' : 'front';
+  const view = createVehicleView(v, { vanEnd });
   world.scene.add(view.root);
-  return view;
-});
+  views.set(v, view);
+}
+railway.vehicles.forEach(addView);
 const couplingViews = new CouplingViews();
 world.scene.add(couplingViews.group);
 // The city round the railway, out to near the line's ends.
@@ -132,6 +139,33 @@ world.scene.add(particles.mesh);
 const locoEffects = new LocoEffects(particles, railway, loco);
 const exhaustBeats = new ExhaustBeats();
 const citySmoke = new CitySmoke(particles, city.chimneys);
+
+// ---- Passenger trains -------------------------------------------------------
+
+const traffic = new Traffic(railway, { boxes: yards.map((y) => y.box), routes: passengerRoutes(network) });
+/** Every vehicle of a passenger train: their knocks and engine news aren't the player's business. */
+const serviceVehicles = new Set<Vehicle>();
+const serviceEngines = new Map<Vehicle, { effects: LocoEffects; beats: ExhaustBeats }>();
+function trafficArrivals() {
+  for (const e of traffic.drainEvents()) {
+    if (e.type === 'appeared') {
+      for (const v of e.train.vehicles) {
+        serviceVehicles.add(v);
+        addView(v);
+        if (v.engine) serviceEngines.set(v, { effects: new LocoEffects(particles, railway, v), beats: new ExhaustBeats() });
+      }
+    } else {
+      for (const v of e.train.vehicles) {
+        serviceVehicles.delete(v);
+        serviceEngines.delete(v);
+        const view = views.get(v);
+        if (view) disposeVehicleView(view);
+        views.delete(v);
+      }
+      if (!railway.vehicles.includes(selected)) selected = loco;
+    }
+  }
+}
 
 // ---- Weather ----------------------------------------------------------------
 
@@ -370,7 +404,7 @@ const footplate = document.getElementById('footplate')!;
 const signalboxPanel = document.getElementById('signalbox')!;
 
 // Handle for poking at the simulation from the browser console during development.
-if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine, sound, particles, yards, network, world, signalViews, city } });
+if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine, sound, particles, yards, network, world, signalViews, city, traffic } });
 
 // ---- Loop -------------------------------------------------------------------
 
@@ -385,8 +419,14 @@ world.renderer.setAnimationLoop(() => {
   c.brake = clamp(c.brake + (held.has('Space') ? 1 : -1) * dt, 0, 1);
   c.whistle = held.has('KeyQ');
 
+  // Passenger trains come and go out of sight of the camera.
+  traffic.update(dt, world.camera.position);
+  trafficArrivals();
+  for (const t of traffic.trains) t.driver.drainEvents();
+
   railway.step(dt);
   for (const e of railway.drainEvents()) {
+    if ('vehicle' in e ? serviceVehicles.has(e.vehicle) : serviceVehicles.has(e.a)) continue;
     hear(e);
     const text = describe(e);
     if (text) note(text);
@@ -400,12 +440,18 @@ world.renderer.setAnimationLoop(() => {
   }
   for (const v of signalViews) v.update(dt);
 
-  for (const view of views) updateVehicleView(view, railway);
+  for (const view of views.values()) updateVehicleView(view, railway);
   couplingViews.update(railway);
 
   // Smoke, steam and sound.
   const beats = exhaustBeats.update(loco, dt);
   locoEffects.update(dt, beats);
+  for (const [engineVehicle, fx] of serviceEngines) {
+    const theirs = fx.beats.update(engineVehicle, dt);
+    fx.effects.update(dt, theirs);
+    const at = centreOf(engineVehicle);
+    for (const steam of theirs) sound.chuff(at, Math.min(1.5, Math.sqrt(steam / 0.4)), engineVehicle.velocity);
+  }
   citySmoke.update(dt, world.camera.position);
   particles.update(dt);
   const right = new THREE.Vector3().setFromMatrixColumn(world.camera.matrixWorld, 0);

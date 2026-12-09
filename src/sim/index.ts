@@ -13,3 +13,5 @@ export * from './signalling/blackbrook';
 export * from './steam/steamTables';
 export * from './steam/SteamLocomotive';
 export * from './steam/AutoFireman';
+export * from './driving/Driver';
+export * from './driving/Traffic';

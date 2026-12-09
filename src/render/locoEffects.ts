@@ -1,6 +1,7 @@
 import type { Railway, Vehicle } from '../sim';
 import type { ParticleSystem } from './particles';
 import { RAIL_TOP } from './trackMesh';
+import { engineFittings, type EngineFittings } from './vehicleMesh';
 
 /**
  * Exhaust beats: two double-acting cylinders give four exhaust beats per
@@ -46,10 +47,6 @@ function exhaustColour(smoke: number, base: number): [number, number, number] {
   }) as [number, number, number];
 }
 
-/** Where things are on the engine, in its own frame (x forward, y up from rail). */
-const CHIMNEY = { x: 3.25, y: 3.85 };
-const SAFETY_VALVES = { x: -1.6, y: 3.45 };
-const WHISTLE = { x: -1.65, y: 3.95 };
 
 /**
  * Smoke and steam from one engine: chimney puffs on the exhaust beats, a
@@ -60,12 +57,16 @@ export class LocoEffects {
   private wispTimer = 0;
   private valveTimer = 0;
   private whistleTimer = 0;
+  /** Where things are on the engine, in its own frame (x forward, y up from rail). */
+  private readonly fittings: EngineFittings;
 
   constructor(
     private readonly particles: ParticleSystem,
     private readonly railway: Railway,
     private readonly loco: Vehicle,
-  ) {}
+  ) {
+    this.fittings = engineFittings(loco.spec);
+  }
 
   /** World position of a point on the engine. */
   private at(local: { x: number; y: number }, out = { x: 0, y: 0, z: 0 }) {
@@ -88,7 +89,7 @@ export class LocoEffects {
     if (!e) return;
     const t = e.telemetry;
     const lv = this.velocity();
-    const chimney = this.at(CHIMNEY);
+    const chimney = this.at(this.fittings.chimney);
 
     // ---- Exhaust beats --------------------------------------------------------
     for (const steam of beats) {
@@ -148,7 +149,7 @@ export class LocoEffects {
 
     // ---- Safety valves blowing off ---------------------------------------------
     if (e.safetyValvesLifted) {
-      const valves = this.at(SAFETY_VALVES);
+      const valves = this.at(this.fittings.safetyValves);
       this.valveTimer += dt * 70;
       while (this.valveTimer >= 1) {
         this.valveTimer -= 1;
@@ -174,7 +175,7 @@ export class LocoEffects {
 
     // ---- Whistle --------------------------------------------------------------
     if (e.whistleSounding) {
-      const w = this.at(WHISTLE);
+      const w = this.at(this.fittings.whistle);
       this.whistleTimer += dt * 40;
       while (this.whistleTimer >= 1) {
         this.whistleTimer -= 1;

@@ -49,6 +49,14 @@ signal at danger and it's reported; pass 7 at danger and the trap points
 will put you in the sand. Further east along the Down line there's a
 second yard with wagons waiting to be fetched.
 
+You share the line with a stopping passenger service: Fowler 2-6-4 tank
+engines with four crimson-lake suburban coaches, one train each way every
+six minutes, calling at each station. Their drivers obey the signals and
+keep their distance from the train ahead, so the signalman may hold a
+train at the junction while you're out on the main. Each train comes on at
+the start of its line and goes off at the far end, always out of sight of
+the camera.
+
 Around the railway stands a procedurally generated city: red-brick
 terraces, sandstone tenements, cotton mills along the canal with their
 chimneys smoking, sawtooth-roofed works, a gasworks, churches and a town
@@ -73,7 +81,11 @@ from the browser console.
     detection (`SignalBox`), the automatic `Signalman` (routes, whistle
     calls, replacement, SPAD detection), and the yard box's levers, locking
     and routes.
-- `src/world/` – the procedural city: seeded districts, blocks and
+  - `driving/` – the automatic `Driver` (line speed, braking curves for
+    stops, signals and trains ahead, station dwells) and `Traffic`, the
+    passenger timetable that brings trains on and takes them off.
+- `src/world/` – the procedural railway (`network.ts`: running lines,
+  yards, stations and the passenger routes over them) and city: seeded districts, blocks and
   buildings laid out clear of the railway and canal. Pure TypeScript like
   the simulation (it may use `src/sim`, nothing else).
 - `src/render/` – Three.js (WebGPU renderer, with WebGL2 fallback) scene,

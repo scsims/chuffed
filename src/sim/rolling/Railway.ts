@@ -7,6 +7,8 @@ import { adhesion, crankEffortFactor, KINETIC_FRACTION, type RailCondition } fro
 
 /** Sand used while the sanders are on, kg/s. */
 const SAND_FLOW = 0.5;
+/** Time constants of the vacuum brake along a short train: quick to apply, slower to blow off, s. */
+const VACUUM = { apply: 1.5, release: 4 };
 
 /**
  * Longitudinal dynamics of everything on the track.
@@ -133,6 +135,22 @@ export class Railway {
     return placed;
   }
 
+  /** Take vehicles off the railway, uncoupling them from anything they're coupled to. */
+  removeVehicles(gone: Vehicle[]): void {
+    const set = new Set(gone);
+    for (let i = this.vehicles.length - 1; i >= 0; i--) if (set.has(this.vehicles[i]!)) this.vehicles.splice(i, 1);
+    for (let i = this.couplings.length - 1; i >= 0; i--) {
+      const c = this.couplings[i]!;
+      if (set.has(c.a) || set.has(c.b)) this.couplings.splice(i, 1);
+    }
+    const ids = gone.map((v) => `${v.id}:`);
+    for (const key of [...this.previousGaps.keys()]) {
+      if (key.split('|').some((part) => ids.some((id) => part.startsWith(id)))) this.previousGaps.delete(key);
+    }
+    this.maxHalfLength = Math.max(0, ...this.vehicles.map((v) => v.halfLength));
+    this.index();
+  }
+
   // ---- Couplings ---------------------------------------------------------
 
   couplingAt(v: Vehicle, end: VehicleEnd): Coupling | undefined {
@@ -248,10 +266,42 @@ export class Railway {
 
   /** Advance by dt seconds of real time, in fixed substeps. */
   step(dt: number): void {
+    this.updateTrainBrakes(dt);
     this.accumulator += dt;
     while (this.accumulator >= SUBSTEP) {
       this.substep(SUBSTEP);
       this.accumulator -= SUBSTEP;
+    }
+  }
+
+  /**
+   * The automatic vacuum brake. Coupled fitted vehicles share a train pipe;
+   * an engine's ejector holds the vacuum and its driver's brake valve lets
+   * air in to apply the brakes all along the pipe. A fitted run with no
+   * engine has its brakes released, as a shunter leaves them.
+   */
+  private updateTrainBrakes(dt: number): void {
+    const fitted = (v: Vehicle) => v.engine !== null || v.spec.vacuumBrakeForce !== undefined;
+    const seen = new Set<Vehicle>();
+    for (const v of this.vehicles) {
+      if (seen.has(v) || !fitted(v)) continue;
+      const run = [v];
+      seen.add(v);
+      for (let i = 0; i < run.length; i++) {
+        const x = run[i]!;
+        for (const c of this.couplings) {
+          const other = c.a === x ? c.b : c.b === x ? c.a : null;
+          if (other && !seen.has(other) && fitted(other)) {
+            seen.add(other);
+            run.push(other);
+          }
+        }
+      }
+      const demand = run.reduce((d, x) => Math.max(d, x.controls?.brake ?? 0), 0);
+      for (const x of run) {
+        const tau = demand > x.trainBrake ? VACUUM.apply : VACUUM.release;
+        x.trainBrake += (demand - x.trainBrake) * Math.min(1, dt / tau);
+      }
     }
   }
 
@@ -365,6 +415,7 @@ export class Railway {
     let brake = v.handBrakeOn ? v.spec.handBrakeForce : 0;
     // A slipping engine's steam brake is working on its spinning wheels instead.
     if (v.spec.traction && v.controls && !v.slipping) brake += v.spec.traction.brakeForce * v.controls.brake;
+    if (v.spec.vacuumBrakeForce) brake += v.spec.vacuumBrakeForce * v.trainBrake;
     if (brake <= 0) {
       this.setSkidding(v, false);
       return rolling;

@@ -59,6 +59,89 @@ export const JINTY: VehicleSpec = {
 };
 
 /**
+ * LMS Fowler 4P 2-6-4T of 1927, the suburban passenger tank: 5 ft 9 in
+ * coupled wheels, 38 ft 6 in total wheelbase, 86 tons 5 cwt in working
+ * order, 200 psi, two outside 19 × 26 in cylinders, 23,125 lbf tractive
+ * effort. Modelled as saturated, like the Jinty (the real engines were
+ * superheated).
+ */
+export const FOWLER_4P_TANK: VehicleSpec = {
+  kind: 'tank-engine',
+  name: 'LMS 4P 2-6-4T',
+  lengthOverBuffers: ft(47, 2.5),
+  // Pony truck, three coupled axles, trailing bogie.
+  axleOffsets: [ft(17, 3), ft(9, 9), ft(1, 9), -ft(6, 6), -ft(14, 6), -ft(21)],
+  wheelDiameter: ft(5, 9),
+  wheelDiameters: [ft(3, 3.5), ft(5, 9), ft(5, 9), ft(5, 9), ft(3, 3.5), ft(3, 3.5)],
+  tareMass: 86.25 * LONG_TON,
+  capacity: 0,
+  rotationalMassFactor: 0.1,
+  rollingResistance: 0.007,
+  handBrakeForce: 40_000,
+  couplingSlack: SCREW_SLACK,
+  traction: {
+    brakeForce: 0.12 * 86.25 * LONG_TON * 9.81,
+    sandCapacity: 250,
+    // 25 sq ft grate; 2,000 gallons in the tanks, 3½ tons of coal.
+    steam: {
+      workingPressure: 200 * PSI,
+      grateArea: 25 * FOOT * FOOT,
+      cylinders: 2,
+      bore: ft(0, 19),
+      stroke: ft(0, 26),
+      clearance: 0.09,
+      maxCutoff: 0.75,
+      regulatorArea: 0.004,
+      steamChestVolume: 0.18,
+      mechanicalEfficiency: 0.9,
+      boiler: { crownVolume: 5.0, waterSurfaceArea: 5.2, glassBottom: 0.08, glassTop: 0.38 },
+      tankCapacity: 2000 * GALLON,
+      bunkerCapacity: 3.5 * LONG_TON,
+      injectorDelivery: 2.2,
+      adhesiveMass: 55.5 * LONG_TON,
+    },
+  },
+};
+
+/** Vacuum brake force for a fitted coach: blocks at about 70% of the tare weight, friction 0.15. */
+const vacuumBrakeFor = (tare: number) => 0.105 * tare * 9.81;
+
+/**
+ * LMS 57 ft non-corridor third, the suburban compartment coach of the 1930s:
+ * nine compartments, a door to each, 57 ft body on two 9 ft bogies at 40 ft
+ * centres, 3 ft 6 in wheels, about 27 tons. Vacuum braked, screw couplings.
+ */
+export const LMS_THIRD: VehicleSpec = {
+  kind: 'coach',
+  name: 'LMS 57 ft non-corridor third',
+  lengthOverBuffers: ft(60, 6),
+  axleOffsets: [ft(24, 6), ft(15, 6), -ft(15, 6), -ft(24, 6)],
+  wheelDiameter: ft(3, 6),
+  tareMass: 27 * LONG_TON,
+  capacity: 8 * LONG_TON, // 108 seated and some standing
+  rotationalMassFactor: 0.04,
+  rollingResistance: 0.0025,
+  handBrakeForce: 0,
+  couplingSlack: SCREW_SLACK,
+  vacuumBrakeForce: vacuumBrakeFor(27 * LONG_TON),
+};
+
+/**
+ * LMS 57 ft non-corridor brake third: six compartments and the guard's
+ * van, with his hand brake and vacuum valve. A suburban set has one at
+ * each end.
+ */
+export const LMS_BRAKE_THIRD: VehicleSpec = {
+  ...LMS_THIRD,
+  kind: 'brake-coach',
+  name: 'LMS 57 ft non-corridor brake third',
+  tareMass: 28 * LONG_TON,
+  capacity: 5.5 * LONG_TON,
+  handBrakeForce: 30_000,
+  vacuumBrakeForce: vacuumBrakeFor(28 * LONG_TON),
+};
+
+/**
  * RCH 1923 standard 12-ton 7-plank open wagon, the common private-owner and
  * railway coal wagon: 17 ft 6 in over headstocks, 9 ft wheelbase, 3 ft 1 in
  * wheels, about 6½ tons tare. Grease axleboxes, unfitted, hand brake one side.

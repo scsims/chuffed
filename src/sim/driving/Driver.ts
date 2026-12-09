@@ -1,0 +1,246 @@
+import type { Railway } from '../rolling/Railway';
+import type { Vehicle } from '../rolling/Vehicle';
+import type { SignalBox, SignalSpec } from '../signalling/SignalBox';
+import type { SegmentId, TrackPosition } from '../track/Track';
+
+/**
+ * A steady driver for a train the player isn't driving. He runs at line
+ * speed and, like any driver, brakes in good time for whatever he must stop
+ * at: a stop signal at danger, the next station's platform, a train ahead
+ * or the buffer stops at the end of the line. He waits at a red signal
+ * until it clears (the signalman can see him standing), calls at each
+ * station for its dwell, whistles, and goes. If she slips he shuts off and
+ * tries again with sand.
+ *
+ * He works the regulator, reverser and the driver's brake, which applies
+ * the steam brake on the engine and the vacuum brake through the train.
+ */
+
+export interface Stop {
+  name: string;
+  /** Where the front of the train should come to rest, facing the way it runs. */
+  at: TrackPosition;
+  /** Seconds standing at the platform. */
+  dwell: number;
+}
+
+export interface DriverOptions {
+  /** Line speed, m/s. */
+  lineSpeed: number;
+  /** Boxes whose signals he obeys. */
+  boxes: SignalBox[];
+  /** Stations to call at, in order. */
+  stops: Stop[];
+}
+
+export type DriverEvent = { type: 'arrived'; stop: Stop } | { type: 'departed'; stop: Stop };
+
+/** Deceleration he plans his stops on, m/s²: a firm service application, well within what the brakes can do. */
+const PLAN_DECEL = 0.45;
+/** How far ahead he looks for signals and trains, m. */
+const LOOKAHEAD = 1500;
+/** How far ahead he looks for his next station, m. */
+const STOP_LOOKAHEAD = 8000;
+/** Where he stops short of a signal, a train or the buffers, m. */
+const STAND_OFF = { signal: 12, train: 25, bufferStop: 10 };
+/** Close enough to the mark to count as stopped at the platform, m. */
+const STOP_TOLERANCE = 4;
+/** Seconds of whistle before starting away. */
+const WHISTLE_TIME = 1.5;
+/** Brake held on while standing. */
+const HOLDING_BRAKE = 0.6;
+
+interface Limit {
+  /** Distance from the front of the train to where it must have stopped, m. */
+  distance: number;
+  why: 'stop' | 'signal' | 'train' | 'buffers';
+}
+
+export class Driver {
+  /** What he's doing, for display. */
+  status = 'Ready';
+  private stopIndex = 0;
+  /** Seconds left standing at a station, or null while running. */
+  private dwell: number | null = null;
+  private lastStopDistance: number | null = null;
+  private events: DriverEvent[] = [];
+  private readonly engine: Vehicle;
+  /** Signals by the segment they stand on. */
+  private readonly signalsOn = new Map<SegmentId, Array<{ box: SignalBox; sig: SignalSpec }>>();
+  /** Best deceleration the train's brakes can give, m/s². */
+  private readonly brakeDecel: number;
+
+  constructor(
+    readonly railway: Railway,
+    /** The train, front vehicle first, every vehicle facing the way it runs. */
+    readonly train: Vehicle[],
+    readonly options: DriverOptions,
+  ) {
+    const engine = train.find((v) => v.engine);
+    if (!engine?.controls) throw new Error('A train needs an engine to drive');
+    this.engine = engine;
+    for (const box of options.boxes) {
+      for (const sig of box.signals) {
+        const list = this.signalsOn.get(sig.at.seg) ?? [];
+        list.push({ box, sig });
+        this.signalsOn.set(sig.at.seg, list);
+      }
+    }
+    const mass = train.reduce((m, v) => m + v.mass, 0);
+    const force = train.reduce((f, v) => f + (v.spec.vacuumBrakeForce ?? 0) + (v.spec.traction?.brakeForce ?? 0), 0);
+    this.brakeDecel = force / mass;
+  }
+
+  get front(): Vehicle {
+    return this.train[0]!;
+  }
+
+  /** The next station he'll call at, if any. */
+  get nextStop(): Stop | null {
+    return this.options.stops[this.stopIndex] ?? null;
+  }
+
+  drainEvents(): DriverEvent[] {
+    const e = this.events;
+    this.events = [];
+    return e;
+  }
+
+  /** Call before each railway step. */
+  update(dt: number): void {
+    const c = this.engine.controls!;
+    const speed = this.front.velocity;
+    c.reverser = Math.min(1, Math.max(0.35, 1 - speed / 20));
+
+    // ---- Standing at a station --------------------------------------------
+    if (this.dwell !== null) {
+      c.regulator = 0;
+      c.brake = HOLDING_BRAKE;
+      this.dwell -= dt;
+      c.whistle = this.dwell > 0 && this.dwell < WHISTLE_TIME;
+      if (this.dwell <= 0) {
+        const stop = this.nextStop!;
+        this.dwell = null;
+        this.stopIndex++;
+        this.events.push({ type: 'departed', stop });
+      }
+      return;
+    }
+    c.whistle = false;
+
+    // ---- What he must stop for ----------------------------------------------
+    const limits = this.limits();
+    const nearest = limits.reduce<Limit | null>((a, l) => (!a || l.distance < a.distance ? l : a), null);
+    const stop = this.nextStop;
+    if (nearest?.why === 'stop' && stop && nearest.distance < STOP_TOLERANCE && Math.abs(speed) < 0.1) {
+      this.dwell = stop.dwell;
+      this.status = `Calling at ${stop.name}`;
+      this.events.push({ type: 'arrived', stop });
+      c.regulator = 0;
+      c.brake = HOLDING_BRAKE;
+      return;
+    }
+
+    const room = nearest ? Math.max(0, nearest.distance - 1) : Infinity;
+    const target = Math.min(this.options.lineSpeed, Math.sqrt(2 * PLAN_DECEL * room));
+    if (nearest && nearest.distance < 2 && Math.abs(speed) < 0.2) {
+      // Stood at a signal, behind a train or at the buffers: wait.
+      c.regulator = 0;
+      c.brake = HOLDING_BRAKE;
+      this.status = nearest.why === 'signal' ? 'Waiting at a signal at danger' : nearest.why === 'train' ? 'Waiting behind a train' : 'At the buffer stops';
+      return;
+    }
+
+    // ---- Driving to the target speed ----------------------------------------
+    if (speed > target + 0.3) {
+      c.regulator = 0;
+      const needed = nearest ? (speed * speed) / (2 * Math.max(room, 0.3)) : 0;
+      const over = (speed - target) * 0.25;
+      c.brake = Math.min(1, Math.max(needed / this.brakeDecel, over, 0));
+      this.status = nearest ? `Braking for ${describe(nearest, stop)}` : 'Braking';
+    } else {
+      c.brake = Math.max(0, c.brake - dt * 1.5);
+      const want = target - speed > 3 ? 1 : Math.min(1, Math.max(0, 0.25 + (target - speed) * 0.2));
+      c.regulator += Math.sign(want - c.regulator) * Math.min(Math.abs(want - c.regulator), dt * 0.3);
+      this.status = target >= this.options.lineSpeed - 0.1 ? 'Running at line speed' : `Running on to ${describe(nearest!, stop)}`;
+    }
+
+    // ---- Slipping: shut off, sand, and try again ----------------------------
+    const e = this.engine;
+    if (e.slipping) c.regulator = Math.max(0, c.regulator - dt * 3);
+    e.sanding = e.slipping || (this.railway.railCondition !== 'dry' && speed < 4 && c.regulator > 0.3);
+  }
+
+  private limits(): Limit[] {
+    const out: Limit[] = [];
+    const { track } = this.railway;
+    const front = track.move(this.front.position, this.front.halfLength).position;
+
+    // The next station.
+    const stop = this.nextStop;
+    if (stop) {
+      const d = this.distanceTo(front, stop.at);
+      if (d !== null) out.push({ distance: d, why: 'stop' });
+      // Lost sight of it just after being close: overrun the platform, so it's missed.
+      if (d === null && this.lastStopDistance !== null && this.lastStopDistance < 200) {
+        this.events.push({ type: 'departed', stop });
+        this.stopIndex++;
+      }
+      this.lastStopDistance = d;
+    }
+
+    // Stop signals at danger ahead, for this direction.
+    track.walk(front.seg, front.s, front.dir, LOOKAHEAD, (span) => {
+      for (const { box, sig } of this.signalsOn.get(span.seg) ?? []) {
+        if (sig.at.dir !== span.travel || sig.kind === 'distant' || !box.applies(sig)) continue;
+        const s = sig.at.s;
+        const ahead = span.travel === 1 ? s > span.from && s <= span.to : s < span.from && s >= span.to;
+        if (!ahead || box.aspect(sig) !== 'danger') continue;
+        out.push({ distance: span.startDistance + Math.abs(s - span.from) - STAND_OFF.signal, why: 'signal' });
+      }
+    });
+
+    // Anything on the line ahead.
+    const link = this.railway.neighbourAt(this.front, 'front', LOOKAHEAD);
+    if (link) {
+      out.push(
+        link.b
+          ? { distance: link.gap - STAND_OFF.train, why: 'train' }
+          : { distance: link.gap - STAND_OFF.bufferStop, why: 'buffers' },
+      );
+    }
+    return out;
+  }
+
+  /** Distance along the line ahead to a place facing the same way, negative if just passed it, or null. */
+  private distanceTo(front: TrackPosition, at: TrackPosition): number | null {
+    const { track } = this.railway;
+    let found: number | null = null;
+    const look = (dir: 1 | -1, max: number) =>
+      track.walk(front.seg, front.s, (front.dir * dir) as 1 | -1, max, (span) => {
+        if (span.seg !== at.seg) return false;
+        const lo = Math.min(span.from, span.to);
+        const hi = Math.max(span.from, span.to);
+        if (at.s < lo || at.s > hi) return false;
+        found = dir * (span.startDistance + Math.abs(at.s - span.from));
+        return true;
+      });
+    look(1, STOP_LOOKAHEAD);
+    // Ran a little past the mark: count it.
+    if (found === null) look(-1, 30);
+    return found;
+  }
+}
+
+function describe(limit: Limit, stop: Stop | null): string {
+  switch (limit.why) {
+    case 'stop':
+      return stop?.name ?? 'the platform';
+    case 'signal':
+      return 'a signal at danger';
+    case 'train':
+      return 'a train ahead';
+    case 'buffers':
+      return 'the buffer stops';
+  }
+}

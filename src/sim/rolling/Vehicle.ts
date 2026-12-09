@@ -2,7 +2,7 @@ import type { TrackPosition } from '../track/Track';
 import { SteamLocomotive, type SteamSpec } from '../steam/SteamLocomotive';
 import type { AutoFireman } from '../steam/AutoFireman';
 
-export type VehicleKind = 'tank-engine' | 'open-wagon' | 'brake-van';
+export type VehicleKind = 'tank-engine' | 'open-wagon' | 'brake-van' | 'coach' | 'brake-coach';
 /** The front of a vehicle is the end its track position faces. */
 export type VehicleEnd = 'front' | 'rear';
 
@@ -22,6 +22,8 @@ export interface VehicleSpec {
   /** Axle positions from the vehicle's centre, metres, positive towards the front. */
   axleOffsets: number[];
   wheelDiameter: number; // m
+  /** Diameter of each axle's wheels where they differ (carrying wheels on an engine), m. */
+  wheelDiameters?: number[];
   tareMass: number; // kg
   /** Maximum payload, kg (0 if it carries nothing). */
   capacity: number;
@@ -33,6 +35,12 @@ export interface VehicleSpec {
   handBrakeForce: number;
   /** Free slack in the coupling when the buffers just touch, m. */
   couplingSlack: number;
+  /**
+   * Retarding force of the automatic vacuum brake fully applied, N, for a
+   * fitted vehicle (absent if unfitted). Every engine has an ejector and
+   * carries the train pipe through, so its driver's brake works the train.
+   */
+  vacuumBrakeForce?: number;
   traction?: TractionSpec;
 }
 
@@ -41,7 +49,7 @@ export interface LocoControls {
   regulator: number;
   /** -1 full backward gear, 0 mid-gear, 1 full forward gear. */
   reverser: number;
-  /** Steam brake application, 0 to 1. */
+  /** Driver's brake: steam brake on the engine, and the vacuum brake on a fitted train. 0 to 1. */
   brake: number;
   /** Whistle cord pulled. */
   whistle: boolean;
@@ -75,6 +83,8 @@ export class Vehicle {
   sanding = false;
   /** Sand left in the sandboxes, kg. */
   sand: number;
+  /** How hard the vacuum brake is applied on this vehicle, 0–1: follows the driver's brake along the train pipe. */
+  trainBrake = 0;
   readonly controls: LocoControls | null;
   /** The engine's fire, boiler and cylinders, if it is a locomotive. */
   readonly engine: SteamLocomotive | null;
