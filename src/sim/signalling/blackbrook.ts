@@ -4,8 +4,8 @@ import { SignalBox, type SignalBoxSpec } from './SignalBox';
 import { Signalman, type RouteSpec } from './Signalman';
 
 /**
- * Blackbrook Sidings: a small LMS box working the junction between the
- * goods yard and the Down main.
+ * A yard box, such as Blackbrook Sidings: a small LMS box working the
+ * junction between a goods yard and the Down main.
  *
  *   Lever  Colour  Works                        Locking: reversed requires
  *     1    yellow  Down distant                 2, 3 reversed
@@ -20,10 +20,10 @@ import { Signalman, type RouteSpec } from './Signalman';
  * T6 lies open (to the trap siding) with lever 6 normal, so nothing can run
  * out of the yard on to the main unless the connection is set for it.
  */
-export function blackbrookSpec(yard: SmallYard): SignalBoxSpec {
+export function yardBoxSpec(yard: SmallYard, name = 'Blackbrook Sidings'): SignalBoxSpec {
   const { sites, junction } = yard;
   return {
-    name: 'Blackbrook Sidings',
+    name,
     levers: [
       {
         number: 1,
@@ -84,7 +84,7 @@ export function blackbrookSpec(yard: SmallYard): SignalBoxSpec {
   };
 }
 
-export function blackbrookRoutes(): RouteSpec[] {
+export function yardBoxRoutes(): RouteSpec[] {
   return [
     {
       name: 'Yard to Down main',
@@ -127,7 +127,10 @@ export function blackbrookRoutes(): RouteSpec[] {
   ];
 }
 
-export function buildBlackbrook(railway: Railway, yard: SmallYard): { box: SignalBox; signalman: Signalman } {
-  const box = new SignalBox(railway, blackbrookSpec(yard));
-  return { box, signalman: new Signalman(box, blackbrookRoutes()) };
+export function buildYardBox(railway: Railway, yard: SmallYard, name?: string): { box: SignalBox; signalman: Signalman } {
+  const box = new SignalBox(railway, yardBoxSpec(yard, name));
+  return { box, signalman: new Signalman(box, yardBoxRoutes()) };
 }
+
+/** The box for the stand-alone yard in the tests. */
+export const buildBlackbrook = (railway: Railway, yard: SmallYard) => buildYardBox(railway, yard, 'Blackbrook Sidings');

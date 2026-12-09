@@ -35,7 +35,8 @@ describe('small yard', () => {
       const seg = segNamed(track, road);
       const end = track.endPoseOutward({ seg: seg.id, end: 'B' });
       expect(end.x).toBeCloseTo(260);
-      expect(end.z).toBeCloseTo(i * YARD_ROAD_SPACING);
+      // North of the main (which is at z = 13.5), on the left of eastbound trains.
+      expect(end.z).toBeCloseTo(-i * YARD_ROAD_SPACING);
       expect(Math.cos(end.heading)).toBeCloseTo(1);
     });
   });

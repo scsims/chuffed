@@ -36,7 +36,7 @@ export async function createWorld(container: HTMLElement): Promise<World> {
   scene.add(sun);
 
   const groundMaterial = new THREE.MeshStandardMaterial({ color: 0x4b463d, roughness: 1 });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), groundMaterial);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000), groundMaterial);
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.01;
   scene.add(ground);

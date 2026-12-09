@@ -13,10 +13,11 @@ npm run build    # typecheck and production build to dist/
 ```
 
 In the prototype you drive an LMS 3F "Jinty" round a small goods yard
-joined to the Down main line at Blackbrook Sidings signal box:
+beside a double-track main line, joined to the Down line at its own
+signal box:
 
 - W/S regulator, A/D reverser (fore/back gear), hold Space for the steam brake
-- 0–3 throw the yard's hand points P0–P3 (refused while a vehicle stands on them)
+- 0–3 throw the nearest yard's hand points P0–P3 (refused while a vehicle stands on them)
 - Tab / Shift+Tab select a vehicle; the camera follows it
 - C / X couple or uncouple the selected vehicle's front / rear (buffers must be close)
 - H pin down or release a hand brake, L load or empty a wagon
@@ -36,8 +37,8 @@ On the fireman's side (the footplate panel, top right):
 Keep the water in the glass and the needle near the red line: let the
 water drop off the firebox crown and the fusible plug melts.
 
-The junction is worked by the signalman at Blackbrook Sidings (the panel
-bottom left shows his lever frame). To leave the yard, set P0 for the exit
+Each yard's junction is worked by the signalman in its box (the panel
+bottom left shows the nearest box's lever frame). To leave the yard, set P0 for the exit
 line, draw up to the small-arm signal 7 and whistle: he'll set the
 connection (5) and trap points (6) and clear 7 and the Down starter (3). To
 come back, stand on the main beyond the ground disc (4) by the junction and
@@ -45,7 +46,8 @@ whistle again, then set back into the yard. Trains approaching along the
 Down main get the home (2) and distant (1) automatically. He puts each
 signal back once you've passed it, and the points once you're clear. Pass a
 signal at danger and it's reported; pass 7 at danger and the trap points
-will put you in the sand.
+will put you in the sand. Further east along the Down line there's a
+second yard with wagons waiting to be fetched.
 
 Around the railway stands a procedurally generated city: red-brick
 terraces, sandstone tenements, cotton mills along the canal with their
@@ -69,7 +71,8 @@ from the browser console.
     cylinders (`SteamLocomotive`), and the `AutoFireman` assist.
   - `signalling/` – mechanical signal box: lever frame, locking table and
     detection (`SignalBox`), the automatic `Signalman` (routes, whistle
-    calls, replacement, SPAD detection), and the Blackbrook Sidings box.
+    calls, replacement, SPAD detection), and the yard box's levers, locking
+    and routes.
 - `src/world/` – the procedural city: seeded districts, blocks and
   buildings laid out clear of the railway and canal. Pure TypeScript like
   the simulation (it may use `src/sim`, nothing else).

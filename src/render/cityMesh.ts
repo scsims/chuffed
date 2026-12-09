@@ -12,10 +12,10 @@ import type { Building, City, Material, Vec2 } from '../world';
  * a slight tint so no two terraces are quite the same.
  */
 
-type V3 = [number, number, number];
+export type V3 = [number, number, number];
 
 /** Collects triangles for one material. */
-class MeshBuilder {
+export class MeshBuilder {
   private readonly pos: number[] = [];
   private readonly nrm: number[] = [];
   private readonly uv: number[] = [];

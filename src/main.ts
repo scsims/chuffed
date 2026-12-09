@@ -2,12 +2,12 @@ import * as THREE from 'three/webgpu';
 import {
   AutoFireman,
   BRAKE_VAN_20T,
-  buildBlackbrook,
-  buildSmallYard,
+  buildYardBox,
   JINTY,
   LONG_TON,
   MPH,
   OPEN_WAGON_12T,
+  radToDeg,
   Railway,
   RAIL_CONDITION_NAMES,
   RAIL_CONDITIONS,
@@ -27,25 +27,32 @@ import { RailJoints } from './audio/RailJoints';
 import { Rain } from './render/rain';
 import { createCityMesh } from './render/cityMesh';
 import { CitySmoke } from './render/citySmoke';
-import { generateCity, sampleTrack } from './world';
+import { generateCity, generateNetwork, sampleTrack } from './world';
 import { createSignalBoxBuilding, SignalViews } from './render/signalMesh';
+import { createRailwayMesh } from './render/railwayMesh';
 import { describeSignallingEvent, renderSignalBox } from './ui/signalbox';
 
 /**
- * Prototype 3: a Jinty in steam, a yard full of loose-coupled wagons, and a
- * signal box working the junction with the main line. Drive and fire the
- * engine, play shunter, and whistle up the signalman for the road.
+ * Prototype 4: a Jinty in steam in a goods yard on a main line across a
+ * procedurally built city. Drive and fire the engine, play shunter, whistle
+ * up the signalman for the road, and take a trip along the main to the next
+ * yard.
  */
 
-const yard = buildSmallYard();
-const { track } = yard;
+// The same seed always builds the same railway and city (?seed=N for another).
+const seed = Number(new URLSearchParams(location.search).get('seed') ?? 1930);
+const network = generateNetwork(seed);
+const { track } = network;
 const railway = new Railway(track);
-const { box, signalman } = buildBlackbrook(railway, yard);
-const seg = (name: string) => track.segments.find((s) => s.name === name)!.id;
+/** Each yard with its signal box and signalman, west to east. */
+const yards = network.yards.map((y) => ({ name: y.name, layout: y.layout, ...buildYardBox(railway, y.layout, `${y.name} Sidings`) }));
+const home = yards[0]!;
+type Yard = (typeof yards)[number];
 
 // ---- Stock ------------------------------------------------------------------
 
-const loco = railway.addVehicle(JINTY, { seg: seg('Headshunt'), s: 40, dir: 1 }, 'LMS 7456');
+const road = (yard: Yard, n: number) => yard.layout.roadSegments[n - 1]!;
+const loco = railway.addVehicle(JINTY, { seg: home.layout.headshunt, s: 40, dir: 1 }, 'LMS 7456');
 const engine = loco.engine!;
 // The assist starts on so the yard can be worked straight away; Y hands the shovel over.
 const autoFireman = new AutoFireman();
@@ -53,7 +60,7 @@ loco.autoFireman = autoFireman;
 
 const loaded = (v: Vehicle) => ((v.load = 12 * LONG_TON), v);
 railway
-  .placeRake({ seg: seg('Road 2'), s: 60, dir: 1 }, [
+  .placeRake({ seg: road(home, 2), s: 60, dir: 1 }, [
     [OPEN_WAGON_12T, 'Ashworth Coal Co. 112'],
     [OPEN_WAGON_12T, 'Ardwick Colliery 61'],
     [OPEN_WAGON_12T, 'Bradshaw & Sons 27'],
@@ -63,21 +70,30 @@ railway
   .slice(0, 4)
   .forEach(loaded);
 
-const road3 = seg('Road 3');
 ['Hulme Gas Works 9', 'Irwell Chemical 33', 'Pendlebury Coal 270'].forEach((label, i) => {
-  const w = railway.addVehicle(OPEN_WAGON_12T, { seg: road3, s: 70 + i * 7, dir: 1 }, label);
+  const w = railway.addVehicle(OPEN_WAGON_12T, { seg: road(home, 3), s: 70 + i * 7, dir: 1 }, label);
   if (i === 2) w.handBrakeOn = true;
 });
 
-railway.placeRake({ seg: seg('Road 4'), s: 55, dir: 1 }, [
+railway.placeRake({ seg: road(home, 4), s: 55, dir: 1 }, [
   [OPEN_WAGON_12T, 'Salford Brick 14'],
   [OPEN_WAGON_12T, 'Ancoats Mill 5'],
 ]);
+
+// Empties waiting to be fetched from the next yard along the line.
+for (const other of yards.slice(1)) {
+  railway.placeRake({ seg: road(other, 1), s: 80, dir: 1 }, [
+    [OPEN_WAGON_12T, `${other.name} Colliery 18`],
+    [OPEN_WAGON_12T, `${other.name} Colliery 23`],
+    [OPEN_WAGON_12T, 'LMS 288140'],
+  ]);
+}
 
 // ---- Scene ------------------------------------------------------------------
 
 const world = await createWorld(document.getElementById('app')!);
 world.scene.add(createTrackMesh(track));
+world.scene.add(createRailwayMesh(network));
 const views = railway.vehicles.map((v) => {
   const view = createVehicleView(v);
   world.scene.add(view.root);
@@ -85,14 +101,24 @@ const views = railway.vehicles.map((v) => {
 });
 const couplingViews = new CouplingViews();
 world.scene.add(couplingViews.group);
-// The city round the railway: the same seed always builds the same city (?seed=N for another).
-const citySeed = Number(new URLSearchParams(location.search).get('seed') ?? 1930);
-const city = generateCity({ seed: citySeed, rail: sampleTrack(track) });
+// The city round the railway, out to near the line's ends.
+const lineXs = network.centreline.map((p) => p.x);
+const city = generateCity({
+  seed,
+  rail: sampleTrack(track),
+  line: network.centreline,
+  bounds: { minX: Math.min(...lineXs) + 100, maxX: Math.max(...lineXs) - 100, minZ: -1000, maxZ: 1000 },
+});
+city.buildings.push(...network.buildings);
 world.scene.add(createCityMesh(city));
-const signalViews = new SignalViews(box, track);
-world.scene.add(signalViews.group);
-// The box stands beside the main, looking across the junction.
-world.scene.add(createSignalBoxBuilding(box.name, 262, -21));
+const signalViews = yards.map((y) => {
+  const views = new SignalViews(y.box, track);
+  world.scene.add(views.group);
+  // The box stands across the main from its yard, looking over the junction.
+  const at = y.layout.box;
+  world.scene.add(createSignalBoxBuilding(y.box.name, at.x, at.z, radToDeg(Math.PI - at.heading)));
+  return views;
+});
 
 const marker = new THREE.Mesh(
   new THREE.ConeGeometry(0.4, 0.9, 12),
@@ -135,6 +161,12 @@ const centreOf = (v: Vehicle) => {
 // ---- Input ------------------------------------------------------------------
 
 let selected: Vehicle = loco;
+/** The yard nearest the engine: its hand points are on the number keys, its box in the panel. */
+function nearestYard(): Yard {
+  const p = railway.bodyPose(loco);
+  const d = (y: Yard) => Math.hypot(y.layout.box.x - p.x, y.layout.box.z - p.z);
+  return yards.reduce((a, b) => (d(b) < d(a) ? b : a));
+}
 const held = new Set<string>();
 const log: string[] = [];
 const note = (text: string) => {
@@ -243,7 +275,7 @@ window.addEventListener('keydown', (e) => {
       }
       break;
     default: {
-      const id = e.code.startsWith('Digit') ? yard.ladder[Number(e.code.slice(5))] : undefined;
+      const id = e.code.startsWith('Digit') ? nearestYard().layout.ladder[Number(e.code.slice(5))] : undefined;
       if (id && !e.repeat) {
         const r = railway.throwPoints(id);
         note(r.ok ? `${id} thrown to ${r.setting}` : `Can't throw ${r.reason}`);
@@ -307,7 +339,8 @@ function drawHud() {
   const c = loco.controls!;
   const gear =
     c.reverser === 0 ? 'mid gear' : `${c.reverser > 0 ? 'fore' : 'back'} gear ${Math.abs(c.reverser * 100).toFixed(0)}%`;
-  const points = yard.ladder
+  const yard = nearestYard();
+  const points = yard.layout.ladder
     .map((id, i) => {
       const setting = track.points(id).setting;
       const locked = railway.pointsOccupied(id) ? ' 🔒' : '';
@@ -316,7 +349,7 @@ function drawHud() {
     .join('');
   const s = selected;
   hud.innerHTML = `
-    <h1>Chuffed · goods yard</h1>
+    <h1>Chuffed · ${yard.name} goods yard</h1>
     <div><b>${loco.label}</b> ${(Math.abs(loco.velocity) / MPH).toFixed(1)} mph</div>
     <div>Regulator ${(c.regulator * 100).toFixed(0)}% · ${gear} · brake ${(c.brake * 100).toFixed(0)}%</div>
     <div class="points">${points}</div>
@@ -331,13 +364,13 @@ function drawHud() {
     </div>
     <div class="log">${log.join('<br>')}</div>`;
   footplate.innerHTML = renderFootplate(loco, railway.railCondition, loco.autoFireman !== null);
-  signalboxPanel.innerHTML = renderSignalBox(box, signalman);
+  signalboxPanel.innerHTML = renderSignalBox(yard.box, yard.signalman);
 }
 const footplate = document.getElementById('footplate')!;
 const signalboxPanel = document.getElementById('signalbox')!;
 
 // Handle for poking at the simulation from the browser console during development.
-if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine, sound, particles, box, signalman, yard, world, signalViews, city } });
+if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine, sound, particles, yards, network, world, signalViews, city } });
 
 // ---- Loop -------------------------------------------------------------------
 
@@ -358,12 +391,14 @@ world.renderer.setAnimationLoop(() => {
     const text = describe(e);
     if (text) note(text);
   }
-  signalman.update(dt);
-  for (const e of signalman.drainEvents()) {
-    const text = describeSignallingEvent(e);
-    if (text) note(text);
+  for (const y of yards) {
+    y.signalman.update(dt);
+    for (const e of y.signalman.drainEvents()) {
+      const text = describeSignallingEvent(e);
+      if (text) note(text);
+    }
   }
-  signalViews.update(dt);
+  for (const v of signalViews) v.update(dt);
 
   for (const view of views) updateVehicleView(view, railway);
   couplingViews.update(railway);

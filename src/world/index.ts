@@ -4,6 +4,7 @@ import type { Vec2 } from './city';
 export * from './city';
 export * from './random';
 export * from './PointField';
+export * from './network';
 
 /** Points every `step` metres along every piece of track, to keep the city off the railway. */
 export function sampleTrack(track: Track, step = 5): Vec2[] {

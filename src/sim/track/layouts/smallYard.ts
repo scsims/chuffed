@@ -1,9 +1,12 @@
 import { Track, type SegmentId, type TrackPosition } from '../Track';
-import { startAt, YARD_TURNOUT, type TrackCursor } from '../TrackBuilder';
-import { radToDeg } from '../../units';
+import { startAt, TrackCursor, YARD_TURNOUT } from '../TrackBuilder';
+import type { Pose } from '../geometry';
+import { degToRad, radToDeg } from '../../units';
 
 /**
- * A small goods yard off a main line, for the first prototype.
+ * A small goods yard beside a running line, as seen by a train on that line
+ * (traffic runs left to right; with left-hand running the yard lies on the
+ * line's left):
  *
  *         buffer                                              buffers
  *  headshunt |=====P0====P1======P2======P3==== Road 1 ==========|
@@ -15,14 +18,17 @@ import { radToDeg } from '../../units';
  *                                             \_trap \
  *  Down main  ==[1]=====[2]=========================P5==[4]==[3]========>
  *
- * The yard joins the Down main (eastbound, +x) by a trailing connection, P5,
- * so no train on the main ever meets facing points. Trains leave the yard
- * eastwards through trap points T6 and P5; to come back in they draw out on
- * to the main beyond P5 and set back over the connection. Arrivals from the
- * main do the same. Inside the yard, trains trail through P0 into the
- * headshunt, then propel back through P0 and the ladder (P1–P3).
+ * The yard joins the running line by a trailing connection, P5, so no train
+ * on the main ever meets facing points. Trains leave the yard through trap
+ * points T6 and P5; to come back in they draw out on to the main beyond P5
+ * and set back over the connection. Arrivals from the main do the same.
+ * Inside the yard, trains trail through P0 into the headshunt, then propel
+ * back through P0 and the ladder (P1–P3).
  *
- * In the 3D scene the ladder fans to +z, and the exit line and main lie to -z.
+ * The yard is laid in its own frame: x along the line in the direction of
+ * traffic, with P5's toe at x = 300; z across it, the main at z = -13.5 and
+ * the headshunt at z = 0, so the roads lie at z = 0, 4.5, 9 and 13.5 away
+ * from the main.
  */
 
 export const YARD_ROAD_SPACING = 4.5; // m between track centres
@@ -31,11 +37,20 @@ const TURNOUT_PITCH = 40; // m along the ladder between toes
 
 const EXIT_Z = -2 * YARD_ROAD_SPACING;
 const MAIN_Z = -3 * YARD_ROAD_SPACING;
-const MAIN_WEST_X = -1000;
-const MAIN_EAST_X = 1000;
 const JUNCTION_X = 300; // toe of P5
 const TRAP_X = 150; // toe of T6
 const MEET_X = 210; // where the exit line, laid from each end, joins up
+
+/** Length of running line the yard stands beside, back from P5's toe, m. */
+export const YARD_LENGTH_BEFORE_TOE = JUNCTION_X + 120;
+
+/** Where the box's main-line signals stand: metres from P5's toe in the direction of traffic. */
+export const YARD_SIGNAL_OFFSETS = {
+  downDistant: -550,
+  downHome: -70,
+  downStarter: 120,
+  mainToYard: 25,
+} as const;
 
 /** Where the signals stand: the place and the direction of travel each one governs. */
 export interface SignalSites {
@@ -56,10 +71,36 @@ export interface SmallYard {
   /** Points worked from the signal box. */
   junction: { points: string; trap: string };
   sites: SignalSites;
+  headshunt: SegmentId;
+  /** Road 1 to Road 4. */
+  roadSegments: SegmentId[];
+  /** Where the signal box stands, and the heading of the line it faces (the direction of traffic). */
+  box: { x: number; z: number; heading: number };
 }
 
-export function buildSmallYard(): SmallYard {
-  const track = new Track();
+export interface LaidYard extends Omit<SmallYard, 'sites'> {
+  /** On the running line at P5's toe, facing the direction of traffic. */
+  toe: TrackPosition;
+  yardExit: TrackPosition;
+}
+
+export interface YardOptions {
+  /** Put before every points id, to tell one yard's points from another's. */
+  prefix?: string;
+  /** How far the box stands from the running line, on the side away from the yard, m. */
+  boxOffset?: number;
+}
+
+/**
+ * Lay a yard beside a running line. `main` is a cursor on the running line,
+ * laid against the direction of traffic, where P5's toe goes; the line must
+ * be straight and level for YARD_LENGTH_BEFORE_TOE beyond it. Returns the
+ * cursor on the running line past P5 (its normal leg) and the yard.
+ */
+export function layYard(main: TrackCursor, options: YardOptions = {}): { main: TrackCursor; yard: LaidYard } {
+  const { track } = main;
+  const prefix = options.prefix ?? '';
+  const id = (name: string) => `${prefix}${name}`;
   const { radius, length } = YARD_TURNOUT;
   const angleDeg = radToDeg(length / radius);
   const alpha = length / radius;
@@ -67,66 +108,118 @@ export function buildSmallYard(): SmallYard {
   const lateralFromCurves = 2 * radius * (1 - Math.cos(alpha));
   const diagonalFor = (offset: number) => (offset - lateralFromCurves) / Math.sin(alpha);
 
-  // Headshunt, from its buffer stop out to P0.
-  const headshunt = startAt(track, -100, 0).straight(100, { name: 'Headshunt' });
+  // The yard's frame, from the toe: x forward with the traffic, z to its left.
+  const toe = main.pose;
+  const traffic = toe.heading + Math.PI;
+  const f = { x: Math.cos(traffic), z: Math.sin(traffic) };
+  const l = { x: Math.sin(traffic), z: -Math.cos(traffic) };
+  const world = (x: number, z: number) => ({
+    x: toe.x + (x - JUNCTION_X) * f.x + (z - MAIN_Z) * l.x,
+    z: toe.z + (x - JUNCTION_X) * f.z + (z - MAIN_Z) * l.z,
+  });
+  /** A fresh start in the frame; heading in degrees, turning towards +z (away from the main). */
+  const at = (x: number, z: number, headingDeg = 0) =>
+    new TrackCursor(track, { ...world(x, z), y: toe.y, heading: traffic - degToRad(headingDeg) }, null);
+  const xOf = (p: Pose) => JUNCTION_X + (p.x - toe.x) * f.x + (p.z - toe.z) * f.z;
+  // The frame is the old right-hand layout mirrored: a turn towards +z (away from the main) is now a left turn.
+  const mirror = (deg: number) => -deg;
 
-  // P0: the yard exit, diverging left towards the main.
-  const p0 = headshunt.points('P0', { hand: 'left', ...YARD_TURNOUT });
-  const exit = p0.reverse
-    .straight(diagonalFor(-EXIT_Z), { name: 'Yard exit' })
-    .curve(radius, angleDeg, { name: 'Yard exit' });
-  const beforeTrap = exit.straight(TRAP_X - exit.pose.x, { name: 'Yard exit' });
+  // Headshunt, from its buffer stop out to P0.
+  const headshunt = at(-100, 0).straight(100, { name: 'Headshunt' });
+
+  // P0: the yard exit, diverging towards the main.
+  const p0 = headshunt.points(id('P0'), { hand: 'right', ...YARD_TURNOUT });
+  const exit = p0.reverse.straight(diagonalFor(-EXIT_Z), { name: 'Yard exit' }).curve(radius, mirror(angleDeg), { name: 'Yard exit' });
+  const beforeTrap = exit.straight(TRAP_X - xOf(exit.pose), { name: 'Yard exit' });
   // Trap points: normally lying for the short trap siding, so anything
   // running away from the yard is derailed clear of the main.
-  const t6 = beforeTrap.points('T6', { hand: 'right', ...YARD_TURNOUT, setting: 'reverse' });
+  const t6 = beforeTrap.points(id('T6'), { hand: 'left', ...YARD_TURNOUT, setting: 'reverse' });
   t6.reverse.straight(8, { name: 'Trap siding' });
-  const exitEnd = t6.normal.straight(MEET_X - t6.normal.pose.x, { name: 'Yard exit' });
+  const exitEnd = t6.normal.straight(MEET_X - xOf(t6.normal.pose), { name: 'Yard exit' });
 
-  // The Down main, laid from the east so P5's toe faces east: trailing for
-  // trains on the main and for trains leaving the yard.
-  const mainEast = startAt(track, MAIN_EAST_X, MAIN_Z, 180).straight(MAIN_EAST_X - JUNCTION_X, { name: 'Down main' });
-  const p5 = mainEast.points('P5', { hand: 'left', ...YARD_TURNOUT });
-  const mainWest = p5.normal.straight(p5.normal.pose.x - MAIN_WEST_X, { name: 'Down main' });
+  // P5 on the running line, its toe facing the traffic: trailing for trains
+  // on the main and for trains leaving the yard.
+  if (!main.openEnd) throw new Error('A yard needs running line laid up to its junction');
+  // The cursor's open end is the B end of a segment laid against the traffic.
+  const toePosition: TrackPosition = { seg: main.openEnd.seg, s: track.segment(main.openEnd.seg).length, dir: -1 };
+  const p5 = main.points(id('P5'), { hand: 'right', ...YARD_TURNOUT });
   const connection = p5.reverse
     .straight(diagonalFor(EXIT_Z - MAIN_Z), { name: 'Yard connection' })
-    .curve(radius, angleDeg, { name: 'Yard connection' });
-  connection.straight(connection.pose.x - MEET_X, { name: 'Yard exit' }).joinTo(exitEnd.openEnd!);
+    .curve(radius, mirror(angleDeg), { name: 'Yard connection' });
+  connection.straight(xOf(connection.pose) - MEET_X, { name: 'Yard exit' }).joinTo(exitEnd.openEnd!);
 
   // The ladder: each turnout's reverse leg becomes a siding further out.
-  const ladder = ['P1', 'P2', 'P3'];
-  let main: TrackCursor = p0.normal.straight(10, { name: 'Ladder' });
-  ladder.forEach((id, i) => {
-    const t = main.points(id, { hand: 'right', ...YARD_TURNOUT });
+  const ladder = ['P1', 'P2', 'P3'].map(id);
+  const roadSegments: SegmentId[] = [];
+  let ladderMain: TrackCursor = p0.normal.straight(10, { name: 'Ladder' });
+  ladder.forEach((pid, i) => {
+    const t = ladderMain.points(pid, { hand: 'left', ...YARD_TURNOUT });
     // P1 serves the outermost road, P3 the innermost.
     const offset = (ladder.length - i) * YARD_ROAD_SPACING;
     const diagonal = (offset - lateralFromCurves) / Math.sin(alpha);
-    const roadName = `Road ${ladder.length - i + 1}`;
-    const approach = { name: `${roadName} approach` };
-    const parallel = t.reverse.straight(diagonal, approach).curve(radius, -angleDeg, approach);
-    parallel.straight(ROADS_END_X - parallel.pose.x, { name: roadName });
-    main = i < ladder.length - 1 ? t.normal.straight(TURNOUT_PITCH - length, { name: 'Ladder' }) : t.normal;
+    const roadNumber = ladder.length - i + 1;
+    const approach = { name: `Road ${roadNumber} approach` };
+    const parallel = t.reverse.straight(diagonal, approach).curve(radius, mirror(-angleDeg), approach);
+    const road = parallel.straight(ROADS_END_X - xOf(parallel.pose), { name: `Road ${roadNumber}` });
+    roadSegments[roadNumber - 1] = road.openEnd!.seg;
+    ladderMain = i < ladder.length - 1 ? t.normal.straight(TURNOUT_PITCH - length, { name: 'Ladder' }) : t.normal;
   });
-  main.straight(ROADS_END_X - main.pose.x, { name: 'Road 1' });
+  roadSegments[0] = ladderMain.straight(ROADS_END_X - xOf(ladderMain.pose), { name: 'Road 1' }).openEnd!.seg;
 
-  /** A place on a straight east–west segment, governing eastbound or westbound trains. */
-  const site = (cursor: TrackCursor, x: number, eastbound: boolean): TrackPosition => {
-    const seg: SegmentId = cursor.openEnd!.seg;
-    const start = track.segment(seg).geometry.start;
-    const laidEast = Math.cos(start.heading) > 0;
-    return { seg, s: Math.abs(x - start.x), dir: eastbound === laidEast ? 1 : -1 };
-  };
+  // The yard exit signal, on the straight before the trap, facing the traffic.
+  const exitSeg = beforeTrap.openEnd!.seg;
+  const exitStart = track.segment(exitSeg).geometry.start;
+  const yardExit: TrackPosition = { seg: exitSeg, s: TRAP_X - 15 - xOf(exitStart), dir: 1 };
+  const boxAt = world(262, MAIN_Z - (options.boxOffset ?? 7.5));
 
   return {
-    track,
-    ladder: ['P0', ...ladder],
-    roads: ['Road 1', 'Road 2', 'Road 3', 'Road 4'],
-    junction: { points: 'P5', trap: 'T6' },
-    sites: {
-      downDistant: site(mainWest, -250, true),
-      downHome: site(mainWest, 230, true),
-      downStarter: site(mainEast, 420, true),
-      mainToYard: site(mainEast, 325, false),
-      yardExit: site(beforeTrap, 135, true),
+    main: p5.normal,
+    yard: {
+      track,
+      ladder: [id('P0'), ...ladder],
+      roads: ['Road 1', 'Road 2', 'Road 3', 'Road 4'],
+      junction: { points: id('P5'), trap: id('T6') },
+      headshunt: headshunt.openEnd!.seg,
+      roadSegments,
+      box: { ...boxAt, heading: traffic },
+      toe: toePosition,
+      yardExit,
     },
   };
+}
+
+/**
+ * Finish a laid yard once the running line is complete either side of it:
+ * find where the main-line signals stand, measured along the line from P5.
+ */
+export function yardSignals(laid: LaidYard): SmallYard {
+  const { toe, yardExit, ...rest } = laid;
+  const along = (d: number) => laid.track.move(toe, d).position;
+  const reversed = (p: TrackPosition): TrackPosition => ({ ...p, dir: p.dir === 1 ? -1 : 1 });
+  return {
+    ...rest,
+    sites: {
+      downDistant: along(YARD_SIGNAL_OFFSETS.downDistant),
+      downHome: along(YARD_SIGNAL_OFFSETS.downHome),
+      downStarter: along(YARD_SIGNAL_OFFSETS.downStarter),
+      // The disc governs movements setting back towards the junction.
+      mainToYard: reversed(along(YARD_SIGNAL_OFFSETS.mainToYard)),
+      yardExit,
+    },
+  };
+}
+
+/**
+ * The yard on its own beside a straight, eastbound Down main (z = 13.5,
+ * from x = -1000 to 1000), with P5 at x = 300; the roads lie to the north
+ * (-z). Used by the tests.
+ */
+export function buildSmallYard(): SmallYard {
+  const track = new Track();
+  const mainZ = -MAIN_Z;
+  // Laid from the east, against the traffic, so P5's toe comes first.
+  const east = startAt(track, 1000, mainZ, 180).straight(1000 - JUNCTION_X, { name: 'Down main' });
+  const { main, yard } = layYard(east);
+  main.straight(main.pose.x + 1000, { name: 'Down main' });
+  return yardSignals(yard);
 }

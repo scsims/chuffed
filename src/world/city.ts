@@ -43,7 +43,8 @@ export type BuildingKind =
   | 'engineHouse'
   | 'retortHouse'
   | 'church'
-  | 'townHall';
+  | 'townHall'
+  | 'station';
 export type Roof = 'pitched' | 'flat' | 'sawtooth' | 'hipped';
 
 export interface Building {
@@ -124,6 +125,8 @@ export interface CityOptions {
   seed: number;
   /** Points along the railway (every few metres): nothing is built near them. */
   rail: Vec2[];
+  /** The main line's course, west to east: the canal and the districts beside it follow it. */
+  line?: Vec2[];
   bounds?: Bounds;
 }
 
@@ -165,7 +168,8 @@ export function generateCity(options: CityOptions): City {
   const rail = new PointField(20);
   for (const p of options.rail) rail.add(p.x, p.z);
 
-  const canal = layCanal(rng, bounds);
+  const line = options.line && options.line.length > 1 ? options.line : null;
+  const canal = layCanal(rng, bounds, line);
   const canalField = new PointField(20);
   for (let i = 0; i < canal.path.length - 1; i++) {
     const a = canal.path[i]!;
@@ -174,7 +178,7 @@ export function generateCity(options: CityOptions): City {
     for (let k = 0; k < n; k++) canalField.add(a.x + ((b.x - a.x) * k) / n, a.z + ((b.z - a.z) * k) / n);
   }
 
-  const districts = placeDistricts(rng, bounds, rail, canalField);
+  const districts = placeDistricts(rng, bounds, rail, canalField, line, canal);
   const city: City = { seed: options.seed, bounds, districts, blocks: [], buildings: [], chimneys: [], gasholders: [], canal };
 
   const nearestDistrict = (x: number, z: number) => {
@@ -261,19 +265,21 @@ export function generateCity(options: CityOptions): City {
 
 // ---- Districts, canal, blocks ----------------------------------------------
 
-function layCanal(rng: Rng, b: Bounds): Canal {
+/** The canal: north of the railway, keeping company with it across the city, as they did. */
+function layCanal(rng: Rng, b: Bounds, line: Vec2[] | null): Canal {
   const p1 = range(rng, 0, Math.PI * 2);
   const p2 = range(rng, 0, Math.PI * 2);
   const base = range(rng, -190, -160);
   const path: Vec2[] = [];
   for (let x = b.minX - 50; x <= b.maxX + 50; x += 20) {
-    path.push({ x, z: base + 50 * Math.sin(x / 260 + p1) + 22 * Math.sin(x / 97 + p2) });
+    const railZ = line ? zAlong(line, x) : 0;
+    path.push({ x, z: railZ + base + 50 * Math.sin(x / 260 + p1) + 22 * Math.sin(x / 97 + p2) });
   }
   return { path, width: CANAL_WIDTH };
 }
 
-function placeDistricts(rng: Rng, b: Bounds, rail: PointField, canal: PointField): District[] {
-  const cols = 7;
+function placeDistricts(rng: Rng, b: Bounds, rail: PointField, canal: PointField, line: Vec2[] | null, canalLine: Canal): District[] {
+  const cols = Math.max(3, Math.round((b.maxX - b.minX) / 370));
   const rows = 5;
   const w = (b.maxX - b.minX) / cols;
   const h = (b.maxZ - b.minZ) / rows;
@@ -284,7 +290,8 @@ function placeDistricts(rng: Rng, b: Bounds, rail: PointField, canal: PointField
     }
   }
   // The centre: west of the yard, by the canal.
-  const target = { x: range(rng, -800, -450), z: range(rng, -480, -320) };
+  const tx = range(rng, -800, -450);
+  const target = { x: tx, z: zAlong(canalLine.path, tx) - range(rng, 140, 300) };
   const centre = seeds.reduce((a, s) => ((s.x - target.x) ** 2 + (s.z - target.z) ** 2 < (a.x - target.x) ** 2 + (a.z - target.z) ** 2 ? s : a));
 
   return seeds.map((s) => {
@@ -296,10 +303,33 @@ function placeDistricts(rng: Rng, b: Bounds, rail: PointField, canal: PointField
     else if (s.x > 150 ? chance(rng, 0.8) : chance(rng, 0.12)) kind = 'tenements';
     else kind = 'terraces';
     // Districts by the railway follow its line; others wander a little.
-    const angle = byLine < 260 ? range(rng, -0.06, 0.06) : range(rng, -0.4, 0.4);
+    const along = line ? headingAlong(line, s.x) : 0;
+    const angle = byLine < 260 ? along + range(rng, -0.06, 0.06) : range(rng, -0.4, 0.4);
     const stone: Material = kind === 'tenements' ? pick(rng, ['redSandstone', 'blondSandstone'] as const) : pick(rng, ['stone', 'redSandstone'] as const);
     return { ...s, kind, angle, stone };
   });
+}
+
+/** The z of a west-to-east line at x (held level beyond its ends). */
+export function zAlong(line: Vec2[], x: number): number {
+  const i = segmentAt(line, x);
+  const a = line[i]!;
+  const b = line[i + 1]!;
+  const t = Math.min(1, Math.max(0, (x - a.x) / (b.x - a.x || 1)));
+  return a.z + (b.z - a.z) * t;
+}
+
+function headingAlong(line: Vec2[], x: number): number {
+  const i = segmentAt(line, x);
+  const a = line[i]!;
+  const b = line[i + 1]!;
+  return Math.atan2(b.z - a.z, b.x - a.x);
+}
+
+function segmentAt(line: Vec2[], x: number): number {
+  let i = 0;
+  while (i < line.length - 2 && line[i + 1]!.x < x) i++;
+  return i;
 }
 
 function toWorld(origin: Vec2, angle: number, lx: number, lz: number): Vec2 {
