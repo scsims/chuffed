@@ -12,10 +12,11 @@ npm test         # headless simulation tests
 npm run build    # typecheck and production build to dist/
 ```
 
-In the prototype you drive an LMS 3F "Jinty" round a small goods yard:
+In the prototype you drive an LMS 3F "Jinty" round a small goods yard
+joined to the Down main line at Blackbrook Sidings signal box:
 
 - W/S regulator, A/D reverser (fore/back gear), hold Space for the steam brake
-- 0–3 throw points P0–P3 (refused while a vehicle stands on them)
+- 0–3 throw the yard's hand points P0–P3 (refused while a vehicle stands on them)
 - Tab / Shift+Tab select a vehicle; the camera follows it
 - C / X couple or uncouple the selected vehicle's front / rear (buffers must be close)
 - H pin down or release a hand brake, L load or empty a wagon
@@ -35,6 +36,17 @@ On the fireman's side (the footplate panel, top right):
 Keep the water in the glass and the needle near the red line: let the
 water drop off the firebox crown and the fusible plug melts.
 
+The junction is worked by the signalman at Blackbrook Sidings (the panel
+bottom left shows his lever frame). To leave the yard, set P0 for the exit
+line, draw up to the small-arm signal 7 and whistle: he'll set the
+connection (5) and trap points (6) and clear 7 and the Down starter (3). To
+come back, stand on the main beyond the ground disc (4) by the junction and
+whistle again, then set back into the yard. Trains approaching along the
+Down main get the home (2) and distant (1) automatically. He puts each
+signal back once you've passed it, and the points once you're clear. Pass a
+signal at danger and it's reported; pass 7 at danger and the trap points
+will put you in the sand.
+
 In a dev build, `window.chuffed` exposes the railway, track and engine for poking at
 from the browser console.
 
@@ -49,6 +61,9 @@ from the browser console.
     longitudinal dynamics (buffers, slack couplings, brakes, gradients).
   - `steam/` – steam tables, the engine's fire, boiler, injectors and
     cylinders (`SteamLocomotive`), and the `AutoFireman` assist.
+  - `signalling/` – mechanical signal box: lever frame, locking table and
+    detection (`SignalBox`), the automatic `Signalman` (routes, whistle
+    calls, replacement, SPAD detection), and the Blackbrook Sidings box.
 - `src/render/` – Three.js (WebGPU renderer, with WebGL2 fallback) scene,
   including instanced smoke and steam particles driven by the exhaust beats.
 - `src/audio/` – procedural Web Audio sound: chuffs, clanks, rail joints,

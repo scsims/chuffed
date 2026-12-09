@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import {
   AutoFireman,
   BRAKE_VAN_20T,
+  buildBlackbrook,
   buildSmallYard,
   JINTY,
   LONG_TON,
@@ -24,16 +25,19 @@ import { ExhaustBeats, LocoEffects } from './render/locoEffects';
 import { Soundscape } from './audio/Soundscape';
 import { RailJoints } from './audio/RailJoints';
 import { Rain } from './render/rain';
+import { createSignalBoxBuilding, SignalViews } from './render/signalMesh';
+import { describeSignallingEvent, renderSignalBox } from './ui/signalbox';
 
 /**
- * Prototype 2: a Jinty in steam and a yard full of loose-coupled wagons.
- * Drive and fire the engine, throw points, and play shunter: couple,
- * uncouple, pin down brakes.
+ * Prototype 3: a Jinty in steam, a yard full of loose-coupled wagons, and a
+ * signal box working the junction with the main line. Drive and fire the
+ * engine, play shunter, and whistle up the signalman for the road.
  */
 
 const yard = buildSmallYard();
 const { track } = yard;
 const railway = new Railway(track);
+const { box, signalman } = buildBlackbrook(railway, yard);
 const seg = (name: string) => track.segments.find((s) => s.name === name)!.id;
 
 // ---- Stock ------------------------------------------------------------------
@@ -78,6 +82,10 @@ const views = railway.vehicles.map((v) => {
 });
 const couplingViews = new CouplingViews();
 world.scene.add(couplingViews.group);
+const signalViews = new SignalViews(box, track);
+world.scene.add(signalViews.group);
+// The box stands beside the main, looking across the junction.
+world.scene.add(createSignalBoxBuilding(box.name, 262, -21));
 
 const marker = new THREE.Mesh(
   new THREE.ConeGeometry(0.4, 0.9, 12),
@@ -309,17 +317,19 @@ function drawHud() {
     <div>rear: ${endState(s, 'rear')}</div>
     <div class="keys">
       W/S regulator · A/D reverser · Space steam brake<br>
-      0–3 throw points · Tab select vehicle<br>
+      0–3 throw hand points · Tab select vehicle<br>
       C/X couple or uncouple front/rear · H hand brake · L load<br>
-      Q whistle · M sound ${sound.muted ? 'off' : sound.started ? 'on' : '(press any key)'}
+      Q whistle (at a signal: ask for the road) · M sound ${sound.muted ? 'off' : sound.started ? 'on' : '(press any key)'}
     </div>
     <div class="log">${log.join('<br>')}</div>`;
   footplate.innerHTML = renderFootplate(loco, railway.railCondition, loco.autoFireman !== null);
+  signalboxPanel.innerHTML = renderSignalBox(box, signalman);
 }
 const footplate = document.getElementById('footplate')!;
+const signalboxPanel = document.getElementById('signalbox')!;
 
 // Handle for poking at the simulation from the browser console during development.
-if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine, sound, particles } });
+if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine, sound, particles, box, signalman, yard, world, signalViews } });
 
 // ---- Loop -------------------------------------------------------------------
 
@@ -340,6 +350,12 @@ world.renderer.setAnimationLoop(() => {
     const text = describe(e);
     if (text) note(text);
   }
+  signalman.update(dt);
+  for (const e of signalman.drainEvents()) {
+    const text = describeSignallingEvent(e);
+    if (text) note(text);
+  }
+  signalViews.update(dt);
 
   for (const view of views) updateVehicleView(view, railway);
   couplingViews.update(railway);

@@ -43,7 +43,7 @@ describe('small yard', () => {
   it('lets an arriving train trail into the headshunt via P0', () => {
     const { track } = buildSmallYard();
     track.setPoints('P0', 'reverse');
-    const run = segNamed(track, 'To running line');
+    const run = segNamed(track, 'Yard exit');
     const r = track.move({ seg: run.id, s: 10, dir: -1 }, 2000);
     expect(track.segment(r.position.seg).name).toBe('Headshunt');
     expect(r.position.s).toBe(0);

@@ -134,3 +134,113 @@ body {
   margin: 6px 0;
   color: #c9bd9f;
 }
+
+/* ---- Signal box panel ---- */
+
+#signalbox {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  width: 300px;
+  padding: 10px 14px;
+  background: rgba(28, 24, 20, 0.82);
+  color: #efe6cf;
+  font-size: 12px;
+  line-height: 1.45;
+  border: 1px solid #6b5a3c;
+  pointer-events: none;
+}
+
+#signalbox h2 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+#signalbox .frame {
+  display: flex;
+  gap: 10px;
+  padding: 6px 8px 2px;
+  background: #3b2a1c;
+  border-top: 3px solid #5a4330;
+}
+
+#signalbox .lever {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 18px;
+}
+
+#signalbox .lever i {
+  display: block;
+  width: 6px;
+  height: 36px;
+  border-radius: 3px 3px 0 0;
+  background: #888;
+  transform-origin: 50% 100%;
+  transform: rotate(-14deg);
+  transition: transform 0.4s;
+}
+
+#signalbox .lever.reverse i {
+  transform: rotate(16deg);
+  box-shadow: 0 0 4px #f2c35b;
+}
+
+#signalbox .lever.stop i,
+#signalbox .lever.shunt i {
+  background: #c0392b;
+}
+#signalbox .lever.distant i {
+  background: #e0b020;
+}
+#signalbox .lever.points i {
+  background: #1a1a1a;
+  border: 1px solid #555;
+}
+#signalbox .lever.spare i {
+  background: #eee;
+}
+
+#signalbox .lever span {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #c9bd9f;
+}
+
+#signalbox .signals {
+  margin-top: 8px;
+}
+
+#signalbox .lamp {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+}
+#signalbox .lamp.danger {
+  background: #ff3020;
+}
+#signalbox .lamp.caution {
+  background: #ffb020;
+}
+#signalbox .lamp.clear {
+  background: #50ff80;
+}
+
+#signalbox .man {
+  margin-top: 6px;
+  color: #f2c35b;
+}
+
+#signalbox .keys {
+  margin-top: 4px;
+  color: #c9bd9f;
+}
+
+#hud .signalman {
+  color: #f2c35b;
+}
