@@ -1,4 +1,4 @@
-import { FOOT, INCH, LBF, LONG_TON } from '../units';
+import { FOOT, GALLON, INCH, LONG_TON, PSI } from '../units';
 import type { VehicleSpec } from './Vehicle';
 
 /**
@@ -33,9 +33,26 @@ export const JINTY: VehicleSpec = {
   handBrakeForce: 30_000,
   couplingSlack: SCREW_SLACK,
   traction: {
-    maxTractiveEffort: 20_835 * LBF,
-    power: 400_000,
     brakeForce: 0.12 * 49.5 * LONG_TON * 9.81,
+    // Saturated boiler at 160 psi, 16 sq ft grate, two inside 18 × 26 in
+    // cylinders; 1,200 gallons of water in the side tanks, 2¼ tons of coal.
+    steam: {
+      workingPressure: 160 * PSI,
+      grateArea: 16 * FOOT * FOOT,
+      cylinders: 2,
+      bore: ft(0, 18),
+      stroke: ft(0, 26),
+      clearance: 0.08,
+      maxCutoff: 0.75,
+      regulatorArea: 0.0025,
+      steamChestVolume: 0.12,
+      mechanicalEfficiency: 0.88,
+      boiler: { crownVolume: 3.2, waterSurfaceArea: 3.5, glassBottom: 0.08, glassTop: 0.38 },
+      tankCapacity: 1200 * GALLON,
+      bunkerCapacity: 2.25 * LONG_TON,
+      injectorDelivery: 1.5,
+      adhesiveMass: 49.5 * LONG_TON,
+    },
   },
 };
 

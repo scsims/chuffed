@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
+  AutoFireman,
   BRAKE_VAN_20T,
   buildSmallYard,
   JINTY,
@@ -14,10 +15,12 @@ import {
 import { createWorld } from './render/scene';
 import { createTrackMesh } from './render/trackMesh';
 import { CouplingViews, createVehicleView, updateVehicleView } from './render/vehicleMesh';
+import { describeSteamEvent, renderFootplate } from './ui/footplate';
 
 /**
- * Prototype 1: a Jinty and a yard full of loose-coupled wagons. Drive the
- * engine, throw points, and play shunter: couple, uncouple, pin down brakes.
+ * Prototype 2: a Jinty in steam and a yard full of loose-coupled wagons.
+ * Drive and fire the engine, throw points, and play shunter: couple,
+ * uncouple, pin down brakes.
  */
 
 const yard = buildSmallYard();
@@ -28,6 +31,10 @@ const seg = (name: string) => track.segments.find((s) => s.name === name)!.id;
 // ---- Stock ------------------------------------------------------------------
 
 const loco = railway.addVehicle(JINTY, { seg: seg('Headshunt'), s: 40, dir: 1 }, 'LMS 7456');
+const engine = loco.engine!;
+// The assist starts on so the yard can be worked straight away; Y hands the shovel over.
+const autoFireman = new AutoFireman();
+loco.autoFireman = autoFireman;
 
 const loaded = (v: Vehicle) => ((v.load = 12 * LONG_TON), v);
 railway
@@ -82,6 +89,8 @@ const note = (text: string) => {
   log.length = Math.min(log.length, 6);
 };
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+/** The next setting in a list, wrapping round. */
+const cycle = (value: number, steps: number[]) => steps[(steps.findIndex((s) => s >= value - 1e-6) + 1) % steps.length]!;
 
 function toggleCoupling(end: VehicleEnd) {
   if (railway.couplingAt(selected, end)) {
@@ -134,6 +143,35 @@ window.addEventListener('keydown', (e) => {
         note(`${selected.label} ${selected.load > 0 ? 'loaded' : 'emptied'}`);
       }
       break;
+    // ---- The fireman's side ----
+    case 'KeyF':
+      if (!engine.fire()) {
+        if (!engine.fireman.fireholeDoor) note('Open the firehole door first (E)');
+        else if (engine.bunkerCoal <= 0) note('The bunker is empty');
+      }
+      break;
+    case 'KeyE':
+      if (!e.repeat) engine.fireman.fireholeDoor = !engine.fireman.fireholeDoor;
+      break;
+    case 'KeyR':
+      if (!e.repeat) engine.fireman.damper = cycle(engine.fireman.damper, [0, 0.25, 0.5, 0.75, 1]);
+      break;
+    case 'KeyB':
+      if (!e.repeat) engine.fireman.blower = cycle(engine.fireman.blower, [0, 0.25, 0.5, 1]);
+      break;
+    case 'KeyI':
+    case 'KeyO':
+      if (!e.repeat) {
+        const i = e.code === 'KeyI' ? 0 : 1;
+        engine.fireman.injectors[i] = !engine.fireman.injectors[i];
+      }
+      break;
+    case 'KeyY':
+      if (!e.repeat) {
+        loco.autoFireman = loco.autoFireman ? null : autoFireman;
+        note(loco.autoFireman ? 'Auto-fireman on' : 'Auto-fireman off: you have the shovel');
+      }
+      break;
     default: {
       const id = e.code.startsWith('Digit') ? yard.ladder[Number(e.code.slice(5))] : undefined;
       if (id && !e.repeat) {
@@ -157,6 +195,8 @@ function describe(e: RailwayEvent): string {
       return `<span class="warn">Coupling broken between ${e.a.label} and ${e.b.label}!</span>`;
     case 'points-run-through':
       return `<span class="warn">${e.vehicle.label} ran through ${e.points}!</span>`;
+    case 'engine':
+      return describeSteamEvent(e.event);
   }
 }
 
@@ -197,10 +237,12 @@ function drawHud() {
       C/X couple or uncouple front/rear · H hand brake · L load
     </div>
     <div class="log">${log.join('<br>')}</div>`;
+  footplate.innerHTML = renderFootplate(engine, c, loco.autoFireman !== null);
 }
+const footplate = document.getElementById('footplate')!;
 
 // Handle for poking at the simulation from the browser console during development.
-if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco } });
+if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine } });
 
 // ---- Loop -------------------------------------------------------------------
 

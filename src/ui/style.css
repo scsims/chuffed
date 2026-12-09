@@ -52,6 +52,79 @@ body {
   color: #c9bd9f;
 }
 
-#hud .warn {
+#hud .warn,
+#footplate .warn {
   color: #ff8a65;
+}
+
+#footplate {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 330px;
+  padding: 10px 14px;
+  background: rgba(28, 24, 20, 0.82);
+  color: #efe6cf;
+  font-size: 13px;
+  line-height: 1.5;
+  border: 1px solid #6b5a3c;
+  pointer-events: none;
+}
+
+#footplate h2 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+#footplate .reverse {
+  color: #f2c35b;
+}
+
+#footplate .bar {
+  position: relative;
+  display: inline-block;
+  vertical-align: middle;
+  width: 120px;
+  height: 9px;
+  margin-left: 6px;
+  background: #3a322a;
+  border: 1px solid #6b5a3c;
+}
+
+#footplate .bar > span {
+  display: block;
+  height: 100%;
+  background: #c9bd9f;
+}
+
+#footplate .bar.water > span {
+  background: #7fa7c9;
+}
+
+#footplate .bar.hot > span {
+  background: #e0704a;
+}
+
+#footplate .bar > i {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  background: #d33;
+}
+
+#footplate .gauge {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+#footplate .fittings {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 10px;
+  margin: 6px 0;
+  color: #c9bd9f;
 }

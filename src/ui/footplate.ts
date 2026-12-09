@@ -1,0 +1,68 @@
+import { PSI, type LocoControls, type SteamEvent, type SteamLocomotive } from '../sim';
+
+/**
+ * The footplate panel: the gauges and fittings a crew watches, drawn as
+ * plain HTML for now.
+ */
+
+const pct = (x: number) => `${Math.round(x * 100)}%`;
+
+function bar(fraction: number, cls: string, marks = ''): string {
+  const f = Math.min(Math.max(fraction, 0), 1);
+  return `<span class="bar ${cls}"><span style="width:${(f * 100).toFixed(1)}%"></span>${marks}</span>`;
+}
+
+export function renderFootplate(e: SteamLocomotive, c: LocoControls, auto: boolean): string {
+  const f = e.fireman;
+  const t = e.telemetry;
+  const psi = e.pressureGauge / PSI;
+  const redLine = e.spec.workingPressure / PSI;
+  const chest = Math.max(0, (e.chestPressure - (e.pressure - e.pressureGauge)) / PSI);
+  const glass = e.glassLevel;
+  const glassText = glass > 1 ? 'over the top nut!' : glass < 0 ? 'out of sight!' : pct(glass);
+  const fireDesc = e.burning < 1 ? 'out' : e.burning < 80 ? 'thin' : e.fireMass > 300 ? 'too thick' : 'good';
+  const cutoff = c.reverser === 0 ? 'mid gear' : `${c.reverser > 0 ? 'fore' : 'back'} ${pct(t.cutoff)} cut-off`;
+
+  const warnings = [
+    e.safetyValvesLifted && 'Blowing off',
+    e.priming && 'Priming!',
+    e.plugMelted && 'FUSIBLE PLUG MELTED',
+    t.smoke > 0.5 && 'Black smoke',
+    glass < 0.15 && !e.plugMelted && 'Water low!',
+  ].filter(Boolean);
+
+  return `
+    <h2>Footplate</h2>
+    <div class="gauge">Boiler ${psi.toFixed(0)} psi ${bar(psi / 180, psi > redLine - 5 ? 'hot' : '', `<i style="left:${(redLine / 180) * 100}%"></i>`)}</div>
+    <div class="gauge">Steam chest ${chest.toFixed(0)} psi ${bar(chest / 180, '')}</div>
+    <div class="gauge">Water ${glassText} ${bar(glass, glass < 0.25 || glass > 0.95 ? 'hot' : 'water')}</div>
+    <div>Regulator ${pct(c.regulator)} · ${cutoff}</div>
+    <div>Fire ${e.burning.toFixed(0)} kg alight + ${e.green.toFixed(0)} kg green (${fireDesc})</div>
+    <div>Burning ${(t.combustion * 3600).toFixed(0)} kg/h · steam ${(t.evaporation * 3600).toFixed(0)} kg/h · draught ${t.draught.toFixed(1)} in</div>
+    <div class="fittings">
+      <span class="${f.fireholeDoor ? 'reverse' : ''}">[E] door ${f.fireholeDoor ? 'open' : 'shut'}</span>
+      <span>[R] damper ${pct(f.damper)}</span>
+      <span>[B] blower ${pct(f.blower)}</span>
+      <span class="${f.injectors[0] ? 'reverse' : ''}">[I] injector 1 ${f.injectors[0] ? 'on' : 'off'}</span>
+      <span class="${f.injectors[1] ? 'reverse' : ''}">[O] injector 2 ${f.injectors[1] ? 'on' : 'off'}</span>
+      <span>[F] fire a shovelful</span>
+    </div>
+    <div>Bunker ${(e.bunkerCoal / 1000).toFixed(2)} t · tanks ${Math.round(e.tankWater / 4.546)} gal</div>
+    <div>[Y] auto-fireman: <b>${auto ? 'on' : 'off'}</b></div>
+    ${warnings.length ? `<div class="warn">${warnings.join(' · ')}</div>` : ''}`;
+}
+
+export function describeSteamEvent(e: SteamEvent): string {
+  switch (e.type) {
+    case 'safety-valves':
+      return e.lifted ? 'Safety valves lifted' : 'Safety valves closed';
+    case 'injector-knocked-off':
+      return `<span class="warn">Injector ${e.injector + 1} knocked off: ${e.reason}</span>`;
+    case 'priming':
+      return '<span class="warn">Priming: water going over with the steam!</span>';
+    case 'fusible-plug-melted':
+      return '<span class="warn">Fusible plug melted! Fire out, engine failed.</span>';
+    case 'fire-out':
+      return '<span class="warn">The fire has gone out</span>';
+  }
+}

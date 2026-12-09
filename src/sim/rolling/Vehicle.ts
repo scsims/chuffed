@@ -1,16 +1,15 @@
 import type { TrackPosition } from '../track/Track';
+import { SteamLocomotive, type SteamSpec } from '../steam/SteamLocomotive';
+import type { AutoFireman } from '../steam/AutoFireman';
 
 export type VehicleKind = 'tank-engine' | 'open-wagon' | 'brake-van';
 /** The front of a vehicle is the end its track position faces. */
 export type VehicleEnd = 'front' | 'rear';
 
 export interface TractionSpec {
-  /** Starting tractive effort, N. */
-  maxTractiveEffort: number;
-  /** Power at the rail used to cap effort at speed, W. A placeholder until the steam model exists. */
-  power: number;
   /** Maximum retarding force of the engine's own steam brake, N. */
   brakeForce: number;
+  steam: SteamSpec;
 }
 
 export interface VehicleSpec {
@@ -58,6 +57,10 @@ export class Vehicle {
   /** Total distance rolled, m (signed), for turning the wheels. */
   odometer = 0;
   readonly controls: LocoControls | null;
+  /** The engine's fire, boiler and cylinders, if it is a locomotive. */
+  readonly engine: SteamLocomotive | null;
+  /** When set, the fire and water are looked after automatically. */
+  autoFireman: AutoFireman | null = null;
   /** A label for display, e.g. a wagon number. */
   label: string;
 
@@ -69,6 +72,7 @@ export class Vehicle {
     this.id = nextId++;
     this.position = { ...position };
     this.controls = spec.traction ? { regulator: 0, reverser: 0, brake: 0 } : null;
+    this.engine = spec.traction ? new SteamLocomotive(spec.traction.steam, spec.wheelDiameter) : null;
     this.label = label ?? `${spec.name} #${this.id}`;
   }
 

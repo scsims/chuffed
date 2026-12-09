@@ -12,6 +12,8 @@ export const MPH = MILE / 3600; // m/s
 export const LONG_TON = 1016.0469; // kg (imperial ton, used by British railways)
 export const LBF = 4.448222; // N (pound-force)
 export const PSI = 6894.757; // Pa
+/** Imperial gallon of water, as mass, kg. */
+export const GALLON = 4.54609;
 
 export const GRAVITY = 9.80665; // m/s²
 

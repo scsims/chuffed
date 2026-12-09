@@ -2,6 +2,7 @@ import { GRAVITY } from '../units';
 import type { Pose } from '../track/geometry';
 import type { Direction, PointsId, PointsSetting, SegmentId, Track, TrackPosition } from '../track/Track';
 import { Vehicle, type VehicleEnd, type VehicleSpec } from './Vehicle';
+import type { SteamEvent } from '../steam/SteamLocomotive';
 
 /**
  * Longitudinal dynamics of everything on the track.
@@ -64,7 +65,8 @@ export type RailwayEvent =
   | { type: 'buffer-impact'; a: Vehicle; b: Vehicle | null; speed: number }
   | { type: 'coupling-snatch'; a: Vehicle; b: Vehicle; speed: number }
   | { type: 'coupling-broken'; a: Vehicle; b: Vehicle }
-  | { type: 'points-run-through'; points: PointsId; vehicle: Vehicle };
+  | { type: 'points-run-through'; points: PointsId; vehicle: Vehicle }
+  | { type: 'engine'; vehicle: Vehicle; event: SteamEvent };
 
 export type ThrowResult = { ok: true; setting: PointsSetting } | { ok: false; reason: string };
 
@@ -267,7 +269,7 @@ export class Railway {
 
     // Forces along each vehicle's own facing direction.
     const force = new Map<Vehicle, number>();
-    for (const v of this.vehicles) force.set(v, this.tractionForce(v) + this.gradeForce(v));
+    for (const v of this.vehicles) force.set(v, this.tractionForce(v, h) + this.gradeForce(v));
 
     for (const link of this.links) {
       link.force = this.linkForce(link);
@@ -283,13 +285,15 @@ export class Railway {
     for (const v of this.vehicles) this.integrate(v, force.get(v)!, h);
   }
 
-  private tractionForce(v: Vehicle): number {
-    const t = v.spec.traction;
+  /** Run the engine's fire, boiler and cylinders, returning its tractive force. */
+  private tractionForce(v: Vehicle, h: number): number {
+    const engine = v.engine;
     const c = v.controls;
-    if (!t || !c) return 0;
-    const speed = Math.abs(v.velocity);
-    const effort = Math.min(t.maxTractiveEffort, speed > 0.5 ? t.power / speed : Infinity);
-    return effort * c.regulator * c.reverser;
+    if (!engine || !c) return 0;
+    v.autoFireman?.step(engine, h, c.regulator);
+    engine.step(h, v.velocity, c.regulator, c.reverser);
+    for (const event of engine.drainEvents()) this.pendingEvents.push({ type: 'engine', vehicle: v, event });
+    return engine.tractiveForce;
   }
 
   /** Gravity along the track, positive towards the vehicle's front. */

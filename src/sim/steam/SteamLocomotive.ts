@@ -1,0 +1,431 @@
+import { GRAVITY, PSI } from '../units';
+import { ATMOSPHERE, hf, hg, pressureFromHf, satTemp, steamDensity, vf, waterEnthalpy } from './steamTables';
+
+/**
+ * A saturated, two-cylinder tank engine: fire, boiler, injectors and
+ * cylinders, as lumped models tuned to plausible figures for a small
+ * 1930s British goods engine. Everything is SI internally; pressures are
+ * absolute pascals unless a name says "gauge".
+ *
+ *   coal ─▶ fire ─(heat)─▶ boiler water ─(steam)─▶ regulator ─▶ steam chest ─▶ cylinders ─▶ exhaust
+ *             ▲                 ▲    │                                                        │
+ *             └── draught ◀─────┼────┼──────────── blast pipe ◀───────────────────────────────┘
+ *                               │    └─▶ blower, injectors, safety valves
+ *                 injectors ────┘  (tank water)
+ *
+ * The exhaust blast draws the fire, so working harder burns coal faster:
+ * the engine is self-regulating so long as the fireman keeps the fire
+ * fed and the boiler topped up.
+ */
+
+export interface BoilerGeometry {
+  /** Volume of water when the level is exactly at the firebox crown, m³. */
+  crownVolume: number;
+  /** Area of the water surface, m²: how fast the level moves per volume. */
+  waterSurfaceArea: number;
+  /** Bottom and top of the gauge glass's visible range, metres above the crown. */
+  glassBottom: number;
+  glassTop: number;
+}
+
+export interface SteamSpec {
+  /** Safety valves' set pressure, Pa gauge. */
+  workingPressure: number;
+  grateArea: number; // m²
+  cylinders: number;
+  bore: number; // m
+  stroke: number; // m
+  /** Clearance volume as a fraction of the swept volume. */
+  clearance: number;
+  /** Longest cut-off the valve gear allows, as a fraction of the stroke. */
+  maxCutoff: number;
+  /** Effective area of the regulator fully open, m² (discharge coefficient included). */
+  regulatorArea: number;
+  /** Steam chest, pipes and passages between the regulator and the valves, m³. */
+  steamChestVolume: number;
+  mechanicalEfficiency: number;
+  boiler: BoilerGeometry;
+  tankCapacity: number; // kg of water
+  bunkerCapacity: number; // kg of coal
+  /** Water each injector delivers when working, kg/s. */
+  injectorDelivery: number;
+  /** Mass on the coupled wheels, kg. */
+  adhesiveMass: number;
+}
+
+export interface FiremanControls {
+  /** Firehole door open: needed to fire, but lets cold air over the fire. */
+  fireholeDoor: boolean;
+  /** Ashpan damper opening, 0–1: the primary air under the grate. */
+  damper: number;
+  /** Blower valve, 0–1: draught for the fire when not working. */
+  blower: number;
+  /** Two live-steam injectors, one each side of the cab. */
+  injectors: [boolean, boolean];
+}
+
+export type SteamEvent =
+  | { type: 'safety-valves'; lifted: boolean }
+  | { type: 'injector-knocked-off'; injector: number; reason: string }
+  | { type: 'priming' }
+  | { type: 'fusible-plug-melted' }
+  | { type: 'fire-out' };
+
+export interface SteamState {
+  pressureGauge: number; // Pa
+  glassLevel: number; // fraction of the glass
+  burning: number; // kg
+  green: number; // kg
+}
+
+// ---- Constants of the models ---------------------------------------------
+
+/** Calorific value of a decent Lancashire steam coal, J/kg. */
+const COAL_CV = 28e6;
+/** Air needed per kg of coal, with the excess a locomotive firebox runs on, kg. */
+const AIR_PER_COAL = 12;
+/** A shovelful of coal, kg (about 15 lb). */
+export const SHOVELFUL = 7;
+/** Shortest time between shovelfuls, s. */
+const SHOVEL_INTERVAL = 1.4;
+/** Fresh coal on a good fire takes this long to catch, s (time constant). */
+const IGNITION_TIME = 35;
+/** Thermal inertia of firebox, brick arch and tubes, s (time constant). */
+const FIREBOX_LAG = 12;
+/** Draught (inches of water) from the blast pipe at a reference exhaust flow. */
+const BLAST = { draught: 4, flow: 1.2, exponent: 1.2 };
+const BLOWER = { draught: 1.6, steam: 0.07 }; // in H2O, kg/s at full
+const NATURAL_DRAUGHT = 0.12; // in H2O, a hot chimney
+/** Air drawn through the fire per sqrt(inch of water) of draught, kg/s. */
+const AIR_PER_ROOT_DRAUGHT = 1.1;
+/** Steam an injector consumes per kg of water it delivers. */
+const INJECTOR_STEAM_RATIO = 1 / 12;
+const INJECTOR_MIN_PRESSURE = 40 * PSI; // gauge
+const TANK_WATER_TEMP = 12; // °C
+/** Safety valves reseat this far below their set pressure. */
+const SAFETY_BLOWDOWN = 3 * PSI;
+const SAFETY_FLOW_PER_PSI = 0.8; // kg/s per psi above the set pressure
+/** Heat lost from the boiler's lagging to the air at working temperature, W. */
+const BOILER_HEAT_LOSS = 25_000;
+/** Cylinder condensation in a saturated engine: steam used per steam that does work. */
+const CONDENSATION = 1.2;
+/** Leakage of the steam chest to atmosphere through the cylinders and drain cocks, kg/s per Pa. */
+const CHEST_LEAK = 2e-7;
+/** Exhaust back pressure rises with the square of the flow through the blast pipe, Pa per (kg/s)². */
+const BACK_PRESSURE = 2.8e4;
+/** Coefficient of adhesion, dry rail. */
+const ADHESION = 0.25;
+/** The water must stay off the crown; this long uncovered and the lead plug melts, s. */
+const PLUG_MELT_TIME = 8;
+
+/**
+ * Fraction of the regulator's full area open at a given handle position.
+ * The first fifth of the handle's travel opens only a small pilot valve,
+ * for starting gently.
+ */
+export function regulatorOpening(handle: number): number {
+  const h = Math.min(Math.max(handle, 0), 1);
+  return h < 0.2 ? (h / 0.2) * 0.1 : 0.1 + ((h - 0.2) / 0.8) * 0.9;
+}
+
+/**
+ * Mean effective pressure over a stroke, as a fraction of the steam chest
+ * pressure: admission to cut-off, then hyperbolic expansion (pV = const) to
+ * the end of the stroke, clearance volume included.
+ */
+export function admissionFactor(cutoff: number, clearance: number): number {
+  if (cutoff <= 0) return 0;
+  return cutoff + (cutoff + clearance) * Math.log((1 + clearance) / (cutoff + clearance));
+}
+
+export class SteamLocomotive {
+  // Boiler
+  waterMass: number; // kg in the boiler
+  private energy: number; // J, waterMass × hf(p)
+  pressure: number; // Pa abs
+
+  // Fire
+  burning: number; // kg of coal alight on the grate
+  green: number; // kg of fresh coal not yet caught
+  /** Heat reaching the water, W, lagging the heat released. */
+  heatToWater = 0;
+
+  // Supplies
+  tankWater: number;
+  bunkerCoal: number;
+
+  // Cylinders
+  chestPressure: number;
+
+  readonly fireman: FiremanControls = {
+    fireholeDoor: false,
+    damper: 0.5,
+    blower: 0,
+    injectors: [false, false],
+  };
+
+  /** Readouts of the last step, for gauges and the auto-fireman. */
+  readonly telemetry = {
+    draught: 0, // in H2O
+    combustion: 0, // kg coal/s
+    efficiency: 0,
+    steamToCylinders: 0, // kg/s
+    exhaust: 0, // kg/s
+    evaporation: 0, // kg/s, all steam leaving the boiler
+    smoke: 0, // 0–1
+    cutoff: 0,
+    meanEffectivePressure: 0, // Pa
+    safetyValveFlow: 0, // kg/s
+  };
+
+  tractiveForce = 0; // N, along the engine's front
+  safetyValvesLifted = false;
+  priming = false;
+  plugMelted = false;
+  private crownExposed = 0;
+  private shovelCooldown = 0;
+  private events: SteamEvent[] = [];
+  private readonly swept: number;
+
+  constructor(
+    readonly spec: SteamSpec,
+    readonly driverDiameter: number,
+    initial: Partial<SteamState> = {},
+  ) {
+    this.swept = (Math.PI / 4) * spec.bore ** 2 * spec.stroke;
+    this.pressure = ATMOSPHERE + (initial.pressureGauge ?? spec.workingPressure - 10 * PSI);
+    const glass = initial.glassLevel ?? 0.6;
+    const b = spec.boiler;
+    const height = b.glassBottom + glass * (b.glassTop - b.glassBottom);
+    this.waterMass = (b.crownVolume + height * b.waterSurfaceArea) / vf(this.pressure);
+    this.energy = this.waterMass * hf(this.pressure);
+    this.burning = initial.burning ?? 160;
+    this.green = initial.green ?? 0;
+    this.tankWater = spec.tankCapacity;
+    this.bunkerCoal = spec.bunkerCapacity;
+    this.chestPressure = ATMOSPHERE;
+    // Start with the fire in equilibrium with a banked boiler.
+    this.heatToWater = BOILER_HEAT_LOSS;
+  }
+
+  // ---- Readouts ------------------------------------------------------------
+
+  get pressureGauge(): number {
+    return this.pressure - ATMOSPHERE;
+  }
+
+  get waterTemperature(): number {
+    return satTemp(this.pressure);
+  }
+
+  /** Water level above the firebox crown, m (negative: the crown is uncovered). */
+  get levelAboveCrown(): number {
+    const b = this.spec.boiler;
+    return (this.waterMass * vf(this.pressure) - b.crownVolume) / b.waterSurfaceArea;
+  }
+
+  /** Level in the gauge glass: 0 bottom nut, 1 top nut; beyond either it is out of sight. */
+  get glassLevel(): number {
+    const b = this.spec.boiler;
+    return (this.levelAboveCrown - b.glassBottom) / (b.glassTop - b.glassBottom);
+  }
+
+  get fireMass(): number {
+    return this.burning + this.green;
+  }
+
+  drainEvents(): SteamEvent[] {
+    const e = this.events;
+    this.events = [];
+    return e;
+  }
+
+  // ---- The fireman's work ---------------------------------------------------
+
+  /** One shovelful through the firehole. Returns false if it can't be done now. */
+  fire(): boolean {
+    if (!this.fireman.fireholeDoor || this.shovelCooldown > 0 || this.bunkerCoal <= 0) return false;
+    const coal = Math.min(SHOVELFUL, this.bunkerCoal);
+    this.bunkerCoal -= coal;
+    this.green += coal;
+    this.shovelCooldown = SHOVEL_INTERVAL;
+    return true;
+  }
+
+  get canFire(): boolean {
+    return this.fireman.fireholeDoor && this.shovelCooldown <= 0 && this.bunkerCoal > 0;
+  }
+
+  // ---- Simulation -----------------------------------------------------------
+
+  /**
+   * Advance by h seconds. `speed` is the engine's speed along the track
+   * (m/s, either direction), which sets how fast the cylinders use steam.
+   */
+  step(h: number, speed: number, regulator: number, reverser: number): void {
+    this.shovelCooldown = Math.max(0, this.shovelCooldown - h);
+    const p = this.pressure;
+    const gauge = p - ATMOSPHERE;
+    const steamOut = hg(p);
+
+    // ---- Fire --------------------------------------------------------------
+    const f = this.fireman;
+    const t = this.telemetry;
+    const blast = BLAST.draught * Math.pow(Math.max(t.exhaust, 0) / BLAST.flow, BLAST.exponent);
+    const blowerOn = gauge > 5 * PSI ? f.blower : 0;
+    const alight = this.burning > 1;
+    t.draught = (alight ? NATURAL_DRAUGHT : 0) + blowerOn * BLOWER.draught + blast;
+
+    const thickness = this.fireMass;
+    const resistance = Math.min(1, Math.max(0.3, 1 - (thickness - 320) / 400));
+    // A shut damper still leaks a little air round its edges.
+    const air = AIR_PER_ROOT_DRAUGHT * Math.sqrt(t.draught) * (0.05 + 0.95 * f.damper) * resistance;
+    const combustion = alight ? Math.min(air / AIR_PER_COAL, this.burning / 60) : 0;
+
+    // Fresh coal catches from the fire already burning.
+    const ignition = alight ? (this.green / IGNITION_TIME) * Math.min(1, Math.max(0.1, this.burning / 100)) : 0;
+    this.green -= ignition * h;
+    this.burning += (ignition - combustion) * h;
+    if (this.burning < 1 && alight) {
+      this.burning = 0;
+      this.events.push({ type: 'fire-out' });
+    }
+
+    // Efficiency falls at high firing rates (lb per sq ft of grate per hour),
+    // with holes in a thin fire, and with the firehole door open.
+    const firingRate = (combustion * 3600 * 2.20462) / (this.spec.grateArea * 10.7639);
+    let efficiency = Math.min(0.82, Math.max(0.35, 0.82 - 0.0018 * firingRate));
+    if (this.burning < 80) efficiency *= 0.5 + (0.5 * this.burning) / 80;
+    if (f.fireholeDoor) efficiency *= 0.88;
+    t.combustion = combustion;
+    t.efficiency = efficiency;
+    t.smoke = Math.min(1, Math.max(0, ignition / 0.4 - (f.fireholeDoor ? 0.4 : 0) - blowerOn * 0.2));
+
+    const released = combustion * COAL_CV * efficiency;
+    this.heatToWater += ((released - this.heatToWater) * h) / FIREBOX_LAG;
+
+    // ---- Steam users other than the cylinders --------------------------------
+    const blowerSteam = blowerOn * BLOWER.steam;
+
+    let feed = 0; // kg/s into the boiler
+    let feedEnergy = 0; // W carried in with it
+    let injectorSteam = 0;
+    f.injectors.forEach((on, i) => {
+      if (!on) return;
+      let reason: string | null = null;
+      if (gauge < INJECTOR_MIN_PRESSURE) reason = 'not enough steam';
+      else if (this.tankWater <= 0) reason = 'tanks empty';
+      if (reason) {
+        f.injectors[i] = false;
+        this.events.push({ type: 'injector-knocked-off', injector: i, reason });
+        return;
+      }
+      const water = this.spec.injectorDelivery;
+      const steam = water * INJECTOR_STEAM_RATIO;
+      this.tankWater = Math.max(0, this.tankWater - water * h);
+      injectorSteam += steam;
+      feed += water + steam;
+      // The steam's heat goes back into the boiler with the water it warmed.
+      feedEnergy += water * waterEnthalpy(TANK_WATER_TEMP) + steam * steamOut;
+    });
+
+    // Safety valves: pop open at the set pressure, reseat a little below.
+    const set = this.spec.workingPressure;
+    if (!this.safetyValvesLifted && gauge >= set) {
+      this.safetyValvesLifted = true;
+      this.events.push({ type: 'safety-valves', lifted: true });
+    } else if (this.safetyValvesLifted && gauge < set - SAFETY_BLOWDOWN) {
+      this.safetyValvesLifted = false;
+      this.events.push({ type: 'safety-valves', lifted: false });
+    }
+    t.safetyValveFlow = this.safetyValvesLifted
+      ? 0.3 + Math.max(0, (gauge - (set - SAFETY_BLOWDOWN)) / PSI) * SAFETY_FLOW_PER_PSI
+      : 0;
+
+    const plugLeak = this.plugMelted ? Math.min(2, gauge / (20 * PSI)) : 0;
+
+    // ---- Regulator, steam chest and cylinders ---------------------------------
+    const toCylinders = this.stepCylinders(h, speed, regulator, reverser);
+
+    // ---- Boiler mass and energy balance ---------------------------------------
+    const loss = (BOILER_HEAT_LOSS * (this.waterTemperature - 15)) / 170;
+    const steamLeaving = toCylinders + blowerSteam + injectorSteam + t.safetyValveFlow + Math.max(0, plugLeak);
+    t.evaporation = steamLeaving;
+    this.waterMass += (feed - steamLeaving) * h;
+    this.energy += (this.heatToWater - loss - steamLeaving * steamOut + feedEnergy) * h;
+    this.waterMass = Math.max(this.waterMass, 1);
+    this.pressure = pressureFromHf(this.energy / this.waterMass);
+    // At atmospheric pressure the boiler cannot cool below boiling; extra heat loss just stops.
+    if (this.pressure <= ATMOSPHERE) {
+      this.pressure = ATMOSPHERE;
+      this.energy = Math.max(this.energy, this.waterMass * hf(ATMOSPHERE));
+    }
+
+    this.checkWaterLevel(h, regulator);
+  }
+
+  private stepCylinders(h: number, speed: number, regulator: number, reverser: number): number {
+    const s = this.spec;
+    const t = this.telemetry;
+    const pb = this.pressure;
+    let pc = Math.min(this.chestPressure, pb);
+
+    // Flow through the regulator: choked below about 58% pressure ratio,
+    // falling linearly to nothing as the chest reaches boiler pressure.
+    const chokedFlux = 0.00139 * pb; // kg/s per m², saturated steam
+    const ratio = pc / pb;
+    const inflow = s.regulatorArea * regulatorOpening(regulator) * chokedFlux * Math.min(1, (1 - ratio) / 0.42);
+
+    // Steam drawn into the cylinders: each stroke fills cut-off plus clearance.
+    const cutoff = Math.min(Math.abs(reverser), 1) * s.maxCutoff;
+    const revsPerSecond = Math.abs(speed) / (Math.PI * this.driverDiameter);
+    const strokesPerSecond = 2 * s.cylinders * revsPerSecond;
+    const rho = steamDensity(pc);
+    const demand =
+      cutoff > 0.01 ? strokesPerSecond * this.swept * (cutoff + s.clearance) * rho * CONDENSATION : 0;
+    const leak = CHEST_LEAK * Math.max(0, pc - ATMOSPHERE);
+
+    // Chest pressure from its mass balance; steam density ≈ proportional to pressure.
+    const capacity = (s.steamChestVolume * rho) / pc; // kg per Pa
+    pc += ((inflow - demand - leak) / capacity) * h;
+    pc = Math.min(Math.max(pc, ATMOSPHERE), pb);
+    this.chestPressure = pc;
+
+    t.cutoff = cutoff;
+    t.steamToCylinders = inflow;
+    t.exhaust = demand;
+
+    // Indicated mean effective pressure, then force at the rail.
+    const back = ATMOSPHERE + BACK_PRESSURE * demand * demand;
+    let mep = cutoff > 0.01 ? pc * admissionFactor(cutoff, s.clearance) - back : 0;
+    mep = Math.max(0, mep);
+    if (this.priming) mep *= 0.6;
+    t.meanEffectivePressure = mep;
+    const force = (mep * this.swept * 2 * s.cylinders * s.mechanicalEfficiency) / (Math.PI * this.driverDiameter);
+    const adhesion = ADHESION * s.adhesiveMass * GRAVITY;
+    this.tractiveForce = Math.min(force, adhesion) * Math.sign(reverser);
+
+    return inflow;
+  }
+
+  private checkWaterLevel(h: number, regulator: number): void {
+    // Water carried over into the cylinders with the steam.
+    const nowPriming = this.glassLevel > 1.1 && regulator > 0.05 && this.telemetry.steamToCylinders > 0.1;
+    if (nowPriming && !this.priming) this.events.push({ type: 'priming' });
+    this.priming = nowPriming;
+
+    if (this.levelAboveCrown < 0 && !this.plugMelted) {
+      this.crownExposed += h;
+      if (this.crownExposed > PLUG_MELT_TIME) {
+        this.plugMelted = true;
+        // Steam and water through the plug put the fire out.
+        this.burning = 0;
+        this.green = 0;
+        this.heatToWater = 0;
+        this.events.push({ type: 'fusible-plug-melted' });
+      }
+    } else {
+      this.crownExposed = 0;
+    }
+  }
+}

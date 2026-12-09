@@ -21,6 +21,16 @@ In the prototype you drive an LMS 3F "Jinty" round a small goods yard:
 - H pin down or release a hand brake, L load or empty a wagon
 - Drag to orbit, scroll to zoom
 
+On the fireman's side (the footplate panel, top right):
+
+- E firehole door, F fire a shovelful (door must be open)
+- R damper, B blower (each press steps it up, wrapping to shut)
+- I / O injectors 1 and 2
+- Y auto-fireman on or off (starts on)
+
+Keep the water in the glass and the needle near the red line: let the
+water drop off the firebox crown and the fusible plug melts.
+
 In a dev build, `window.chuffed` exposes the railway, track and engine for poking at
 from the browser console.
 
@@ -33,6 +43,8 @@ from the browser console.
     `TrackBuilder` cursor, and hand-laid layouts.
   - `rolling/` – vehicles, stock specifications and `Railway`, the
     longitudinal dynamics (buffers, slack couplings, brakes, gradients).
+  - `steam/` – steam tables, the engine's fire, boiler, injectors and
+    cylinders (`SteamLocomotive`), and the `AutoFireman` assist.
 - `src/render/` – Three.js (WebGPU renderer, with WebGL2 fallback) scene.
 - `src/ui/` – HUD and styles.
 - `tests/` – Vitest tests, run in Node.
