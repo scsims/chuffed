@@ -3,6 +3,10 @@
 A simulation of 1930s British steam locomotive operation in a fictional,
 procedurally generated industrial city, running in the browser.
 
+Play it at https://scsims.github.io/chuffed/ (needs a browser with WebGPU:
+recent Chrome or Edge, or Firefox on Windows). Every push to `main` is
+tested, built and published there by `.github/workflows/pages.yml`.
+
 ## Running
 
 ```
