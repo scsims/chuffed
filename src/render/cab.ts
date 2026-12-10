@@ -511,6 +511,52 @@ export class Cab {
       describe: () => `Bunker: ${(engine.bunkerCoal / 1000).toFixed(2)} t · click to fire a shovelful`,
     });
     this.animate.push(() => (coal.visible = engine.bunkerCoal > 0));
+
+    // ---- The coal door: the hole through the bunker's front ----------------
+    // A sliding door in angle-iron guides, over the opening the coal comes
+    // forward through on to the shovelling plate.
+    const hole = { z: 0.42, width: 0.6, height: 0.55 };
+    const face = C.back + 0.012;
+    // The opening: dark, with the bunker's coal heaped up behind.
+    g.add(box(0.01, hole.height, hole.width, M.coal, face, FLOOR + hole.height / 2, hole.z));
+    const heaped = new THREE.Group();
+    for (let i = 0; i < 18; i++) {
+      const lump = new THREE.Mesh(new THREE.DodecahedronGeometry(0.05 + rng() * 0.05, 0), M.coal);
+      lump.position.set(face + 0.01 + rng() * 0.04, FLOOR + 0.05 + rng() * (hole.height - 0.15) * (1 - rng() * 0.4), hole.z - hole.width / 2 + 0.07 + rng() * (hole.width - 0.14));
+      lump.rotation.set(rng() * 3, rng() * 3, rng() * 3);
+      heaped.add(lump);
+    }
+    g.add(heaped);
+    // The frame round it, and the guides the door runs in, up to above the opening.
+    const guide = hole.height * 2 + 0.1;
+    g.add(box(0.05, 0.05, hole.width + 0.14, M.iron, face + 0.02, FLOOR + hole.height + 0.025, hole.z));
+    for (const side of [-1, 1]) {
+      g.add(box(0.05, guide, 0.04, M.iron, face + 0.02, FLOOR + guide / 2, hole.z + side * (hole.width / 2 + 0.05)));
+      g.add(box(0.015, guide, 0.03, M.iron, face + 0.055, FLOOR + guide / 2, hole.z + side * (hole.width / 2 + 0.03)));
+    }
+    // The door itself: a plate with a stiffening rib and a handle.
+    const door = new THREE.Group();
+    door.add(box(0.015, hole.height + 0.04, hole.width + 0.04, M.iron, 0, 0, 0));
+    door.add(box(0.03, 0.04, hole.width, M.iron, 0.015, hole.height * 0.15, 0));
+    const handle = box(0.03, 0.03, 0.16, M.steel, 0.05, -hole.height * 0.25, 0);
+    door.add(handle);
+    for (const dz of [-0.07, 0.07]) door.add(box(0.04, 0.03, 0.02, M.steel, 0.03, -hole.height * 0.25, dz));
+    door.position.set(face + 0.04, FLOOR + hole.height / 2 + 0.02, hole.z);
+    g.add(door);
+    let coalDoor = true;
+    let lift = 1;
+    this.animate.push((dt) => {
+      lift += Math.sign((coalDoor ? 1 : 0) - lift) * Math.min(Math.abs((coalDoor ? 1 : 0) - lift), dt * 2.5);
+      door.position.y = FLOOR + hole.height / 2 + 0.02 + lift * (hole.height + 0.02);
+      heaped.visible = engine.bunkerCoal > 0;
+    });
+    this.controls.push({
+      name: 'Coal door',
+      kind: 'click',
+      hit: [...door.children],
+      click: () => (coalDoor = !coalDoor),
+      describe: () => `Coal door ${coalDoor ? 'open' : 'shut'} · click to ${coalDoor ? 'drop it shut' : 'lift it open'}`,
+    });
   }
 
   /** Move the handles and needles to match the engine. */

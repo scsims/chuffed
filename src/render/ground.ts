@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { float, mix, positionWorld, texture, uniform, uv } from 'three/tsl';
 import { yardToWorld, YARD_GROUND, type Pose, type SmallYard } from '../sim';
 import { mulberry32, range, type Rng } from '../world/random';
+import { normalMap } from './surfaceDetail';
 
 /**
  * What the railway stands on: the general ground of the city, the stone
@@ -226,7 +227,42 @@ export function createSleeperMaterial(): THREE.Material {
     // Splits and chair plates' rust.
     speckle(ctx, size, rng, 200, [[40, 34, 30], [110, 70, 45]], [0.3, 0.7]);
   });
-  const m = new THREE.MeshStandardMaterial({ map: grain, roughness: 0.95 });
+  // Relief: the grain's ridges and furrows down the length, splits opening
+  // along it, and the adze marks where the chairs sit.
+  const relief = normalMap(64, 512, 2.5, (ctx, w, h) => {
+    const rng = mulberry32(0x5eed);
+    for (let i = 0; i < 70; i++) {
+      const x = rng() * w;
+      const v = range(rng, 90, 170);
+      ctx.fillStyle = rgb(v, v, v, range(rng, 0.3, 0.7));
+      ctx.fillRect(x, 0, range(rng, 0.6, 2.2), h);
+    }
+    for (let i = 0; i < 9; i++) {
+      // A shake or split: dark, a few pixels wide, running some way along.
+      const x = rng() * w;
+      const y = rng() * h;
+      const len = range(rng, 40, 220);
+      ctx.fillStyle = rgb(20, 20, 20, 0.9);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + range(rng, -1.5, 1.5), y + len / 2);
+      ctx.lineTo(x, y + len);
+      ctx.lineTo(x + 0.8, y + len / 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // Worn hollows under the chairs, a fifth of the way in from each end.
+    for (const at of [0.21, 0.79]) {
+      const g = ctx.createLinearGradient(0, h * (at - 0.08), 0, h * (at + 0.08));
+      g.addColorStop(0, 'rgba(100,100,100,0)');
+      g.addColorStop(0.5, 'rgba(90,90,90,0.6)');
+      g.addColorStop(1, 'rgba(100,100,100,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, h * (at - 0.08), w, h * 0.16);
+    }
+  });
+  relief.wrapS = relief.wrapT = THREE.ClampToEdgeWrapping;
+  const m = new THREE.MeshStandardMaterial({ map: grain, normalMap: relief, normalScale: new THREE.Vector2(1, 1), roughness: 0.95 });
   return m;
 }
 

@@ -14,6 +14,11 @@ describe('block sections', () => {
     for (const s of signals) expect(s.chainage).toBeGreaterThan(0);
   });
 
+  it('finds each box’s Up distant, home and starter on the Up line, in its direction of travel', () => {
+    const up = signals.filter((s) => s.line === 'up').reverse();
+    expect(up.map((s) => s.spec.name)).toEqual(boxes.flatMap(() => ['Up distant', 'Up home', 'Up starter']));
+  });
+
   it('divides each line end to end at its stop signals', () => {
     for (const line of ['down', 'up'] as const) {
       const own = sections.filter((s) => s.line === line).sort((a, b) => a.from - b.from);
@@ -21,7 +26,7 @@ describe('block sections', () => {
       expect(own[own.length - 1]!.to).toBe(network.length);
       for (let i = 1; i < own.length; i++) expect(own[i]!.from).toBeCloseTo(own[i - 1]!.to);
     }
-    expect(sections.filter((s) => s.line === 'down').length).toBe(1 + 2 * boxes.length);
+    for (const line of ['down', 'up'] as const) expect(sections.filter((s) => s.line === line).length).toBe(1 + 2 * boxes.length);
   });
 
   it('shows a section occupied while a train is in it, and only that one', () => {

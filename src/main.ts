@@ -33,7 +33,7 @@ import { RailJoints } from './audio/RailJoints';
 import { Rain } from './render/rain';
 import { createCityMesh, createStreetLamps } from './render/cityMesh';
 import { CitySmoke } from './render/citySmoke';
-import { dockVehicles, generateCity, generateNetwork, mulberry32, parkInStreets, passengerRoutes, planVegetation, sampleTrack, yardVehicles } from './world';
+import { dockVehicles, generateCity, generateNetwork, mulberry32, parkInStreets, passengerRoutes, planBoundaries, planVegetation, sampleTrack, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -41,6 +41,7 @@ import { createTerrain } from './render/terrainMesh';
 import { createRoadVehicles } from './render/roadVehicleMesh';
 import { createSignalBoxBuilding, SignalViews } from './render/signalMesh';
 import { createRailwayMesh } from './render/railwayMesh';
+import { createBoundaries } from './render/boundaryMesh';
 import { createGoodsShedMesh, createTerminusMesh, createWaterTower, createYardLamps } from './render/railwayBuildings';
 import { createWaterColumns } from './render/waterColumnMesh';
 import { RAIL_TOP } from './render/trackMesh';
@@ -140,7 +141,8 @@ railway.placeRake({ seg: network.docks.quays.south, s: 90, dir: 1 }, [
 const world = await createWorld(document.getElementById('app')!);
 const STOCK_REFLECTION = 0.45;
 setStockEnvironment(world.environment, STOCK_REFLECTION);
-world.scene.add(createTrackMesh(track, network.yards.map((y) => y.layout.frame)));
+const trackMesh = createTrackMesh(track, network.yards.map((y) => y.layout.frame));
+world.scene.add(trackMesh.group);
 world.scene.add(createRailwayMesh(network));
 world.scene.add(createTerminusMesh(network.terminus));
 const waterColumns = createWaterColumns(network.waterColumns);
@@ -241,7 +243,8 @@ const scattered = [
   (() => {
     const rng = mulberry32(seed ^ 0x5ca1e);
     return createRoadVehicles([...parkInStreets(city, rng), ...yards.flatMap((y) => yardVehicles(y.layout.frame, rng)), ...dockVehicles(network.docks, rng)]);
-  })(),
+  })(),  // The railway's boundary: fences and walls keeping the public off the line.
+  createBoundaries(planBoundaries(network, city)),
 ];
 for (const c of scattered) world.scene.add(c.group);
 const signalViews = yards.map((y) => {
@@ -683,6 +686,7 @@ world.renderer.setAnimationLoop(() => {
   }
   citySmoke.update(dt, world.camera.position);
   for (const c of scattered) c.update(world.camera.position);
+  trackMesh.update(world.camera.position);
   particles.update(dt);
   const right = new THREE.Vector3().setFromMatrixColumn(world.camera.matrixWorld, 0);
   sound.setListener(world.camera.position, right.x, right.z);

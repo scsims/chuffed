@@ -5,6 +5,7 @@ import {
   Track,
   TrackCursor,
   YARD_LENGTH_BEFORE_TOE,
+  UP_SIGNAL_OFFSETS,
   YARD_TURNOUT,
   yardSignals,
   yardToWorld,
@@ -480,7 +481,17 @@ export function generateNetwork(seed: number): Network {
     docks,
     reserved,
     // West to east: the Down line was laid from the east, so reverse.
-    yards: laid.reverse().map((l) => ({ name: l.name, layout: yardSignals(l.yard) })),
+    yards: laid.reverse().map((l) => {
+      // The Up main's signals, worked from the same box.
+      const toe = yards.find((y) => y.name === l.name)!.toe;
+      const layout = yardSignals(l.yard);
+      layout.sites.up = {
+        distant: up(toe + UP_SIGNAL_OFFSETS.distant, -1),
+        home: up(toe + UP_SIGNAL_OFFSETS.home, -1),
+        starter: up(toe + UP_SIGNAL_OFFSETS.starter, -1),
+      };
+      return { name: l.name, layout };
+    }),
     stations,
     // Trains come on near the start of each line, the rear a little way in from the buffers.
     starts: { down: down(START_IN, 1), up: up(plan.length - START_IN, -1) },

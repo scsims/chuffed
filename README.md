@@ -159,6 +159,17 @@ from the browser console.
   back from the line. Grass is crossed cards of painted blades. Vegetation
   and road vehicles are split into chunks (`chunks.ts`) so each can be
   culled, and hidden beyond the fog.
+  The railway's boundary (`world/boundaries.ts`, `boundaryMesh.ts`): the
+  line is fenced off from the public both sides, a few metres beyond its
+  outermost track or building, out round the yards (with a gate on to the
+  cart road) and along the tops of the cuttings; not over the tunnels,
+  along the viaducts and platforms (walled already) or round the docks.
+  The style suits what it passes and changes with the property next door:
+  concrete posts and line wire, timber post-and-rail and dry-stone walls
+  in the hills, brick walls with blue-brick coping, spear-topped railings
+  on a dwarf wall, close pales, old sleepers on end and corrugated iron.
+  Walls step down slopes as built (dry stone follows them); wire, railings
+  and pales are panels cut out by their texture's alpha.
   Grime (`grime.ts`) is laid over every facade in the shader, in world
   space so it doesn't repeat with the bricks: soot in broad patches and
   heavier higher up, rain streaks down it, a stain under each sill, and a

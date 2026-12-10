@@ -52,6 +52,9 @@ export const YARD_SIGNAL_OFFSETS = {
   mainToYard: 25,
 } as const;
 
+/** The Up main's signals, by chainage from the junction's toe (positive east, in rear of an Up train). */
+export const UP_SIGNAL_OFFSETS = { distant: 650, home: 170, starter: -20 } as const;
+
 /** Where the signals stand: the place and the direction of travel each one governs. */
 export interface SignalSites {
   downDistant: TrackPosition;
@@ -61,6 +64,12 @@ export interface SignalSites {
   mainToYard: TrackPosition;
   /** Small-arm signal at the yard exit, before the trap points. */
   yardExit: TrackPosition;
+  /**
+   * The Up main's signals, where there is an Up main beside the yard: the
+   * box works its block section too. Westbound, so the distant and home
+   * stand east of the box and the starter west.
+   */
+  up?: { distant: TrackPosition; home: TrackPosition; starter: TrackPosition };
 }
 
 export interface SmallYard {

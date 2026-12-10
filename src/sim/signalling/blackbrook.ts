@@ -1,6 +1,6 @@
 import type { Railway } from '../rolling/Railway';
 import type { SmallYard } from '../track/layouts/smallYard';
-import { SignalBox, type SignalBoxSpec } from './SignalBox';
+import { SignalBox, type LeverSpec, type SignalBoxSpec, type SignalSpec } from './SignalBox';
 import { Signalman, type RouteSpec } from './Signalman';
 
 /**
@@ -15,7 +15,15 @@ import { Signalman, type RouteSpec } from './Signalman';
  *     5    black   P5, yard connection          –
  *     6    black   T6, trap points              5 reversed
  *     7    red     Yard exit (small arm)        5, 6 reversed; 4 normal
- *     8    white   Spare
+ *     8    white   Spare (with an Up main: Up starter)
+ *
+ * Where an Up main runs past, the box works it too, on levers added at the
+ * far end of the frame:
+ *
+ *     8    red     Up starter                   –
+ *     9    red     Up home                      –
+ *    10    yellow  Up distant                   8, 9 reversed
+ *    11    white   Spare
  *
  * T6 lies open (to the trap siding) with lever 6 normal, so nothing can run
  * out of the yard on to the main unless the connection is set for it.
@@ -66,7 +74,22 @@ export function yardBoxSpec(yard: SmallYard, name = 'Blackbrook Sidings'): Signa
           { lever: 4, state: 'normal' },
         ],
       },
-      { number: 8, kind: 'spare', name: 'Spare' },
+      ...(sites.up
+        ? ([
+            { number: 8, kind: 'stop', name: 'Up starter' },
+            { number: 9, kind: 'stop', name: 'Up home' },
+            {
+              number: 10,
+              kind: 'distant',
+              name: 'Up distant',
+              requires: [
+                { lever: 8, state: 'reverse' },
+                { lever: 9, state: 'reverse' },
+              ],
+            },
+            { number: 11, kind: 'spare', name: 'Spare' },
+          ] satisfies LeverSpec[])
+        : ([{ number: 8, kind: 'spare', name: 'Spare' }] satisfies LeverSpec[])),
     ],
     signals: [
       { lever: 1, kind: 'distant', name: 'Down distant', at: sites.downDistant },
@@ -80,12 +103,35 @@ export function yardBoxSpec(yard: SmallYard, name = 'Blackbrook Sidings'): Signa
         appliesWhen: { points: junction.points, setting: 'reverse' },
       },
       { lever: 7, kind: 'stop', name: 'Yard exit', at: sites.yardExit, smallArm: true },
+      ...(sites.up
+        ? ([
+            { lever: 10, kind: 'distant', name: 'Up distant', at: sites.up.distant },
+            { lever: 9, kind: 'stop', name: 'Up home', at: sites.up.home },
+            { lever: 8, kind: 'stop', name: 'Up starter', at: sites.up.starter },
+          ] satisfies SignalSpec[])
+        : []),
     ],
   };
 }
 
-export function yardBoxRoutes(): RouteSpec[] {
+export function yardBoxRoutes(withUp = false): RouteSpec[] {
   return [
+    ...(withUp
+      ? [
+          {
+            name: 'Up main through',
+            entrance: 9,
+            levers: [
+              { lever: 8, state: 'reverse' as const },
+              { lever: 9, state: 'reverse' as const },
+              { lever: 10, state: 'reverse' as const },
+            ],
+            call: { approach: 700 },
+            clearAhead: 600,
+            releaseAfter: 100,
+          },
+        ]
+      : []),
     {
       name: 'Yard to Down main',
       entrance: 7,
@@ -129,7 +175,7 @@ export function yardBoxRoutes(): RouteSpec[] {
 
 export function buildYardBox(railway: Railway, yard: SmallYard, name?: string): { box: SignalBox; signalman: Signalman } {
   const box = new SignalBox(railway, yardBoxSpec(yard, name));
-  return { box, signalman: new Signalman(box, yardBoxRoutes()) };
+  return { box, signalman: new Signalman(box, yardBoxRoutes(yard.sites.up !== undefined)) };
 }
 
 /** The box for the stand-alone yard in the tests. */

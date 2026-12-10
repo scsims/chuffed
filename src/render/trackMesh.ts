@@ -1,7 +1,9 @@
 import * as THREE from 'three/webgpu';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { poseAlong, STANDARD_GAUGE, type Pose, type SmallYard, type Track } from '../sim';
 import { createBallastMaterial, createSleeperMaterial, createYardGround, onYardGround } from './ground';
 import { mulberry32, range } from '../world/random';
+import { Chunked } from './chunks';
 
 /** Heights above the formation (track pose y = 0), metres. */
 export const BALLAST_TOP = 0.15;
@@ -76,6 +78,90 @@ function addStrip(out: Out, path: Pose[], a: number, b: number, h0: number, h1: 
   }
 }
 
+/**
+ * British bullhead rail, 95 lb/yd, in cross-section from the sleeper's top:
+ * the foot, a slender web and the head with its rounded crown, half-widths
+ * and heights in metres. The whole outline runs anticlockwise seen in the
+ * direction of travel (u to the right, v up), from the foot's right edge.
+ */
+const BULLHEAD: Array<[number, number]> = (() => {
+  const h = RAIL_TOP - SLEEPER_TOP;
+  const right: Array<[number, number]> = [
+    [0.034, 0.0],
+    [0.034, 0.022],
+    [0.01, 0.044],
+    [0.01, 0.083],
+    [0.03, 0.096],
+    [0.035, 0.104],
+    [0.035, h - 0.012],
+    [0.022, h - 0.0008],
+    [0.008, h],
+  ];
+  return [...right, ...[...right].reverse().map(([u, v]) => [-u, v] as [number, number])];
+})();
+/** Edges of the outline on the crown, polished bright by the wheels. */
+const isCrown = (a: [number, number], b: [number, number]) => Math.min(a[1], b[1]) > RAIL_TOP - SLEEPER_TOP - 0.006;
+
+/** Sweep the rail's outline along a path, centred `c` to the right of it: the crown, or the rest. */
+function addRail(out: Out, path: Pose[], c: number, part: 'head' | 'sides'): void {
+  for (let k = 0; k < BULLHEAD.length - 1; k++) {
+    const a = BULLHEAD[k]!;
+    const b = BULLHEAD[k + 1]!;
+    if (isCrown(a, b) !== (part === 'head')) continue;
+    // Outward normal of an anticlockwise edge (du, dv) is (dv, −du).
+    const du = b[0] - a[0];
+    const dv = b[1] - a[1];
+    const len = Math.hypot(du, dv);
+    const nu = dv / len;
+    const nv = -du / len;
+    const base = out.pos.length / 3;
+    for (const p of path) {
+      const r = rightOf(p.heading);
+      for (const [u, v] of [a, b]) out.pos.push(p.x + r.x * (c + u), p.y + SLEEPER_TOP + v, p.z + r.z * (c + u));
+      out.nrm.push(r.x * nu, nv, r.z * nu, r.x * nu, nv, r.z * nu);
+    }
+    // Wind each quad to face along its normal: check the first one's triangle.
+    const P = (k: number) => new THREE.Vector3(out.pos[k * 3]!, out.pos[k * 3 + 1]!, out.pos[k * 3 + 2]!);
+    const a0 = P(base);
+    const tri = P(base + 2).sub(a0).cross(P(base + 1).sub(a0));
+    const want = new THREE.Vector3(out.nrm[base * 3]!, out.nrm[base * 3 + 1]!, out.nrm[base * 3 + 2]!);
+    const facing = tri.dot(want) > 0;
+    for (let i = 0; i < path.length - 1; i++) {
+      const v0 = base + i * 2;
+      if (facing) out.idx.push(v0, v0 + 2, v0 + 1, v0 + 1, v0 + 2, v0 + 3);
+      else out.idx.push(v0, v0 + 1, v0 + 2, v0 + 1, v0 + 3, v0 + 2);
+    }
+  }
+}
+
+/**
+ * Two cast-iron chairs on a sleeper, in the sleeper's own frame (x along the
+ * track, z across, y up from its middle): a base plate bolted down, and jaws
+ * gripping the rail's web each side, the key driven in on the outside.
+ */
+function chairsGeometry(halfGauge: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const top = SLEEPER.depth / 2;
+  for (const side of [-1, 1]) {
+    const z = side * halfGauge;
+    parts.push(new THREE.BoxGeometry(0.17, 0.03, 0.34).translate(0, top + 0.015, z));
+    for (const j of [-1, 1]) parts.push(new THREE.BoxGeometry(0.11, 0.07, 0.03).translate(0, top + 0.055, z + j * 0.026));
+    // The wooden key, wedged between the outer jaw and the web.
+    parts.push(new THREE.BoxGeometry(0.16, 0.045, 0.028).translate(0.02, top + 0.06, z + side * 0.05));
+    // Chair bolts' heads.
+    for (const k of [-1, 1]) parts.push(new THREE.BoxGeometry(0.035, 0.02, 0.035).translate(k * 0.05, top + 0.04, z + side * 0.13));
+  }
+  // Only the faces that can be seen: drop the undersides.
+  for (const g of parts) {
+    const idx = g.getIndex()!;
+    const n = g.getAttribute('normal');
+    const keep: number[] = [];
+    for (let i = 0; i < idx.count; i += 3) if (n.getY(idx.getX(i)) > -0.5) keep.push(idx.getX(i), idx.getX(i + 1), idx.getX(i + 2));
+    g.setIndex(keep);
+  }
+  return mergeGeometries(parts.map((g) => g.toNonIndexed()), false)!;
+}
+
 function buildGeometry(fill: (out: Out) => void) {
   const out: Out = { pos: [], nrm: [], idx: [] };
   fill(out);
@@ -122,7 +208,7 @@ function ballastGeometry(paths: Pose[][]): THREE.BufferGeometry {
  * the running lines; and for each yard (given by its frame) its own ground of
  * ash, in which its roads are laid instead.
  */
-export function createTrackMesh(track: Track, yards: Array<SmallYard['frame']> = []): THREE.Group {
+export function createTrackMesh(track: Track, yards: Array<SmallYard['frame']> = []): { group: THREE.Group; update(camera: THREE.Vector3): void } {
   const group = new THREE.Group();
   group.name = 'track';
   const paths = track.segments.map((s) => samplePath(track, s.id));
@@ -137,23 +223,12 @@ export function createTrackMesh(track: Track, yards: Array<SmallYard['frame']> =
     group.add(createYardGround(frame, paths.filter((_, i) => inYard[i] === y), 0x9e3779b9 ^ (y * 7919)));
   });
 
-  // Rails: bullhead rail approximated as a box section; the head bright
-  // where wheels run, the sides brown with rust.
+  // Rails: bullhead rail in its true section, the crown bright where the
+  // wheels run, the rest brown with rust.
   const halfGauge = STANDARD_GAUGE / 2 + RAIL_HEAD_WIDTH / 2;
   const railPart = (part: 'head' | 'sides') =>
     buildGeometry((out) => {
-      for (const path of paths) {
-        for (const side of [-1, 1]) {
-          const c = side * halfGauge;
-          const l = c - RAIL_HEAD_WIDTH / 2;
-          const r = c + RAIL_HEAD_WIDTH / 2;
-          if (part === 'head') addStrip(out, path, r, l, SLEEPER_TOP, RAIL_TOP, 'up');
-          else {
-            addStrip(out, path, l, l, SLEEPER_TOP, RAIL_TOP, 'left');
-            addStrip(out, path, r, r, SLEEPER_TOP, RAIL_TOP, 'right');
-          }
-        }
-      }
+      for (const path of paths) for (const side of [-1, 1]) addRail(out, path, side * halfGauge, part);
     });
   group.add(new THREE.Mesh(railPart('head'), new THREE.MeshStandardMaterial({ color: 0x9c978f, metalness: 0.85, roughness: 0.3 })));
   group.add(new THREE.Mesh(railPart('sides'), new THREE.MeshStandardMaterial({ color: 0x5e4535, metalness: 0.25, roughness: 0.85 })));
@@ -184,6 +259,26 @@ export function createTrackMesh(track: Track, yards: Array<SmallYard['frame']> =
     sleepers.setColorAt(i, tint);
   });
   group.add(sleepers);
+  // The chairs holding the rails, on every sleeper: small, many and only
+  // worth drawing near the camera, so in chunks shown by distance.
+  const chairGeometry = chairsGeometry(halfGauge);
+  const chairMaterial = new THREE.MeshStandardMaterial({ color: 0x3b2e27, roughness: 0.9, metalness: 0.3 });
+  const chairs = new Chunked(
+    'track:chairs',
+    placements,
+    (list) => {
+      const mesh = new THREE.InstancedMesh(chairGeometry, chairMaterial, list.length);
+      list.forEach((i, k) => {
+        sleepers.getMatrixAt(i, m);
+        mesh.setMatrixAt(k, m);
+      });
+      mesh.computeBoundingSphere();
+      return [mesh];
+    },
+    80,
+    150,
+  );
+  group.add(chairs.group);
 
   // Buffer stops at every end of the line.
   const beamMat = new THREE.MeshStandardMaterial({ color: 0x8a2a1e, roughness: 0.8 });
@@ -205,5 +300,5 @@ export function createTrackMesh(track: Track, yards: Array<SmallYard['frame']> =
     }
   }
 
-  return group;
+  return { group, update: (camera) => chairs.update(camera) };
 }

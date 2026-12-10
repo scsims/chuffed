@@ -148,7 +148,10 @@ type WheelStyle = 'spoked' | 'disc' | 'holed';
 const CRANK_PHASE = { [-1]: 0, [1]: Math.PI / 2 } as Record<number, number>;
 /** Crank throw: half the 26 in stroke of both engines' cylinders. */
 const CRANK_THROW = 13 * INCH;
-const TYRE_DEPTH = 0.13;
+const TYRE_DEPTH = 0.15;
+/** The flange on the inner edge of each tyre: how far it stands proud of the tread, and how thick it is, m. */
+const FLANGE_DEPTH = 0.03;
+const FLANGE_THICKNESS = 0.028;
 
 /** A flat shape extruded `depth` along z, centred on z = 0. */
 function slab(shape: THREE.Shape, depth: number, curveSegments = 32): THREE.BufferGeometry {
@@ -201,8 +204,11 @@ function wheelGeometry(radius: number, style: WheelStyle, weightAt: number | nul
   const key = `${radius.toFixed(3)}:${style}:${weightAt?.toFixed(3) ?? '-'}`;
   const cached = wheelGeometries.get(key);
   if (cached) return cached;
-  const rimInner = radius * 0.86;
+  // A good solid tyre: deep across the face, and wide.
+  const rimInner = radius * 0.82;
   const parts = [slab(annulus(radius, rimInner), TYRE_DEPTH)];
+  // The rim's outer edge, chamfered off a little proud of the face.
+  parts.push(slab(annulus(radius - 0.012, rimInner - 0.015), TYRE_DEPTH + 0.03));
   const hub = new THREE.CylinderGeometry(radius * 0.19, radius * 0.22, 0.16, 20);
   hub.rotateX(Math.PI / 2);
   parts.push(hub);
@@ -259,6 +265,15 @@ const shared = <T extends THREE.Mesh>(m: T): T => {
 
 const AXLE = new THREE.CylinderGeometry(0.07, 0.07, 1.6, 8).rotateX(Math.PI / 2);
 
+/** The flange, a ring a little bigger than the tread, by radius. */
+const flanges = new Map<string, THREE.BufferGeometry>();
+function flangeGeometry(radius: number): THREE.BufferGeometry {
+  const key = radius.toFixed(3);
+  let g = flanges.get(key);
+  if (!g) flanges.set(key, (g = slab(annulus(radius + FLANGE_DEPTH, radius - 0.04), FLANGE_THICKNESS, 48)));
+  return g;
+}
+
 /**
  * A pair of wheels on their axle. For coupled wheels, `pinLength` is how far
  * each crank pin stands out from the wheel face: longer where a connecting
@@ -272,6 +287,10 @@ function wheelset(radius: number, style: WheelStyle, coupled: { pinLength: numbe
     const wheel = shared(new THREE.Mesh(wheelGeometry(radius, style, coupled ? crank + Math.PI : null), MATERIALS.wheel));
     wheel.position.z = side * WHEEL_GAUGE_HALF;
     g.add(wheel);
+    // The flange runs on the inside of the rail head, at the tyre's inner edge.
+    const flange = shared(new THREE.Mesh(flangeGeometry(radius), MATERIALS.wheel));
+    flange.position.z = side * (WHEEL_GAUGE_HALF - TYRE_DEPTH / 2 + FLANGE_THICKNESS / 2);
+    g.add(flange);
     if (coupled) {
       const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, coupled.pinLength, 10), MATERIALS.rod);
       pin.rotation.x = Math.PI / 2;
@@ -336,15 +355,20 @@ function motion(v: Vehicle, body: THREE.Group, coupled: number[], radius: number
 const CYLINDER_Y = 0.95;
 const CON_ROD = 2.45;
 
+/** How far the buffer beam stands proud of the frames' ends, so their faces never meet in one plane, m. */
+const BEAM_PROUD = 0.012;
+
 function buffers(group: THREE.Group, halfLength: number, beam = true) {
   for (const end of [-1, 1]) {
     for (const side of [-1, 1]) {
-      const x = end * (halfLength - BUFFER_LENGTH / 2);
+      // The shank runs from inside the beam to inside the head: no face of it
+      // lies in the plane of the beam's front or the head's back, which would flicker.
+      const x = end * (halfLength - BUFFER_LENGTH / 2 - 0.03);
       group.add(cylinderX(0.1, BUFFER_LENGTH, MATERIALS.ironwork, x, BUFFER_HEIGHT, side * BUFFER_SPREAD, 12));
       group.add(cylinderX(0.2, 0.05, MATERIALS.bufferHead, end * (halfLength - 0.025), BUFFER_HEIGHT, side * BUFFER_SPREAD));
     }
     if (beam) {
-      group.add(box(0.2, 0.35, 2.5, MATERIALS.bufferBeam, end * (halfLength - BUFFER_LENGTH - 0.1), BUFFER_HEIGHT, 0));
+      group.add(box(0.2, 0.35, 2.5, MATERIALS.bufferBeam, end * (halfLength - BUFFER_LENGTH - 0.1 + BEAM_PROUD), BUFFER_HEIGHT, 0));
     }
   }
 }
@@ -781,13 +805,34 @@ export const JINTY_CAB = {
 
 const SHEET = 0.05;
 
-/** A plate in the vehicle's yz plane (across the engine) with round holes, at `x`. */
-function crossPlate(width: number, bottom: number, top: number, holes: Array<{ z: number; y: number; r: number }>, x: number, m: THREE.Material) {
+/**
+ * A plate in the vehicle's yz plane (across the engine) with round holes, at
+ * `x`. With `roof` its top follows the curved roof up to the crown, so it
+ * meets the roof all the way across.
+ */
+function crossPlate(
+  width: number,
+  bottom: number,
+  top: number,
+  holes: Array<{ z: number; y: number; r: number }>,
+  x: number,
+  m: THREE.Material,
+  roof?: { halfWidth: number; rise: number },
+) {
   const s = new THREE.Shape();
   s.moveTo(-width, bottom);
   s.lineTo(width, bottom);
-  s.lineTo(width, top);
-  s.lineTo(-width, top);
+  if (roof) {
+    const R = (roof.halfWidth ** 2 + roof.rise ** 2) / (2 * roof.rise);
+    const y = (z: number) => top + roof.rise - R + Math.sqrt(R * R - z * z);
+    for (let k = 0; k <= 16; k++) {
+      const z = width - (2 * width * k) / 16;
+      s.lineTo(z, y(z));
+    }
+  } else {
+    s.lineTo(width, top);
+    s.lineTo(-width, top);
+  }
   s.closePath();
   for (const h of holes) {
     const p = new THREE.Path();
@@ -823,9 +868,11 @@ function cabShell(c: CabSpec): THREE.Group {
   const g = new THREE.Group();
   const look = c.lookout;
   // Spectacle plate, cut round the firebox (the backhead fills the gap below).
-  g.add(crossPlate(c.halfWidth, c.floor, c.eaves, [look, { ...look, z: -look.z }], c.front, MATERIALS.plate));
+  // The roof's underside, which the front and back sheets rise to meet.
+  const under = { halfWidth: c.halfWidth + 0.1, rise: c.rise };
+  g.add(crossPlate(c.halfWidth, c.floor, c.eaves, [look, { ...look, z: -look.z }], c.front, MATERIALS.plate, under));
   // Back sheet, with lookouts over the bunker.
-  g.add(crossPlate(c.halfWidth, c.backSheet, c.eaves, [{ z: 0.62, y: (c.backSheet + c.eaves) / 2 + 0.05, r: 0.16 }, { z: -0.62, y: (c.backSheet + c.eaves) / 2 + 0.05, r: 0.16 }], c.back, MATERIALS.plate));
+  g.add(crossPlate(c.halfWidth, c.backSheet, c.eaves, [{ z: 0.62, y: (c.backSheet + c.eaves) / 2 + 0.05, r: 0.16 }, { z: -0.62, y: (c.backSheet + c.eaves) / 2 + 0.05, r: 0.16 }], c.back, MATERIALS.plate, under));
   const length = c.front - c.back;
   for (const side of [-1, 1]) {
     const s = new THREE.Shape();
