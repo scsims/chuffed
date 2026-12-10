@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import type { SmallYard } from '../sim';
 import { PLATFORM_HEIGHT, type Material, type Terminus } from '../world';
 import { FACADES, facadeMaterial, MeshBuilder, type V3 } from './cityMesh';
-import { createLamps, GASLIGHT, glowAtNight, OIL, type Lamp } from './lighting';
+import { createLamps, GASLIGHT, glowAtNight, type Lamp } from './lighting';
 
 /**
  * The railway's larger buildings, each put together in its own frame and
@@ -29,6 +29,9 @@ type Key =
   | 'coping'
   | 'platformWall'
   | 'coal'
+  | 'enamel'
+  | 'enamelInside'
+  | 'brass'
   | 'lamp';
 
 /** Brick walls are textured with the city's facades: one tile per bay and storey. */
@@ -49,6 +52,33 @@ class Parts {
     this.box('lamp', at, [0.34, 0.42, 0.34]);
     this.box('iron', [at[0], at[1] + 0.27, at[2]], [0.42, 0.1, 0.42]);
     this.lamps.push({ x: at[0], y: at[1], z: at[2], ground, pool, halo, colour });
+  }
+
+  /**
+   * An industrial gas pendant at `at` (the mantle), hung from a drop pipe
+   * reaching up to `top`: a wide shallow reflector of green enamel, white
+   * inside, over a clear glass globe round the mantle, with a brass gas cock
+   * and the pipe's union above.
+   */
+  pendant(at: V3, top: number, ground: number, pool = 4.5): void {
+    const [x, y, z] = at;
+    const put = (k: Key, g: THREE.BufferGeometry, dy: number) => {
+      this.b(k).add(g, new THREE.Matrix4().makeTranslation(x, y + dy, z), 1);
+      g.dispose();
+    };
+    this.bar('iron', [x, y + 0.36, z], [x, top, z], 0.035);
+    // The cock and the union where the shade hangs from the pipe.
+    put('brass', new THREE.CylinderGeometry(0.035, 0.035, 0.07, 8), 0.33);
+    this.box('brass', [x + 0.05, y + 0.34, z], [0.08, 0.015, 0.015]);
+    put('iron', new THREE.CylinderGeometry(0.05, 0.06, 0.08, 10), 0.26);
+    // The reflector: a shallow cone, dark green outside and white within.
+    put('enamel', new THREE.ConeGeometry(0.36, 0.17, 20, 1, true), 0.14);
+    put('enamelInside', new THREE.ConeGeometry(0.345, 0.165, 20, 1, true), 0.13);
+    put('enamel', new THREE.TorusGeometry(0.36, 0.012, 4, 20).rotateX(Math.PI / 2), 0.055);
+    // The globe, its gallery, and the glowing mantle inside.
+    put('iron', new THREE.CylinderGeometry(0.075, 0.075, 0.03, 10), 0.06);
+    put('lamp', new THREE.SphereGeometry(0.09, 12, 8), -0.02);
+    this.lamps.push({ x, y, z, ground, pool, halo: 1.1 });
   }
 
   b(k: Key): MeshBuilder {
@@ -194,6 +224,9 @@ function material(k: Key): THREE.Material {
       coping: [0xc4bdac, 0.9, 0],
       platformWall: [0x5b3a2f, 0.95, 0],
       coal: [0x141414, 0.7, 0],
+      enamel: [0x1f3b2c, 0.35, 0],
+      enamelInside: [0xd8d2c0, 0.4, 0],
+      brass: [0x8a6a32, 0.45, 0.7],
     };
     const [color, roughness, metalness] = plain[k]!;
     m = new THREE.MeshStandardMaterial({ color, roughness, metalness, vertexColors: true, side: THREE.DoubleSide });
@@ -487,6 +520,7 @@ function trainshed(p: Parts, t: Terminus): void {
 }
 
 function platforms(p: Parts, t: Terminus): void {
+  const { springing, x1: shedEnd } = t.shed;
   for (const pl of t.platforms) {
     const len = pl.x1 - pl.x0;
     const cx = (pl.x0 + pl.x1) / 2;
@@ -498,9 +532,18 @@ function platforms(p: Parts, t: Terminus): void {
     // Lamps down the middle, and a seat or barrow here and there.
     for (let x = pl.x0 + 12; x < pl.x1 - 4; x += 18) {
       p.box('iron', [x, PLATFORM_HEIGHT + 1.6, cz], [0.12, 3.2, 0.12]);
-      p.lantern([x, PLATFORM_HEIGHT + 3.35, cz], PLATFORM_HEIGHT, 5);
+      p.lantern([x, PLATFORM_HEIGHT + 3.35, cz], PLATFORM_HEIGHT, 6);
       p.box('timber', [x + 6, PLATFORM_HEIGHT + 0.45, cz + 0.8], [1.8, 0.12, 0.45]);
       p.box('iron', [x + 6, PLATFORM_HEIGHT + 0.22, cz + 0.8], [1.6, 0.44, 0.06]);
+    }
+    // Under the trainshed, gas pendants hung on rods from the roof's ties,
+    // along both edges of the platform, between the posts: light for the
+    // carriage doors and the edge.
+    for (let x = pl.x0 + 21; x < Math.min(pl.x1, shedEnd) - 3; x += 18) {
+      for (const z of [pl.z0 + 1.3, pl.z1 - 1.3]) {
+        p.bar('iron', [x, PLATFORM_HEIGHT + 4.6, z], [x, springing, z], 0.04);
+        p.lantern([x, PLATFORM_HEIGHT + 4.3, z], PLATFORM_HEIGHT, 4.5, 1.6);
+      }
     }
   }
 }
@@ -534,6 +577,14 @@ function engineShed(p: Parts, t: Terminus): void {
   for (const c of spans) front.holes.push(openingPath({ u0: c - 2.1, u1: c + 2.1, v0: 0, v1: 5.6, arched: true }));
   // A lamp over each doorway.
   for (const c of spans) p.lantern([x0 - 0.45, 6.35, z0 + c], 0, 5);
+  // Inside, gas pendants down both sides of every road, over the walkways
+  // beside the pits, so the fitters and cleaners could see to work at night.
+  for (const r of roads) {
+    for (let x = x0 + 4.5, i = 0; x < x1 - 2; x += 9, i++) {
+      const z = r + (i % 2 === 0 ? 1 : -1) * 1.9;
+      p.pendant([x, 5.6, z], EAVES + 0.4, 0.13, 5);
+    }
+  }
   p.shape('sootyPlain', front, [x0, z0], [x0, z1], 0.6, tileOf('sootyPlain'));
   // A pitched roof over each road, with a smoke vent along the ridge.
   for (const r of roads) {
@@ -606,13 +657,12 @@ export function createGoodsShedMesh(frame: SmallYard['frame']): THREE.Group {
   p.b('slate').quad([x0, CANOPY.y, Z(z1)], [x1, CANOPY.y, Z(z1)], [x1, CANOPY.y - 0.5, Z(z1 + CANOPY.out)], [x0, CANOPY.y - 0.5, Z(z1 + CANOPY.out)], [0, 0, 1, 1], 1);
   p.box('timber', [(x0 + x1) / 2, CANOPY.y - 0.75, Z(z1 + CANOPY.out)], [x1 - x0, 0.5, 0.06]);
   for (let x = x0 + 3; x < x1; x += 7) p.bar('iron', [x, CANOPY.y - 1.8, Z(z1 + 0.25)], [x, CANOPY.y - 0.3, Z(z1 + CANOPY.out - 0.3)], 0.12);
-  // Paraffin lanterns inside, hung on rods from the roof: down the platform,
+  // Gas pendants inside, hung on drop pipes from the roof: down the platform,
   // and over the wagon road in every other bay, so goods can be handled after dark.
   const roofAt = (z: number) => RIDGE - (Math.abs(z - zm) / ((z1 - z0) / 2)) * (RIDGE - EAVES);
   for (let x = x0 + 5.5, i = 0; x < x1 - 3; x += 11, i++) {
     const hang = (z: number, y: number, ground: number, pool: number) => {
-      p.bar('iron', [x, y + 0.3, Z(z)], [x, roofAt(z) - 0.1, Z(z)], 0.03);
-      p.lantern([x, y, Z(z)], ground, pool, 1.3, OIL);
+      p.pendant([x, y, Z(z)], roofAt(z) - 0.1, ground, pool);
     };
     hang(PLATFORM.z0 + 1.6, 4.6, PLATFORM.h + 0.02, 4);
     if (i % 2 === 0) hang(road, 5.4, 0.14, 4.5);
