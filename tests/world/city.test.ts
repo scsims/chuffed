@@ -98,6 +98,7 @@ describe('city generator', () => {
       ...city.buildings.map((b) => ({ what: b.kind as string, pts: corners(b) })),
       ...city.chimneys.map((c) => ({ what: 'chimney', pts: corners({ ...c, length: c.baseRadius * 2, depth: c.baseRadius * 2, angle: 0 }) })),
       ...city.gasholders.map((g) => ({ what: 'gasholder', pts: corners({ ...g, length: g.radius * 2, depth: g.radius * 2, angle: 0 }) })),
+      ...city.tanks.map((t) => ({ what: 'tank', pts: corners({ ...t, length: t.radius * 2, depth: t.radius * 2, angle: 0 }) })),
     ];
     // Bucket by position so this stays quick.
     const grid = new Map<string, number[]>();

@@ -160,7 +160,7 @@ export function facadeTexture(f: Facade, windows: boolean): THREE.CanvasTexture 
 
 // ---- Building the meshes -----------------------------------------------------
 
-type Part = 'slate' | 'flatRoof' | 'glass' | 'pavement' | 'gasholder' | 'water' | 'towpath' | 'setts' | 'sign' | 'grass' | 'allotment' | 'shed' | 'railings' | 'bandstand';
+type Part = 'slate' | 'flatRoof' | 'glass' | 'pavement' | 'gasholder' | 'tank' | 'water' | 'towpath' | 'setts' | 'sign' | 'grass' | 'allotment' | 'shed' | 'railings' | 'bandstand';
 type Key = `${Material}` | `${Material}:plain` | Part;
 
 const PART_COLOURS: Record<Part, number> = {
@@ -176,6 +176,7 @@ const PART_COLOURS: Record<Part, number> = {
   railings: 0x1e2021,
   bandstand: 0x2f4a3a,
   gasholder: 0x4f5a52,
+  tank: 0x5a4334,
   water: 0x27302b,
   towpath: 0x5e584d,
 };
@@ -275,6 +276,18 @@ export function createCityMesh(city: City): THREE.Group {
     cap.dispose();
   }
   for (const g of city.gasholders) addGasholder(b, g);
+  // Works tanks: iron vats on a brick plinth, a lid on top.
+  for (const t of city.tanks) {
+    const plinth = new THREE.CylinderGeometry(t.radius + 0.3, t.radius + 0.3, 0.8, 20, 1, false);
+    const vat = new THREE.CylinderGeometry(t.radius, t.radius, t.height, 24, 1, false);
+    const lid = new THREE.ConeGeometry(t.radius + 0.1, 0.8, 24, 1, true);
+    b('sootyBrick:plain').add(plinth, new THREE.Matrix4().makeTranslation(t.x, 0.4, t.z), 0.8);
+    b('tank').add(vat, new THREE.Matrix4().makeTranslation(t.x, 0.8 + t.height / 2, t.z), 1);
+    b('tank').add(lid, new THREE.Matrix4().makeTranslation(t.x, 0.8 + t.height + 0.4, t.z), 0.85);
+    plinth.dispose();
+    vat.dispose();
+    lid.dispose();
+  }
   for (const bldg of city.buildings) if (bldg.sign) addSign(b('sign'), bldg);
   for (const a of city.allotments) addAllotments(b, a);
   for (const p of city.parks) addPark(b, p);
@@ -302,7 +315,7 @@ export function createCityMesh(city: City): THREE.Group {
         color: PART_COLOURS[part],
         vertexColors: true,
         roughness: part === 'water' ? 0.15 : part === 'glass' ? 0.3 : 0.95,
-        metalness: part === 'gasholder' ? 0.3 : 0,
+        metalness: part === 'gasholder' || part === 'tank' ? 0.3 : 0,
         side: THREE.DoubleSide,
       });
     } else {
@@ -436,8 +449,9 @@ function tintOf(bldg: Building): number {
 function addBuilding(b: (k: Key) => MeshBuilder, bldg: Building): void {
   const P = framer(bldg);
   const f = FACADES[bldg.material];
-  const walls = b(bldg.material);
   const plain = b(`${bldg.material}:plain`);
+  // Kilns, sheds, depots and foundries have no rows of windows: they're lit from the roof.
+  const walls = bldg.kind === 'kiln' || bldg.kind === 'shed' || bldg.kind === 'depot' || bldg.kind === 'foundry' ? plain : b(bldg.material);
   const tint = tintOf(bldg);
   const L = bldg.length / 2;
   const D = bldg.depth / 2;
@@ -496,6 +510,43 @@ function addBuilding(b: (k: Key) => MeshBuilder, bldg: Building): void {
       }
       break;
     }
+    case 'monitor': {
+      // A pitched roof with a glazed lantern along the ridge, to light and air a casting shop.
+      slate.quad(P(-L - eave, H, D + eave), P(L + eave, H, D + eave), P(L + eave, H + rise, 0), P(-L - eave, H + rise, 0), [0, 0, 1, 1], tint);
+      slate.quad(P(L + eave, H, -D - eave), P(-L - eave, H, -D - eave), P(-L - eave, H + rise, 0), P(L + eave, H + rise, 0), [0, 0, 1, 1], tint);
+      walls.tri(P(-L, H, -D), P(-L, H, D), P(-L, H + rise, 0), [0, v(0), u(bldg.depth), v(0), u(D), v(rise)], tint);
+      walls.tri(P(L, H, D), P(L, H, -D), P(L, H + rise, 0), [0, v(0), u(bldg.depth), v(0), u(D), v(rise)], tint);
+      const w = Math.min(D * 0.35, 3);
+      const ll = L * 0.85;
+      const foot = H + rise * (1 - w / D);
+      const top = H + rise + 1.2;
+      const glass = b('glass');
+      glass.quad(P(-ll, foot, w), P(ll, foot, w), P(ll, top, w), P(-ll, top, w), [0, 0, 1, 1], 1);
+      glass.quad(P(ll, foot, -w), P(-ll, foot, -w), P(-ll, top, -w), P(ll, top, -w), [0, 0, 1, 1], 1);
+      const cap = w * ROOF_PITCH + 0.4;
+      slate.quad(P(-ll - 0.3, top, w + 0.3), P(ll + 0.3, top, w + 0.3), P(ll + 0.3, top + cap, 0), P(-ll - 0.3, top + cap, 0), [0, 0, 1, 1], tint);
+      slate.quad(P(ll + 0.3, top, -w - 0.3), P(-ll - 0.3, top, -w - 0.3), P(-ll - 0.3, top + cap, 0), P(ll + 0.3, top + cap, 0), [0, 0, 1, 1], tint);
+      for (const e of [-1, 1]) plain.quad(P(e * ll, foot, e * w), P(e * ll, foot, -e * w), P(e * ll, top, -e * w), P(e * ll, top, e * w), [0, 0, 1, 1], tint);
+      break;
+    }
+    case 'ridged': {
+      // Several pitched spans side by side across the depth, gables to the ends.
+      const n = Math.max(2, bldg.spans ?? Math.round(bldg.depth / 12));
+      const sd = bldg.depth / n;
+      const r = Math.min((sd / 2) * ROOF_PITCH, 4);
+      for (let k = 0; k < n; k++) {
+        const z0 = -D + k * sd;
+        const z1 = z0 + sd;
+        const zm = (z0 + z1) / 2;
+        const e0 = k === 0 ? eave : 0;
+        const e1 = k === n - 1 ? eave : 0;
+        slate.quad(P(-L - eave, H, z1 + e1), P(L + eave, H, z1 + e1), P(L + eave, H + r, zm), P(-L - eave, H + r, zm), [0, 0, 1, 1], tint);
+        slate.quad(P(L + eave, H, z0 - e0), P(-L - eave, H, z0 - e0), P(-L - eave, H + r, zm), P(L + eave, H + r, zm), [0, 0, 1, 1], tint);
+        walls.tri(P(-L, H, z0), P(-L, H, z1), P(-L, H + r, zm), [0, v(0), u(sd), v(0), u(sd / 2), v(r)], tint);
+        walls.tri(P(L, H, z1), P(L, H, z0), P(L, H + r, zm), [0, v(0), u(sd), v(0), u(sd / 2), v(r)], tint);
+      }
+      break;
+    }
     case 'sawtooth': {
       // North lights: each tooth a slate slope rising to a glazed face.
       const teeth = Math.max(1, Math.round(bldg.length / 8));
@@ -512,6 +563,20 @@ function addBuilding(b: (k: Key) => MeshBuilder, bldg: Building): void {
       }
       break;
     }
+  }
+
+  // A malt kiln's cowl, on the peak of its pyramid roof.
+  if (bldg.kind === 'kiln') {
+    box(plain, P, 0, H + rise - 0.8, 0, 1.8, 2.6, 1.8, tint * 0.75);
+    box(slate, P, 0, H + rise + 1.8, 0, 2.4, 0.5, 2.4, tint);
+  }
+  // A works' square stack against the back wall.
+  if (bldg.stack) box(plain, P, bldg.stack.offset, 0, -D - 0.9, 1.8, H + rise + bldg.stack.height, 1.8, tint * 0.85);
+  // A warehouse's hoist: a timber lucam jutting from the top of the street front.
+  if (bldg.lucam) {
+    const lh = Math.min(H * 0.5, 7);
+    box(b('shed'), P, bldg.lucam.offset, H - lh + 0.6, D + 0.75, 2.6, lh, 1.5, 1);
+    box(slate, P, bldg.lucam.offset, H + 0.6, D + 0.55, 3, 0.25, 2.1, tint);
   }
 
   // Chimney stacks along the ridge of houses and tenements.

@@ -9,15 +9,24 @@ import { bridgeClearance, type Bridge } from './bridges';
  * points), each with its own character, street grid and angle:
  *
  * - industrial: cotton mills five to seven storeys high with an engine
- *   house and a tall round chimney, canal-side warehouses, north-light
- *   ("sawtooth") roofed works, and a gasworks or two. Close to the railway
- *   and the canal, as they were.
+ *   house and a tall round chimney, and a gasworks or two; otherwise each
+ *   block is split into plots, one firm to each: canal warehouses with
+ *   their hoists, north-light ("sawtooth") roofed works, small factories,
+ *   foundries under lanterned roofs, multi-span depots, a brewery with its
+ *   maltings and kilns, chemical and dye works with their tanks, and open
+ *   yards. Only some have a tall chimney. Close to the railway and the
+ *   canal, as they were.
  * - terraces: Manchester's red-brick two-up two-down rows, back to back
  *   across a yard and back alley, with a pub on the odd corner and a church
  *   in each neighbourhood.
  * - tenements: Glasgow's four-storey sandstone tenements, red or blond, built
  *   round the edge of each block with a back court in the middle.
  * - centre: tall warehouses and offices, and a town hall with a clock tower.
+ *
+ * Across the town a slowly varying "character" (how old, how well off)
+ * shifts the houses from block to block: wider or narrower, two storeys
+ * or three, brighter or sootier brick. And small works are tucked in
+ * among the houses, as they were.
  *
  * Streets are the gaps between blocks. Nothing is built within the
  * railway's corridor or the canal's.
@@ -51,8 +60,22 @@ export type BuildingKind =
   | 'cinema'
   | 'chapel'
   | 'club'
-  | 'villa';
-export type Roof = 'pitched' | 'flat' | 'sawtooth' | 'hipped';
+  | 'villa'
+  | 'factory'
+  | 'foundry'
+  | 'depot'
+  | 'brewhouse'
+  | 'maltings'
+  | 'kiln'
+  | 'shed'
+  | 'bank'
+  | 'store';
+/**
+ * pitched, hipped, flat (behind a parapet), sawtooth (north lights),
+ * monitor (pitched, with a glazed lantern along the ridge) and ridged
+ * (several pitched spans side by side, valley gutters between).
+ */
+export type Roof = 'pitched' | 'flat' | 'sawtooth' | 'hipped' | 'monitor' | 'ridged';
 export type SignKind = 'shop' | 'pub' | 'cinema' | 'club' | 'baths';
 
 export interface Building {
@@ -80,6 +103,20 @@ export interface Building {
   sign?: { kind: SignKind; front: 1 | -1; variant: number };
   /** A tower within the footprint: church or town hall. `offset` is along the length from the centre. */
   tower?: { offset: number; size: number; height: number; spire: boolean };
+  /** A square brick stack against the back wall, `offset` along the length, rising `height` above the eaves. */
+  stack?: { offset: number; height: number };
+  /** A warehouse's hoist (a lucam): a timber box jutting from the top of the street front, `offset` along the length. */
+  lucam?: { offset: number };
+  /** A ridged roof's number of spans. */
+  spans?: number;
+}
+
+/** A works tank: vats, acid and the like, on a low brick base. */
+export interface Tank {
+  x: number;
+  z: number;
+  radius: number;
+  height: number;
 }
 
 /** A free-standing round mill or works chimney. */
@@ -185,6 +222,7 @@ export interface City {
   buildings: Building[];
   chimneys: Chimney[];
   gasholders: Gasholder[];
+  tanks: Tank[];
   allotments: Allotments[];
   parks: Park[];
   canal: Canal;
@@ -278,7 +316,8 @@ export function generateCity(options: CityOptions): City {
   }
 
   const districts = placeDistricts(rng, bounds, rail, canalField, line, canal);
-  const city: City = { seed: options.seed, bounds, districts, blocks: [], buildings: [], chimneys: [], gasholders: [], allotments: [], parks: [], canal, bridges, structures: [], powerLines: [], vents: [] };
+  character = characterField(options.seed);
+  const city: City = { seed: options.seed, bounds, districts, blocks: [], buildings: [], chimneys: [], gasholders: [], tanks: [], allotments: [], parks: [], canal, bridges, structures: [], powerLines: [], vents: [] };
 
   const nearestDistrict = (x: number, z: number) => {
     let best = 0;
@@ -452,10 +491,11 @@ export function generateCity(options: CityOptions): City {
         pumpingStation(rng, f, d, city);
         break;
       case 'terraces':
-        terraces(rng, f, city);
-        break;
       case 'tenements':
-        tenements(rng, f, d, city);
+        if (!mixedIn(rng, f, d, city)) {
+          if (d.kind === 'terraces') terraces(rng, f, city);
+          else tenements(rng, f, d, city);
+        }
         break;
       case 'industrial':
         industrial(rng, f, near, city);
@@ -647,6 +687,53 @@ function fitBlock(f: Frame, depth: number, test: (f: Frame) => 'ok' | 'outside' 
 
 // ---- Filling blocks ---------------------------------------------------------
 
+/**
+ * The neighbourhood's character at a point, 0–1: low is old, poor and
+ * sooty, high newer and better off. Smooth noise varying over a few
+ * hundred metres, so neighbouring blocks are alike and distant ones not.
+ * Set for each city as it's built.
+ */
+let character: (x: number, z: number) => number = () => 0.5;
+
+function characterField(seed: number): (x: number, z: number) => number {
+  const cell = 260;
+  const hash = (i: number, j: number) => {
+    let h = Math.imul(i, 374761393) ^ Math.imul(j, 668265263) ^ Math.imul(seed, 1274126177);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+  return (x, z) => {
+    const gx = x / cell;
+    const gz = z / cell;
+    const i = Math.floor(gx);
+    const j = Math.floor(gz);
+    const fx = smooth(gx - i);
+    const fz = smooth(gz - j);
+    const a = hash(i, j) + (hash(i + 1, j) - hash(i, j)) * fx;
+    const b = hash(i, j + 1) + (hash(i + 1, j + 1) - hash(i, j + 1)) * fx;
+    return a + (b - a) * fz;
+  };
+}
+
+/**
+ * Small works among the houses: a factory, depot or yard taking one end of
+ * a residential block, the houses on the rest. More of them in the older,
+ * poorer streets. Whether it did.
+ */
+function mixedIn(rng: Rng, f: Frame, d: District, city: City): boolean {
+  if (f.length < 75 || f.depth < 30) return false;
+  if (!chance(rng, 0.05 + 0.2 * (1 - character(f.x, f.z)))) return false;
+  const w = Math.min(f.length - 35, range(rng, 34, 52));
+  const end = chance(rng, 0.5) ? 1 : -1;
+  firm(rng, along(f, end * (f.length / 2 - w / 2), w), weighted(rng, [['factory', 0.4], ['depot', 0.2], ['yard', 0.25], ['works', 0.15]] as const), false, city);
+  const rest = f.length - w - 4;
+  const houses = along(f, -end * (f.length / 2 - rest / 2), rest);
+  if (d.kind === 'terraces') terraces(rng, houses, city);
+  else tenements(rng, houses, d, city);
+  return true;
+}
+
 /** Add a building placed in a block's own frame. */
 function put(
   city: City,
@@ -675,8 +762,13 @@ function chimney(rng: Rng, city: City, f: Frame, lx: number, lz: number, tall: b
 
 /** Rows of two-up two-down houses along both long sides, back to back across the yards. */
 function terraces(rng: Rng, f: Frame, city: City): void {
-  const depth = 8.5;
-  const house = 5;
+  // The streets differ with their age and who they were built for.
+  const ch = character(f.x, f.z);
+  const tall = ch > 0.72 && chance(rng, 0.6);
+  const depth = tall ? 9.5 : 8.5;
+  const house = ch > 0.65 ? range(rng, 5.4, 6.2) : ch < 0.3 ? range(rng, 4.3, 4.8) : range(rng, 4.8, 5.4);
+  const height = tall ? 9.6 : range(rng, 6.2, 7);
+  const material: Material = ch < 0.3 || chance(rng, 0.12) ? 'sootyBrick' : 'redBrick';
   // A shallow block (cut short by the railway) has room for one row only.
   const rows = f.depth >= 2 * depth + 4 ? [-1, 1] : f.depth >= depth + 1 ? [0] : [];
   for (const side of rows) {
@@ -717,13 +809,15 @@ function terraces(rng: Rng, f: Frame, city: City): void {
         kind: 'terrace',
         length: run,
         depth,
-        height: 6.6,
-        storeys: 2,
+        height,
+        storeys: tall ? 3 : 2,
         roof: 'pitched',
-        material: 'redBrick',
+        material,
         tint: rng(),
       });
       x += run + 1.5; // a ginnel between runs
+      // Now and then a gap: a builder's yard, a bombed-out or never-built plot.
+      if (chance(rng, 0.06)) x += range(rng, 6, 14);
     }
   }
 }
@@ -825,8 +919,11 @@ function leisure(rng: Rng, f: Frame, what: 'baths' | 'cinema' | 'chapel' | 'club
 /** Sandstone tenements round the edge of the block, a back court inside. */
 function tenements(rng: Rng, f: Frame, d: District, city: City): void {
   const depth = 12;
-  const storeys = chance(rng, 0.25) ? 5 : 4;
+  const ch = character(f.x, f.z);
+  const storeys = chance(rng, 0.1 + 0.4 * ch) ? 5 : ch < 0.25 && chance(rng, 0.5) ? 3 : 4;
   const height = storeys * 3.5;
+  // Red sandstone or blond, by the street, and the oldest black with soot.
+  const stone: Material = d.stone === 'stone' ? 'stone' : ch > 0.62 ? 'blondSandstone' : ch < 0.38 ? 'redSandstone' : d.stone;
   const range_ = (length: number, place: (offset: number, len: number) => void) => {
     // Split each side into closes of differing tint.
     let at = -length / 2;
@@ -836,7 +933,7 @@ function tenements(rng: Rng, f: Frame, d: District, city: City): void {
       at += len;
     }
   };
-  const common = { kind: 'tenement' as const, depth, height, storeys, roof: 'pitched' as const, material: d.stone };
+  const common = { kind: 'tenement' as const, depth, height, storeys, roof: 'pitched' as const, material: ch < 0.15 ? ('sootyBrick' as Material) : stone };
   if (f.depth < 2 * depth + 4 || f.length < 2 * depth + 4) {
     // A shallow or narrow block: one range down the middle, the long way.
     if (f.length >= f.depth) {
@@ -852,15 +949,45 @@ function tenements(rng: Rng, f: Frame, d: District, city: City): void {
   }
 }
 
-/** Mills, warehouses or works, with their chimneys. */
+/**
+ * An industrial block: a cotton mill on its own, or split into plots
+ * along its length, a different firm on each.
+ */
 function industrial(rng: Rng, f: Frame, byCanal: boolean, city: City): void {
-  const kind = weighted(
-    rng,
-    byCanal
-      ? ([['mill', 0.6], ['warehouse', 0.25], ['works', 0.15]] as const)
-      : ([['works', 0.45], ['mill', 0.3], ['warehouse', 0.25]] as const),
-  );
-  if (kind === 'mill' && f.length >= 70 && f.depth >= 45) {
+  if (f.length >= 70 && f.depth >= 45 && chance(rng, byCanal ? 0.5 : 0.2)) {
+    mill(rng, f, city);
+    return;
+  }
+  if (f.length < 40 || f.depth < 30) {
+    firm(rng, f, 'warehouse', byCanal, city);
+    return;
+  }
+  const kinds: ReadonlyArray<readonly [Firm, number]> = byCanal
+    ? [['warehouse', 0.35], ['works', 0.1], ['factory', 0.15], ['foundry', 0.08], ['depot', 0.08], ['brewery', 0.08], ['chemical', 0.08], ['yard', 0.08]]
+    : [['warehouse', 0.15], ['works', 0.18], ['factory', 0.2], ['foundry', 0.12], ['depot', 0.1], ['brewery', 0.06], ['chemical', 0.09], ['yard', 0.1]];
+  for (const [offset, length] of plots(rng, f.length, 30, 62)) firm(rng, along(f, offset, length - 3), weighted(rng, kinds), byCanal, city);
+}
+
+/** Split a length into plots between `min` and `max` long: their centres (from the middle) and lengths. */
+function plots(rng: Rng, total: number, min: number, max: number): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  let x = -total / 2;
+  while (x < total / 2 - 0.5) {
+    let w = range(rng, min, max);
+    if (total / 2 - x - w < min) w = total / 2 - x;
+    out.push([x + w / 2, w]);
+    x += w;
+  }
+  return out;
+}
+
+/** Part of a block: `length` long, centred `offset` along it, the full depth. */
+function along(f: Frame, offset: number, length: number): Frame {
+  return { ...f, ...toWorld(f, f.angle, offset, 0), length };
+}
+
+/** A cotton mill: the mill itself on the street, its engine house and chimney in the yard behind, and an older mill or stores at the back. */
+function mill(rng: Rng, f: Frame, city: City): void {
     const length = Math.min(f.length - 16, range(rng, 60, 105));
     const depth = Math.min(f.depth - 22, range(rng, 20, 28));
     const storeys = intRange(rng, 4, 7);
@@ -869,7 +996,8 @@ function industrial(rng: Rng, f: Frame, byCanal: boolean, city: City): void {
     // Engine house and chimney behind, in the mill yard.
     const behind = front - depth / 2 - 8;
     put(city, f, -length / 2 + 9, behind, { kind: 'engineHouse', length: 12, depth: 9, height: 11, storeys: 1, roof: 'pitched', material: 'millBrick', tint: rng(), turn: true });
-    if (behind - 14 > -f.depth / 2 + 4) chimney(rng, city, f, -length / 2 + 9, behind - 12, true);
+    // Most still steamed, with their chimney; a few had gone over to the grid.
+    if (behind - 14 > -f.depth / 2 + 4 && chance(rng, 0.8)) chimney(rng, city, f, -length / 2 + 9, behind - 12, true);
     // Along the back: a second, older mill, or warehouses and stores.
     const back = -f.depth / 2 + 10;
     const room = front - depth / 2 - (back + 9);
@@ -888,28 +1016,149 @@ function industrial(rng: Rng, f: Frame, byCanal: boolean, city: City): void {
         tint: rng(),
       });
     }
-    return;
+}
+
+type Firm = 'warehouse' | 'works' | 'factory' | 'foundry' | 'depot' | 'brewery' | 'chemical' | 'yard';
+
+/** One firm's premises on a plot, its front to the street (+depth). */
+function firm(rng: Rng, f: Frame, kind: Firm, byCanal: boolean, city: City): void {
+  const L = f.length;
+  const D = f.depth;
+  const front = (depth: number, set = 2) => D / 2 - depth / 2 - set;
+  const brick = (): Material => weighted(rng, [['sootyBrick', 0.5], ['redBrick', 0.35], ['millBrick', 0.15]] as const);
+  switch (kind) {
+    case 'warehouse': {
+      // Four to six storeys of stores, a hoist on the street, perhaps a second range behind.
+      const storeys = intRange(rng, 3, 6);
+      const depth = Math.min(D - 8, range(rng, 18, 28));
+      const length = L - 2;
+      put(city, f, 0, front(depth), {
+        kind: 'warehouse',
+        length,
+        depth,
+        height: storeys * 3.4,
+        storeys,
+        roof: weighted(rng, [['flat', 0.35], ['hipped', 0.3], ['pitched', 0.35]] as const),
+        material: brick(),
+        tint: rng(),
+        lucam: byCanal || chance(rng, 0.5) ? { offset: range(rng, -length / 4, length / 4) } : undefined,
+      });
+      const rest = D - depth - 14;
+      if (rest >= 10 && chance(rng, 0.6)) {
+        const s2 = intRange(rng, 2, 4);
+        put(city, f, range(rng, -3, 3), -D / 2 + rest / 2 + 1, { kind: 'warehouse', length: L - range(rng, 6, 16), depth: rest, height: s2 * 3.3, storeys: s2, roof: 'pitched', material: brick(), tint: rng() });
+      }
+      return;
+    }
+    case 'works': {
+      // A north-light shed behind an office range, its boiler chimney beside.
+      put(city, f, 0, -6, { kind: 'works', length: L - 4, depth: D - 24, height: range(rng, 6.5, 8.5), storeys: 1, roof: 'sawtooth', material: 'sootyBrick', tint: rng() });
+      put(city, f, chance(rng, 0.5) ? 0 : -L / 4, D / 2 - 6, { kind: 'office', length: Math.min(36, L - 16), depth: 9, height: 7, storeys: 2, roof: 'pitched', material: 'redBrick', tint: rng() });
+      if (chance(rng, 0.3)) chimney(rng, city, f, L / 2 - 3, D / 2 - 7, false);
+      return;
+    }
+    case 'factory': {
+      // Two to four storeys on the street, a single-storey shop behind, a square stack.
+      const storeys = intRange(rng, 2, 4);
+      const depth = Math.min(D - 20, range(rng, 13, 20));
+      const height = storeys * 3.6;
+      const roof = weighted(rng, [['pitched', 0.45], ['ridged', 0.25], ['flat', 0.3]] as const);
+      put(city, f, 0, front(depth), {
+        kind: 'factory',
+        length: L - 2,
+        depth,
+        height,
+        storeys,
+        roof,
+        spans: roof === 'ridged' ? 2 : undefined,
+        material: brick(),
+        tint: rng(),
+        stack: chance(rng, 0.6) ? { offset: range(rng, -L / 3, L / 3), height: range(rng, 5, 10) } : undefined,
+      });
+      const rest = D - depth - 10;
+      if (rest >= 10) put(city, f, 0, -D / 2 + rest / 2 + 2, { kind: 'shed', length: L - range(rng, 4, 14), depth: rest, height: range(rng, 4.5, 6), storeys: 1, roof: chance(rng, 0.5) ? 'sawtooth' : 'ridged', spans: 2, material: 'sootyBrick', tint: rng() });
+      return;
+    }
+    case 'foundry': {
+      // A tall casting shop under a lanterned roof, a pattern shop and office on the street.
+      const depth = Math.min(D - 16, range(rng, 22, 30));
+      put(city, f, 0, -D / 2 + depth / 2 + 3, {
+        kind: 'foundry',
+        length: L - 4,
+        depth,
+        height: range(rng, 9, 13),
+        storeys: 1,
+        roof: 'monitor',
+        material: 'sootyBrick',
+        tint: rng(),
+        stack: chance(rng, 0.6) ? { offset: range(rng, -L / 3, L / 3), height: range(rng, 6, 12) } : undefined,
+      });
+      put(city, f, -L / 2 + 10, D / 2 - 5, { kind: 'office', length: Math.min(18, L - 8), depth: 8, height: 6.8, storeys: 2, roof: 'hipped', material: 'redBrick', tint: rng() });
+      if (chance(rng, 0.15)) chimney(rng, city, f, L / 2 - 5, D / 2 - 6, false);
+      return;
+    }
+    case 'depot': {
+      // A carrier's or tramway depot: wide sheds of several spans, the office on the corner.
+      const spans = intRange(rng, 3, 5);
+      put(city, f, 0, -4, { kind: 'depot', length: L - 4, depth: D - 16, height: range(rng, 5.5, 7.5), storeys: 1, roof: 'ridged', spans, material: brick(), tint: rng() });
+      put(city, f, L / 2 - 7, D / 2 - 5, { kind: 'office', length: 12, depth: 8, height: 7, storeys: 2, roof: 'pitched', material: 'redBrick', tint: rng() });
+      return;
+    }
+    case 'brewery': {
+      if (L < 45 || D < 44) return firm(rng, f, 'factory', byCanal, city);
+      // The brewhouse tower at one end; the maltings along the back with their kilns; offices on the street.
+      const end = chance(rng, 0.5) ? 1 : -1;
+      const bh = 18;
+      const storeys = intRange(rng, 4, 5);
+      put(city, f, end * (L / 2 - bh / 2 - 1), D / 2 - bh / 2 - 2, {
+        kind: 'brewhouse',
+        length: bh,
+        depth: bh,
+        height: storeys * 4,
+        storeys,
+        roof: 'hipped',
+        material: 'redBrick',
+        tint: rng(),
+        tower: { offset: 0, size: 7, height: storeys * 4 + range(rng, 6, 10), spire: false },
+      });
+      const kilns = L >= 70 ? 2 : 1;
+      const mLength = L - kilns * 11 - 4;
+      const mz = -D / 2 + 7;
+      put(city, f, -end * (L / 2 - mLength / 2 - 1), mz, { kind: 'maltings', length: mLength, depth: 12, height: 9.5, storeys: 3, roof: 'pitched', material: 'sootyBrick', tint: rng() });
+      for (let k = 0; k < kilns; k++) {
+        put(city, f, end * (L / 2 - 6 - k * 11), mz, { kind: 'kiln', length: 10, depth: 10, height: 10, storeys: 2, roof: 'hipped', material: 'sootyBrick', tint: rng() });
+      }
+      put(city, f, -end * (L / 2 - 12), D / 2 - 5, { kind: 'office', length: 20, depth: 8, height: 7.2, storeys: 2, roof: 'hipped', material: 'redBrick', tint: rng() });
+      if (chance(rng, 0.5)) chimney(rng, city, f, 0, 2, false);
+      return;
+    }
+    case 'chemical': {
+      // Dye or chemical works: sheds, tanks in the yard, a chimney for the fumes.
+      const depth = Math.min(D - 20, 16);
+      // The range stops short, leaving the chimney a corner of its own.
+      put(city, f, -3, D / 2 - depth / 2 - 2, { kind: 'works', length: L - 10, depth, height: range(rng, 6, 9), storeys: 2, roof: 'pitched', material: 'sootyBrick', tint: rng() });
+      const n = Math.max(1, Math.min(5, Math.floor((L - 8) / 11)));
+      const r = range(rng, 3, 4.5);
+      for (let k = 0; k < n; k++) {
+        const c = toWorld(f, f.angle, -L / 2 + 6 + r + k * ((L - 12 - 2 * r) / Math.max(1, n - 1)), -D / 2 + r + 5);
+        city.tanks.push({ ...c, radius: r * range(rng, 0.8, 1), height: range(rng, 4, 8) });
+      }
+      if (chance(rng, 0.55)) chimney(rng, city, f, L / 2 - 2.5, 1, false);
+      return;
+    }
+    case 'yard': {
+      // A coal merchant's or builder's yard: a house and office on the corner, open sheds round the back, the rest open ground.
+      const end = chance(rng, 0.5) ? 1 : -1;
+      put(city, f, end * (L / 2 - 5), D / 2 - 5, { kind: 'office', length: 9, depth: 8, height: 6.6, storeys: 2, roof: 'pitched', material: 'redBrick', tint: rng() });
+      const sheds = intRange(rng, 1, 3);
+      for (let k = 0; k < sheds; k++) {
+        const len = Math.min(L / sheds - 2, range(rng, 10, 20));
+        if (len < 5) break;
+        put(city, f, -L / 2 + (k + 0.5) * (L / sheds), -D / 2 + 5, { kind: 'shed', length: len, depth: 7, height: range(rng, 3.2, 4.2), storeys: 1, roof: 'pitched', material: 'sootyBrick', tint: rng() });
+      }
+      return;
+    }
   }
-  if (kind === 'warehouse' || f.length < 40 || f.depth < 30) {
-    const storeys = intRange(rng, 4, 6);
-    const depth = Math.min(f.depth - 8, range(rng, 22, 32));
-    put(city, f, 0, f.depth / 2 - depth / 2 - 3, {
-      kind: 'warehouse',
-      length: f.length - 10,
-      depth,
-      height: storeys * 3.5,
-      storeys,
-      roof: chance(rng, 0.5) ? 'flat' : 'hipped',
-      material: 'sootyBrick',
-      tint: rng(),
-    });
-    return;
-  }
-  // Works: a big north-light shed with an office range at the front.
-  put(city, f, 0, -6, { kind: 'works', length: f.length - 10, depth: f.depth - 24, height: 7.5, storeys: 1, roof: 'sawtooth', material: 'sootyBrick', tint: rng() });
-  put(city, f, 0, f.depth / 2 - 6, { kind: 'office', length: Math.min(40, f.length - 20), depth: 9, height: 7, storeys: 2, roof: 'pitched', material: 'redBrick', tint: rng() });
-  // Chimney in the front corner, beside the offices (which stop 10 m short of the end).
-  if (chance(rng, 0.5)) chimney(rng, city, f, f.length / 2 - 5.5, f.depth / 2 - 7, false);
 }
 
 function gasworks(rng: Rng, f: Frame, city: City): void {
@@ -1040,40 +1289,52 @@ function runPowerLine(city: City, from: Structure, centre: Vec2, rail: PointFiel
 }
 
 function centre(rng: Rng, f: Frame, d: District, city: City): void {
-  // Warehouses and offices round the block, palazzo-style, five or six storeys.
+  // Round the block, plot by plot: warehouses palazzo-style, offices,
+  // banks and a department store, each built when and how its owner chose.
   const depth = Math.min(16, f.depth / 2 - 1);
   if (depth < 8) {
     // Too shallow to build round: one range down the middle.
     put(city, f, 0, 0, { kind: 'warehouse', length: f.length - 2, depth: f.depth - 2, height: 20, storeys: 5, roof: 'flat', material: 'sootyBrick', tint: rng() });
     return;
   }
+  const material = (): Material => weighted(rng, [[d.stone, 0.3], ['sootyBrick', 0.25], ['redBrick', 0.2], ['blondSandstone', 0.1], ['stone', 0.15]] as const);
   for (const side of [-1, 1]) {
-    const pieces = intRange(rng, 1, 3);
-    for (let i = 0; i < pieces; i++) {
-      const len = f.length / pieces;
-      const storeys = intRange(rng, 5, 6);
-      put(city, f, -f.length / 2 + len * (i + 0.5), side * (f.depth / 2 - depth / 2), {
-        kind: 'warehouse',
-        length: len - 0.5,
+    const list = plots(rng, f.length, 12, 30);
+    list.forEach(([offset, len], i) => {
+      const kind = weighted(rng, len > 24 ? ([['warehouse', 0.4], ['office', 0.2], ['store', 0.3], ['bank', 0.1]] as const) : ([['warehouse', 0.45], ['office', 0.35], ['bank', 0.2]] as const));
+      const storeys = kind === 'bank' ? intRange(rng, 2, 3) : kind === 'store' ? intRange(rng, 4, 6) : kind === 'office' ? intRange(rng, 3, 6) : intRange(rng, 4, 7);
+      const height = storeys * (kind === 'bank' ? 5 : kind === 'warehouse' ? 3.8 : 4);
+      const corner = i === 0 || i === list.length - 1;
+      const tower = corner && chance(rng, 0.25) ? { offset: (i === 0 ? -1 : 1) * (len / 2 - 3.5), size: 6.5, height: height + range(rng, 5, 10), spire: chance(rng, 0.5) } : undefined;
+      put(city, f, offset, side * (f.depth / 2 - depth / 2), {
+        kind,
+        length: len - 0.3,
+        depth: kind === 'bank' ? depth : depth - (chance(rng, 0.3) ? 2 : 0),
+        height,
+        storeys,
+        roof: kind === 'bank' ? 'hipped' : weighted(rng, [['hipped', 0.4], ['flat', 0.4], ['pitched', 0.2]] as const),
+        material: kind === 'bank' ? (d.stone === 'stone' ? 'stone' : 'blondSandstone') : material(),
+        tint: rng(),
+        tower,
+      });
+    });
+    // The ends: offices, one or two.
+    const span = f.depth - 2 * depth - 0.5;
+    const pieces = span > 24 && chance(rng, 0.5) ? 2 : 1;
+    for (let k = 0; k < pieces; k++) {
+      const storeys = intRange(rng, 3, 5);
+      put(city, f, side * (f.length / 2 - depth / 2), -span / 2 + (k + 0.5) * (span / pieces), {
+        kind: 'office',
+        length: span / pieces - 0.3,
         depth,
         height: storeys * 4,
         storeys,
-        roof: chance(rng, 0.6) ? 'hipped' : 'flat',
-        material: chance(rng, 0.5) ? d.stone : 'sootyBrick',
+        roof: chance(rng, 0.5) ? 'flat' : 'hipped',
+        material: material(),
         tint: rng(),
+        turn: true,
       });
     }
-    put(city, f, side * (f.length / 2 - depth / 2), 0, {
-      kind: 'office',
-      length: f.depth - 2 * depth - 0.5,
-      depth,
-      height: 18,
-      storeys: 4,
-      roof: 'flat',
-      material: d.stone,
-      tint: rng(),
-      turn: true,
-    });
   }
 }
 

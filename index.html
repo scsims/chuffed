@@ -13,6 +13,41 @@
     <div id="signalbox"></div>
     <div id="views"></div>
     <div id="cabtip"></div>
+    <script>
+      // Show the first error on screen rather than leaving a blank sky: a
+      // failed start (or a half-saved file in a dev reload) says why.
+      (function () {
+        let shown = false;
+        function show(message) {
+          if (shown) return;
+          shown = true;
+          const box = document.createElement('div');
+          box.id = 'fatal';
+          box.style.cssText =
+            'position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);max-width:640px;padding:18px 22px;background:#2a2219;color:#efe3c8;font:14px/1.5 Georgia,serif;border:1px solid #6b5a40;z-index:1000;white-space:pre-wrap';
+          box.textContent = 'Chuffed stopped with an error:' + String.fromCharCode(10, 10) + message + String.fromCharCode(10, 10);
+          const again = document.createElement('button');
+          again.textContent = 'Reload';
+          again.onclick = function () {
+            location.reload();
+          };
+          box.appendChild(again);
+          document.body.appendChild(box);
+        }
+        window.addEventListener(
+          'error',
+          function (e) {
+            if (e.error || e.message) show(e.error && e.error.stack ? e.error.stack : e.message);
+            else if (e.target && e.target.src) show('Could not load ' + e.target.src);
+          },
+          true,
+        );
+        window.addEventListener('unhandledrejection', function (e) {
+          const r = e.reason;
+          show(r && r.stack ? r.stack : String(r));
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

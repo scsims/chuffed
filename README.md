@@ -91,8 +91,16 @@ the camera.
 
 Around the railway stands a procedurally generated city: red-brick
 terraces, sandstone tenements, cotton mills along the canal with their
-chimneys smoking, sawtooth-roofed works, a gasworks, churches and a town
-hall. The same seed always builds the same city; add `?seed=N` to the URL
+chimneys smoking, a gasworks, churches and a town hall. Industrial blocks
+are split into plots, a firm to each: canal warehouses with their hoists,
+sawtooth-roofed works, small factories with a square stack, foundries
+under lanterned roofs, multi-span depots, breweries with maltings and
+kilns, chemical works with their tanks, and open merchants' yards; only
+some have a tall chimney. The centre is built plot by plot, warehouses,
+offices, banks and stores of differing heights. A slowly varying
+neighbourhood character makes streets differ: house widths and heights,
+three-storey rows, brick or stone colour, and small works among the houses
+where the streets are older and poorer. The same seed always builds the same city; add `?seed=N` to the URL
 for another.
 
 In a dev build, `window.chuffed` exposes the railway, track and engine for poking at

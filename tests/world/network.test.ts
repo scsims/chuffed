@@ -147,7 +147,17 @@ describe('the yard boxes on the network', () => {
     const xs = n.centreline.map((p) => p.x);
     const city = generateCity({ seed: 1930, rail, line: n.centreline, bounds: { minX: Math.min(...xs) + 100, maxX: Math.max(...xs) - 100, minZ: -1000, maxZ: 1000 } });
     expect(city.buildings.length).toBeGreaterThan(3000);
-    const near = city.buildings.filter((b) => rail.some((p) => Math.hypot(p.x - b.x, p.z - b.z) < RAIL_CLEARANCE));
+    // Rail points bucketed by position, so each building checks only those nearby.
+    const cell = (x: number) => Math.floor(x / RAIL_CLEARANCE);
+    const grid = new Map<string, Vec2[]>();
+    for (const p of rail) {
+      const k = `${cell(p.x)},${cell(p.z)}`;
+      grid.set(k, [...(grid.get(k) ?? []), p]);
+    }
+    const near = city.buildings.filter((b) => {
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if ((grid.get(`${cell(b.x) + i},${cell(b.z) + j}`) ?? []).some((p) => Math.hypot(p.x - b.x, p.z - b.z) < RAIL_CLEARANCE)) return true;
+      return false;
+    });
     expect(near).toEqual([]);
   });
 });
