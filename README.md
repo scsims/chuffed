@@ -29,6 +29,9 @@ signal box:
 - C / X couple or uncouple the selected vehicle's front / rear (buffers must be close)
 - H pin down or release a hand brake, L load or empty a wagon
 - G sanders on or off, K weather (dry, drizzle on a greasy rail, heavy rain).
+  You hear the rain: a wash all round and drops pattering close by out in
+  the open, drumming on the cab roof on the footplate, and only the odd
+  echoing drip in a tunnel.
 - T / Shift+T move the clock on or back an hour. Otherwise it runs in real
   time from 13:00; at dusk the lamps are lit, and the town's windows light up.
   Open up too hard on a bad rail and she'll slip: shut the regulator, then

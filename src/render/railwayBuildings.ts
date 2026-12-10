@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import type { SmallYard } from '../sim';
 import { PLATFORM_HEIGHT, type Material, type Terminus } from '../world';
 import { FACADES, facadeMaterial, MeshBuilder, type V3 } from './cityMesh';
-import { createLamps, GASLIGHT, glowAtNight, type Lamp } from './lighting';
+import { createLamps, GASLIGHT, glowAtNight, OIL, type Lamp } from './lighting';
 
 /**
  * The railway's larger buildings, each put together in its own frame and
@@ -45,10 +45,10 @@ class Parts {
   readonly lamps: Lamp[] = [];
 
   /** A lantern at `at` with an iron cap, its light falling on the ground at height `ground`. */
-  lantern(at: V3, ground: number, pool = 4.5, halo = 1.7): void {
+  lantern(at: V3, ground: number, pool = 4.5, halo = 1.7, colour?: THREE.Color): void {
     this.box('lamp', at, [0.34, 0.42, 0.34]);
     this.box('iron', [at[0], at[1] + 0.27, at[2]], [0.42, 0.1, 0.42]);
-    this.lamps.push({ x: at[0], y: at[1], z: at[2], ground, pool, halo });
+    this.lamps.push({ x: at[0], y: at[1], z: at[2], ground, pool, halo, colour });
   }
 
   b(k: Key): MeshBuilder {
@@ -606,6 +606,17 @@ export function createGoodsShedMesh(frame: SmallYard['frame']): THREE.Group {
   p.b('slate').quad([x0, CANOPY.y, Z(z1)], [x1, CANOPY.y, Z(z1)], [x1, CANOPY.y - 0.5, Z(z1 + CANOPY.out)], [x0, CANOPY.y - 0.5, Z(z1 + CANOPY.out)], [0, 0, 1, 1], 1);
   p.box('timber', [(x0 + x1) / 2, CANOPY.y - 0.75, Z(z1 + CANOPY.out)], [x1 - x0, 0.5, 0.06]);
   for (let x = x0 + 3; x < x1; x += 7) p.bar('iron', [x, CANOPY.y - 1.8, Z(z1 + 0.25)], [x, CANOPY.y - 0.3, Z(z1 + CANOPY.out - 0.3)], 0.12);
+  // Paraffin lanterns inside, hung on rods from the roof: down the platform,
+  // and over the wagon road in every other bay, so goods can be handled after dark.
+  const roofAt = (z: number) => RIDGE - (Math.abs(z - zm) / ((z1 - z0) / 2)) * (RIDGE - EAVES);
+  for (let x = x0 + 5.5, i = 0; x < x1 - 3; x += 11, i++) {
+    const hang = (z: number, y: number, ground: number, pool: number) => {
+      p.bar('iron', [x, y + 0.3, Z(z)], [x, roofAt(z) - 0.1, Z(z)], 0.03);
+      p.lantern([x, y, Z(z)], ground, pool, 1.3, OIL);
+    };
+    hang(PLATFORM.z0 + 1.6, 4.6, PLATFORM.h + 0.02, 4);
+    if (i % 2 === 0) hang(road, 5.4, 0.14, 4.5);
+  }
   // Lamps under the canopy, over the cart doors.
   for (const u of [12, 27.5, 43]) p.lantern([x0 + u, CANOPY.y - 1.1, Z(z1 + 1.4)], 0.13, 5);
   p.build(group);

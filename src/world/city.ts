@@ -259,11 +259,11 @@ interface Style {
 }
 
 const STYLES: Record<DistrictKind, Style> = {
-  terraces: { blockLength: 115, blockDepth: 38, street: 9 },
-  tenements: { blockLength: 95, blockDepth: 82, street: 15 },
-  industrial: { blockLength: 125, blockDepth: 78, street: 12 },
-  centre: { blockLength: 80, blockDepth: 62, street: 14 },
-  villas: { blockLength: 130, blockDepth: 64, street: 12 },
+  terraces: { blockLength: 115, blockDepth: 38, street: 8 },
+  tenements: { blockLength: 95, blockDepth: 82, street: 12 },
+  industrial: { blockLength: 125, blockDepth: 78, street: 10 },
+  centre: { blockLength: 80, blockDepth: 62, street: 11 },
+  villas: { blockLength: 130, blockDepth: 64, street: 10 },
 };
 
 type Special = 'church' | 'townHall' | 'gasworks' | 'powerStation' | 'ironworks' | 'colliery' | 'pumpingStation' | 'allotments' | 'park' | 'baths' | 'cinema' | 'chapel' | 'club';
@@ -374,7 +374,7 @@ export function generateCity(options: CityOptions): City {
           const pts = samplePoints(f);
           if (!pts.every((p) => inBounds(p, bounds))) return 'blocked';
           if (pts.some((p) => rail.near(p.x, p.z, RAIL_CLEARANCE) || canalField.near(p.x, p.z, CANAL_CLEARANCE) || bridgeField.near(p.x, p.z, 4) || open.near(p.x, p.z, 8))) return 'blocked';
-          if (pts.some((p) => placed.covers(p, style.street))) return 'blocked';
+          if (pts.some((p) => placed.covers(p, style.street)) || placed.intrudes(f, style.street)) return 'blocked';
           return 'ok';
         }).forEach((f) => {
           frames.push(f);
@@ -472,9 +472,13 @@ export function generateCity(options: CityOptions): City {
       case 'baths':
       case 'cinema':
       case 'chapel':
-      case 'club':
+      case 'club': {
+        const from = counts(city);
         leisure(rng, f, special.get(f) as 'baths' | 'cinema' | 'chapel' | 'club', d, city);
+        // Beside it, shops' back premises and stores, as anywhere in town.
+        fillYards(rng, f, city, from, 'centre');
         break;
+      }
       case 'gasworks':
         gasworks(rng, f, city);
         break;
@@ -497,12 +501,18 @@ export function generateCity(options: CityOptions): City {
           else tenements(rng, f, d, city);
         }
         break;
-      case 'industrial':
+      case 'industrial': {
+        const from = counts(city);
         industrial(rng, f, near, city);
+        fillYards(rng, f, city, from, 'works');
         break;
-      case 'centre':
+      }
+      case 'centre': {
+        const from = counts(city);
         centre(rng, f, d, city);
+        fillYards(rng, f, city, from, 'centre');
         break;
+      }
       case 'villas':
         villas(rng, f, d, city);
         break;
@@ -643,6 +653,27 @@ class FrameIndex {
     });
   }
 
+  /**
+   * Whether any block already laid near `f` has a corner within `margin` of
+   * it: the other half of the test that `covers` makes from `f`'s own points,
+   * which, being a few metres apart, can miss the corner of a block at
+   * another angle poking in between them.
+   */
+  intrudes(f: Frame, margin: number): boolean {
+    const near = new Set<Frame>();
+    for (const p of samplePoints(f)) for (const g of this.cells.get(`${Math.floor(p.x / this.size)},${Math.floor(p.z / this.size)}`) ?? []) near.add(g);
+    const c = Math.cos(f.angle);
+    const s = Math.sin(f.angle);
+    for (const g of near) {
+      for (const p of blockCorners(g)) {
+        const dx = p.x - f.x;
+        const dz = p.z - f.z;
+        if (Math.abs(dx * c + dz * s) <= f.length / 2 + margin && Math.abs(-dx * s + dz * c) <= f.depth / 2 + margin) return true;
+      }
+    }
+    return false;
+  }
+
   /** Whether this very block has already been laid. */
   has(f: Frame): boolean {
     const list = this.cells.get(`${Math.floor(f.x / this.size)},${Math.floor(f.z / this.size)}`) ?? [];
@@ -667,14 +698,15 @@ const inBounds = (p: Vec2, b: Bounds) => p.x >= b.minX && p.x <= b.maxX && p.z >
 
 /**
  * Keep a block if it fits; if the railway or canal cuts it, try its halves
- * (twice over), so the city comes right up to the line.
+ * (and theirs, down to small blocks), so the city comes right up to the line
+ * and fills the ragged ground where districts meet.
  */
 function fitBlock(f: Frame, depth: number, test: (f: Frame) => 'ok' | 'outside' | 'blocked'): Frame[] {
   const r = test(f);
   if (r === 'ok') return [f];
   if (r === 'outside' && depth > 1) return [];
-  if (depth >= 3 || Math.max(f.length, f.depth) < 36) return [];
-  const gap = 6;
+  if (depth >= 4 || Math.max(f.length, f.depth) < 24) return [];
+  const gap = 4;
   const alongLength = f.length >= f.depth;
   const half = ((alongLength ? f.length : f.depth) - gap) / 2;
   const shift = (half + gap) / 2;
@@ -817,7 +849,7 @@ function terraces(rng: Rng, f: Frame, city: City): void {
       });
       x += run + 1.5; // a ginnel between runs
       // Now and then a gap: a builder's yard, a bombed-out or never-built plot.
-      if (chance(rng, 0.06)) x += range(rng, 6, 14);
+      if (chance(rng, 0.02)) x += range(rng, 6, 14);
     }
   }
 }
@@ -963,9 +995,78 @@ function industrial(rng: Rng, f: Frame, byCanal: boolean, city: City): void {
     return;
   }
   const kinds: ReadonlyArray<readonly [Firm, number]> = byCanal
-    ? [['warehouse', 0.35], ['works', 0.1], ['factory', 0.15], ['foundry', 0.08], ['depot', 0.08], ['brewery', 0.08], ['chemical', 0.08], ['yard', 0.08]]
-    : [['warehouse', 0.15], ['works', 0.18], ['factory', 0.2], ['foundry', 0.12], ['depot', 0.1], ['brewery', 0.06], ['chemical', 0.09], ['yard', 0.1]];
+    ? [['warehouse', 0.35], ['works', 0.1], ['factory', 0.15], ['foundry', 0.08], ['depot', 0.08], ['brewery', 0.08], ['chemical', 0.08], ['yard', 0.03]]
+    : [['warehouse', 0.15], ['works', 0.18], ['factory', 0.2], ['foundry', 0.12], ['depot', 0.1], ['brewery', 0.06], ['chemical', 0.09], ['yard', 0.04]];
   for (const [offset, length] of plots(rng, f.length, 30, 62)) firm(rng, along(f, offset, length - 3), weighted(rng, kinds), byCanal, city);
+}
+
+/** How many of each thing the city has so far: where a block's own begin. */
+function counts(city: City) {
+  return { buildings: city.buildings.length, chimneys: city.chimneys.length, tanks: city.tanks.length, gasholders: city.gasholders.length };
+}
+
+/**
+ * Yards built over. Behind and beside a works' main buildings grew sheds,
+ * stores and workshops, year by year, until little of the plot was left
+ * open; in the middle of town, the back premises of the shops and offices
+ * did the same. Fill a block's spare ground with them (whatever it already
+ * holds, since `from`), to about half or more of it built on, keeping the
+ * odd yard open for carts and a passage round each building.
+ */
+function fillYards(rng: Rng, f: Frame, city: City, from: ReturnType<typeof counts>, kind: 'works' | 'centre'): void {
+  const c = Math.cos(f.angle);
+  const s = Math.sin(f.angle);
+  type Box = { x0: number; x1: number; z0: number; z1: number };
+  const boxes: Box[] = [];
+  // Each thing already there, as a box in the block's frame round its corners.
+  const add = (x: number, z: number, length: number, depth: number, angle: number) => {
+    const ca = Math.cos(angle);
+    const sa = Math.sin(angle);
+    const xs: number[] = [];
+    const zs: number[] = [];
+    for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+      const wx = x + (u * length * ca) / 2 - (v * depth * sa) / 2 - f.x;
+      const wz = z + (u * length * sa) / 2 + (v * depth * ca) / 2 - f.z;
+      xs.push(wx * c + wz * s);
+      zs.push(-wx * s + wz * c);
+    }
+    boxes.push({ x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) });
+  };
+  for (const b of city.buildings.slice(from.buildings)) add(b.x, b.z, b.length, b.depth, b.angle);
+  for (const ch of city.chimneys.slice(from.chimneys)) add(ch.x, ch.z, ch.baseRadius * 2 + 2, ch.baseRadius * 2 + 2, 0);
+  for (const t of city.tanks.slice(from.tanks)) add(t.x, t.z, t.radius * 2 + 2, t.radius * 2 + 2, 0);
+  for (const g of city.gasholders.slice(from.gasholders)) add(g.x, g.z, g.radius * 2 + 4, g.radius * 2 + 4, 0);
+
+  const L = f.length / 2 - 1;
+  const D = f.depth / 2 - 1;
+  const area = (b: Box) => (Math.min(b.x1, L) - Math.max(b.x0, -L)) * (Math.min(b.z1, D) - Math.max(b.z0, -D));
+  let built = boxes.reduce((n, b) => n + Math.max(0, area(b)), 0);
+  const target = f.length * f.depth * range(rng, 0.5, 0.62);
+  const passage = 3;
+  const fits = (b: Box) =>
+    b.x0 >= -L && b.x1 <= L && b.z0 >= -D && b.z1 <= D && boxes.every((o) => b.x1 + passage <= o.x0 || b.x0 >= o.x1 + passage || b.z1 + passage <= o.z0 || b.z0 >= o.z1 + passage);
+  for (let tries = 0; tries < 260 && built < target; tries++) {
+    // Big first, smaller as the ground fills.
+    const shrink = 1 - (tries / 260) * 0.6;
+    const length = range(rng, 10, 34) * shrink + 4;
+    const depth = range(rng, 7, 16) * shrink + 3;
+    if (length > 2 * L || depth > 2 * D) continue;
+    // Snug against an edge of the block, as they were built along the boundary walls, or anywhere.
+    const edge = rng();
+    let x = range(rng, -L + length / 2, L - length / 2);
+    let z = range(rng, -D + depth / 2, D - depth / 2);
+    if (edge < 0.3) z = (rng() < 0.5 ? -1 : 1) * (D - depth / 2);
+    else if (edge < 0.45) x = (rng() < 0.5 ? -1 : 1) * (L - length / 2);
+    const box = { x0: x - length / 2, x1: x + length / 2, z0: z - depth / 2, z1: z + depth / 2 };
+    if (!fits(box)) continue;
+    boxes.push(box);
+    built += length * depth;
+    const storeys = kind === 'centre' ? intRange(rng, 2, 3) : chance(rng, 0.6) ? 1 : intRange(rng, 2, 3);
+    const material: Material = chance(rng, 0.6) ? 'sootyBrick' : 'redBrick';
+    const what: BuildingKind = storeys === 1 ? 'shed' : kind === 'centre' ? 'store' : chance(rng, 0.5) ? 'store' : 'works';
+    const roof: Roof = storeys === 1 ? (depth > 11 && chance(rng, 0.4) ? 'sawtooth' : chance(rng, 0.5) ? 'ridged' : 'pitched') : chance(rng, 0.5) ? 'flat' : 'pitched';
+    put(city, f, x, z, { kind: what, length, depth, height: storeys === 1 ? range(rng, 4.2, 6.5) : storeys * 3.5, storeys, roof, spans: roof === 'ridged' ? 2 : undefined, material, tint: rng() });
+  }
 }
 
 /** Split a length into plots between `min` and `max` long: their centres (from the middle) and lengths. */
@@ -1053,7 +1154,10 @@ function firm(rng: Rng, f: Frame, kind: Firm, byCanal: boolean, city: City): voi
     case 'works': {
       // A north-light shed behind an office range, its boiler chimney beside.
       put(city, f, 0, -6, { kind: 'works', length: L - 4, depth: D - 24, height: range(rng, 6.5, 8.5), storeys: 1, roof: 'sawtooth', material: 'sootyBrick', tint: rng() });
-      put(city, f, chance(rng, 0.5) ? 0 : -L / 4, D / 2 - 6, { kind: 'office', length: Math.min(36, L - 16), depth: 9, height: 7, storeys: 2, roof: 'pitched', material: 'redBrick', tint: rng() });
+      // The office range in the middle of the front, or towards one end, but never past it.
+      const office = Math.min(36, L - 16);
+      const off = chance(rng, 0.5) ? 0 : -Math.min(L / 4, (L - office) / 2 - 1);
+      put(city, f, off, D / 2 - 6, { kind: 'office', length: office, depth: 9, height: 7, storeys: 2, roof: 'pitched', material: 'redBrick', tint: rng() });
       if (chance(rng, 0.3)) chimney(rng, city, f, L / 2 - 3, D / 2 - 7, false);
       return;
     }

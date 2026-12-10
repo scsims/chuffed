@@ -9,6 +9,7 @@ import {
   hash,
   instancedBufferAttribute,
   luminance,
+  min,
   mix,
   modelWorldMatrix,
   smoothstep,
@@ -16,6 +17,7 @@ import {
   texture,
   uniform,
   uv,
+  vec2,
   vec3,
   vec4,
   vertexColor,
@@ -74,24 +76,44 @@ export interface WindowRect {
 }
 
 /**
- * Lit windows for a facade whose UVs count bays across and storeys up: about
- * two windows in five lit, each its own shade of paraffin or gas, the
+ * Lit windows for a facade whose UVs count bays across and storeys up, the
  * pattern different on every building (whose tint, in the vertex colour,
  * seeds it). Only the glass glows, not the glazing bars.
+ *
+ * In houses each window is its own room: about two in five lit, each its own
+ * shade of paraffin or gas. A works (`panes` given: across and up the whole
+ * window) is lit a floor at a time, its floors open from end to end, all
+ * under the same gas; only the first few bays of a wall are offices, lit room
+ * by room. Its glass is filthy: the corners of every pane hold the light back.
  */
-export function windowGlow(map: THREE.Texture, rect: WindowRect) {
+export function windowGlow(map: THREE.Texture, rect: WindowRect, panes?: { across: number; up: number }) {
   const p = uv();
   const cell = floor(p).add(1000);
   const f = fract(p);
   const inside = step(rect.x0, f.x).mul(step(f.x, rect.x1)).mul(step(rect.y0, f.y)).mul(step(f.y, rect.y1));
   // The glass, not the bars: far off, where the texture blurs the bars into the panes, still mostly glass.
   const glass = float(1).sub(smoothstep(0.08, 0.35, luminance(texture(map, p).rgb)));
-  const seed = cell.x.add(cell.y.mul(131)).add(vertexColor().r.mul(997_331));
-  const lit = step(hash(seed), 0.4);
-  const shade = hash(seed.add(7919));
+  const building = vertexColor().r.mul(997_331);
+  const seed = cell.x.add(cell.y.mul(131)).add(building);
+  let lit = step(hash(seed), 0.4);
+  let shade = hash(seed.add(7919));
+  let through: THREE.Node<'float'> = float(1);
+  if (panes) {
+    const floorSeed = cell.y.mul(131).add(building);
+    // The first three bays from the wall's corner: offices.
+    const office = step(cell.x, 1002.5);
+    lit = mix(step(hash(floorSeed), 0.55), lit, office);
+    // One shade along a floor, a little less where machinery or stacked goods stand in the way.
+    shade = mix(hash(floorSeed.add(7919)).mul(float(0.85).add(hash(seed.add(31)).mul(0.15))), shade, office);
+    // Where in its pane each point is, and how close to a corner.
+    const g = f.sub(vec2(rect.x0, rect.y0)).div(vec2(rect.x1 - rect.x0, rect.y1 - rect.y0)).mul(vec2(panes.across, panes.up));
+    const edge = min(fract(g), float(1).sub(fract(g)));
+    const corner = float(1).sub(smoothstep(0, 0.42, edge.x)).mul(float(1).sub(smoothstep(0, 0.42, edge.y)));
+    through = float(1).sub(corner.mul(0.9)).mul(0.8);
+  }
   // Paraffin and gas behind curtains: a dim orange to a soft yellow, never white.
   const colour = mix(vec3(1, 0.4, 0.12), vec3(1, 0.6, 0.28), shade).mul(shade.mul(0.12).add(0.05));
-  return colour.mul(inside).mul(glass).mul(lit).mul(lampsLit);
+  return colour.mul(inside).mul(glass).mul(lit).mul(through).mul(lampsLit);
 }
 
 // ---- Halos and pools -----------------------------------------------------------

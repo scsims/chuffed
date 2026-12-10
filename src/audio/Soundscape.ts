@@ -93,6 +93,26 @@ export class Soundscape {
       ['bandpass', 1300, 2.5],
       ['lowpass', 3000, 0.7],
     ]);
+    // Rain: a wash of high hiss either side, and the low roar of it on the roofs all round.
+    this.makeLoop('rainLeft', [
+      ['highpass', 1400, 0.5],
+      ['peaking', 5200, 1, 4],
+      ['lowpass', 9000, 0.7],
+    ]);
+    this.makeLoop('rainRight', [
+      ['highpass', 1500, 0.5],
+      ['peaking', 4600, 1, 4],
+      ['lowpass', 8500, 0.7],
+    ]);
+    this.makeLoop('rainRoar', [
+      ['bandpass', 700, 0.6],
+      ['lowpass', 1600, 0.7],
+    ]);
+    // On the footplate: rain drumming on the cab roof, a few feet overhead.
+    this.makeLoop('rainRoof', [
+      ['bandpass', 1100, 1.2],
+      ['peaking', 2600, 3, 6],
+    ]);
   }
 
   setMuted(muted: boolean): void {
@@ -195,17 +215,18 @@ export class Soundscape {
     osc.stop(when + decay + 0.05);
   }
 
-  private makeLoop(name: string, filters: Array<[BiquadFilterType, number, number]>, toneHz?: number): void {
+  private makeLoop(name: string, filters: Array<[BiquadFilterType, number, number, number?]>, toneHz?: number): void {
     const ctx = this.ctx!;
     const src = ctx.createBufferSource();
     src.buffer = this.noise;
     src.loop = true;
     let node: AudioNode = src;
-    for (const [type, freq, q] of filters) {
+    for (const [type, freq, q, boost] of filters) {
       const f = ctx.createBiquadFilter();
       f.type = type;
       f.frequency.value = freq;
       f.Q.value = q;
+      if (boost !== undefined) f.gain.value = boost;
       node.connect(f);
       node = f;
     }
@@ -277,6 +298,85 @@ export class Soundscape {
     this.noiseBurst(out.input, out.when + 0.45, [['lowpass', 450, 0.8]], 0.5, 0.01, 0.25);
   }
 
+  // ---- Rain ------------------------------------------------------------------------
+
+  /**
+   * The rain, for this frame: `level` 0 (dry) to 1 (pouring), and where the
+   * listener is. Out in the open it's a wash all round, the patter of single
+   * drops close by and now and then a fat drip off an eave. On the footplate
+   * it drums on the cab roof overhead and the rest is muffled. In a tunnel
+   * it dies away to the odd drip from the roof, ringing in the bore.
+   */
+  rain(dt: number, level: number, where: 'open' | 'cab' | 'tunnel'): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const open = where === 'open' ? 1 : where === 'cab' ? 0.35 : 0;
+    const set = (name: string, gain: number, pan: number) => {
+      const loop = this.loops.get(name);
+      if (!loop) return;
+      loop.gain.gain.setTargetAtTime(gain, now, 0.6);
+      loop.pan.pan.setTargetAtTime(pan, now, 0.1);
+    };
+    // Heard more for heavy rain than light, but never as loud as the engine.
+    const wash = Math.pow(level, 0.8);
+    set('rainLeft', 0.09 * wash * open, -0.7);
+    set('rainRight', 0.09 * wash * open, 0.7);
+    set('rainRoar', 0.07 * wash * (where === 'tunnel' ? 0.15 : 1), 0);
+    set('rainRoof', where === 'cab' ? 0.1 * wash : 0, 0);
+    if (this._muted || level <= 0 || dt <= 0) return;
+
+    // Drops, scheduled at random through this frame.
+    const drops = where === 'tunnel' ? 0 : (where === 'cab' ? 70 : 45) * level;
+    const drips = (where === 'tunnel' ? 0.8 : 2.5) * level;
+    const span = Math.min(dt, 0.1);
+    for (let n = poisson(drops * span); n > 0; n--) this.drop(now + 0.02 + Math.random() * span, where === 'cab');
+    for (let n = poisson(drips * span); n > 0; n--) this.drip(now + 0.02 + Math.random() * span, where === 'tunnel');
+  }
+
+  /** A single raindrop: on the ballast and stone close by, or on the cab roof's steel just overhead. */
+  private drop(when: number, onRoof: boolean): void {
+    const ctx = this.ctx!;
+    const g = ctx.createGain();
+    const p = ctx.createStereoPanner();
+    p.pan.value = onRoof ? (Math.random() - 0.5) * 0.8 : (Math.random() - 0.5) * 1.8;
+    g.connect(p).connect(this.master);
+    const loud = Math.pow(Math.random(), 2);
+    if (onRoof) {
+      // A tick on sheet steel: a click, and a short ring from the roof.
+      this.noiseBurst(g, when, [['bandpass', 3000 + Math.random() * 2500, 1.5]], 0.05 + 0.12 * loud, 0.001, 0.012);
+      this.ring(g, when, 900 + Math.random() * 900, 0.015 + 0.04 * loud, 0.05, 'sine');
+    } else {
+      this.noiseBurst(g, when, [['bandpass', 2500 + Math.random() * 5000, 1.2]], 0.02 + 0.07 * loud, 0.001, 0.006 + Math.random() * 0.012);
+    }
+  }
+
+  /** A fat drip falling off an eave or a tender lip into a puddle (or, in a tunnel, from the roof, echoing). */
+  private drip(when: number, echoing: boolean): void {
+    const ctx = this.ctx!;
+    const g = ctx.createGain();
+    const p = ctx.createStereoPanner();
+    p.pan.value = (Math.random() - 0.5) * 1.4;
+    g.connect(p).connect(this.master);
+    const send = ctx.createGain();
+    send.gain.value = echoing ? 1.2 : 0.2;
+    p.connect(send).connect(this.reverb);
+    // The plink of a drop into water: a click, then a note that rises as the bubble closes.
+    this.noiseBurst(g, when, [['bandpass', 2200, 1]], 0.05, 0.001, 0.01);
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    const f0 = 700 + Math.random() * 600;
+    osc.frequency.setValueAtTime(f0, when);
+    osc.frequency.exponentialRampToValueAtTime(f0 * 1.8, when + 0.05);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, when);
+    env.gain.exponentialRampToValueAtTime(0.06, when + 0.004);
+    env.gain.exponentialRampToValueAtTime(0.0001, when + 0.07);
+    osc.connect(env).connect(g);
+    osc.start(when);
+    osc.stop(when + 0.1);
+  }
+
   /** Set the continuous sounds for this frame. */
   update(
     engineAt: Vec3,
@@ -314,4 +414,19 @@ export class Soundscape {
 
     this.whistle('player', engineAt, state.whistle, state.pressure, state.whistleNote ?? WHISTLE_NOTES.small);
   }
+}
+
+/** How many things happen in an interval, at random, when `mean` are expected. */
+function poisson(mean: number): number {
+  if (mean <= 0) return 0;
+  let n = 0;
+  let p = Math.exp(-mean);
+  let sum = p;
+  const u = Math.random();
+  while (u > sum && n < 50) {
+    n++;
+    p *= mean / n;
+    sum += p;
+  }
+  return n;
 }

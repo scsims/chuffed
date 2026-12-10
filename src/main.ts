@@ -391,10 +391,13 @@ function setClock(hours: number) {
 }
 setClock(clock);
 
+/** How hard it's raining, 0–1: for the rain drawn and heard. */
+let rainfall = 0;
 function setWeather(condition: RailCondition) {
   railway.railCondition = condition;
   world.setWetness(WETNESS[condition]);
-  rain.setIntensity(condition === 'dry' ? 0 : condition === 'damp' ? 0.3 : 1);
+  rainfall = condition === 'dry' ? 0 : condition === 'damp' ? 0.3 : 1;
+  rain.setIntensity(rainfall);
 }
 
 // ---- Sound ------------------------------------------------------------------
@@ -794,6 +797,8 @@ world.renderer.setAnimationLoop(() => {
     skid: railway.vehicles.reduce((m, v) => (v.skidding ? Math.max(m, Math.abs(v.velocity)) : m), 0),
   });
   rain.update(dt, world.camera.position);
+  const ear = world.camera.position;
+  sound.rain(dt, rainfall, network.terrain.underground(ear.x, ear.y, ear.z) ? 'tunnel' : cabCamera.inCab ? 'cab' : 'open');
   water.update(dt);
 
   const near = cabCamera.inCab || world.camera.position.distanceTo(locoRoot.position) < CAB_DETAIL_RANGE;

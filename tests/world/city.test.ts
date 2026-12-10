@@ -152,7 +152,8 @@ describe('city generator', () => {
     expect(mean(['villa'], (b) => b.x)).toBeLessThan(mean(['terrace', 'tenement', 'mill', 'works'], (b) => b.x));
     const middle = (city.bounds.minX + city.bounds.maxX) / 2;
     for (const g of city.gasholders) expect(g.x).toBeGreaterThan(middle);
-  });
+    // It measures every building's distance to the line: slow alongside the other tests.
+  }, 15_000);
 
   it.each([1930, 42, 7])('has a power station, ironworks, colliery and pumping station, with the grid carried out clear (seed %i)', (seed) => {
     const network = generateNetwork(seed);

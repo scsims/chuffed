@@ -209,6 +209,12 @@ export class Terrain {
     return this.tunnels.some((t) => c >= t.c0 && c <= t.c1);
   }
 
+  /** Whether a point (a camera, an ear) is inside one of the tunnels' bores. */
+  underground(x: number, y: number, z: number): boolean {
+    const f = this.line.locate(x, z);
+    return !!f && this.inTunnel(f.c) && Math.abs(f.t) < 8 && y < this.at(f.c).y + 7;
+  }
+
   /** The line's centre at a chainage. */
   at(c: number): LinePoint {
     return this.line.at(c);

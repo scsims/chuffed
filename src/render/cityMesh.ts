@@ -119,6 +119,8 @@ const FACADE_PX = 256;
 
 /** The colour of glass in a window by day: dark, the room behind unlit. */
 const GLASS = '#1a1e21';
+/** Works' glass, never cleaned: a dull grey-brown film over it. */
+const GRUBBY_GLASS = '#2c2a26';
 
 /** A wall tile and its relief, painted from the same plan. */
 interface FacadePlan {
@@ -199,7 +201,7 @@ const shadeHex = (hex: string, k: number) => {
 
 const facadeSeed = (f: Facade) => [...f.wall].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 17);
 
-export function facadeTexture(f: Facade, windows: boolean): THREE.CanvasTexture {
+export function facadeTexture(f: Facade, windows: boolean, grubby = false): THREE.CanvasTexture {
   const size = FACADE_PX;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -229,16 +231,36 @@ export function facadeTexture(f: Facade, windows: boolean): THREE.CanvasTexture 
     // The reveal: the window stands back in the wall, its sides in shadow.
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     ctx.fillRect(x - 3, y, w + 6, h);
-    ctx.fillStyle = GLASS;
+    ctx.fillStyle = grubby ? GRUBBY_GLASS : GLASS;
     ctx.fillRect(x, y, w, h);
-    // A glint on some panes, from the sky.
     const { across, up, sashes } = f.glazing;
     const pw = w / across;
     const ph = h / (up * sashes);
     for (let i = 0; i < across; i++) {
       for (let j = 0; j < up * sashes; j++) {
-        ctx.fillStyle = `rgba(150,160,170,${0.04 + rng() * 0.12})`;
-        ctx.fillRect(x + i * pw, y + j * ph, pw, ph * (0.3 + rng() * 0.5));
+        const px = x + i * pw;
+        const py = y + j * ph;
+        if (grubby) {
+          // Years of soot and dust, thickest in the corners where no rain or cloth reaches.
+          for (const [cx, cy] of [[px, py], [px + pw, py], [px, py + ph], [px + pw, py + ph]] as const) {
+            const r = Math.min(pw, ph) * (0.55 + rng() * 0.25);
+            const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+            g.addColorStop(0, 'rgba(104,94,78,1)');
+            g.addColorStop(0.45, 'rgba(92,83,68,0.7)');
+            g.addColorStop(1, 'rgba(80,72,60,0)');
+            ctx.fillStyle = g;
+            ctx.fillRect(px, py, pw, ph);
+          }
+          // The odd pane broken and boarded, or painted over.
+          if (rng() < 0.03) {
+            ctx.fillStyle = rng() < 0.5 ? '#4a3c2c' : '#5d6a5c';
+            ctx.fillRect(px, py, pw, ph);
+          }
+        } else {
+          // A glint on some panes, from the sky.
+          ctx.fillStyle = `rgba(150,160,170,${0.04 + rng() * 0.12})`;
+          ctx.fillRect(px, py, pw, ph * (0.3 + rng() * 0.5));
+        }
       }
     }
     ctx.strokeStyle = f.window.frame;
@@ -288,22 +310,22 @@ export function facadeRelief(f: Facade, windows: boolean): THREE.CanvasTexture {
  * building, dirtied with soot and streaks, and (in town, with windows) some
  * of its windows lit at night.
  */
-export function facadeMaterial(material: Material, windows: boolean, lit: boolean): THREE.MeshStandardNodeMaterial {
+export function facadeMaterial(material: Material, windows: boolean, lit: boolean, works = false): THREE.MeshStandardNodeMaterial {
   const f = FACADES[material];
-  const map = facadeTexture(f, windows);
+  const map = facadeTexture(f, windows, works);
   const m = new THREE.MeshStandardNodeMaterial({ map, normalMap: facadeRelief(f, windows), vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
   const w = f.window;
   const rect = windows ? { x0: (1 - w.w) / 2, x1: (1 + w.w) / 2, y0: w.y, y1: w.y + w.h } : null;
   // Soot, rain streaks, stains under the sills and damp at the foot.
   m.colorNode = grimyColour(map, rect);
-  if (rect && lit) m.emissiveNode = windowGlow(map, rect);
+  if (rect && lit) m.emissiveNode = windowGlow(map, rect, works ? { across: f.glazing.across, up: f.glazing.up * f.glazing.sashes } : undefined);
   return m;
 }
 
 // ---- Building the meshes -----------------------------------------------------
 
 type Part = 'slate' | 'flatRoof' | 'glass' | 'pavement' | 'gasholder' | 'tank' | 'water' | 'towpath' | 'setts' | 'sign' | 'grass' | 'allotment' | 'shed' | 'railings' | 'bandstand';
-type Key = `${Material}` | `${Material}:plain` | Part;
+type Key = `${Material}` | `${Material}:plain` | `${Material}:works` | Part;
 
 const PART_COLOURS: Record<Part, number> = {
   slate: 0x3b3e44,
@@ -460,9 +482,10 @@ export function createCityMesh(city: City): THREE.Group {
         side: THREE.DoubleSide,
       });
     } else {
-      const [mat, plain] = key.split(':') as [Material, string | undefined];
+      const [mat, variant] = key.split(':') as [Material, string | undefined];
+      const plain = variant === 'plain';
       // At night, some of the windows are lit.
-      material = facadeMaterial(mat, !plain, true);
+      material = facadeMaterial(mat, !plain, true, variant === 'works');
     }
     const mesh = new THREE.Mesh(builder.build(), material);
     mesh.name = `city:${key}`;
@@ -588,12 +611,15 @@ function tintOf(bldg: Building): number {
   return 0.82 + 0.3 * bldg.tint;
 }
 
+/** Places of work: grimy glass, and lit a floor at a time. */
+const WORKS = new Set<Building['kind']>(['mill', 'warehouse', 'works', 'factory', 'maltings', 'retortHouse', 'engineHouse', 'brewhouse', 'store']);
+
 function addBuilding(b: (k: Key) => MeshBuilder, bldg: Building): void {
   const P = framer(bldg);
   const f = FACADES[bldg.material];
   const plain = b(`${bldg.material}:plain`);
   // Kilns, sheds, depots and foundries have no rows of windows: they're lit from the roof.
-  const walls = bldg.kind === 'kiln' || bldg.kind === 'shed' || bldg.kind === 'depot' || bldg.kind === 'foundry' ? plain : b(bldg.material);
+  const walls = bldg.kind === 'kiln' || bldg.kind === 'shed' || bldg.kind === 'depot' || bldg.kind === 'foundry' ? plain : WORKS.has(bldg.kind) ? b(`${bldg.material}:works`) : b(bldg.material);
   const tint = tintOf(bldg);
   const L = bldg.length / 2;
   const D = bldg.depth / 2;

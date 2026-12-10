@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { cameraViewMatrix, float, mix, mx_noise_float, normalWorldGeometry, positionWorld, smoothstep, texture, uniform, uv, vec2, vec3, vec4, vertexColor } from 'three/tsl';
+import { cameraPosition, cameraViewMatrix, float, max, mix, mx_noise_float, normalWorldGeometry, positionWorld, smoothstep, texture, uniform, uv, vec2, vec3, vec4, vertexColor } from 'three/tsl';
 import { yardToWorld, YARD_GROUND, type Pose, type SmallYard } from '../sim';
 import { mulberry32, range, type Rng } from '../world/random';
 import { normalMap } from './surfaceDetail';
@@ -122,16 +122,24 @@ function grit(ctx: CanvasRenderingContext2D, size: number, rng: Rng, count: numb
   }
 }
 
-/** A ground surface: its colour tile, and the relief of the same stones as a normal map. */
+/** A ground surface: its colour tile, and the relief of the same stones as a normal map and as heights. */
 interface Surface {
   colour: THREE.CanvasTexture;
   relief: THREE.CanvasTexture;
+  height: THREE.CanvasTexture;
 }
 
-function relief(size: number, strength: number, paint: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
-  const t = normalMap(size, size, strength, paint);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
+/** The relief painted by `paint` (white high), as a normal map and as the heights themselves. */
+function relief(size: number, strength: number, paint: (ctx: CanvasRenderingContext2D) => void): { relief: THREE.CanvasTexture; height: THREE.CanvasTexture } {
+  const normal = normalMap(size, size, strength, paint);
+  normal.wrapS = normal.wrapT = THREE.RepeatWrapping;
+  // The same again, kept as heights (painted on mid grey, as the normal map's is).
+  const height = tiling(size, 0, false, (ctx) => {
+    ctx.fillStyle = 'rgb(128,128,128)';
+    ctx.fillRect(0, 0, size, size);
+    paint(ctx);
+  });
+  return { relief: normal, height };
 }
 
 function speckle(ctx: CanvasRenderingContext2D, size: number, rng: Rng, count: number, colours: Array<[number, number, number]>, alpha: [number, number], px: [number, number] = [1, 2]): void {
@@ -165,12 +173,12 @@ const ballastSurface = (() => {
       speckle(ctx, size, rng, 1500, [[40, 36, 32], [95, 75, 58], [150, 146, 138]], [0.15, 0.5]);
     });
     // Each stone stands up out of the fines between them.
-    const bumps = relief(256, 5, (ctx) => {
+    const bumps = relief(256, 8, (ctx) => {
       ctx.fillStyle = rgb(50, 50, 50);
       ctx.fillRect(0, 0, 256, 256);
       eachStone(256, stones, (st, x, y) => raiseStone(ctx, st, x, y, 60, 0.75));
     });
-    return (t = { colour, relief: bumps });
+    return (t = { colour, ...bumps });
   };
 })();
 
@@ -193,11 +201,11 @@ const ashSurface = (() => {
       eachStone(size, stones, (st, x, y) => paintStone(ctx, st, x, y));
     });
     // Trodden cinders: a fine grit, with clinker standing out of it.
-    const bumps = relief(256, 3, (ctx) => {
+    const bumps = relief(256, 7, (ctx) => {
       grit(ctx, 256, mulberry32(24), 7000, 60);
       eachStone(256, stones, (st, x, y) => raiseStone(ctx, st, x, y, 128, 0.5));
     });
-    return (t = { colour, relief: bumps });
+    return (t = { colour, ...bumps });
   };
 })();
 
@@ -250,7 +258,7 @@ const earthSurface = (() => {
       }
     });
     // Trodden earth: a gentle unevenness, grit, and the pebbles in it.
-    const bumps = relief(256, 2.5, (ctx) => {
+    const bumps = relief(256, 4, (ctx) => {
       const rng = mulberry32(38);
       for (let i = 0; i < 50; i++) {
         const r = range(rng, 12, 40);
@@ -266,7 +274,7 @@ const earthSurface = (() => {
       grit(ctx, 256, rng, 3000, 40);
       eachStone(256, pebbles, (st, x, y) => raiseStone(ctx, st, x, y, 128, 0.45));
     });
-    return (t = { colour, relief: bumps });
+    return (t = { colour, ...bumps });
   };
 })();
 
@@ -302,46 +310,82 @@ const SQUASH = 0.83;
 const SHIFT = vec2(0.37, 0.61);
 const [COS, SIN] = [Math.cos(TURN), Math.sin(TURN)];
 
-/** Where a world-tiled texture is read, the two ways, and how much of the second to take here. */
-function twoWays(tile: number) {
-  const p = positionWorld.xz.div(tile);
+/** Where a world-tiled texture is read at `at` (world x, z), the two ways, and how much of the second to take there. */
+function twoWays(tile: number, at: Vec2Node = positionWorld.xz) {
+  const p = at.div(tile);
   const q = vec2(p.x.mul(COS).sub(p.y.mul(SIN)), p.x.mul(SIN).add(p.y.mul(COS))).mul(SQUASH).add(SHIFT);
   // Patches a few tiles across, with soft edges between.
-  const second = smoothstep(-0.18, 0.18, mx_noise_float(positionWorld.xz.div(tile * 3.3)));
+  const second = smoothstep(-0.18, 0.18, mx_noise_float(at.div(tile * 3.3)));
   return { p, q, second };
 }
 
-/** A surface's colour, without the tiling showing, and dappled lighter and darker over a few metres. */
-function surfaceColour(t: THREE.Texture, tile: number) {
-  const { p, q, second } = twoWays(tile);
-  const dapple = mx_noise_float(positionWorld.xz.div(7)).mul(0.12).add(1);
-  return mix(texture(t, p), texture(t, q), second).rgb.mul(dapple);
+type Vec2Node = THREE.Node<'vec2'>;
+
+/** How the relief is drawn: how deep it goes, and over what heights the hollows darken. */
+interface Depth {
+  /** Metres from the highest to the lowest of the tile. */
+  metres: number;
+  /** Heights (0–1) below which the hollows are darkest, and above which they aren't darkened. */
+  hollow: [number, number];
+  /** How dark the deepest hollows go, 0–1. */
+  shade: number;
 }
 
 /**
- * A surface's relief as the material's normal, in view space. The normal
- * map's slopes run along the world's x and z (as the tile is laid), so they
- * tilt the ground's own normal directly; the second reading's slopes are
- * turned back to match.
+ * A surface's colour and normal, read with depth. The ground is drawn as if
+ * the tops of the stones were its surface: each point looks down the line of
+ * sight to where the ray would really meet the stones (three steps of
+ * parallax), so close by the stones stand up and shift against each other as
+ * you move. The hollows between them are darker, as little of the sky gets
+ * in; and the relief's normal tilts the light.
+ *
+ * `amount` scales it all down, for oil-soaked ballast or a flat puddle.
  */
-function surfaceNormal(t: THREE.Texture, tile: number, amount: number | THREE.Node<'float'>) {
-  const { p, q, second } = twoWays(tile);
-  const a = texture(t, p).xy.mul(2).sub(1);
-  const b = texture(t, q).xy.mul(2).sub(1);
+function surfaceShading(s: Surface, tile: number, depth: Depth, amount: number | THREE.Node<'float'> = 1) {
+  const view = cameraPosition.sub(positionWorld).normalize();
+  // A step down the line of sight per metre of depth, in x and z; kept short at grazing angles.
+  const step = view.xz.div(max(view.y, 0.55)).negate().mul(float(depth.metres).mul(amount));
+  const heightAt = (at: Vec2Node) => {
+    const w = twoWays(tile, at);
+    return mix(texture(s.height, w.p).r, texture(s.height, w.q).r, w.second);
+  };
+  let at: Vec2Node = positionWorld.xz;
+  for (let i = 0; i < 3; i++) at = positionWorld.xz.add(step.mul(float(1).sub(heightAt(at))));
+  const { p, q, second } = twoWays(tile, at);
+  const h = mix(texture(s.height, p).r, texture(s.height, q).r, second);
+
+  const dapple = mx_noise_float(positionWorld.xz.div(7)).mul(0.12).add(1);
+  const hollow = mix(float(1 - depth.shade), float(1), smoothstep(depth.hollow[0], depth.hollow[1], h));
+  const cavity = mix(float(1), hollow, amount);
+  const colour = mix(texture(s.colour, p), texture(s.colour, q), second).rgb.mul(dapple).mul(cavity);
+
+  // The normal map's slopes run along the world's x and z (as the tile is
+  // laid), so they tilt the ground's own normal directly; the second
+  // reading's slopes are turned back to match.
+  const a = texture(s.relief, p).xy.mul(2).sub(1);
+  const b = texture(s.relief, q).xy.mul(2).sub(1);
   const back = vec2(b.x.mul(COS).add(b.y.mul(SIN)), b.y.mul(COS).sub(b.x.mul(SIN))).mul(SQUASH);
   const slope = mix(a, back, second).mul(amount);
   const world = normalWorldGeometry.add(vec3(slope.x, 0, slope.y)).normalize();
-  return cameraViewMatrix.mul(vec4(world, 0)).xyz.normalize();
+  const normal = cameraViewMatrix.mul(vec4(world, 0)).xyz.normalize();
+  return { colour, normal };
 }
+
+/** Ballast: stones a few centimetres deep, the fines between them in shadow. */
+const BALLAST_DEPTH: Depth = { metres: 0.022, hollow: [0.22, 0.6], shade: 0.5 };
+/** Ash: grit and clinker, shallow. */
+const ASH_DEPTH: Depth = { metres: 0.016, hollow: [0.38, 0.62], shade: 0.5 };
+/** Earth: gentle unevenness and pebbles. */
+const EARTH_DEPTH: Depth = { metres: 0.012, hollow: [0.3, 0.6], shade: 0.25 };
 
 // ---- Materials -----------------------------------------------------------------
 
 /** The open ground of the city. */
 export function createGroundMaterial(): THREE.Material {
   const m = new THREE.MeshStandardNodeMaterial();
-  const earth = earthSurface();
-  m.colorNode = surfaceColour(earth.colour, EARTH_TILE).mul(blotch()).mul(wetDarkening(0.38));
-  m.normalNode = surfaceNormal(earth.relief, EARTH_TILE, 1);
+  const earth = surfaceShading(earthSurface(), EARTH_TILE, EARTH_DEPTH);
+  m.colorNode = earth.colour.mul(blotch()).mul(wetDarkening(0.38));
+  m.normalNode = earth.normal;
   m.roughnessNode = mix(float(1), float(0.4), groundWetness);
   return m;
 }
@@ -354,8 +398,10 @@ export function createBallastMaterial(): THREE.Material {
   // patches: blacker there, and a dull sheen on it.
   const oil = smoothstep(0.7, 0.45, vertexColor().r);
   const drips = smoothstep(0.05, 0.5, mx_noise_float(positionWorld.xz.mul(0.9))).mul(oil);
-  m.colorNode = surfaceColour(ballast.colour, BALLAST_TILE).mul(blotch()).mul(wetDarkening(0.35)).mul(float(1).sub(drips.mul(0.55)));
-  m.normalNode = surfaceNormal(ballast.relief, BALLAST_TILE, float(1).sub(drips.mul(0.6)));
+  // Oil fills the gaps between the stones.
+  const stones = surfaceShading(ballast, BALLAST_TILE, BALLAST_DEPTH, float(1).sub(drips.mul(0.6)));
+  m.colorNode = stones.colour.mul(blotch()).mul(wetDarkening(0.35)).mul(float(1).sub(drips.mul(0.55)));
+  m.normalNode = stones.normal;
   m.roughnessNode = mix(float(0.95), float(0.45), groundWetness).sub(drips.mul(0.35));
   return m;
 }
@@ -643,10 +689,10 @@ export function createYardGround(frame: SmallYard['frame'], paths: Pose[][], see
 
   const m = new THREE.MeshStandardNodeMaterial({ transparent: true });
   const layout = texture(lookTex, uv());
-  const ash = ashSurface();
-  m.colorNode = surfaceColour(ash.colour, ASH_TILE).mul(layout.rgb.mul(2)).mul(wetDarkening(0.3));
   // Puddles lie flat: the relief fades out where the ground is wet and shiny.
-  m.normalNode = surfaceNormal(ash.relief, ASH_TILE, smoothstep(0.25, 0.7, texture(roughTex, uv()).r));
+  const ash = surfaceShading(ashSurface(), ASH_TILE, ASH_DEPTH, smoothstep(0.25, 0.7, texture(roughTex, uv()).r));
+  m.colorNode = ash.colour.mul(layout.rgb.mul(2)).mul(wetDarkening(0.3));
+  m.normalNode = ash.normal;
   m.opacityNode = layout.a;
   m.roughnessNode = mix(texture(roughTex, uv()).r, float(0.2), groundWetness.mul(0.7));
   const mesh = new THREE.Mesh(geometry, m);
