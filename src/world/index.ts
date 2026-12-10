@@ -5,6 +5,12 @@ export * from './city';
 export * from './random';
 export * from './PointField';
 export * from './network';
+export * from './docks';
+export * from './roadVehicles';
+export * from './vegetation';
+export * from './bridges';
+export * from './terrain';
+export * from './blocks';
 
 /** Points every `step` metres along every piece of track, to keep the city off the railway. */
 export function sampleTrack(track: Track, step = 5): Vec2[] {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildYardBox, JINTY, Railway, type Direction, type Track, type TrackEvent } from '../../src/sim';
-import { generateCity, generateNetwork, RAIL_CLEARANCE, sampleTrack, TRACK_SPACING, VIADUCT_HEIGHT } from '../../src/world';
+import { dockToWorld, generateCity, generateNetwork, RAIL_CLEARANCE, sampleTrack, TRACK_SPACING, VIADUCT_HEIGHT, type Vec2 } from '../../src/world';
 
 const SEEDS = [1930, 1, 2, 3, 42, 77, 1066, 2024];
 
@@ -58,7 +58,10 @@ describe('the railway network', () => {
     }
     expect(down.endX).toBeGreaterThan(1500);
     expect(up.endX).toBeLessThan(-1500);
-    expect(down.events.filter((e: TrackEvent) => e.type === 'points-trailing')).toHaveLength(2);
+    // Out of the terminus, then past each yard's junction.
+    expect(down.events.filter((e: TrackEvent) => e.type === 'points-trailing')).toHaveLength(3);
+    // The Up line passes the dock branch's and the engine shed's points on its way in.
+    expect(up.events.filter((e: TrackEvent) => e.type === 'points-trailing')).toHaveLength(2);
     expect(track.segment(down.position.seg).name).toBe('Down main');
   });
 
@@ -146,5 +149,104 @@ describe('the yard boxes on the network', () => {
     expect(city.buildings.length).toBeGreaterThan(3000);
     const near = city.buildings.filter((b) => rail.some((p) => Math.hypot(p.x - b.x, p.z - b.z) < RAIL_CLEARANCE));
     expect(near).toEqual([]);
+  });
+});
+
+/** Is p inside the polygon? (Even-odd rule.) */
+function inside(poly: Vec2[], p: Vec2): boolean {
+  let hit = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i]!;
+    const b = poly[j]!;
+    if (a.z > p.z !== b.z > p.z && p.x < ((b.x - a.x) * (p.z - a.z)) / (b.z - a.z) + a.x) hit = !hit;
+  }
+  return hit;
+}
+
+describe('the docks', () => {
+  it.each(SEEDS)('joins every quay road to the Up main (seed %i)', (seed) => {
+    const { track, docks } = generateNetwork(seed);
+    for (const seg of Object.values(docks.quays)) {
+      // From the quay's buffer stop back towards the junction.
+      const s = track.segment(seg);
+      const r = track.move({ seg, s: s.length - 1, dir: -1 }, 1500);
+      expect(track.segment(r.position.seg).name).toBe('Up main');
+    }
+  });
+
+  it.each(SEEDS)('keeps the water clear of the track, and the basin and river where they belong (seed %i)', (seed) => {
+    const { track, docks } = generateNetwork(seed);
+    for (const p of sampleTrack(track, 2)) expect(inside(docks.water, p)).toBe(false);
+    const { basin, channel } = docks;
+    const mid = (a: number, b: number) => (a + b) / 2;
+    expect(inside(docks.water, dockToWorld(docks, mid(basin.x0, basin.x1), mid(basin.z0, basin.z1)))).toBe(true);
+    expect(inside(docks.water, dockToWorld(docks, mid(channel.x0, channel.x1), mid(channel.z0, channel.z1)))).toBe(true);
+    expect(inside(docks.water, dockToWorld(docks, basin.x0 - 30, 200))).toBe(true);
+    // The quays themselves are dry.
+    expect(inside(docks.water, dockToWorld(docks, mid(basin.x0, basin.x1), docks.roads.north))).toBe(false);
+    expect(inside(docks.water, dockToWorld(docks, mid(basin.x0, basin.x1), docks.quayRoad.z))).toBe(false);
+  });
+
+  it('keeps the city out of the water and off the quays', () => {
+    const n = generateNetwork(1930);
+    const xs = n.centreline.map((p) => p.x);
+    const city = generateCity({
+      seed: 1930,
+      rail: [...sampleTrack(n.track), ...n.reserved],
+      line: n.centreline,
+      bounds: { minX: Math.min(...xs) - 250, maxX: Math.max(...xs) - 100, minZ: -1000, maxZ: 1000 },
+    });
+    const ours = new Set(n.buildings);
+    const wet = city.buildings.filter((b) => !ours.has(b) && inside(n.docks.water, b));
+    expect(wet).toEqual([]);
+    const { basin } = n.docks;
+    const onQuay = city.buildings.filter((b) => {
+      const dx = b.x - n.docks.origin.x;
+      const dz = b.z - n.docks.origin.z;
+      const h = n.docks.origin.heading;
+      const x = dx * Math.cos(h) + dz * Math.sin(h);
+      const z = -dx * Math.sin(h) + dz * Math.cos(h);
+      return x > basin.x0 && x < basin.x1 && z > 6 && z < basin.z1 + 40;
+    });
+    expect(onQuay).toEqual([]);
+  });
+});
+
+describe('water', () => {
+  const network = generateNetwork(1234);
+  it('has a column at each platform end, the shed and every yard', () => {
+    expect(network.waterColumns.length).toBe(3 + network.yards.length);
+  });
+
+  it('stands its columns clear of the track', () => {
+    const rail = sampleTrack(network.track, 0.5);
+    for (const c of network.waterColumns) {
+      // A vehicle is under 1.4 m either side of its track; the column's plinth is 0.35 m.
+      const nearest = Math.min(...rail.map((p) => Math.hypot(p.x - c.x, p.z - c.z)));
+      expect(nearest).toBeGreaterThan(1.9);
+      expect(nearest).toBeLessThan(3);
+    }
+  });
+});
+
+describe('bridges', () => {
+  const network = generateNetwork(1234);
+  it('crosses the river twice, clear of the docks, from bank to bank', () => {
+    expect(network.bridges.length).toBe(2);
+    for (const b of network.bridges) {
+      expect(b.length).toBeGreaterThan(b.span);
+      // Both ends on dry land: outside the water's outline.
+      for (const end of [-1, 1]) {
+        const p = { x: b.x + Math.cos(b.angle) * end * (b.length / 2), z: b.z + Math.sin(b.angle) * end * (b.length / 2) };
+        let inside = false;
+        const w = network.docks.water;
+        for (let i = 0, j = w.length - 1; i < w.length; j = i++) {
+          const a = w[i]!;
+          const c = w[j]!;
+          if (a.z > p.z !== c.z > p.z && p.x < ((c.x - a.x) * (p.z - a.z)) / (c.z - a.z) + a.x) inside = !inside;
+        }
+        expect(inside).toBe(false);
+      }
+    }
   });
 });

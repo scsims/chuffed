@@ -1,0 +1,483 @@
+import * as THREE from 'three/webgpu';
+import { float, mix, positionWorld, texture, uniform, uv } from 'three/tsl';
+import { yardToWorld, YARD_GROUND, type Pose, type SmallYard } from '../sim';
+import { mulberry32, range, type Rng } from '../world/random';
+
+/**
+ * What the railway stands on: the general ground of the city, the stone
+ * ballast of the running lines, and the ash, mud and oil of a goods yard.
+ *
+ * The small tiling textures are painted on canvases and sampled in world
+ * metres (so neighbouring pieces of track or ground always agree, and
+ * overlapping pieces show the same stones). A coarse blotch texture breaks
+ * up the repeats. Every ground material darkens and takes a shine as the
+ * rain sets in, through one shared `groundWetness` uniform.
+ */
+
+/** 0 dry, 1 soaked: set by the weather. */
+export const groundWetness = uniform(0);
+
+const wetDarkening = (amount: number) => float(1).sub(groundWetness.mul(amount));
+
+// ---- Tiling textures -----------------------------------------------------------
+
+type Paint = (ctx: CanvasRenderingContext2D, size: number, rng: Rng) => void;
+
+function tiling(size: number, seed: number, colour: boolean, paint: Paint): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  paint(ctx, size, mulberry32(seed));
+  const t = new THREE.CanvasTexture(canvas);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** Draw something at (x, y) and again wherever it would wrap across the tile's edges. */
+function wrapped(size: number, x: number, y: number, reach: number, draw: (x: number, y: number) => void): void {
+  for (const dx of [-size, 0, size]) {
+    for (const dy of [-size, 0, size]) {
+      const px = x + dx;
+      const py = y + dy;
+      if (px + reach < 0 || px - reach > size || py + reach < 0 || py - reach > size) continue;
+      draw(px, py);
+    }
+  }
+}
+
+const rgb = (r: number, g: number, b: number, a = 1) => `rgba(${r | 0},${g | 0},${b | 0},${a})`;
+
+/** An irregular stone, lit from the upper left. */
+function stone(ctx: CanvasRenderingContext2D, rng: Rng, x: number, y: number, r: number, c: [number, number, number]): void {
+  const sides = 5 + Math.floor(rng() * 3);
+  const turn = rng() * Math.PI * 2;
+  const pts = Array.from({ length: sides }, (_, i) => {
+    const a = turn + (i / sides) * Math.PI * 2;
+    const k = r * range(rng, 0.65, 1.1);
+    return [Math.cos(a) * k, Math.sin(a) * k] as const;
+  });
+  const poly = (ox: number, oy: number, scale: number) => {
+    ctx.beginPath();
+    pts.forEach(([px, py], i) => (i ? ctx.lineTo : ctx.moveTo).call(ctx, x + ox + px * scale, y + oy + py * scale));
+    ctx.closePath();
+  };
+  poly(r * 0.25, r * 0.3, 1);
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.fill();
+  poly(0, 0, 1);
+  ctx.fillStyle = rgb(...c);
+  ctx.fill();
+  poly(-r * 0.22, -r * 0.25, 0.55);
+  ctx.fillStyle = 'rgba(255,250,240,0.16)';
+  ctx.fill();
+}
+
+function speckle(ctx: CanvasRenderingContext2D, size: number, rng: Rng, count: number, colours: Array<[number, number, number]>, alpha: [number, number], px: [number, number] = [1, 2]): void {
+  for (let i = 0; i < count; i++) {
+    const c = colours[Math.floor(rng() * colours.length)]!;
+    ctx.fillStyle = rgb(...c, range(rng, ...alpha));
+    const s = range(rng, ...px);
+    ctx.fillRect(rng() * size, rng() * size, s, s);
+  }
+}
+
+/** Main-line ballast: broken stone, a tile of 1.2 m. */
+const BALLAST_TILE = 1.2;
+const ballastTexture = (() => {
+  let t: THREE.CanvasTexture | null = null;
+  return () =>
+    (t ??= tiling(256, 11, true, (ctx, size, rng) => {
+      ctx.fillStyle = rgb(70, 67, 62);
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 1300; i++) {
+        const l = range(rng, 92, 150);
+        const kind = rng();
+        const c: [number, number, number] =
+          kind < 0.08 ? [l * 0.85, l * 0.66, l * 0.52] : kind < 0.2 ? [l * 0.55, l * 0.54, l * 0.52] : [l, l * 0.98, l * 0.94];
+        const r = range(rng, 3.5, 7);
+        wrapped(size, rng() * size, rng() * size, r * 1.5, (x, y) => stone(ctx, rng, x, y, r, c));
+      }
+      // Fines and dirt between the stones.
+      speckle(ctx, size, rng, 1500, [[40, 36, 32], [95, 75, 58], [150, 146, 138]], [0.15, 0.5]);
+    }));
+})();
+
+/** Ash and cinders, as yards were surfaced: a tile of 2 m. */
+const ASH_TILE = 2;
+const ashTexture = (() => {
+  let t: THREE.CanvasTexture | null = null;
+  return () =>
+    (t ??= tiling(256, 23, true, (ctx, size, rng) => {
+      ctx.fillStyle = rgb(72, 69, 65);
+      ctx.fillRect(0, 0, size, size);
+      speckle(ctx, size, rng, 9000, [[38, 36, 33], [60, 56, 52], [120, 92, 74], [140, 136, 128], [170, 166, 158]], [0.25, 0.7]);
+      for (let i = 0; i < 160; i++) {
+        const l = range(rng, 40, 110);
+        const c: [number, number, number] = rng() < 0.4 ? [l * 1.15, l * 0.85, l * 0.7] : [l, l * 0.97, l * 0.93];
+        const r = range(rng, 1.5, 4);
+        wrapped(size, rng() * size, rng() * size, r * 1.5, (x, y) => stone(ctx, rng, x, y, r, c));
+      }
+    }));
+})();
+
+/** Trodden earth and grit, with the odd tuft of grass: a tile of 3 m. */
+const EARTH_TILE = 3;
+const earthTexture = (() => {
+  let t: THREE.CanvasTexture | null = null;
+  return () =>
+    (t ??= tiling(256, 37, true, (ctx, size, rng) => {
+      ctx.fillStyle = rgb(94, 84, 66);
+      ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 70; i++) {
+        const r = range(rng, 10, 40);
+        const c = rng() < 0.5 ? [60, 55, 46] : [110, 100, 82];
+        wrapped(size, rng() * size, rng() * size, r, (x, y) => {
+          const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+          g.addColorStop(0, rgb(c[0]!, c[1]!, c[2]!, 0.35));
+          g.addColorStop(1, rgb(c[0]!, c[1]!, c[2]!, 0));
+          ctx.fillStyle = g;
+          ctx.fillRect(x - r, y - r, r * 2, r * 2);
+        });
+      }
+      speckle(ctx, size, rng, 5000, [[45, 40, 34], [120, 110, 92], [140, 134, 120], [70, 62, 52]], [0.2, 0.6]);
+      for (let i = 0; i < 90; i++) {
+        const r = range(rng, 1, 2.5);
+        const l = range(rng, 80, 140);
+        wrapped(size, rng() * size, rng() * size, r * 1.5, (x, y) => stone(ctx, rng, x, y, r, [l, l * 0.96, l * 0.9]));
+      }
+      // Sooty grass, in tufts.
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 26; i++) {
+        const cx = rng() * size;
+        const cy = rng() * size;
+        for (let j = 0; j < 14; j++) {
+          const x = cx + range(rng, -6, 6);
+          const y = cy + range(rng, -6, 6);
+          const a = range(rng, -0.6, 0.6) - Math.PI / 2;
+          const len = range(rng, 3, 7);
+          ctx.strokeStyle = rgb(range(rng, 62, 92), range(rng, 74, 100), range(rng, 40, 52), 0.8);
+          wrapped(size, x, y, len, (px, py) => {
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(px + Math.cos(a) * len, py + Math.sin(a) * len);
+            ctx.stroke();
+          });
+        }
+      }
+    }));
+})();
+
+/** Broad patches of tint to break up the repeats: 128 grey is no change; a tile of 90 m. */
+const BLOTCH_TILE = 90;
+const blotchTexture = (() => {
+  let t: THREE.CanvasTexture | null = null;
+  return () =>
+    (t ??= tiling(256, 51, false, (ctx, size, rng) => {
+      ctx.fillStyle = rgb(128, 128, 128);
+      ctx.fillRect(0, 0, size, size);
+      const tints = [[96, 96, 96], [150, 128, 104], [112, 128, 100], [156, 152, 144], [104, 100, 96]];
+      for (let i = 0; i < 140; i++) {
+        const c = tints[Math.floor(rng() * tints.length)]!;
+        const r = range(rng, 8, 40);
+        wrapped(size, rng() * size, rng() * size, r, (x, y) => {
+          const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+          g.addColorStop(0, rgb(c[0]!, c[1]!, c[2]!, 0.55));
+          g.addColorStop(1, rgb(c[0]!, c[1]!, c[2]!, 0));
+          ctx.fillStyle = g;
+          ctx.fillRect(x - r, y - r, r * 2, r * 2);
+        });
+      }
+    }));
+})();
+
+const sampleWorld = (t: THREE.Texture, tile: number) => texture(t, positionWorld.xz.div(tile));
+const blotch = () => sampleWorld(blotchTexture(), BLOTCH_TILE).rgb.mul(2);
+
+// ---- Materials -----------------------------------------------------------------
+
+/** The open ground of the city. */
+export function createGroundMaterial(): THREE.Material {
+  const m = new THREE.MeshStandardNodeMaterial();
+  m.colorNode = sampleWorld(earthTexture(), EARTH_TILE).rgb.mul(blotch()).mul(wetDarkening(0.38));
+  m.roughnessNode = mix(float(1), float(0.4), groundWetness);
+  return m;
+}
+
+/** Stone ballast; vertex colours stain it with oil and rust along the track. */
+export function createBallastMaterial(): THREE.Material {
+  const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true });
+  m.colorNode = sampleWorld(ballastTexture(), BALLAST_TILE).rgb.mul(blotch()).mul(wetDarkening(0.35));
+  m.roughnessNode = mix(float(0.95), float(0.45), groundWetness);
+  return m;
+}
+
+/** Sleepers: creosoted timber, the grain along the sleeper; tinted per instance. */
+export function createSleeperMaterial(): THREE.Material {
+  const grain = tiling(64, 67, true, (ctx, size, rng) => {
+    ctx.fillStyle = rgb(150, 138, 124);
+    ctx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 40; i++) {
+      const x = rng() * size;
+      ctx.fillStyle = rgb(range(rng, 60, 110), range(rng, 55, 95), range(rng, 50, 80), range(rng, 0.2, 0.6));
+      ctx.fillRect(x, 0, range(rng, 0.5, 2), size);
+    }
+    // Splits and chair plates' rust.
+    speckle(ctx, size, rng, 200, [[40, 34, 30], [110, 70, 45]], [0.3, 0.7]);
+  });
+  const m = new THREE.MeshStandardMaterial({ map: grain, roughness: 0.95 });
+  return m;
+}
+
+// ---- The yard's ground ---------------------------------------------------------
+
+/** Ash surface height in the body of the yard, above formation: the sleepers stand a little proud. */
+const YARD_SURFACE = 0.13;
+const YARD_PPM = 6; // texture pixels per metre
+const GRID = { x: 2, z: 0.5 }; // mesh spacing, m
+
+interface Puddle {
+  x: number;
+  z: number;
+  rx: number;
+  rz: number;
+}
+
+/**
+ * A goods yard's ground: ash rolled flush with the sleepers, stained black
+ * along the roads, oil where engines stand, a muddy rutted cart road along
+ * the far side, and puddles. `paths` are the yard's tracks (sampled poses),
+ * whose own ballast is left off: the ash is their ballast.
+ */
+export function createYardGround(frame: SmallYard['frame'], paths: Pose[][], seed: number): THREE.Mesh {
+  const rng = mulberry32(seed);
+  const { x0, x1, z0, z1 } = YARD_GROUND;
+  const W = x1 - x0;
+  const H = z1 - z0;
+  const c = Math.cos(frame.heading);
+  const s = Math.sin(frame.heading);
+  const toFrame = (p: { x: number; z: number }) => {
+    const dx = p.x - frame.x;
+    const dz = p.z - frame.z;
+    return { x: dx * c + dz * s, z: dx * s - dz * c };
+  };
+  const tracks = paths.map((path) => path.map(toFrame));
+
+  // A ragged edge, shared by the height and the texture's coverage.
+  const ph = Array.from({ length: 4 }, () => rng() * Math.PI * 2);
+  const edge = (x: number, z: number) => {
+    const d = Math.min(x - x0, x1 - x, z - z0, z1 - z);
+    const wobble = 0.7 * Math.sin(x * 0.29 + ph[0]!) + 0.4 * Math.sin(x * 1.07 + ph[1]!) + 0.5 * Math.sin(z * 0.83 + ph[2]!) + 0.3 * Math.sin((x + z) * 2.3 + ph[3]!);
+    return d + wobble - 1.2;
+  };
+  const smooth = (e0: number, e1: number, v: number) => {
+    const t = Math.min(1, Math.max(0, (v - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+
+  const CART_ROAD = { z0: 16.5, z1: 21, x0: 10, x1: 262 };
+  const puddles: Puddle[] = [];
+  for (let i = 0; i < 34; i++) {
+    puddles.push({ x: range(rng, CART_ROAD.x0, CART_ROAD.x1), z: range(rng, CART_ROAD.z0 + 0.6, CART_ROAD.z1 - 0.6), rx: range(rng, 0.8, 3), rz: range(rng, 0.4, 1.1) });
+  }
+  for (let i = 0; i < 26; i++) {
+    puddles.push({ x: range(rng, x0 + 8, x1 - 8), z: range(rng, z0 + 3, z1 - 3), rx: range(rng, 0.5, 2), rz: range(rng, 0.3, 0.9) });
+  }
+
+  const heightAt = (x: number, z: number) => {
+    let h = YARD_SURFACE * smooth(0, 2.2, edge(x, z));
+    h += 0.008 * Math.sin(x * 0.7 + z * 1.9) * Math.sin(z * 0.5 - x * 0.31);
+    for (const p of puddles) {
+      const q = ((x - p.x) / p.rx) ** 2 + ((z - p.z) / p.rz) ** 2;
+      if (q < 1.5) h -= 0.035 * Math.max(0, 1 - q / 1.5);
+    }
+    // Ruts in the cart road.
+    if (x > CART_ROAD.x0 && x < CART_ROAD.x1) {
+      for (const rz of [18.1, 19.6]) h -= 0.03 * Math.exp(-(((z - rz) / 0.18) ** 2));
+    }
+    return h;
+  };
+
+  // ---- Painting, in the yard's frame: canvas x along the yard, y across it.
+  const cw = Math.round(W * YARD_PPM);
+  const ch = Math.round(H * YARD_PPM);
+  const look = document.createElement('canvas');
+  look.width = cw;
+  look.height = ch;
+  const ctx = look.getContext('2d')!;
+  const rough = document.createElement('canvas');
+  rough.width = cw;
+  rough.height = ch;
+  const rtx = rough.getContext('2d')!;
+  const X = (x: number) => (x - x0) * YARD_PPM;
+  const Z = (z: number) => (z - z0) * YARD_PPM;
+  const M = (m: number) => m * YARD_PPM;
+
+  ctx.fillStyle = rgb(128, 128, 128);
+  ctx.fillRect(0, 0, cw, ch);
+  rtx.fillStyle = rgb(232, 232, 232);
+  rtx.fillRect(0, 0, cw, ch);
+
+  const blob = (target: CanvasRenderingContext2D, x: number, z: number, r: number, col: string, colEdge: string) => {
+    const g = target.createRadialGradient(X(x), Z(z), 0, X(x), Z(z), M(r));
+    g.addColorStop(0, col);
+    g.addColorStop(1, colEdge);
+    target.fillStyle = g;
+    target.fillRect(X(x) - M(r), Z(z) - M(r), M(r) * 2, M(r) * 2);
+  };
+
+  // Broad patches: mud, darker and lighter ash.
+  for (let i = 0; i < 110; i++) {
+    const x = range(rng, x0, x1);
+    const z = range(rng, z0, z1);
+    const r = range(rng, 2, 10);
+    const t = rng();
+    const col = t < 0.35 ? [150, 116, 84] : t < 0.65 ? [92, 90, 88] : t < 0.85 ? [160, 156, 148] : [128, 122, 100];
+    blob(ctx, x, z, r, rgb(col[0]!, col[1]!, col[2]!, 0.55), rgb(col[0]!, col[1]!, col[2]!, 0));
+  }
+  // Coal dust along the coal road (Road 4) and its cart road, short of the goods shed.
+  for (let i = 0; i < 50; i++) {
+    blob(ctx, range(rng, 40, 185), range(rng, 12, 18), range(rng, 1.5, 5), rgb(40, 38, 36, 0.6), rgb(40, 38, 36, 0));
+  }
+
+  // The cart road: churned mud between the roads and the yard wall, rutted by wheels.
+  {
+    const g = ctx.createLinearGradient(0, Z(CART_ROAD.z0 - 1), 0, Z(CART_ROAD.z1 + 1));
+    g.addColorStop(0, rgb(150, 118, 86, 0));
+    g.addColorStop(0.2, rgb(150, 118, 86, 0.7));
+    g.addColorStop(0.8, rgb(150, 118, 86, 0.7));
+    g.addColorStop(1, rgb(150, 118, 86, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(X(CART_ROAD.x0), Z(CART_ROAD.z0 - 1), M(CART_ROAD.x1 - CART_ROAD.x0), M(CART_ROAD.z1 - CART_ROAD.z0 + 2));
+    for (const rz of [18.1, 19.6]) {
+      ctx.strokeStyle = rgb(70, 54, 40, 0.75);
+      ctx.lineWidth = M(0.32);
+      ctx.beginPath();
+      for (let x = CART_ROAD.x0; x <= CART_ROAD.x1; x += 2) {
+        const z = rz + 0.06 * Math.sin(x * 0.4 + rz);
+        (x === CART_ROAD.x0 ? ctx.moveTo : ctx.lineTo).call(ctx, X(x), Z(z));
+      }
+      ctx.stroke();
+    }
+    rtx.fillStyle = rgb(190, 190, 190);
+    rtx.fillRect(X(CART_ROAD.x0), Z(CART_ROAD.z0), M(CART_ROAD.x1 - CART_ROAD.x0), M(CART_ROAD.z1 - CART_ROAD.z0));
+  }
+
+  // Along every road: the sleeper bed darker, the four-foot black with
+  // droppings and oil, and blots of oil where engines and wagons stand.
+  const stroke = (pts: Array<{ x: number; z: number }>, width: number, col: string) => {
+    ctx.strokeStyle = col;
+    ctx.lineWidth = M(width);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo : ctx.moveTo).call(ctx, X(p.x), Z(p.z)));
+    ctx.stroke();
+  };
+  for (const t of tracks) stroke(t, 3.2, rgb(82, 78, 74, 0.7));
+  for (const t of tracks) stroke(t, 1.3, rgb(28, 25, 22, 0.85));
+  for (const t of tracks) {
+    for (let i = 0; i < t.length - 1; i++) {
+      const a = t[i]!;
+      const b = t[i + 1]!;
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      // Engines stand longest on the headshunt and the exit: more oil there.
+      const busy = a.x < 0 || a.z < -5 ? 0.9 : 0.35;
+      for (let d = 0; d < len; d += 2.5) {
+        if (rng() > busy) continue;
+        const f = d / len;
+        const x = a.x + (b.x - a.x) * f + range(rng, -0.4, 0.4);
+        const z = a.z + (b.z - a.z) * f + range(rng, -0.4, 0.4);
+        const r = range(rng, 0.25, 0.8);
+        blob(ctx, x, z, r, rgb(14, 13, 15, 0.75), rgb(14, 13, 15, 0));
+        blob(rtx, x, z, r, rgb(70, 70, 70, 1), rgb(70, 70, 70, 0));
+      }
+    }
+  }
+
+  // Puddles, with a muddy rim; glassy in the roughness.
+  for (const p of puddles) {
+    for (const [k, col] of [[1.3, rgb(110, 88, 66, 0.55)], [1, rgb(84, 86, 90, 0.9)]] as const) {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.ellipse(X(p.x), Z(p.z), M(p.rx * k), M(p.rz * k), 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    rtx.fillStyle = rgb(18, 18, 18);
+    rtx.beginPath();
+    rtx.ellipse(X(p.x), Z(p.z), M(p.rx), M(p.rz), 0, 0, Math.PI * 2);
+    rtx.fill();
+  }
+
+  // Grit at the texture's own scale, and the ragged edge in the alpha.
+  const img = ctx.getImageData(0, 0, cw, ch);
+  const d = img.data;
+  for (let py = 0; py < ch; py++) {
+    const z = z0 + (py + 0.5) / YARD_PPM;
+    for (let px = 0; px < cw; px++) {
+      const x = x0 + (px + 0.5) / YARD_PPM;
+      const i = (py * cw + px) * 4;
+      const n = (rng() - 0.5) * 18;
+      d[i] = Math.min(255, Math.max(0, d[i]! + n));
+      d[i + 1] = Math.min(255, Math.max(0, d[i + 1]! + n));
+      d[i + 2] = Math.min(255, Math.max(0, d[i + 2]! + n));
+      d[i + 3] = Math.round(255 * smooth(-0.6, 1.4, edge(x, z)));
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const lookTex = new THREE.CanvasTexture(look);
+  const roughTex = new THREE.CanvasTexture(rough);
+  for (const t of [lookTex, roughTex]) {
+    t.flipY = false;
+    t.colorSpace = THREE.NoColorSpace;
+    t.anisotropy = 8;
+  }
+
+  // ---- The surface, a grid in the yard's frame.
+  const nx = Math.ceil(W / GRID.x);
+  const nz = Math.ceil(H / GRID.z);
+  const pos: number[] = [];
+  const uvs: number[] = [];
+  for (let i = 0; i <= nx; i++) {
+    const x = x0 + (W * i) / nx;
+    for (let j = 0; j <= nz; j++) {
+      const z = z0 + (H * j) / nz;
+      const w = yardToWorld(frame, x, z);
+      pos.push(w.x, frame.y + heightAt(x, z), w.z);
+      uvs.push((x - x0) / W, (z - z0) / H);
+    }
+  }
+  const idx: number[] = [];
+  const v = (i: number, j: number) => i * (nz + 1) + j;
+  for (let i = 0; i < nx; i++) {
+    for (let j = 0; j < nz; j++) idx.push(v(i, j), v(i + 1, j), v(i, j + 1), v(i + 1, j), v(i + 1, j + 1), v(i, j + 1));
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(idx);
+  geometry.computeVertexNormals();
+
+  const m = new THREE.MeshStandardNodeMaterial({ transparent: true });
+  const layout = texture(lookTex, uv());
+  m.colorNode = sampleWorld(ashTexture(), ASH_TILE).rgb.mul(layout.rgb.mul(2)).mul(wetDarkening(0.3));
+  m.opacityNode = layout.a;
+  m.roughnessNode = mix(texture(roughTex, uv()).r, float(0.2), groundWetness.mul(0.7));
+  const mesh = new THREE.Mesh(geometry, m);
+  mesh.name = 'yard ground';
+  // Drawn first among the see-through things, so smoke and steam go over it.
+  mesh.renderOrder = -10;
+  return mesh;
+}
+
+/** Whether a point lies on a yard's ground (inside its ragged edge), in the world. */
+export function onYardGround(frame: SmallYard['frame'], p: { x: number; z: number }, inset = 1.5): boolean {
+  const c = Math.cos(frame.heading);
+  const s = Math.sin(frame.heading);
+  const dx = p.x - frame.x;
+  const dz = p.z - frame.z;
+  const x = dx * c + dz * s;
+  const z = dx * s - dz * c;
+  return x > YARD_GROUND.x0 + inset && x < YARD_GROUND.x1 - inset && z > YARD_GROUND.z0 + inset && z < YARD_GROUND.z1 - inset;
+}

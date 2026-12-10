@@ -1,0 +1,676 @@
+import * as THREE from 'three/webgpu';
+import type { SmallYard } from '../sim';
+import { PLATFORM_HEIGHT, type Material, type Terminus } from '../world';
+import { FACADES, facadeTexture, MeshBuilder, type V3 } from './cityMesh';
+import { grimyColour } from './grime';
+import { createLamps, GASLIGHT, glowAtNight, type Lamp } from './lighting';
+
+/**
+ * The railway's larger buildings, each put together in its own frame and
+ * then set down in the world:
+ *
+ * - the terminus: platforms, concourse and a single-span arched trainshed
+ *   of wrought-iron lattice ribs, glazed down the middle and boarded at the
+ *   haunches, with a smoke lantern along the crown and glazed end screens
+ *   hung with a timber valance;
+ * - its engine shed (three roads under a triple-pitched roof with smoke
+ *   vents) and coaling stage;
+ * - a goods shed in each yard, over Road 4, with its loading platform and
+ *   a canopy over the cart road.
+ */
+
+type Key =
+  | 'sootyPlain'
+  | 'iron'
+  | 'glass'
+  | 'boarding'
+  | 'slate'
+  | 'timber'
+  | 'flags'
+  | 'coping'
+  | 'platformWall'
+  | 'coal'
+  | 'lamp';
+
+/** Brick walls are textured with the city's facades: one tile per bay and storey. */
+const FACADE_OF: Partial<Record<Key, { material: Material; windows: boolean }>> = {
+  sootyPlain: { material: 'sootyBrick', windows: false },
+};
+
+/** Glass: a tile of panes between glazing bars, GLASS_TILE metres along by 2 up the slope. */
+const GLASS_TILE = 0.6;
+
+class Parts {
+  private readonly builders = new Map<Key, MeshBuilder>();
+  /** Lamps, in the building's frame, lit at dusk. */
+  readonly lamps: Lamp[] = [];
+
+  /** A lantern at `at` with an iron cap, its light falling on the ground at height `ground`. */
+  lantern(at: V3, ground: number, pool = 4.5, halo = 1.7): void {
+    this.box('lamp', at, [0.34, 0.42, 0.34]);
+    this.box('iron', [at[0], at[1] + 0.27, at[2]], [0.42, 0.1, 0.42]);
+    this.lamps.push({ x: at[0], y: at[1], z: at[2], ground, pool, halo });
+  }
+
+  b(k: Key): MeshBuilder {
+    let m = this.builders.get(k);
+    if (!m) this.builders.set(k, (m = new MeshBuilder()));
+    return m;
+  }
+
+  /** A box centred at c, sized s, turned `turn` about the vertical. */
+  box(k: Key, c: V3, s: V3, turn = 0): void {
+    const g = new THREE.BoxGeometry(...s);
+    // Each face's texture in metres: BoxGeometry lays its faces +x, −x, +y, −y, +z, −z, four corners each.
+    const [tu, tv] = tileOf(k);
+    const faces: Array<[number, number]> = [[s[2], s[1]], [s[2], s[1]], [s[0], s[2]], [s[0], s[2]], [s[0], s[1]], [s[0], s[1]]];
+    const uv = g.getAttribute('uv');
+    for (let i = 0; i < uv.count; i++) {
+      const [fu, fv] = faces[Math.floor(i / 4)]!;
+      uv.setXY(i, (uv.getX(i) * fu) / tu, (uv.getY(i) * fv) / tv);
+    }
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(...c), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn), new THREE.Vector3(1, 1, 1));
+    this.b(k).add(g, m, 1);
+    g.dispose();
+  }
+
+  /** A square bar from p to q. */
+  bar(k: Key, p: V3, q: V3, thick: number, deep = thick): void {
+    const a = new THREE.Vector3(...p);
+    const d = new THREE.Vector3(...q).sub(a);
+    const len = d.length();
+    if (len < 1e-6) return;
+    const g = new THREE.BoxGeometry(thick, len, deep);
+    const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize());
+    const m = new THREE.Matrix4().compose(a.addScaledVector(d, 0.5), quat, new THREE.Vector3(1, 1, 1));
+    this.b(k).add(g, m, 1);
+    g.dispose();
+  }
+
+  /**
+   * A flat shape (u across, v up) set down in a vertical plane: its u axis
+   * from `from` towards `to` on the ground. Extruded `thick` if given. UVs
+   * are scaled by `tile` so textures keep their size in metres.
+   */
+  shape(k: Key, shape: THREE.Shape, from: [number, number], to: [number, number], thick: number, tile: [number, number] = [1, 1]): void {
+    const g = thick > 0 ? new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false }) : new THREE.ShapeGeometry(shape);
+    const uv = g.getAttribute('uv');
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / tile[0], uv.getY(i) / tile[1]);
+    const angle = Math.atan2(to[1] - from[1], to[0] - from[0]);
+    const m = new THREE.Matrix4()
+      .makeTranslation(from[0], 0, from[1])
+      .multiply(new THREE.Matrix4().makeRotationY(-angle))
+      .multiply(new THREE.Matrix4().makeTranslation(0, 0, -thick / 2));
+    this.b(k).add(g, m, 1);
+    g.dispose();
+  }
+
+  /** A wall from a to b (ground points), y0 to y1, with openings cut through it. */
+  wall(k: Key, a: [number, number], b: [number, number], y0: number, y1: number, thick: number, openings: Opening[] = []): void {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const s = new THREE.Shape();
+    // A little foundation below the ground, so doorways never touch the shape's edge.
+    s.moveTo(0, y0 - FOOT);
+    s.lineTo(len, y0 - FOOT);
+    s.lineTo(len, y1);
+    s.lineTo(0, y1);
+    s.closePath();
+    for (const o of openings) s.holes.push(openingPath(o));
+    this.shape(k, s, a, b, thick, tileOf(k));
+  }
+
+  build(group: THREE.Group): void {
+    for (const [k, builder] of this.builders) {
+      if (builder.empty) continue;
+      const mesh = new THREE.Mesh(builder.build(), material(k));
+      mesh.name = `railway building:${k}`;
+      if (k === 'glass') mesh.renderOrder = 1;
+      group.add(mesh);
+    }
+    if (this.lamps.length > 0) group.add(createLamps(this.lamps));
+  }
+}
+
+/** A doorway or window: along the wall from u0 to u1, from v0 up to v1, round-headed if arched. */
+interface Opening {
+  u0: number;
+  u1: number;
+  v0: number;
+  v1: number;
+  arched?: boolean;
+}
+
+/** Depth of walls' footings below the ground, m. */
+const FOOT = 0.3;
+
+/** Round-headed windows every pitch metres along a wall of length len, width wide. */
+function windowsAlong(len: number, pitch: number, v0: number, v1: number, width: number): Opening[] {
+  const out: Opening[] = [];
+  for (let u = pitch / 2 + (len % pitch) / 2; u < len - width; u += pitch) out.push({ u0: u - width / 2, u1: u + width / 2, v0, v1, arched: true });
+  return out;
+}
+
+function openingPath(o: Opening): THREE.Path {
+  const p = new THREE.Path();
+  const r = (o.u1 - o.u0) / 2;
+  p.moveTo(o.u0, o.v0);
+  if (o.arched) {
+    p.lineTo(o.u0, o.v1 - r);
+    p.absarc(o.u0 + r, o.v1 - r, r, Math.PI, 0, true);
+    p.lineTo(o.u1, o.v0);
+  } else {
+    p.lineTo(o.u0, o.v1);
+    p.lineTo(o.u1, o.v1);
+    p.lineTo(o.u1, o.v0);
+  }
+  p.closePath();
+  return p;
+}
+
+const tileOf = (k: Key): [number, number] => {
+  const f = FACADE_OF[k];
+  if (f) return [FACADES[f.material].bay, FACADES[f.material].storey];
+  if (k === 'glass') return [GLASS_TILE, 2];
+  return [1, 1];
+};
+
+const materials = new Map<Key, THREE.Material>();
+function material(k: Key): THREE.Material {
+  let m = materials.get(k);
+  if (m) return m;
+  const f = FACADE_OF[k];
+  if (f) {
+    const map = facadeTexture(FACADES[f.material], f.windows);
+    const w = FACADES[f.material].window;
+    const n = new THREE.MeshStandardNodeMaterial({ map, vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
+    // Railway buildings were the sootiest of all.
+    n.colorNode = grimyColour(map, f.windows ? { x0: (1 - w.w) / 2, x1: (1 + w.w) / 2, y0: w.y, y1: w.y + w.h } : null);
+    m = n;
+  }
+  else if (k === 'glass') m = new THREE.MeshStandardMaterial({ map: glassTexture(), transparent: true, depthWrite: false, roughness: 0.25, metalness: 0.1, side: THREE.DoubleSide });
+  else if (k === 'lamp') m = glowAtNight(new THREE.MeshStandardMaterial({ color: 0xf2e6c4, roughness: 0.4 }), GASLIGHT, 2.2);
+  else {
+    const plain: Record<string, [number, number, number]> = {
+      iron: [0x2f3336, 0.55, 0.4],
+      boarding: [0x3a332d, 0.9, 0],
+      slate: [0x3b3e44, 0.8, 0],
+      timber: [0x4a3a2c, 0.9, 0],
+      flags: [0x87827a, 0.95, 0],
+      coping: [0xc4bdac, 0.9, 0],
+      platformWall: [0x5b3a2f, 0.95, 0],
+      coal: [0x141414, 0.7, 0],
+    };
+    const [color, roughness, metalness] = plain[k]!;
+    m = new THREE.MeshStandardMaterial({ color, roughness, metalness, vertexColors: true, side: THREE.DoubleSide });
+  }
+  materials.set(k, m);
+  return m;
+}
+
+/** Grimy glazing between iron glazing bars. */
+function glassTexture(): THREE.CanvasTexture {
+  const w = 32;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, 'rgba(150,156,152,0.32)');
+  g.addColorStop(1, 'rgba(96,92,84,0.6)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+  for (let i = 0; i < 60; i++) {
+    ctx.fillStyle = `rgba(30,28,25,${Math.random() * 0.25})`;
+    ctx.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 6, 2 + Math.random() * 10);
+  }
+  ctx.fillStyle = 'rgba(38,40,42,0.95)';
+  ctx.fillRect(0, 0, 3, h);
+  ctx.fillRect(0, h - 3, w, 3);
+  const t = new THREE.CanvasTexture(canvas);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** A group set down at a pose: local x along the heading, local z to its right. */
+function placed(origin: { x: number; y: number; z: number; heading: number }, name: string): THREE.Group {
+  const g = new THREE.Group();
+  g.name = name;
+  g.position.set(origin.x, origin.y, origin.z);
+  g.rotation.y = -origin.heading;
+  return g;
+}
+
+// ---- The terminus ----------------------------------------------------------------
+
+export function createTerminusMesh(t: Terminus): THREE.Group {
+  const group = placed(t.origin, 'terminus');
+  const p = new Parts();
+  trainshed(p, t);
+  platforms(p, t);
+  engineShed(p, t);
+  const front = frontage(p, t);
+  p.build(group);
+  for (const o of front) group.add(o);
+  return group;
+}
+
+/**
+ * The headhouse's street front: a glazed iron canopy over the cab rank with
+ * the station's name along its fascia, and clocks on the tower (the
+ * headhouse itself is drawn with the city's buildings).
+ */
+function frontage(p: Parts, t: Terminus): THREE.Object3D[] {
+  const { z0, z1 } = t.shed;
+  const zc = (z0 + z1) / 2;
+  const face = t.headhouse.x0;
+  const CANOPY = { out: 7, half: 17, y: 4.8 };
+  const x = face - CANOPY.out;
+  // Glazed roof sloping down to the street, on a row of columns.
+  p.b('glass').quad([face, CANOPY.y + 0.8, zc - CANOPY.half], [face, CANOPY.y + 0.8, zc + CANOPY.half], [x, CANOPY.y, zc + CANOPY.half], [x, CANOPY.y, zc - CANOPY.half], [0, 0, (2 * CANOPY.half) / GLASS_TILE, CANOPY.out / 2], 1);
+  for (let z = zc - CANOPY.half; z <= zc + CANOPY.half + 1e-6; z += 4.25) {
+    p.box('iron', [x + 0.3, CANOPY.y / 2, z], [0.22, CANOPY.y, 0.22]);
+    p.bar('iron', [x + 0.3, CANOPY.y - 1, z], [face, CANOPY.y + 0.6, z], 0.12);
+  }
+  p.box('iron', [x, CANOPY.y - 0.35, zc], [0.2, 0.7, CANOPY.half * 2 + 0.4]);
+  for (const side of [-1, 1]) p.box('iron', [(x + face) / 2, CANOPY.y - 0.35, zc + side * (CANOPY.half + 0.2)], [CANOPY.out, 0.7, 0.2]);
+  // Lamps hung under the canopy, and over the concourse inside.
+  for (let z = zc - CANOPY.half + 4; z < zc + CANOPY.half - 2; z += 8.5) p.lantern([face - CANOPY.out / 2, CANOPY.y - 0.5, z], 0, 5);
+  for (let z = z0 + 4; z < z1 - 2; z += 7) {
+    p.bar('iron', [-8, 10, z], [-8, 6.8, z], 0.05);
+    p.lantern([-8, 6.5, z], PLATFORM_HEIGHT, 6, 2.2);
+  }
+
+  // The name along the fascia, facing the street.
+  const sign = signTexture(t.name.toUpperCase());
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(CANOPY.half * 1.6, 0.62), new THREE.MeshStandardMaterial({ map: sign, roughness: 0.7 }));
+  board.position.set(x - 0.12, CANOPY.y - 0.35, zc);
+  board.rotation.y = -Math.PI / 2;
+
+  // Clocks on the four faces of the tower, well up.
+  const TOWER = { half: 3, y: 22 };
+  const dial = clockTexture();
+  // Lit from behind at night, so the town can tell the time.
+  const clockMat = glowAtNight(new THREE.MeshStandardMaterial({ map: dial, roughness: 0.5 }), 0xffe2b0, 0.9, dial);
+  const cx = (t.headhouse.x0 + t.headhouse.x1) / 2;
+  const clocks = [0, 1, 2, 3].map((i) => {
+    const m = new THREE.Mesh(new THREE.CircleGeometry(1.7, 32), clockMat);
+    const a = (i * Math.PI) / 2;
+    m.position.set(cx - Math.cos(a) * (TOWER.half + 0.16), TOWER.y, zc + Math.sin(a) * (TOWER.half + 0.16));
+    m.rotation.y = -Math.PI / 2 + a;
+    return m;
+  });
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    p.box('coping', [cx - Math.cos(a) * (TOWER.half + 0.04), TOWER.y, zc + Math.sin(a) * (TOWER.half + 0.04)], [Math.abs(Math.sin(a)) * 4 + 0.1, 4, Math.abs(Math.cos(a)) * 4 + 0.1]);
+  }
+  return [board, ...clocks];
+}
+
+function signTexture(text: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 48;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#5b1f1a';
+  ctx.fillRect(0, 0, 1024, 48);
+  ctx.fillStyle = '#e8d9a8';
+  ctx.font = 'bold 34px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`L M S     ${text}     L M S`, 512, 26, 1000);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function clockTexture(): THREE.CanvasTexture {
+  const s = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = s;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#1d1d1d';
+  ctx.fillRect(0, 0, s, s);
+  ctx.fillStyle = '#efe9d8';
+  ctx.beginPath();
+  ctx.arc(s / 2, s / 2, s * 0.46, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#1d1d1d';
+  for (let i = 0; i < 60; i++) {
+    const a = (i / 60) * Math.PI * 2;
+    const r0 = s * (i % 5 === 0 ? 0.36 : 0.41);
+    ctx.lineWidth = i % 5 === 0 ? 6 : 2;
+    ctx.beginPath();
+    ctx.moveTo(s / 2 + Math.sin(a) * r0, s / 2 - Math.cos(a) * r0);
+    ctx.lineTo(s / 2 + Math.sin(a) * s * 0.44, s / 2 - Math.cos(a) * s * 0.44);
+    ctx.stroke();
+  }
+  // Ten past ten, as clocks are always shown.
+  const hand = (turn: number, len: number, w: number) => {
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.moveTo(s / 2, s / 2);
+    ctx.lineTo(s / 2 + Math.sin(turn * Math.PI * 2) * len, s / 2 - Math.cos(turn * Math.PI * 2) * len);
+    ctx.stroke();
+  };
+  hand(10 / 12 + 10 / 720, s * 0.24, 9);
+  hand(10 / 60, s * 0.36, 6);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function trainshed(p: Parts, t: Terminus): void {
+  const { x0, x1, z0, z1, springing, rise } = t.shed;
+  const half = (z1 - z0) / 2;
+  const zc = (z0 + z1) / 2;
+  const R = (half * half + rise * rise) / (2 * rise);
+  const yc = springing + rise - R;
+  const phiMax = Math.asin(half / R);
+  const DEPTH = 0.95; // lattice rib depth
+  const N = 24;
+  const at = (phi: number, r: number): [number, number] => [zc + r * Math.sin(phi), yc + r * Math.cos(phi)];
+  const phis = Array.from({ length: N + 1 }, (_, i) => -phiMax + (2 * phiMax * i) / N);
+
+  // Side walls, with tall round-headed windows between the ribs.
+  const BAY = 7.5;
+  const wallTop = springing + 0.4;
+  for (const z of [z0, z1]) {
+    const len = x1 - x0;
+    const windows: Opening[] = [];
+    for (let u = BAY / 2; u < len - 2; u += BAY) windows.push({ u0: u - 1.2, u1: u + 1.2, v0: 3.2, v1: 7.6, arched: true });
+    const out = z === z0 ? -0.35 : 0.35;
+    p.wall('sootyPlain', [x0, z + out], [x1, z + out], 0, wallTop, 0.7, windows);
+    p.box('coping', [(x0 + x1) / 2, wallTop + 0.12, z + out], [len, 0.24, 1.0]);
+    // Pilasters under each rib.
+    for (let x = x0; x <= x1 + 1e-6; x += BAY) p.box('sootyPlain', [x, wallTop / 2, z + out * 2], [0.9, wallTop, 0.7]);
+  }
+
+  // The ribs: lattice girders, an inner and an outer chord with zigzag bracing.
+  for (let x = x0; x <= x1 + 1e-6; x += BAY) {
+    for (let i = 0; i < N; i++) {
+      const a = phis[i]!;
+      const b = phis[i + 1]!;
+      const [za, ya] = at(a, R);
+      const [zb, yb] = at(b, R);
+      const [zA, yA] = at(a, R + DEPTH);
+      const [zB, yB] = at(b, R + DEPTH);
+      p.bar('iron', [x, ya, za], [x, yb, zb], 0.24, 0.24);
+      p.bar('iron', [x, yA, zA], [x, yB, zB], 0.24, 0.24);
+      const mid = (a + b) / 2;
+      const [zm, ym] = at(mid, R + DEPTH);
+      p.bar('iron', [x, ya, za], [x, ym, zm], 0.08);
+      p.bar('iron', [x, ym, zm], [x, yb, zb], 0.08);
+    }
+    // Feet on the wall heads.
+    for (const phi of [-phiMax, phiMax]) {
+      const [z, y] = at(phi, R + DEPTH / 2);
+      p.box('iron', [x, y - 0.35, z], [0.5, 0.7, 1.3]);
+    }
+  }
+
+  // Purlins along the outer chords, and the roof on them: glazed down the
+  // middle, boarded over the haunches.
+  const roofR = R + DEPTH + 0.12;
+  const arc = (phi: number) => roofR * (phi + phiMax);
+  for (let i = 0; i <= N; i += 2) {
+    const [z, y] = at(phis[i]!, R + DEPTH + 0.05);
+    p.bar('iron', [x0, y, z], [x1, y, z], 0.14);
+  }
+  for (let i = 0; i < N; i++) {
+    const a = phis[i]!;
+    const b = phis[i + 1]!;
+    const glazed = Math.abs((a + b) / 2) < phiMax * 0.62;
+    const [za, ya] = at(a, roofR);
+    const [zb, yb] = at(b, roofR);
+    const k: Key = glazed ? 'glass' : 'boarding';
+    const tile = tileOf(k);
+    p.b(k).quad([x0, ya, za], [x1, ya, za], [x1, yb, zb], [x0, yb, zb], [x0 / tile[0], arc(a) / tile[1], x1 / tile[0], arc(b) / tile[1]], 1);
+  }
+
+  // The smoke lantern along the crown: a raised roof over louvred sides.
+  const crown = yc + roofR;
+  const LANTERN = { half: 1.6, height: 1.3 };
+  for (const side of [-1, 1]) {
+    p.box('timber', [(x0 + x1) / 2, crown + LANTERN.height / 2, zc + side * LANTERN.half], [x1 - x0, LANTERN.height, 0.1]);
+    for (let x = x0; x < x1; x += 1.2) p.box('iron', [x, crown + LANTERN.height / 2, zc + side * (LANTERN.half + 0.06)], [0.06, LANTERN.height, 0.06]);
+  }
+  for (const side of [-1, 1]) {
+    p.b('slate').quad(
+      [x0, crown + LANTERN.height, zc],
+      [x1, crown + LANTERN.height, zc],
+      [x1, crown + LANTERN.height - 0.5, zc + side * (LANTERN.half + 0.5)],
+      [x0, crown + LANTERN.height - 0.5, zc + side * (LANTERN.half + 0.5)],
+      [0, 0, 1, 1],
+      1,
+    );
+  }
+
+  // End screens: glazed, down to a timber valance clear of the engines' chimneys.
+  const SCREEN_FOOT = 11.6;
+  const VALANCE = 1.4;
+  const screen = (x: number, solid: boolean) => {
+    const cut = Math.acos((SCREEN_FOOT - yc) / roofR);
+    const s = new THREE.Shape();
+    const [zs, ys] = at(-cut, roofR);
+    s.moveTo(zs, ys);
+    for (let i = 1; i <= 24; i++) {
+      const [z, y] = at(-cut + (2 * cut * i) / 24, roofR);
+      s.lineTo(z, y);
+    }
+    s.closePath();
+    p.shape(solid ? 'sootyPlain' : 'glass', s, [x, 0], [x, 1], 0, solid ? [3.5, 3.5] : [GLASS_TILE * 2, 2]);
+    // Mullions.
+    for (let z = zs + 1.5; z < zc + (zc - zs) - 0.5; z += 1.5) {
+      const top = yc + Math.sqrt(Math.max(0, roofR * roofR - (z - zc) ** 2));
+      p.bar('iron', [x, SCREEN_FOOT, z], [x, top, z], 0.1);
+    }
+    // The valance: boards with pointed ends hanging below the screen.
+    const v = new THREE.Shape();
+    const zEnd = zc + (zc - zs);
+    v.moveTo(zs, SCREEN_FOOT);
+    v.lineTo(zEnd, SCREEN_FOOT);
+    const BOARD = 0.3;
+    for (let z = zEnd; z > zs + 1e-6; z -= BOARD) {
+      v.lineTo(z, SCREEN_FOOT - VALANCE + 0.25);
+      v.lineTo(z - BOARD / 2, SCREEN_FOOT - VALANCE);
+      v.lineTo(Math.max(zs, z - BOARD), SCREEN_FOOT - VALANCE + 0.25);
+    }
+    v.closePath();
+    p.shape('timber', v, [x, 0], [x, 1], 0.06);
+    // The tie beam at the foot of the screen, and the rest of the end of the arch.
+    p.bar('iron', [x, SCREEN_FOOT, zs], [x, SCREEN_FOOT, zEnd], 0.25, 0.4);
+  };
+  // The shape's u axis runs from `from` towards `to`: set it along +z at the end of the shed.
+  screen(x1, false);
+  screen(x0, true);
+
+  // The concourse floor, from the buffers to the headhouse.
+  p.box('flags', [(x0 + t.platforms[0]!.x0) / 2, PLATFORM_HEIGHT / 2, zc], [t.platforms[0]!.x0 - x0, PLATFORM_HEIGHT, z1 - z0]);
+}
+
+function platforms(p: Parts, t: Terminus): void {
+  for (const pl of t.platforms) {
+    const len = pl.x1 - pl.x0;
+    const cx = (pl.x0 + pl.x1) / 2;
+    const cz = (pl.z0 + pl.z1) / 2;
+    const width = pl.z1 - pl.z0;
+    p.box('platformWall', [cx, (PLATFORM_HEIGHT - 0.06) / 2, cz], [len, PLATFORM_HEIGHT - 0.06, width]);
+    p.box('flags', [cx, PLATFORM_HEIGHT - 0.03, cz], [len, 0.06, width - 0.8]);
+    for (const side of [-1, 1]) p.box('coping', [cx, PLATFORM_HEIGHT - 0.03, cz + side * (width / 2 - 0.2)], [len, 0.08, 0.42]);
+    // Lamps down the middle, and a seat or barrow here and there.
+    for (let x = pl.x0 + 12; x < pl.x1 - 4; x += 18) {
+      p.box('iron', [x, PLATFORM_HEIGHT + 1.6, cz], [0.12, 3.2, 0.12]);
+      p.lantern([x, PLATFORM_HEIGHT + 3.35, cz], PLATFORM_HEIGHT, 5);
+      p.box('timber', [x + 6, PLATFORM_HEIGHT + 0.45, cz + 0.8], [1.8, 0.12, 0.45]);
+      p.box('iron', [x + 6, PLATFORM_HEIGHT + 0.22, cz + 0.8], [1.6, 0.44, 0.06]);
+    }
+  }
+}
+
+function engineShed(p: Parts, t: Terminus): void {
+  const { roads, x0, x1, coal } = t.engineShed;
+  const SPAN = 5.4;
+  const z0 = roads[0]! - SPAN / 2 - 0.3;
+  const z1 = roads[roads.length - 1]! + SPAN / 2 + 0.3;
+  const EAVES = 7;
+  const PITCH = 2.4;
+  // Long walls, with windows; the back wall closed; the front open in an arch over each road.
+  const tall = windowsAlong(x1 - x0, 4.5, 2.2, 5.9, 1.2);
+  p.wall('sootyPlain', [x0, z0], [x1, z0], 0, EAVES, 0.6, tall);
+  p.wall('sootyPlain', [x0, z1], [x1, z1], 0, EAVES, 0.6, tall);
+  p.wall('sootyPlain', [x1, z0], [x1, z1], 0, EAVES, 0.6);
+  // The front: a wall from z0 to z1 with an arched doorway for each road, gables above.
+  const front = new THREE.Shape();
+  front.moveTo(0, -FOOT);
+  front.lineTo(z1 - z0, -FOOT);
+  const spans = roads.map((r) => r - z0);
+  front.lineTo(z1 - z0, EAVES);
+  for (let i = spans.length - 1; i >= 0; i--) {
+    const c = spans[i]!;
+    front.lineTo(c + SPAN / 2, EAVES);
+    front.lineTo(c, EAVES + PITCH);
+    front.lineTo(c - SPAN / 2, EAVES);
+  }
+  front.lineTo(0, EAVES);
+  front.closePath();
+  for (const c of spans) front.holes.push(openingPath({ u0: c - 2.1, u1: c + 2.1, v0: 0, v1: 5.6, arched: true }));
+  // A lamp over each doorway.
+  for (const c of spans) p.lantern([x0 - 0.45, 6.35, z0 + c], 0, 5);
+  p.shape('sootyPlain', front, [x0, z0], [x0, z1], 0.6, tileOf('sootyPlain'));
+  // A pitched roof over each road, with a smoke vent along the ridge.
+  for (const r of roads) {
+    for (const side of [-1, 1]) {
+      p.b('slate').quad([x0 - 0.3, EAVES + PITCH, r], [x1 + 0.3, EAVES + PITCH, r], [x1 + 0.3, EAVES - 0.1, r + side * (SPAN / 2 + 0.1)], [x0 - 0.3, EAVES - 0.1, r + side * (SPAN / 2 + 0.1)], [0, 0, 1, 1], 1);
+    }
+    p.box('timber', [(x0 + x1) / 2, EAVES + PITCH + 0.45, r], [x1 - x0 - 2, 0.9, 1.1]);
+    p.box('slate', [(x0 + x1) / 2, EAVES + PITCH + 0.95, r], [x1 - x0 - 1.6, 0.12, 1.7]);
+    // Smoke chutes, black with soot.
+    for (let x = x0 + 6; x < x1 - 3; x += 9) p.box('coal', [x, EAVES + PITCH + 1.6, r], [0.7, 1.2, 0.7]);
+  }
+
+  // The coaling stage: a brick stage with coal on its deck, under a roof on iron posts.
+  const STAGE = 3.2;
+  const cx = (coal.x0 + coal.x1) / 2;
+  const cz = (coal.z0 + coal.z1) / 2;
+  p.box('sootyPlain', [cx, STAGE / 2, cz], [coal.x1 - coal.x0, STAGE, coal.z1 - coal.z0]);
+  for (let x = coal.x0 + 2; x < coal.x1 - 2; x += 3.2) p.box('coal', [x, STAGE + 0.35, cz - 0.6 + Math.sin(x) * 0.3], [2.4, 0.7, 2.2]);
+  for (const x of [coal.x0 + 0.3, coal.x1 - 0.3]) for (const z of [coal.z0 + 0.3, coal.z1 - 0.3]) p.box('iron', [x, STAGE + 1.6, z], [0.18, 3.2, 0.18]);
+  p.b('slate').quad([coal.x0 - 0.5, STAGE + 3.3, coal.z0 - 0.6], [coal.x1 + 0.5, STAGE + 3.3, coal.z0 - 0.6], [coal.x1 + 0.5, STAGE + 3.0, coal.z1 + 1.4], [coal.x0 - 0.5, STAGE + 3.0, coal.z1 + 1.4], [0, 0, 1, 1], 1);
+  // Coal tubs on the edge, ready to tip into a bunker.
+  for (let x = coal.x0 + 3; x < coal.x1 - 2; x += 5) p.box('iron', [x, STAGE + 0.45, coal.z1 - 0.6], [1.1, 0.9, 0.9]);
+}
+
+// ---- Goods sheds -------------------------------------------------------------------
+
+/** The goods shed's place in a yard's frame: over Road 4 (z = 13.5), at the far end of the yard. */
+export const GOODS_SHED = { x0: 190, x1: 245, z0: 10.8, z1: 19.4, road: 13.5 } as const;
+
+export function createGoodsShedMesh(frame: SmallYard['frame']): THREE.Group {
+  const group = placed(frame, 'goods shed');
+  const p = new Parts();
+  // The yard's frame has z to the left of the heading; this group's local z is to the right.
+  const Z = (z: number) => -z;
+  const { x0, x1, z0, z1, road } = GOODS_SHED;
+  const EAVES = 6.4;
+  const RIDGE = 9.6;
+  const zm = (z0 + z1) / 2;
+  p.wall('sootyPlain', [x0, Z(z0)], [x1, Z(z0)], 0, EAVES, 0.5, windowsAlong(x1 - x0, 5.5, 3.6, 5.4, 0.8));
+  // The cart side: three wide doorways on to the cart road.
+  const doors: Opening[] = [];
+  for (const u of [12, 27.5, 43]) doors.push({ u0: u - 2.2, u1: u + 2.2, v0: 0, v1: 4.2 });
+  for (const u of [5, 20, 35, 50]) doors.push({ u0: u - 0.8, u1: u + 0.8, v0: 4.6, v1: 5.6, arched: true });
+  p.wall('sootyPlain', [x0, Z(z1)], [x1, Z(z1)], 0, EAVES, 0.5, doors);
+  // Gable ends, each with a round-headed opening for the road.
+  for (const x of [x0, x1]) {
+    const s = new THREE.Shape();
+    const w = z1 - z0;
+    s.moveTo(0, -FOOT);
+    s.lineTo(w, -FOOT);
+    s.lineTo(w, EAVES);
+    s.lineTo(w / 2, RIDGE);
+    s.lineTo(0, EAVES);
+    s.closePath();
+    s.holes.push(openingPath({ u0: road - z0 - 1.9, u1: road - z0 + 1.9, v0: 0, v1: 5.1, arched: true }));
+    p.shape('sootyPlain', s, [x, Z(z0)], [x, Z(z1)], 0.5, tileOf('sootyPlain'));
+  }
+  // Slate roof.
+  for (const z of [z0 - 0.4, z1 + 0.4]) {
+    p.b('slate').quad([x0 - 0.4, RIDGE, Z(zm)], [x1 + 0.4, RIDGE, Z(zm)], [x1 + 0.4, EAVES - 0.25, Z(z)], [x0 - 0.4, EAVES - 0.25, Z(z)], [0, 0, 1, 1], 1);
+  }
+  // The loading platform inside, at wagon-floor height.
+  const PLATFORM = { z0: road + 1.55, z1: z1 - 0.3, h: 1.05 };
+  p.box('timber', [(x0 + x1) / 2, PLATFORM.h / 2, Z((PLATFORM.z0 + PLATFORM.z1) / 2)], [x1 - x0 - 0.6, PLATFORM.h, PLATFORM.z1 - PLATFORM.z0]);
+  // A hand crane on the platform.
+  p.box('iron', [x0 + 20, PLATFORM.h + 1.8, Z(PLATFORM.z0 + 1.2)], [0.3, 3.6, 0.3]);
+  p.bar('iron', [x0 + 20, PLATFORM.h + 3.4, Z(PLATFORM.z0 + 1.2)], [x0 + 20, PLATFORM.h + 3.0, Z(road + 0.2)], 0.16);
+  // The canopy over the cart road, on brackets.
+  const CANOPY = { out: 3.4, y: 4.9 };
+  p.b('slate').quad([x0, CANOPY.y, Z(z1)], [x1, CANOPY.y, Z(z1)], [x1, CANOPY.y - 0.5, Z(z1 + CANOPY.out)], [x0, CANOPY.y - 0.5, Z(z1 + CANOPY.out)], [0, 0, 1, 1], 1);
+  p.box('timber', [(x0 + x1) / 2, CANOPY.y - 0.75, Z(z1 + CANOPY.out)], [x1 - x0, 0.5, 0.06]);
+  for (let x = x0 + 3; x < x1; x += 7) p.bar('iron', [x, CANOPY.y - 1.8, Z(z1 + 0.25)], [x, CANOPY.y - 0.3, Z(z1 + CANOPY.out - 0.3)], 0.12);
+  // Lamps under the canopy, over the cart doors.
+  for (const u of [12, 27.5, 43]) p.lantern([x0 + u, CANOPY.y - 1.1, Z(z1 + 1.4)], 0.13, 5);
+  p.build(group);
+  return group;
+}
+
+/** Lamp posts round a yard, so shunting can go on after dark. */
+const YARD_LAMP = { height: 6.2, spacing: 45 };
+
+/**
+ * Tall iron lamp posts down the yard: a row between the main line and the
+ * yard's first road, and another along the far side of the cart road.
+ */
+/**
+ * The shed's water tank: a riveted iron tank on a brick tower, with a door
+ * and windows in the tower (the pumps are inside), a ladder up to the tank's
+ * rim and a lamp over the door.
+ */
+export function createWaterTower(t: { x: number; y: number; z: number; heading: number; length: number; width: number; height: number }): THREE.Group {
+  const group = placed(t, 'water tower');
+  const p = new Parts();
+  const L = t.length / 2;
+  const W = t.width / 2;
+  const base = t.height - 3;
+  const door: Opening = { u0: L - 0.7, u1: L + 0.7, v0: 0, v1: 2.4, arched: true };
+  const windows = windowsAlong(t.length, 3, 3.2, 5.2, 0.9);
+  p.wall('sootyPlain', [-L, -W], [L, -W], 0, base, 0.45, windows);
+  p.wall('sootyPlain', [-L, W], [L, W], 0, base, 0.45, [door, ...windows.filter((w) => w.u1 < door.u0 || w.u0 > door.u1)]);
+  p.wall('sootyPlain', [-L, -W], [-L, W], 0, base, 0.45);
+  p.wall('sootyPlain', [L, -W], [L, W], 0, base, 0.45);
+  // A stone string course under the tank, and the tank itself, with its panels' flanges.
+  p.box('coping', [0, base + 0.1, 0], [t.length + 0.5, 0.2, t.width + 0.5]);
+  p.box('iron', [0, base + 1.6, 0], [t.length + 0.3, 2.8, t.width + 0.3]);
+  for (let x = -L; x <= L + 0.01; x += t.length / 6) for (const z of [-W - 0.2, W + 0.2]) p.box('iron', [x, base + 1.6, z], [0.08, 2.8, 0.1]);
+  for (let z = -W; z <= W + 0.01; z += t.width / 4) for (const x of [-L - 0.2, L + 0.2]) p.box('iron', [x, base + 1.6, z], [0.1, 2.8, 0.08]);
+  for (const y of [base + 0.95, base + 2.25]) p.box('iron', [0, y, 0], [t.length + 0.42, 0.08, t.width + 0.42]);
+  // The water inside, nearly to the brim.
+  p.box('coal', [0, base + 2.95, 0], [t.length, 0.04, t.width]);
+  // A ladder up the end and a handrail round the rim.
+  for (const z of [-0.25, 0.25]) p.bar('iron', [L + 0.4, 0, z], [L + 0.4, base + 3.4, z], 0.05);
+  for (let y = 0.3; y < base + 3.2; y += 0.3) p.bar('iron', [L + 0.4, y, -0.25], [L + 0.4, y, 0.25], 0.03);
+  p.lantern([L, 2.9, W + 0.45], 0, 4.5);
+  p.build(group);
+  return group;
+}
+
+export function createYardLamps(frame: SmallYard['frame']): THREE.Group {
+  const group = placed(frame, 'yard lamps');
+  const p = new Parts();
+  const Z = (z: number) => -z;
+  const post = (x: number, z: number) => {
+    p.box('iron', [x, YARD_LAMP.height / 2, Z(z)], [0.16, YARD_LAMP.height, 0.16]);
+    p.bar('iron', [x, YARD_LAMP.height - 0.6, Z(z) - 0.4], [x, YARD_LAMP.height - 0.6, Z(z) + 0.4], 0.04); // ladder bar
+    p.lantern([x, YARD_LAMP.height + 0.3, Z(z)], 0.13, 8, 2.4);
+  };
+  for (let x = -95; x <= 320; x += YARD_LAMP.spacing) post(x, -6.75);
+  for (let x = 20; x <= 262; x += YARD_LAMP.spacing) {
+    if (x > GOODS_SHED.x0 - 6 && x < GOODS_SHED.x1 + 6) continue;
+    post(x, 21.6);
+  }
+  p.build(group);
+  return group;
+}

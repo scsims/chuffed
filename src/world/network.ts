@@ -7,14 +7,19 @@ import {
   YARD_LENGTH_BEFORE_TOE,
   YARD_TURNOUT,
   yardSignals,
+  yardToWorld,
   type Direction,
   type Pose,
   type SegmentId,
   type ServiceRoute,
   type SmallYard,
   type TrackPosition,
+  type WaterColumn,
 } from '../sim';
 import type { Building } from './city';
+import { DOCK, planDocks, type Docks } from './docks';
+import { bridgeClearance, type Bridge } from './bridges';
+import { LineFrame, planHills, Terrain } from './terrain';
 import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
 
 /**
@@ -28,7 +33,10 @@ import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
  * - goods yards, each beside the Down line on a level straight, joined to it
  *   by a trailing connection and worked by its own signal box;
  * - passenger stations with a platform for each line, some at street level
- *   and some up on brick viaducts, as the lines came into Manchester.
+ *   and some up on brick viaducts, as the lines came into Manchester;
+ * - the docks, low down on the south side, where a branch off the Up line
+ *   fans out along the quays of a basin opening on to the river. The river
+ *   keeps the railway company across the city, a little to the south.
  *
  * Between them the line climbs and falls at up to 1 in 70 to change level. Each
  * running line is laid against its traffic, so every connection's toe comes
@@ -78,11 +86,57 @@ export interface Station {
   stops: { down: TrackPosition; up: TrackPosition };
 }
 
+/**
+ * The terminus at the west end of the line, and its engine shed. Everything
+ * is placed in the terminus's own frame: x is chainage (0 at the buffer
+ * stops, increasing east along the line), z the offset to the right of the
+ * centre line looking east (negative to the north).
+ */
+export interface Terminus {
+  name: string;
+  /** The centre line at the buffer stops, heading east. */
+  origin: Pose;
+  /** Offsets of the station's roads from the centre line, m. */
+  roads: { down: number; up: number; bay: number; siding: number };
+  /** Platforms: from z0 to z1 across, from x0 to x1 along. */
+  platforms: Array<{ z0: number; z1: number; x0: number; x1: number }>;
+  /** The trainshed: a single arched span between side walls. */
+  shed: { x0: number; x1: number; z0: number; z1: number; springing: number; rise: number };
+  /** The headhouse across the end of the station, beyond the concourse. */
+  headhouse: { x0: number; x1: number };
+  /** Where an Up train's front comes to rest at the end of its run. */
+  stop: TrackPosition;
+  /** The bay road beside the island platform, and the carriage siding beyond it. */
+  bay: SegmentId;
+  siding: SegmentId;
+  engineShed: {
+    /** Offsets of the shed's three roads, m. */
+    roads: number[];
+    /** The shed building, along the line. */
+    x0: number;
+    x1: number;
+    /** The coaling stage, beside the first road. */
+    coal: { x0: number; x1: number; z0: number; z1: number };
+  };
+}
+
 export interface Network {
   seed: number;
   track: Track;
+  /** The hills north of the line, and its cuttings and tunnels through them. */
+  terrain: Terrain;
   yards: NetworkYard[];
   stations: Station[];
+  terminus: Terminus;
+  docks: Docks;
+  /** Road bridges over the river. */
+  bridges: Bridge[];
+  /** Water columns at the terminus platform ends, the shed and each yard's headshunt. */
+  waterColumns: WaterColumn[];
+  /** The tank that feeds the shed's column, on a brick tower: its centre and footprint, m. */
+  waterTower: { x: number; y: number; z: number; heading: number; length: number; width: number; height: number };
+  /** Ground to keep the city off besides the track itself: the terminus and its headhouse, the docks, the river. */
+  reserved: Array<{ x: number; z: number }>;
   /** Where trains start their run on each line: the rear of the train, facing the way it runs. */
   starts: { down: TrackPosition; up: TrackPosition };
   /** Poses along the centre line between the running lines every 5 m, at formation height, with chainage. */
@@ -105,14 +159,43 @@ interface Section extends Piece {
   h1: number;
 }
 
-type Feature = { kind: 'yard'; c0: number; toe: number; name: string } | { kind: 'station'; c0: number; height: number; name: string };
+type Feature =
+  | { kind: 'yard'; c0: number; toe: number; name: string }
+  | { kind: 'station'; c0: number; height: number; name: string }
+  | { kind: 'docks'; c0: number; name: string };
 
 interface Plan {
   pieces: Piece[];
   length: number;
   profile: Array<{ c: number; h: number }>;
   features: Feature[];
+  terminus: string;
 }
+
+/**
+ * The terminus's layout, in chainage from the buffer stops and offsets from
+ * the centre line (negative north). The Down main runs to the buffers past
+ * an island platform, with the bay road on the island's other face and a
+ * carriage siding beyond; the Up main arrives at the wide south platform.
+ * The engine shed's roads leave the Up main further out, to the south.
+ */
+const TERMINUS = {
+  straight: 820,
+  /** Toe of the points into the bay road and siding, on the Down main. */
+  throat: 300,
+  bay: -HALF - 9.1,
+  siding: -HALF - 13.6,
+  platformFrom: -2,
+  platformTo: 175,
+  shed: { x0: -14, x1: 150, z0: -19.5, z1: 13.2, springing: 9, rise: 8.5 },
+  headhouse: { x0: -32, x1: -14 },
+  /** Toe of the shed's points, on the Up main; its roads; its building; the coal stage. */
+  shedToe: 420,
+  shedRoads: [HALF + 12, HALF + 16.5, HALF + 21],
+  shedX: [690, 762] as const,
+  coal: { x0: 588, x1: 614, z0: 6, z1: 10.6 },
+} as const;
+const TERMINUS_SUFFIX = ['Central', 'Exchange', 'Low Level', 'Victoria'];
 
 const geometry = (start: Pose, length: number, curvature: number) => ({
   start,
@@ -142,8 +225,104 @@ export function generateNetwork(seed: number): Network {
       return r.main;
     },
   }));
+  // The terminus's frame: the centre line at the buffers, heading east.
+  const origin: Pose = { ...centreAt(plan.pieces, 0), y: 0 };
+  const along = (p: Pose) => (p.x - origin.x) * Math.cos(origin.heading) + (p.z - origin.z) * Math.sin(origin.heading);
+  // Initials from the place's own name, before "Central" or the like.
+  const prefix = `${initials(plan.terminus.split(' ')[0]!)} `;
+  const { radius, length: legLength } = YARD_TURNOUT;
+  const crossing = radToDeg(legLength / radius);
+  /** From a turnout's toe: the diverging leg, a diagonal and a curve back, `offset` metres over; hand 'right' turns right. */
+  const crossOver = (cursor: TrackCursor, offset: number, hand: 'left' | 'right', name: string) => {
+    const diagonal = (offset - 2 * radius * (1 - Math.cos(legLength / radius))) / Math.sin(legLength / radius);
+    return cursor.straight(diagonal, { name }).curve(radius, hand === 'right' ? -crossing : crossing, { name });
+  };
+  let bay = -1;
+  let siding = -1;
+  hooks.push({
+    c: TERMINUS.throat,
+    consumed: legLength,
+    // Laid westwards: the bay road and siding turn off to the right (north).
+    lay: (cursor) => {
+      const p = cursor.points(`${prefix}P1`, { hand: 'right', ...YARD_TURNOUT });
+      const a = crossOver(p.reverse, -HALF - TERMINUS.bay, 'right', 'Bay road');
+      const q = a.straight(4, { name: 'Bay road' }).points(`${prefix}P2`, { hand: 'right', ...YARD_TURNOUT });
+      const b = crossOver(q.reverse, TERMINUS.bay - TERMINUS.siding, 'right', 'Carriage siding');
+      siding = b.straight(along(b.pose), { name: 'Carriage siding' }).openEnd!.seg;
+      bay = q.normal.straight(along(q.normal.pose), { name: 'Bay road' }).openEnd!.seg;
+      return p.normal;
+    },
+  });
+  const shedHooks: Hook[] = [
+    {
+      c: TERMINUS.shedToe,
+      consumed: legLength,
+      // Laid eastwards: the shed roads turn off to the right (south).
+      lay: (cursor) => {
+        const [r1, r2, r3] = TERMINUS.shedRoads;
+        const p = cursor.points(`${prefix}P3`, { hand: 'right', ...YARD_TURNOUT });
+        const road1 = crossOver(p.reverse, r1 - HALF, 'right', 'Shed road 1').straight(10, { name: 'Shed road 1' });
+        const toEnd = (c: TrackCursor, name: string) => c.straight(TERMINUS.shedX[1] + 3 - along(c.pose), { name });
+        const q = road1.points(`${prefix}P4`, { hand: 'right', ...YARD_TURNOUT });
+        toEnd(crossOver(q.reverse, r3 - r1, 'right', 'Shed road 3'), 'Shed road 3');
+        const s = q.normal.straight(40 - legLength, { name: 'Shed road 1' }).points(`${prefix}P5`, { hand: 'right', ...YARD_TURNOUT });
+        toEnd(crossOver(s.reverse, r2 - r1, 'right', 'Shed road 2'), 'Shed road 2');
+        toEnd(s.normal, 'Shed road 1');
+        return p.normal;
+      },
+    },
+  ];
+  // The dock branch: off the Up main to the south, a trailing connection for Up trains.
+  const dockFeature = plan.features.find((f): f is Extract<Feature, { kind: 'docks' }> => f.kind === 'docks');
+  if (!dockFeature) throw new Error('No docks in the plan');
+  const dockOrigin: Pose = { ...centreAt(plan.pieces, dockFeature.c0), y: 0 };
+  const dockAlong = (p: Pose) => (p.x - dockOrigin.x) * Math.cos(dockOrigin.heading) + (p.z - dockOrigin.z) * Math.sin(dockOrigin.heading);
+  const dockPrefix = `${initials(dockFeature.name)} `;
+  let basinX0 = 0;
+  const quays = { north: -1, warehouse: -1, south: -1 };
+  /**
+   * From a turnout's diverging leg (or a plain straight, `fromLeg` false): on
+   * round a curve to `angle`°, along a diagonal and back, ending `offset`
+   * metres over from the line the toe was on, heading the same way.
+   */
+  const swing = (cursor: TrackCursor, offset: number, hand: 'left' | 'right', name: string, angle: number, fromLeg = true) => {
+    const a0 = fromLeg ? legLength / radius : 0;
+    const a = (angle * Math.PI) / 180;
+    const R = DOCK.curveRadius;
+    const legLateral = fromLeg ? radius * (1 - Math.cos(a0)) : 0;
+    const diagonal = (offset - legLateral - R * (Math.cos(a0) - Math.cos(a)) - R * (1 - Math.cos(a))) / Math.sin(a);
+    if (diagonal < 0) throw new Error(`${name}: too steep a swing for ${offset} m`);
+    const turn = hand === 'right' ? 1 : -1;
+    return cursor
+      .curve(R, turn * (angle - radToDeg(a0)), { name })
+      .straight(diagonal, { name })
+      .curve(R, -turn * angle, { name });
+  };
+  shedHooks.push({
+    c: dockFeature.c0 + DOCK.toe,
+    consumed: legLength,
+    lay: (cursor) => {
+      const p = cursor.points(`${dockPrefix}P1`, { hand: 'right', ...YARD_TURNOUT });
+      const line = swing(p.reverse, DOCK.roads.line - HALF, 'right', 'Dock branch', 30).straight(15, { name: 'Dock branch' });
+      // The fan: the north quay off to the left, the south quay to the right, a headshunt between.
+      const a = line.points(`${dockPrefix}P2`, { hand: 'left', ...YARD_TURNOUT });
+      const north = swing(a.reverse, DOCK.roads.line - DOCK.roads.north, 'left', 'North quay', 20);
+      const b = a.normal.straight(10, { name: 'Dock headshunt' }).points(`${dockPrefix}P3`, { hand: 'right', ...YARD_TURNOUT });
+      const south = swing(b.reverse, DOCK.roads.south - DOCK.roads.line, 'right', 'South quay', 20);
+      basinX0 = Math.max(dockAlong(north.pose), dockAlong(south.pose)) + 6;
+      const basinX1 = basinX0 + DOCK.basinLength;
+      b.normal.straight(basinX0 - 5 - dockAlong(b.normal.pose), { name: 'Dock headshunt' });
+      // The warehouse siding behind the north quay road.
+      const q = north.straight(10, { name: 'North quay' }).points(`${dockPrefix}P4`, { hand: 'left', ...YARD_TURNOUT });
+      const w = crossOver(q.reverse, DOCK.roads.north - DOCK.roads.warehouse, 'left', 'Warehouse siding');
+      quays.warehouse = w.straight(basinX1 - 6 - dockAlong(w.pose), { name: 'Warehouse siding' }).openEnd!.seg;
+      quays.north = q.normal.straight(basinX1 - 4 - dockAlong(q.normal.pose), { name: 'North quay' }).openEnd!.seg;
+      quays.south = south.straight(basinX1 - DOCK.channelWidth - 6 - dockAlong(south.pose), { name: 'South quay' }).openEnd!.seg;
+      return p.normal;
+    },
+  });
   const down = layLine(track, sections, -HALF, 'Down main', 'backward', hooks);
-  const up = layLine(track, sections, HALF, 'Up main', 'forward', []);
+  const up = layLine(track, sections, HALF, 'Up main', 'forward', shedHooks);
 
   const centreline: Network['centreline'] = [];
   for (let c = 0; c <= plan.length; c += 5) centreline.push({ ...centreAt(plan.pieces, c), y: heightAt(c), chainage: c });
@@ -184,9 +363,122 @@ export function generateNetwork(seed: number): Network {
     });
   }
 
+  const t = TERMINUS;
+  const terminus: Terminus = {
+    name: plan.terminus,
+    origin,
+    roads: { down: -HALF, up: HALF, bay: t.bay, siding: t.siding },
+    platforms: [
+      // The island, between the Down main and the bay road; the Up platform, wide enough for cabs.
+      { z0: t.bay + PLATFORM_EDGE, z1: -HALF - PLATFORM_EDGE, x0: t.platformFrom, x1: t.platformTo },
+      { z0: HALF + PLATFORM_EDGE, z1: t.shed.z1 - 0.7, x0: t.platformFrom, x1: t.platformTo },
+    ],
+    shed: { ...t.shed },
+    headhouse: { ...t.headhouse },
+    // The Up train's front draws up a few metres short of the buffers.
+    stop: up(STOP_SHORT + 2, -1),
+    bay,
+    siding,
+    engineShed: { roads: [...t.shedRoads], x0: t.shedX[0], x1: t.shedX[1], coal: { ...t.coal } },
+  };
+  const dockPlan = planDocks({ name: dockFeature.name, origin: dockOrigin, chainage: dockFeature.c0, basinX0, quays, centreline, rng });
+  const docks: Docks = dockPlan.docks;
+  const reserved: Network['reserved'] = [...dockPlan.reserved];
+  buildings.push(...dockPlan.buildings);
+  const f = { x: Math.cos(origin.heading), z: Math.sin(origin.heading) };
+  const r = rightOf(origin.heading);
+  for (let x = t.headhouse.x0 - 6; x <= t.shed.x1; x += 8) {
+    for (let z = t.shed.z0 - 4; z <= t.shed.z1 + 4; z += 8) reserved.push({ x: origin.x + f.x * x + r.x * z, z: origin.z + f.z * x + r.z * z });
+  }
+  // The station's front: the headhouse, its approach and cab yard.
+  buildings.push({
+    kind: 'station',
+    x: origin.x + f.x * ((t.headhouse.x0 + t.headhouse.x1) / 2) + r.x * ((t.shed.z0 + t.shed.z1) / 2),
+    z: origin.z + f.z * ((t.headhouse.x0 + t.headhouse.x1) / 2) + r.z * ((t.shed.z0 + t.shed.z1) / 2),
+    length: t.shed.z1 - t.shed.z0 + 8,
+    depth: t.headhouse.x1 - t.headhouse.x0,
+    angle: origin.heading + Math.PI / 2,
+    height: 15,
+    storeys: 4,
+    roof: 'hipped',
+    material: chance(rng, 0.5) ? 'blondSandstone' : 'redSandstone',
+    tint: rng(),
+    tower: { offset: 0, size: 6, height: 27, spire: false },
+  });
+
+  // Water: a column at the end of each terminus platform, one between the
+  // shed's first two roads with its tank on a tower beyond, and one beside
+  // each yard's headshunt, where a yard engine stands between jobs.
+  const atTerminus = (x: number, z: number, y = 0): WaterColumn => {
+    const r = rightOf(origin.heading);
+    return { x: origin.x + Math.cos(origin.heading) * x + r.x * z, y, z: origin.z + Math.sin(origin.heading) * x + r.z * z, heading: origin.heading };
+  };
+  const shedColumnX = t.shedX[0] - 12;
+  const waterColumns: WaterColumn[] = [
+    atTerminus(t.platformTo - 6, -HALF - 2.3, PLATFORM_HEIGHT),
+    atTerminus(t.platformTo - 6, HALF + 2.3, PLATFORM_HEIGHT),
+    atTerminus(shedColumnX, (t.shedRoads[0] + t.shedRoads[1]) / 2),
+    ...laid.map((l) => {
+      const f = l.yard.frame;
+      return { ...yardToWorld(f, -55, -2.7), y: f.y, heading: f.heading };
+    }),
+  ];
+  const towerAt = atTerminus(shedColumnX + 2, t.shedRoads[2] + 7.5);
+  const waterTower = { ...towerAt, length: 9, width: 6, height: 9 };
+  for (let x = -6; x <= 6; x += 3) for (let z = -5; z <= 5; z += 3) reserved.push({ x: towerAt.x + Math.cos(origin.heading) * x - Math.sin(origin.heading) * z, z: towerAt.z + Math.sin(origin.heading) * x + Math.cos(origin.heading) * z });
+
+  // Two road bridges over the river, clear of the dock estate and the line's ends.
+  const bridges: Bridge[] = [];
+  const dockFrom = dockFeature.c0 - 150;
+  const dockTo = dockFeature.c0 + DOCK.straight + 150;
+  const river = DOCK.river;
+  for (const [fraction, kind] of [
+    [0.3, 'stoneArches'],
+    [0.72, 'girder'],
+  ] as const) {
+    let c = plan.length * fraction;
+    if (c > dockFrom && c < dockTo) c = c - dockFrom < dockTo - c ? dockFrom : dockTo;
+    const p = centreline.reduce((a, q) => (Math.abs(q.chainage - c) < Math.abs(a.chainage - c) ? q : a));
+    const r = rightOf(p.heading);
+    const mid = (river.north + river.south) / 2;
+    const bridge: Bridge = {
+      kind,
+      x: p.x + r.x * mid,
+      z: p.z + r.z * mid,
+      angle: p.heading + Math.PI / 2,
+      length: river.south - river.north + 60,
+      width: 10,
+      waterLevel: DOCK.waterLevel,
+      span: river.south - river.north,
+    };
+    bridges.push(bridge);
+    reserved.push(...bridgeClearance(bridge, 30, 9));
+  }
+
+  // Hills in the longest open stretches, where nothing of the railway's or
+  // the river's needs the ground level.
+  const busy: Array<[number, number]> = [[0, TERMINUS.straight + 150], [plan.length - 120, plan.length]];
+  for (const f of plan.features) {
+    if (f.kind === 'yard') busy.push([f.c0 - 350, f.c0 + YARD_STRAIGHT + 150]);
+    else if (f.kind === 'station') busy.push([f.c0 - 200, f.c0 + STATION_STRAIGHT + 200]);
+    else busy.push([f.c0 - 200, f.c0 + DOCK.straight + 200]);
+  }
+  for (const b of bridges) {
+    const near = centreline.reduce((a, q) => ((q.x - b.x) ** 2 + (q.z - b.z) ** 2 < (a.x - b.x) ** 2 + (a.z - b.z) ** 2 ? q : a));
+    busy.push([near.chainage - 90, near.chainage + 90]);
+  }
+  const terrain = new Terrain(planHills(busy, plan.length, mulberry32(seed ^ 0x51ab)), new LineFrame(centreline));
+
   return {
     seed,
     track,
+    terrain,
+    terminus,
+    bridges,
+    waterColumns,
+    waterTower,
+    docks,
+    reserved,
     // West to east: the Down line was laid from the east, so reverse.
     yards: laid.reverse().map((l) => ({ name: l.name, layout: yardSignals(l.yard) })),
     stations,
@@ -217,7 +509,11 @@ export function passengerRoutes(network: Network, interval = 360, first = 30): S
     {
       name: 'Up',
       start: network.starts.up,
-      stops: [...stations].reverse().map((s) => ({ name: s.name, at: s.stops.up, dwell })),
+      stops: [
+        ...[...stations].reverse().map((s) => ({ name: s.name, at: s.stops.up, dwell })),
+        // The end of the run: into the terminus.
+        { name: network.terminus.name, at: network.terminus.stop, dwell },
+      ],
       first: first + interval / 2,
       interval,
     },
@@ -281,13 +577,15 @@ function planLine(rng: Rng): Plan {
   };
   const rampRoom = (h: number) => Math.abs(h - lastHeight) * RAMP + 80;
 
-  // Room before the first yard for its distant signal and the approach to it,
-  // and for passenger trains to come on and go off out of sight of it.
-  link(1000);
-  const order = ['yard', 'station', 'yard', 'station'] as const;
+  // The terminus and its engine shed on a long straight, then room before the
+  // first yard for its distant signal and the approach to it.
+  const terminus = `${name()} ${pick(rng, TERMINUS_SUFFIX)}`;
+  add(TERMINUS.straight, 0);
+  link(800);
+  const order = ['yard', 'station', 'yard', 'docks', 'station'] as const;
   order.forEach((kind, i) => {
-    const height = kind === 'yard' ? 0 : chance(rng, 0.65) ? VIADUCT_HEIGHT : 0;
-    const linkLength = Math.max(kind === 'yard' ? 320 : 200, rampRoom(height));
+    const height = kind === 'station' && chance(rng, 0.65) ? VIADUCT_HEIGHT : 0;
+    const linkLength = Math.max(kind === 'station' ? 200 : 320, rampRoom(height));
     if (i > 0) {
       const from = c;
       link(linkLength);
@@ -298,6 +596,10 @@ function planLine(rng: Rng): Plan {
     if (kind === 'yard') {
       add(YARD_STRAIGHT, 0);
       features.push({ kind, c0, toe: c0 + YARD_LENGTH_BEFORE_TOE, name: name() });
+    } else if (kind === 'docks') {
+      // Low-lying, and straight past the whole basin.
+      add(DOCK.straight, 0);
+      features.push({ kind, c0, name: name() });
     } else {
       add(STATION_STRAIGHT, 0);
       const n = name();
@@ -314,7 +616,7 @@ function planLine(rng: Rng): Plan {
   // Centre the line on the city.
   const shift = -pose.x / 2;
   for (const p of pieces) p.start = { ...p.start, x: p.start.x + shift };
-  return { pieces, length: c, profile, features };
+  return { pieces, length: c, profile, features, terminus };
 }
 
 const FIRST = ['Black', 'Mill', 'Stone', 'Ash', 'Bram', 'Thorn', 'Kirk', 'Craig', 'Hollin', 'Moss', 'Cold', 'Clay', 'Brad', 'Rush', 'Whin', 'Pol'];

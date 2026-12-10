@@ -1,3 +1,5 @@
+import { createWhistle, townImpulse, type WhistleSound } from './Whistle';
+
 /**
  * Procedural sound for the railway, built from noise and oscillators with
  * the Web Audio API: no recordings. One-shot sounds (chuffs, clanks,
@@ -23,13 +25,19 @@ interface Loop {
 }
 
 const REFERENCE_DISTANCE = 15; // m at which a sound is at full level
+/** A whistle carries: it's heard at full strength much further off. */
+const WHISTLE_REFERENCE = 60;
+/** The note of each engine's whistle, Hz: the small engine's shriller. */
+export const WHISTLE_NOTES = { small: 790, big: 640 } as const;
 
 export class Soundscape {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
   private noise!: AudioBuffer;
   private loops = new Map<string, Loop>();
-  private whistleNodes: { gain: GainNode; pan: StereoPannerNode; oscillators: OscillatorNode[] } | null = null;
+  private whistles = new Map<string, WhistleSound>();
+  /** The town's echo: everything sends a little into it. */
+  private reverb!: GainNode;
   private listener = { x: 0, y: 0, z: 0, rightX: 1, rightZ: 0 };
   private _muted = false;
 
@@ -57,6 +65,11 @@ export class Soundscape {
     this.master = ctx.createGain();
     this.master.gain.value = 0.8;
     this.master.connect(compressor);
+    const convolver = ctx.createConvolver();
+    convolver.buffer = townImpulse(ctx);
+    this.reverb = ctx.createGain();
+    this.reverb.gain.value = 0.5;
+    this.reverb.connect(convolver).connect(this.master);
 
     // Two seconds of white noise, shared by every noisy sound.
     const length = ctx.sampleRate * 2;
@@ -80,7 +93,6 @@ export class Soundscape {
       ['bandpass', 1300, 2.5],
       ['lowpass', 3000, 0.7],
     ]);
-    this.makeWhistle();
   }
 
   setMuted(muted: boolean): void {
@@ -94,14 +106,31 @@ export class Soundscape {
     this.listener = { ...position, rightX: rightX / len, rightZ: rightZ / len };
   }
 
-  private placement(at: Vec3): { gain: number; pan: number } {
+  private placement(at: Vec3, reference = REFERENCE_DISTANCE): { gain: number; pan: number; distance: number } {
     const dx = at.x - this.listener.x;
     const dy = at.y - this.listener.y;
     const dz = at.z - this.listener.z;
     const d = Math.hypot(dx, dy, dz);
-    const gain = 1 / (1 + Math.max(0, d - REFERENCE_DISTANCE) / REFERENCE_DISTANCE);
+    const gain = 1 / (1 + Math.max(0, d - reference) / reference);
     const pan = d > 0.1 ? Math.max(-1, Math.min(1, ((dx * this.listener.rightX + dz * this.listener.rightZ) / d) * 0.8)) : 0;
-    return { gain, pan };
+    return { gain, pan, distance: d };
+  }
+
+  /**
+   * An engine's whistle, `id` naming the engine, for this frame: open or
+   * shut, with its boiler pressure as a fraction of working pressure.
+   */
+  whistle(id: string, at: Vec3, open: boolean, pressure: number, note: number): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    let w = this.whistles.get(id);
+    if (!w) {
+      if (!open) return;
+      w = createWhistle(ctx, this.noise, this.master, this.reverb, note);
+      this.whistles.set(id, w);
+    }
+    const { gain, pan, distance } = this.placement(at, WHISTLE_REFERENCE);
+    w.update(open, pressure, gain, pan, distance);
   }
 
   // ---- Building blocks ---------------------------------------------------------
@@ -116,6 +145,10 @@ export class Soundscape {
     const p = ctx.createStereoPanner();
     p.pan.value = pan;
     g.connect(p).connect(this.master);
+    // A little of everything echoes; more of what's far off.
+    const send = ctx.createGain();
+    send.gain.value = 0.08 + 0.25 * (1 - gain);
+    p.connect(send).connect(this.reverb);
     return { input: g, when: ctx.currentTime + 0.01 };
   }
 
@@ -194,42 +227,6 @@ export class Soundscape {
     this.loops.set(name, { gain, pan, level: 0 });
   }
 
-  private makeWhistle(): void {
-    const ctx = this.ctx!;
-    const gain = ctx.createGain();
-    gain.gain.value = 0;
-    const pan = ctx.createStereoPanner();
-    gain.connect(pan).connect(this.master);
-    // A bright, slightly rough British engine whistle: a few partials plus breath.
-    const oscillators = [
-      [740, 0.5],
-      [1110, 0.22],
-      [1480, 0.12],
-      [745, 0.25],
-    ].map(([f, level]) => {
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.value = f!;
-      const g = ctx.createGain();
-      g.gain.value = level!;
-      osc.connect(g).connect(gain);
-      osc.start();
-      return osc;
-    });
-    const breath = ctx.createBufferSource();
-    breath.buffer = this.noise;
-    breath.loop = true;
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = 760;
-    bp.Q.value = 3;
-    const bg = ctx.createGain();
-    bg.gain.value = 0.35;
-    breath.connect(bp).connect(bg).connect(gain);
-    breath.start();
-    this.whistleNodes = { gain, pan, oscillators };
-  }
-
   // ---- Sounds ---------------------------------------------------------------------
 
   /** One exhaust beat. Strength about 0–1.5; speed in m/s shortens it. */
@@ -289,6 +286,8 @@ export class Soundscape {
       injectors: number;
       speed: number;
       whistle: boolean;
+      /** The whistle's note, Hz. */
+      whistleNote?: number;
       pressure: number;
       /** How fast the engine's wheels are spinning past the rail, m/s. */
       slip: number;
@@ -313,13 +312,6 @@ export class Soundscape {
     set('slip', Math.min(1, Math.abs(state.slip) / 6) * 0.35, 0.05);
     set('skid', Math.min(1, Math.abs(state.skid) / 4) * 0.25, 0.04);
 
-    if (this.whistleNodes) {
-      const w = this.whistleNodes;
-      // Pitch sags a little with boiler pressure.
-      const pitch = 0.9 + 0.1 * Math.min(1, state.pressure);
-      w.oscillators.forEach((o, i) => o.frequency.setTargetAtTime([740, 1110, 1480, 745][i]! * pitch, now, 0.1));
-      w.gain.gain.setTargetAtTime(state.whistle ? 0.35 * gain : 0, now, state.whistle ? 0.03 : 0.08);
-      w.pan.pan.setTargetAtTime(pan, now, 0.05);
-    }
+    this.whistle('player', engineAt, state.whistle, state.pressure, state.whistleNote ?? WHISTLE_NOTES.small);
   }
 }

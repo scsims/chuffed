@@ -4,6 +4,8 @@ import {
   BRAKE_VAN_20T,
   buildYardBox,
   JINTY,
+  LMS_BRAKE_THIRD,
+  LMS_THIRD,
   LONG_TON,
   MPH,
   OPEN_WAGON_12T,
@@ -16,26 +18,40 @@ import {
   type RailwayEvent,
   type Vehicle,
   type VehicleEnd,
+  columnInReach,
+  COLUMN_RATE,
 } from './sim';
 import { createWorld } from './render/scene';
 import { createTrackMesh } from './render/trackMesh';
-import { CouplingViews, createVehicleView, disposeVehicleView, updateVehicleView, type VehicleView } from './render/vehicleMesh';
+import { CouplingViews, createVehicleView, engineFittings, disposeVehicleView, setStockEnvironment, setStockReflection, updateVehicleView, type VehicleView } from './render/vehicleMesh';
+import { clockText, wrapHours } from './render/daylight';
 import { describeSteamEvent, renderFootplate } from './ui/footplate';
 import { ParticleSystem } from './render/particles';
 import { ExhaustBeats, LocoEffects } from './render/locoEffects';
-import { Soundscape } from './audio/Soundscape';
+import { Soundscape, WHISTLE_NOTES } from './audio/Soundscape';
 import { RailJoints } from './audio/RailJoints';
 import { Rain } from './render/rain';
-import { createCityMesh } from './render/cityMesh';
+import { createCityMesh, createStreetLamps } from './render/cityMesh';
 import { CitySmoke } from './render/citySmoke';
-import { generateCity, generateNetwork, passengerRoutes, sampleTrack } from './world';
+import { dockVehicles, generateCity, generateNetwork, mulberry32, parkInStreets, passengerRoutes, planVegetation, sampleTrack, yardVehicles } from './world';
+import { createVegetation } from './render/vegetationMesh';
+import { createBridges } from './render/bridgeMesh';
+import { createIndustry } from './render/industryMesh';
+import { createTerrain } from './render/terrainMesh';
+import { createRoadVehicles } from './render/roadVehicleMesh';
 import { createSignalBoxBuilding, SignalViews } from './render/signalMesh';
 import { createRailwayMesh } from './render/railwayMesh';
+import { createGoodsShedMesh, createTerminusMesh, createWaterTower, createYardLamps } from './render/railwayBuildings';
+import { createWaterColumns } from './render/waterColumnMesh';
+import { RAIL_TOP } from './render/trackMesh';
+import { createDocksMesh } from './render/dockMesh';
+import { createWater } from './render/waterMesh';
 import { Cab } from './render/cab';
 import { CabCamera, CabInput, type ViewMode } from './render/cabView';
 
 const VIEW_ORDER: ViewMode[] = ['outside', 'driver', 'fireman'];
 import { describeSignallingEvent, renderSignalBox } from './ui/signalbox';
+import { NetworkMap } from './ui/networkMap';
 
 /**
  * Prototype 4: a Jinty in steam in a goods yard on a main line across a
@@ -94,11 +110,46 @@ for (const other of yards.slice(1)) {
   ]);
 }
 
+// Coaches standing in the terminus: a set in the bay, spares on the carriage siding.
+for (const [seg, s, specs] of [
+  [network.terminus.bay, 40, [LMS_BRAKE_THIRD, LMS_THIRD, LMS_THIRD, LMS_BRAKE_THIRD]],
+  [network.terminus.siding, 35, [LMS_THIRD, LMS_THIRD, LMS_BRAKE_THIRD]],
+] as const) {
+  railway.placeRake({ seg, s, dir: 1 }, [...specs]).forEach((v) => (v.handBrakeOn = true));
+}
+
+// Wagons on the quays: coal for the ships' bunkers, and others waiting to load.
+const dockName = network.docks.name;
+railway.placeRake({ seg: network.docks.quays.north, s: 120, dir: 1 }, [
+  [OPEN_WAGON_12T, `${dockName} Bunkering 7`],
+  [OPEN_WAGON_12T, 'Ashworth Coal Co. 140'],
+  [OPEN_WAGON_12T, 'Ashworth Coal Co. 141'],
+  [OPEN_WAGON_12T, 'LMS 300217'],
+]).forEach((v, i) => {
+  loaded(v);
+  if (i === 0) v.handBrakeOn = true;
+});
+railway.placeRake({ seg: network.docks.quays.south, s: 90, dir: 1 }, [
+  [OPEN_WAGON_12T, 'LMS 297731'],
+  [OPEN_WAGON_12T, `${dockName} Dock Co. 3`],
+  [BRAKE_VAN_20T, 'LMS brake van 284377'],
+])[0]!.handBrakeOn = true;
+
 // ---- Scene ------------------------------------------------------------------
 
 const world = await createWorld(document.getElementById('app')!);
-world.scene.add(createTrackMesh(track));
+const STOCK_REFLECTION = 0.45;
+setStockEnvironment(world.environment, STOCK_REFLECTION);
+world.scene.add(createTrackMesh(track, network.yards.map((y) => y.layout.frame)));
 world.scene.add(createRailwayMesh(network));
+world.scene.add(createTerminusMesh(network.terminus));
+const waterColumns = createWaterColumns(network.waterColumns);
+world.scene.add(waterColumns.group, createWaterTower(network.waterTower));
+for (const y of network.yards) world.scene.add(createGoodsShedMesh(y.layout.frame), createYardLamps(y.layout.frame));
+// The river and the docks, let down into the ground.
+world.cutGround(network.docks.water);
+const water = createWater(network.docks);
+world.scene.add(water.group, createDocksMesh(network.docks, seed));
 const views = new Map<Vehicle, VehicleView>();
 function addView(v: Vehicle) {
   // A brake coach's van goes at the end away from the rest of its set.
@@ -166,12 +217,33 @@ world.scene.add(couplingViews.group);
 const lineXs = network.centreline.map((p) => p.x);
 const city = generateCity({
   seed,
-  rail: sampleTrack(track),
+  rail: [...sampleTrack(track), ...network.reserved],
   line: network.centreline,
-  bounds: { minX: Math.min(...lineXs) + 100, maxX: Math.max(...lineXs) - 100, minZ: -1000, maxZ: 1000 },
+  // Out past the terminus at the west end, so it stands in the streets.
+  bounds: { minX: Math.min(...lineXs) - 250, maxX: Math.max(...lineXs) - 100, minZ: -1000, maxZ: 1000 },
+  // Nobody builds on the hills.
+  open: network.terrain.ground(),
 });
+network.terrain.setCanal(city.canal.path);
+const groundAt = (x: number, z: number) => network.terrain.heightAt(x, z);
+world.scene.add(createTerrain(network.terrain));
 city.buildings.push(...network.buildings);
 world.scene.add(createCityMesh(city));
+world.scene.add(createStreetLamps(city));
+world.scene.add(createBridges([...network.bridges, ...city.bridges]));
+world.scene.add(createIndustry(city, groundAt));
+// Weeds and scrub; carts, lorries and the like at the kerbs, in the yards' cart roads and along the dock road.
+// Each is split into chunks, shown only near the camera.
+const scattered = [
+  ...createVegetation(
+    planVegetation({ city, rail: sampleTrack(track, 3), reserved: network.reserved, yards: yards.map((y) => y.layout.frame), rng: mulberry32(seed ^ 0x9ee7), ground: groundAt }),
+  ),
+  (() => {
+    const rng = mulberry32(seed ^ 0x5ca1e);
+    return createRoadVehicles([...parkInStreets(city, rng), ...yards.flatMap((y) => yardVehicles(y.layout.frame, rng)), ...dockVehicles(network.docks, rng)]);
+  })(),
+];
+for (const c of scattered) world.scene.add(c.group);
 const signalViews = yards.map((y) => {
   const views = new SignalViews(y.box, track);
   world.scene.add(views.group);
@@ -192,11 +264,16 @@ const particles = new ParticleSystem();
 world.scene.add(particles.mesh);
 const locoEffects = new LocoEffects(particles, railway, loco);
 const exhaustBeats = new ExhaustBeats();
-const citySmoke = new CitySmoke(particles, city.chimneys);
+const citySmoke = new CitySmoke(particles, city.chimneys, city.vents);
 
 // ---- Passenger trains -------------------------------------------------------
 
 const traffic = new Traffic(railway, { boxes: yards.map((y) => y.box), routes: passengerRoutes(network) });
+
+// ---- The map of the line ------------------------------------------------------
+const networkMap = new NetworkMap(network, railway, yards.map((y) => y.box));
+document.body.appendChild(networkMap.element);
+let mapRedraw = 0;
 /** Every vehicle of a passenger train: their knocks and engine news aren't the player's business. */
 const serviceVehicles = new Set<Vehicle>();
 const serviceEngines = new Map<Vehicle, { effects: LocoEffects; beats: ExhaustBeats }>();
@@ -227,6 +304,16 @@ const rain = new Rain();
 world.scene.add(rain.lines);
 /** How the sky looks for each rail condition: 0 dry, 1 pouring. */
 const WETNESS: Record<RailCondition, number> = { dry: 0, damp: 0.45, wet: 1 };
+/** The time of day, hours: it runs at the real rate, and T and Shift+T move it on or back an hour. */
+let clock = 13;
+function setClock(hours: number) {
+  clock = wrapHours(hours);
+  const light = world.setTimeOfDay(clock);
+  setStockReflection(STOCK_REFLECTION * (0.1 + 0.9 * light.daylight));
+  rain.setLight(0.13 + 0.87 * light.daylight);
+}
+setClock(clock);
+
 function setWeather(condition: RailCondition) {
   railway.railCondition = condition;
   world.setWetness(WETNESS[condition]);
@@ -257,6 +344,45 @@ function nearestYard(): Yard {
 }
 const held = new Set<string>();
 const log: string[] = [];
+// ---- Taking water -------------------------------------------------------------
+
+const fittings = engineFittings(loco.spec);
+/** The engine's two tank fillers, in the world. */
+function fillers(): Array<{ x: number; y: number; z: number }> {
+  const p = railway.bodyPose(loco);
+  const f = fittings.filler;
+  return [-1, 1].map((side) => ({
+    x: p.x + f.x * Math.cos(p.heading) - side * f.z * Math.sin(p.heading),
+    y: p.y + RAIL_TOP + f.y,
+    z: p.z + f.x * Math.sin(p.heading) + side * f.z * Math.cos(p.heading),
+  }));
+}
+const waterInReach = () => columnInReach(network.waterColumns, fillers());
+let watering: { column: number; filler: number } | null = null;
+function startWatering(column: number, filler: number) {
+  watering = { column, filler };
+  note('Bag in: taking water');
+}
+function stopWatering(why: string) {
+  if (!watering) return;
+  waterColumns.set(watering.column, null);
+  watering = null;
+  note(why);
+}
+/** Fill the tanks while the bag is in; the auto-fireman puts it in himself when the engine stands at a column. */
+function updateWatering(dt: number) {
+  const still = Math.abs(loco.velocity) < 0.05;
+  if (!watering && loco.autoFireman && still && engine.tankWater < 0.85 * engine.spec.tankCapacity) {
+    const at = waterInReach();
+    if (at) startWatering(at.column, at.filler);
+  }
+  if (!watering) return;
+  if (!still) return stopWatering('The engine moved: bag out');
+  engine.takeWater(COLUMN_RATE, dt);
+  waterColumns.set(watering.column, fillers()[watering.filler]!);
+  if (engine.tanksFull) stopWatering('Tanks full: bag out');
+}
+
 const note = (text: string) => {
   if (log[0] === text) return;
   log.unshift(text);
@@ -347,6 +473,10 @@ window.addEventListener('keydown', (e) => {
         note(`Weather: ${RAIL_CONDITION_NAMES[next]}`);
       }
       break;
+    case 'KeyT':
+      setClock(clock + (e.shiftKey ? -1 : 1));
+      note(`Time: ${clockText(clock)}`);
+      break;
     case 'KeyG':
       if (!e.repeat) loco.sanding = !loco.sanding;
       break;
@@ -367,6 +497,22 @@ window.addEventListener('keydown', (e) => {
         document.body.classList.toggle('panels-hidden');
         drawViewButtons();
       }
+      break;
+    case 'KeyN':
+      if (!e.repeat) {
+        if (watering) {
+          stopWatering('Bag out');
+        } else {
+          const at = waterInReach();
+          if (!at) note('No water column in reach: stop with a tank filler by one');
+          else if (Math.abs(loco.velocity) > 0.05) note('Stop first, then put the bag in');
+          else if (engine.tanksFull) note('The tanks are full');
+          else startWatering(at.column, at.filler);
+        }
+      }
+      break;
+    case 'KeyP':
+      if (!e.repeat) networkMap.toggle();
       break;
     case 'KeyY':
       if (!e.repeat) {
@@ -449,7 +595,7 @@ function drawHud() {
     .join('');
   const s = selected;
   hud.innerHTML = `
-    <h1>Chuffed · ${yard.name} goods yard</h1>
+    <h1>Chuffed · ${yard.name} goods yard · ${clockText(clock)}</h1>
     <div><b>${loco.label}</b> ${(Math.abs(loco.velocity) / MPH).toFixed(1)} mph</div>
     <div>Regulator ${(c.regulator * 100).toFixed(0)}% · ${gear} · brake ${(c.brake * 100).toFixed(0)}%</div>
     <div class="points">${points}</div>
@@ -460,8 +606,9 @@ function drawHud() {
       W/S regulator · A/D reverser · Space steam brake<br>
       0–3 throw hand points · Tab select vehicle<br>
       C/X couple or uncouple front/rear · H hand brake · L load<br>
-      Q whistle (at a signal: ask for the road) · M sound ${sound.muted ? 'off' : sound.started ? 'on' : '(press any key)'}<br>
-      V outside / driver / fireman · Z lean out · U hide panels<br>
+      T / Shift+T time of day ±1 hour · K weather<br>
+      N take water at a column · Q whistle (at a signal: ask for the road) · M sound ${sound.muted ? 'off' : sound.started ? 'on' : '(press any key)'}<br>
+      V outside / driver / fireman · Z lean out · U hide panels · P map of the line<br>
       On the footplate: drag handles, click valves and coal, drag to look
     </div>
     <div class="log">${log.join('<br>')}</div>`;
@@ -494,10 +641,16 @@ world.renderer.setAnimationLoop(() => {
 
   // Passenger trains come and go out of sight of the camera.
   traffic.update(dt, world.camera.position);
+  mapRedraw -= dt;
+  if (networkMap.shown && mapRedraw <= 0) {
+    mapRedraw = 0.25;
+    networkMap.draw(loco, traffic.trains.map((t) => ({ vehicles: t.vehicles, name: t.name.replace(' stopping train', '') })));
+  }
   trafficArrivals();
   for (const t of traffic.trains) t.driver.drainEvents();
 
   railway.step(dt);
+  updateWatering(dt);
   for (const e of railway.drainEvents()) {
     if ('vehicle' in e ? serviceVehicles.has(e.vehicle) : serviceVehicles.has(e.a)) continue;
     hear(e);
@@ -525,8 +678,11 @@ world.renderer.setAnimationLoop(() => {
     fx.effects.update(dt, theirs);
     const at = centreOf(engineVehicle);
     for (const steam of theirs) sound.chuff(at, Math.min(1.5, Math.sqrt(steam / 0.4)), engineVehicle.velocity);
+    const e = engineVehicle.engine!;
+    sound.whistle(engineVehicle.label, at, e.whistleSounding, e.pressureGauge / e.spec.workingPressure, engineVehicle.spec.lengthOverBuffers > 12 ? WHISTLE_NOTES.big : WHISTLE_NOTES.small);
   }
   citySmoke.update(dt, world.camera.position);
+  for (const c of scattered) c.update(world.camera.position);
   particles.update(dt);
   const right = new THREE.Vector3().setFromMatrixColumn(world.camera.matrixWorld, 0);
   sound.setListener(world.camera.position, right.x, right.z);
@@ -544,6 +700,7 @@ world.renderer.setAnimationLoop(() => {
     skid: railway.vehicles.reduce((m, v) => (v.skidding ? Math.max(m, Math.abs(v.velocity)) : m), 0),
   });
   rain.update(dt, world.camera.position);
+  water.update(dt);
 
   const pose = railway.bodyPose(selected);
   marker.position.set(pose.x, pose.y + 5.2, pose.z);
@@ -566,6 +723,7 @@ world.renderer.setAnimationLoop(() => {
 
   hudTimer -= dt;
   if (hudTimer <= 0) {
+    setClock(clock + (0.1 - hudTimer) / 3600);
     drawHud();
     hudTimer = 0.1;
   }

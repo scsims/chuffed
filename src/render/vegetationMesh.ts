@@ -1,0 +1,109 @@
+import * as THREE from 'three/webgpu';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { Plant, Vegetation } from '../world';
+import { Chunked } from './chunks';
+
+/**
+ * Vegetation, instanced: grass and weed tufts as crossed cards of painted
+ * blades, bushes as lumpy clumps, trees as a trunk under a few clumps of
+ * leaves. Each instance is turned, sized and shaded a little differently,
+ * and all of it is the dull, sooty green of a northern town.
+ */
+
+function bladesTexture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  let s = 3;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 70; i++) {
+    const x0 = w * (0.15 + rnd() * 0.7);
+    const top = h * (0.05 + rnd() * 0.5);
+    const lean = (rnd() - 0.5) * w * 0.4;
+    const g = 70 + rnd() * 60;
+    ctx.strokeStyle = rnd() < 0.15 ? `rgb(${g + 40},${g + 25},${g * 0.5})` : `rgb(${g * 0.55},${g},${g * 0.4})`;
+    ctx.lineWidth = 1.5 + rnd() * 2.5;
+    ctx.beginPath();
+    ctx.moveTo(x0, h);
+    ctx.quadraticCurveTo(x0 + lean * 0.2, (h + top) / 2, x0 + lean, top);
+    ctx.stroke();
+  }
+  const t = new THREE.CanvasTexture(canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Two cards crossed, 1 m wide and 0.6 m high, standing on the ground. */
+function tuftGeometry(): THREE.BufferGeometry {
+  const a = new THREE.PlaneGeometry(1, 0.6).translate(0, 0.3, 0);
+  const b = a.clone().rotateY(Math.PI / 2);
+  const g = mergeGeometries([a, b], false)!;
+  // Normals straight up, so the cards light like the ground they stand in.
+  const n = g.getAttribute('normal');
+  for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);
+  return g;
+}
+
+/** A lumpy clump about 1 m across, sitting on the ground. */
+function clump(seed: number, lumps: number): THREE.BufferGeometry {
+  let s = seed;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < lumps; i++) {
+    const r = 0.35 + rnd() * 0.25;
+    parts.push(
+      new THREE.IcosahedronGeometry(r, 1)
+        .scale(1, 0.8, 1)
+        .translate((rnd() - 0.5) * 0.7, r * 0.7 + rnd() * 0.35, (rnd() - 0.5) * 0.7)
+        .toNonIndexed(),
+    );
+  }
+  for (const p of parts) p.deleteAttribute('uv');
+  return mergeGeometries(parts, false)!;
+}
+
+function instances(geometry: THREE.BufferGeometry, material: THREE.Material, plants: Plant[], size: (p: Plant) => THREE.Vector3, colour: (p: Plant, c: THREE.Color) => void, name: string): THREE.InstancedMesh | null {
+  if (plants.length === 0) return null;
+  const mesh = new THREE.InstancedMesh(geometry, material, plants.length);
+  mesh.name = name;
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  const c = new THREE.Color();
+  plants.forEach((p, i) => {
+    q.setFromAxisAngle(up, p.turn);
+    m.compose(new THREE.Vector3(p.x, p.y ?? 0, p.z), q, size(p));
+    mesh.setMatrixAt(i, m);
+    colour(p, c);
+    mesh.setColorAt(i, c);
+  });
+  mesh.computeBoundingSphere();
+  return mesh;
+}
+
+export function createVegetation(v: Vegetation): Chunked[] {
+  const grass = new THREE.MeshStandardMaterial({ map: bladesTexture(), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.95 });
+  const leaves = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
+  const bark = new THREE.MeshStandardMaterial({ color: 0x3a332c, roughness: 0.95 });
+  const tuft = tuftGeometry();
+  const bush = clump(5, 6);
+  const trunk = new THREE.CylinderGeometry(0.1, 0.16, 4, 6).translate(0, 2, 0);
+  const crown = clump(9, 8).scale(3.2, 3.4, 3.2).translate(0, 3.6, 0);
+  const pick = (plants: Plant[]) => (list: number[]) => list.map((i) => plants[i]!);
+  const tree = (p: Plant) => new THREE.Vector3(p.scale, p.scale * 1.4, p.scale);
+  return [
+    new Chunked('vegetation:grass', v.grass, (list) => [
+      instances(tuft, grass, pick(v.grass)(list), (p) => new THREE.Vector3(p.scale, p.scale, p.scale), (p, c) => c.setHSL(0.2 + p.shade * 0.08, 0.25, 0.55 + p.shade * 0.2), 'vegetation:grass')!,
+    ], 160, 260),
+    new Chunked('vegetation:bushes', v.bushes, (list) => [
+      instances(bush, leaves, pick(v.bushes)(list), (p) => new THREE.Vector3(1.4 * p.scale, 1.1 * p.scale, 1.4 * p.scale), (p, c) => c.setHSL(0.24 + p.shade * 0.08, 0.3, 0.16 + p.shade * 0.08), 'vegetation:bushes')!,
+    ]),
+    new Chunked('vegetation:trees', v.trees, (list) => [
+      instances(trunk, bark, pick(v.trees)(list), tree, (_, c) => c.setRGB(1, 1, 1), 'vegetation:trunks')!,
+      instances(crown, leaves, pick(v.trees)(list), tree, (p, c) => c.setHSL(0.22 + p.shade * 0.1, 0.32, 0.17 + p.shade * 0.08), 'vegetation:crowns')!,
+    ]),
+  ];
+}

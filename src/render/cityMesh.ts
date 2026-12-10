@@ -1,5 +1,9 @@
 import * as THREE from 'three/webgpu';
-import type { Building, City, Material, Vec2 } from '../world';
+import type { Allotments, Building, City, Material, Park, Vec2 } from '../world';
+import { signAtlas, signUV } from './signs';
+import { createLamps, GASLIGHT, glowAtNight, windowGlow, type Lamp } from './lighting';
+import { normalMap } from './surfaceDetail';
+import { grimyColour } from './grime';
 
 /**
  * Turns a city plan into a few large meshes: every wall of one material in
@@ -74,7 +78,7 @@ export class MeshBuilder {
 
 // ---- Facade textures ---------------------------------------------------------
 
-interface Facade {
+export interface Facade {
   /** Base colour of the walling. */
   wall: string;
   /** Mortar or joint lines. */
@@ -88,7 +92,7 @@ interface Facade {
   window: { w: number; h: number; y: number; frame: string };
 }
 
-const FACADES: Record<Material, Facade> = {
+export const FACADES: Record<Material, Facade> = {
   redBrick: { wall: '#8b4a33', joint: '#6f3a28', ashlar: false, bay: 2.5, storey: 3.3, window: { w: 0.44, h: 0.5, y: 0.25, frame: '#d8d2c2' } },
   sootyBrick: { wall: '#5b3a2f', joint: '#45291f', ashlar: false, bay: 3.5, storey: 3.5, window: { w: 0.5, h: 0.52, y: 0.22, frame: '#9b958a' } },
   millBrick: { wall: '#7e4532', joint: '#5f3122', ashlar: false, bay: 3.2, storey: 3.8, window: { w: 0.56, h: 0.6, y: 0.18, frame: '#b8b2a5' } },
@@ -97,7 +101,7 @@ const FACADES: Record<Material, Facade> = {
   stone: { wall: '#7d766c', joint: '#665f56', ashlar: true, bay: 3.6, storey: 4, window: { w: 0.4, h: 0.58, y: 0.2, frame: '#d4cec0' } },
 };
 
-function facadeTexture(f: Facade, windows: boolean): THREE.CanvasTexture {
+export function facadeTexture(f: Facade, windows: boolean): THREE.CanvasTexture {
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -156,20 +160,93 @@ function facadeTexture(f: Facade, windows: boolean): THREE.CanvasTexture {
 
 // ---- Building the meshes -----------------------------------------------------
 
-type Part = 'slate' | 'flatRoof' | 'glass' | 'pavement' | 'gasholder' | 'water' | 'towpath';
+type Part = 'slate' | 'flatRoof' | 'glass' | 'pavement' | 'gasholder' | 'water' | 'towpath' | 'setts' | 'sign' | 'grass' | 'allotment' | 'shed' | 'railings' | 'bandstand';
 type Key = `${Material}` | `${Material}:plain` | Part;
 
 const PART_COLOURS: Record<Part, number> = {
   slate: 0x3b3e44,
   flatRoof: 0x34302c,
   glass: 0x5b6670,
-  pavement: 0x6c665c,
+  pavement: 0xffffff,
+  setts: 0xffffff,
+  sign: 0xffffff,
+  grass: 0x46552f,
+  allotment: 0xffffff,
+  shed: 0x3b2f24,
+  railings: 0x1e2021,
+  bandstand: 0x2f4a3a,
   gasholder: 0x4f5a52,
   water: 0x27302b,
   towpath: 0x5e584d,
 };
 
 const ROOF_PITCH = Math.tan((35 * Math.PI) / 180);
+
+/**
+ * Street surfaces, one 4 m tile each, colour and relief from the same
+ * layout: granite setts in courses across the road, dark in the joints
+ * and worn smooth on top; or the pavement's big York stone flags.
+ */
+const streetCache = new Map<string, { map: THREE.CanvasTexture; normal: THREE.CanvasTexture }>();
+function streetTextures(kind: 'setts' | 'flags'): { map: THREE.CanvasTexture; normal: THREE.CanvasTexture } {
+  const cached = streetCache.get(kind);
+  if (cached) return cached;
+  const size = 512;
+  const ppm = size / STREET_TILE;
+  // The layout: stones as rectangles, the same for colour and relief.
+  let seed = kind === 'setts' ? 7 : 11;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const stones: Array<[number, number, number, number, number]> = [];
+  const course = (kind === 'setts' ? 0.2 : 0.8) * ppm;
+  for (let y = 0; y < size - 1; y += course) {
+    let x = -rnd() * (kind === 'setts' ? 0.3 : 1.0) * ppm;
+    while (x < size) {
+      const len = (kind === 'setts' ? 0.22 + rnd() * 0.14 : 0.7 + rnd() * 0.6) * ppm;
+      stones.push([x, y, len, course, rnd()]);
+      x += len;
+    }
+  }
+  const joint = kind === 'setts' ? 3 : 2;
+  const paint = (ctx: CanvasRenderingContext2D, height: boolean) => {
+    ctx.fillStyle = height ? 'rgb(40,40,40)' : kind === 'setts' ? '#2a2826' : '#3f3b36';
+    ctx.fillRect(0, 0, size, size);
+    for (const [x, y, w, h, r] of stones) {
+      // Drawn twice across the seam so the tile wraps.
+      for (const dx of [0, -size]) {
+        if (height) {
+          const g = ctx.createRadialGradient(x + dx + w / 2, y + h / 2, 0, x + dx + w / 2, y + h / 2, Math.max(w, h) * 0.7);
+          g.addColorStop(0, 'rgb(225,225,225)');
+          g.addColorStop(1, kind === 'setts' ? 'rgb(150,150,150)' : 'rgb(200,200,200)');
+          ctx.fillStyle = g;
+        } else {
+          const v = kind === 'setts' ? 78 + r * 40 : 108 + r * 30;
+          ctx.fillStyle = `rgb(${v + 4},${v + 1},${v - 4})`;
+        }
+        ctx.fillRect(x + dx + joint / 2, y + joint / 2, w - joint, h - joint);
+      }
+    }
+    if (!height) {
+      // Grime and puddle stains.
+      for (let i = 0; i < 260; i++) {
+        ctx.fillStyle = `rgba(20,18,15,${0.04 + rnd() * 0.1})`;
+        ctx.beginPath();
+        ctx.arc(rnd() * size, rnd() * size, 4 + rnd() * 30, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  };
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  paint(canvas.getContext('2d')!, false);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = 8;
+  const normal = normalMap(size, size, kind === 'setts' ? 6 : 3, (ctx) => paint(ctx, true));
+  const t = { map, normal };
+  streetCache.set(kind, t);
+  return t;
+}
 
 export function createCityMesh(city: City): THREE.Group {
   const builders = new Map<Key, MeshBuilder>();
@@ -179,7 +256,15 @@ export function createCityMesh(city: City): THREE.Group {
     return m;
   };
 
-  for (const block of city.blocks) addBlock(b('pavement'), block.corners);
+  for (const block of city.blocks) {
+    addRoad(b('setts'), block.corners, block.road);
+    addBlock(b('pavement'), block.corners);
+    // Villas stand in gardens: grass inside the pavement.
+    if (city.districts[block.district]?.kind === 'villas') {
+      const g = insetGround(block.corners, 2.2, 0.14);
+      b('grass').quad(g[0], g[3], g[2], g[1], [0, 0, 1, 1], 1);
+    }
+  }
   for (const bldg of city.buildings) addBuilding(b, bldg);
   for (const c of city.chimneys) {
     const g = new THREE.CylinderGeometry(c.topRadius, c.baseRadius, c.height, 14, 1, true);
@@ -190,6 +275,9 @@ export function createCityMesh(city: City): THREE.Group {
     cap.dispose();
   }
   for (const g of city.gasholders) addGasholder(b, g);
+  for (const bldg of city.buildings) if (bldg.sign) addSign(b('sign'), bldg);
+  for (const a of city.allotments) addAllotments(b, a);
+  for (const p of city.parks) addPark(b, p);
   addCanal(b, city.canal.path, city.canal.width);
 
   const group = new THREE.Group();
@@ -198,7 +286,17 @@ export function createCityMesh(city: City): THREE.Group {
   for (const [key, builder] of builders) {
     if (builder.empty) continue;
     let material: THREE.Material;
-    if (key in PART_COLOURS) {
+    if (key === 'sign') {
+      const atlas = signAtlas();
+      material = glowAtNight(new THREE.MeshStandardMaterial({ map: atlas.map, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 0xffe0b0, 1.1, atlas.lit);
+    } else if (key === 'allotment') {
+      material = new THREE.MeshStandardMaterial({ map: allotmentTexture(), vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    } else if (key === 'grass') {
+      material = new THREE.MeshStandardMaterial({ color: PART_COLOURS.grass, vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    } else if (key === 'setts' || key === 'pavement') {
+      const t = key === 'setts' ? streetTextures('setts') : streetTextures('flags');
+      material = new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normal, vertexColors: true, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: key === 'setts' ? -1 : -2, polygonOffsetUnits: key === 'setts' ? -1 : -2 });
+    } else if (key in PART_COLOURS) {
       const part = key as Part;
       material = new THREE.MeshStandardMaterial({
         color: PART_COLOURS[part],
@@ -212,7 +310,14 @@ export function createCityMesh(city: City): THREE.Group {
       const tk = `${mat}:${plain ? 'plain' : 'windows'}`;
       let map = textures.get(tk);
       if (!map) textures.set(tk, (map = facadeTexture(FACADES[mat], !plain)));
-      material = new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
+      const m = new THREE.MeshStandardNodeMaterial({ map, vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
+      const w = FACADES[mat].window;
+      const rect = plain ? null : { x0: (1 - w.w) / 2, x1: (1 + w.w) / 2, y0: w.y, y1: w.y + w.h };
+      // Soot, rain streaks, stains under the sills and damp at the foot.
+      m.colorNode = grimyColour(map, rect);
+      // At night, some of the windows are lit.
+      if (rect) m.emissiveNode = windowGlow(map, rect);
+      material = m;
     }
     const mesh = new THREE.Mesh(builder.build(), material);
     mesh.name = `city:${key}`;
@@ -221,11 +326,93 @@ export function createCityMesh(city: City): THREE.Group {
   return group;
 }
 
+/** Street lamps along the pavements, a little in from the kerb. */
+const LAMP_SPACING = 32;
+const LAMP_INSET = 0.6;
+const LAMP_HEIGHT = 3.9;
+
+/**
+ * Gas lamps on every street corner and every so often between: iron posts
+ * with a lantern on top, lit at dusk.
+ */
+export function createStreetLamps(city: City): THREE.Group {
+  const spots: Vec2[] = [];
+  for (const block of city.blocks) {
+    const c = block.corners;
+    const cx = (c[0].x + c[1].x + c[2].x + c[3].x) / 4;
+    const cz = (c[0].z + c[1].z + c[2].z + c[3].z) / 4;
+    // Pull each point in towards the middle of the block.
+    const inset = (p: Vec2): Vec2 => {
+      const d = Math.hypot(cx - p.x, cz - p.z) || 1;
+      return { x: p.x + ((cx - p.x) / d) * LAMP_INSET, z: p.z + ((cz - p.z) / d) * LAMP_INSET };
+    };
+    for (let i = 0; i < 4; i++) {
+      const a = c[i]!;
+      const b = c[(i + 1) % 4]!;
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      const n = Math.max(1, Math.round(len / LAMP_SPACING));
+      for (let k = 0; k < n; k++) spots.push(inset({ x: a.x + ((b.x - a.x) * k) / n, z: a.z + ((b.z - a.z) * k) / n }));
+    }
+  }
+
+  const group = new THREE.Group();
+  group.name = 'street lamps';
+  const post = new THREE.CylinderGeometry(0.05, 0.08, LAMP_HEIGHT - 0.2, 6).translate(0, (LAMP_HEIGHT - 0.2) / 2, 0);
+  const cap = new THREE.ConeGeometry(0.26, 0.22, 4).rotateY(Math.PI / 4).translate(0, LAMP_HEIGHT + 0.3, 0);
+  const iron = new THREE.MeshStandardMaterial({ color: 0x22282a, roughness: 0.6, metalness: 0.3 });
+  const lantern = glowAtNight(new THREE.MeshStandardMaterial({ color: 0xd9d2bc, roughness: 0.3 }), GASLIGHT, 2.2);
+  const posts = new THREE.InstancedMesh(post, iron, spots.length);
+  const caps = new THREE.InstancedMesh(cap, iron, spots.length);
+  const glass = new THREE.InstancedMesh(new THREE.BoxGeometry(0.3, 0.42, 0.3).translate(0, LAMP_HEIGHT, 0), lantern, spots.length);
+  const m = new THREE.Matrix4();
+  const lamps: Lamp[] = [];
+  spots.forEach((p, i) => {
+    m.makeTranslation(p.x, 0.12, p.z);
+    posts.setMatrixAt(i, m);
+    caps.setMatrixAt(i, m);
+    glass.setMatrixAt(i, m);
+    lamps.push({ x: p.x, y: LAMP_HEIGHT + 0.12, z: p.z, ground: 0.12, halo: 2, pool: 5 });
+  });
+  for (const mesh of [posts, caps, glass]) {
+    mesh.computeBoundingSphere();
+    group.add(mesh);
+  }
+  group.add(createLamps(lamps));
+  return group;
+}
+
+/** Metres of street to one tile of the setts and flags textures. */
+const STREET_TILE = 4;
+/** A flat quad with its texture laid in world metres, so neighbours' tiles line up. */
+function worldQuad(m: MeshBuilder, a: V3, b: V3, c: V3, d: V3, tint: number): void {
+  const uv = (p: V3) => [p[0] / STREET_TILE, p[2] / STREET_TILE];
+  m.tri(a, b, c, [...uv(a), ...uv(b), ...uv(c)], tint);
+  m.tri(a, c, d, [...uv(a), ...uv(c), ...uv(d)], tint);
+}
+
+/**
+ * The carriageway round a block: setts laid out `margin` metres from its
+ * kerb. Neighbouring blocks' roads overlap in the middle of the street,
+ * level and laid to the same world grid, so the join doesn't show.
+ */
+function addRoad(m: MeshBuilder, corners: [Vec2, Vec2, Vec2, Vec2], margin: number): void {
+  if (margin <= 0.2) return;
+  const [a, b, , d] = corners;
+  const lu = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+  const lv = Math.hypot(d.x - a.x, d.z - a.z) || 1;
+  const u = { x: (b.x - a.x) / lu, z: (b.z - a.z) / lu };
+  const v = { x: (d.x - a.x) / lv, z: (d.z - a.z) / lv };
+  const y = 0.03;
+  const out = (p: Vec2, su: number, sv: number): V3 => [p.x + (u.x * su + v.x * sv) * margin, y, p.z + (u.z * su + v.z * sv) * margin];
+  const [c0, c1, c2, c3] = corners;
+  worldQuad(m, out(c0, -1, -1), out(c3, -1, 1), out(c2, 1, 1), out(c1, 1, -1), 1);
+}
+
 function addBlock(m: MeshBuilder, corners: [Vec2, Vec2, Vec2, Vec2]): void {
   const y = 0.12;
   const [a, b, c, d] = corners.map((p) => [p.x, y, p.z] as V3) as [V3, V3, V3, V3];
   // Corners run anticlockwise seen from below; flip for an upward face.
-  m.quad(a, d, c, b, [0, 0, 1, 1], 1);
+  worldQuad(m, a, d, c, b, 1);
   // Kerbs.
   const ring = [a, b, c, d];
   for (let i = 0; i < 4; i++) {
@@ -361,6 +548,153 @@ function addBuilding(b: (k: Key) => MeshBuilder, bldg: Building): void {
       b('flatRoof').quad(P(t.offset - s, t.height, s), P(t.offset + s, t.height, s), P(t.offset + s, t.height, -s), P(t.offset - s, t.height, -s), [0, 0, 1, 1], tint);
     }
   }
+}
+
+/**
+ * A building's painted ground-floor front: a shop or pub across its whole
+ * width, a public building's entrance in the middle, on the street side.
+ */
+function addSign(m: MeshBuilder, bldg: Building): void {
+  const sign = bldg.sign!;
+  const P = framer(bldg);
+  const whole = sign.kind === 'shop' || sign.kind === 'pub';
+  const half = whole ? bldg.length / 2 - 0.15 : Math.min(bldg.length / 2 - 0.5, sign.kind === 'cinema' ? 9 : 6);
+  const height = sign.kind === 'cinema' ? 5 : 3.6;
+  const z = sign.front * (bldg.depth / 2 + 0.04);
+  const [u0, v0, u1, v1] = signUV(sign.kind, sign.variant);
+  // Facing out: seen from the street, left to right.
+  const [xa, xb] = sign.front > 0 ? [-half, half] : [half, -half];
+  const a = P(xa, 0, z);
+  const b = P(xb, 0, z);
+  const c = P(xb, height, z);
+  const d = P(xa, height, z);
+  m.tri(a, b, c, [u0, v0, u1, v0, u1, v1], 1);
+  m.tri(a, c, d, [u0, v0, u1, v1, u0, v1], 1);
+}
+
+/** A point in an allotment or park's frame: x along `angle`, z across, from its centre. */
+function blockFramer(corners: [Vec2, Vec2, Vec2, Vec2], angle: number) {
+  const cx = (corners[0].x + corners[2].x) / 2;
+  const cz = (corners[0].z + corners[2].z) / 2;
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  return (x: number, y: number, z: number): V3 => [cx + x * c - z * s, y, cz + x * s + z * c];
+}
+
+/** Ground inset from a block's kerb, at y: four corners pulled in towards the middle. */
+function insetGround(corners: [Vec2, Vec2, Vec2, Vec2], inset: number, y: number): [V3, V3, V3, V3] {
+  const cx = (corners[0].x + corners[2].x) / 2;
+  const cz = (corners[0].z + corners[2].z) / 2;
+  return corners.map((p) => {
+    const d = Math.hypot(p.x - cx, p.z - cz) || 1;
+    return [p.x + ((cx - p.x) / d) * inset * 1.41, y, p.z + ((cz - p.z) / d) * inset * 1.41] as V3;
+  }) as [V3, V3, V3, V3];
+}
+
+/** Allotments: dug plots in rows, a shed at the end of most, a fence round. */
+function addAllotments(b: (k: Key) => MeshBuilder, a: Allotments): void {
+  const [p0, p1, p2, p3] = insetGround(a.corners, 1.2, 0.14);
+  const along = Math.hypot(p1[0] - p0[0], p1[2] - p0[2]);
+  const across = Math.hypot(p3[0] - p0[0], p3[2] - p0[2]);
+  // Plot texture: one 9 m plot per tile, rows running across the block.
+  b('allotment').quad(p0, p3, p2, p1, [0, 0, across / 9, along / 9], 1);
+  for (const s of a.sheds) {
+    const P = (x: number, y: number, z: number): V3 => [s.x + x * Math.cos(s.angle) - z * Math.sin(s.angle), y, s.z + x * Math.sin(s.angle) + z * Math.cos(s.angle)];
+    box(b('shed'), P, 0, 0.14, 0, s.length, 1.9, s.depth, 0.8 + 0.4 * ((s.x * 7.3) % 1));
+    // A felted pent roof, overhanging.
+    b('flatRoof').quad(P(-s.length / 2 - 0.15, 2.15, s.depth / 2 + 0.15), P(s.length / 2 + 0.15, 2.15, s.depth / 2 + 0.15), P(s.length / 2 + 0.15, 2.0, -s.depth / 2 - 0.15), P(-s.length / 2 - 0.15, 2.0, -s.depth / 2 - 0.15), [0, 0, 1, 1], 1);
+  }
+  fence(b('shed'), [p0, p1, p2, p3], 1.1, 2.5);
+}
+
+/** Posts and rails round a ground's edge. */
+function fence(m: MeshBuilder, ring: V3[], height: number, spacing: number): void {
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!;
+    const c = ring[(i + 1) % ring.length]!;
+    const len = Math.hypot(c[0] - a[0], c[2] - a[2]);
+    const n = Math.max(1, Math.round(len / spacing));
+    const at = (t: number, y: number): V3 => [a[0] + (c[0] - a[0]) * t, y, a[2] + (c[2] - a[2]) * t];
+    const ux = ((c[0] - a[0]) / len) * 0.04;
+    const uz = ((c[2] - a[2]) / len) * 0.04;
+    for (let k = 0; k < n; k++) {
+      const p = at(k / n, 0);
+      m.quad([p[0] - ux, 0, p[2] - uz], [p[0] + ux, 0, p[2] + uz], [p[0] + ux, height, p[2] + uz], [p[0] - ux, height, p[2] - uz], [0, 0, 1, 1], 0.9);
+    }
+    for (const y of [height * 0.45, height * 0.9]) {
+      m.quad(at(0, y - 0.04), at(1, y - 0.04), at(1, y + 0.04), at(0, y + 0.04), [0, 0, 1, 1], 0.9);
+      m.quad(at(1, y - 0.04), at(0, y - 0.04), at(0, y + 0.04), at(1, y + 0.04), [0, 0, 1, 1], 0.9);
+    }
+  }
+}
+
+/** A recreation ground: grass with paths crossing, railings round, a bandstand in the middle. */
+function addPark(b: (k: Key) => MeshBuilder, park: Park): void {
+  const ring = insetGround(park.corners, 0.8, 0.14);
+  b('grass').quad(ring[0], ring[3], ring[2], ring[1], [0, 0, 1, 1], 1);
+  const P = blockFramer(park.corners, park.angle);
+  const along = Math.hypot(ring[1][0] - ring[0][0], ring[1][2] - ring[0][2]) / 2;
+  const across = Math.hypot(ring[3][0] - ring[0][0], ring[3][2] - ring[0][2]) / 2;
+  // Gravel paths, edge to edge both ways.
+  const path = b('towpath');
+  path.quad(P(-along, 0.16, -1.5), P(-along, 0.16, 1.5), P(along, 0.16, 1.5), P(along, 0.16, -1.5), [0, 0, 1, 1], 1);
+  path.quad(P(-1.5, 0.16, -across), P(-1.5, 0.16, across), P(1.5, 0.16, across), P(1.5, 0.16, -across), [0, 0, 1, 1], 1);
+  // The bandstand: an octagon on a plinth, iron columns, an ogee roof.
+  const r = 4;
+  const band = b('bandstand');
+  const plinth = new THREE.CylinderGeometry(r + 0.3, r + 0.4, 0.9, 8).translate(0, 0.45, 0);
+  const roof = new THREE.ConeGeometry(r + 0.6, 2.4, 8).translate(0, 4.6, 0);
+  const finial = new THREE.ConeGeometry(0.25, 1, 8).translate(0, 6.2, 0);
+  const at = new THREE.Matrix4().makeTranslation(park.bandstand.x, 0.14, park.bandstand.z);
+  b('pavement').add(plinth, at, 0.9);
+  band.add(roof, at, 1);
+  band.add(finial, at, 1);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const col = new THREE.CylinderGeometry(0.08, 0.1, 2.6, 6).translate(Math.cos(a) * (r - 0.2), 2.2, Math.sin(a) * (r - 0.2));
+    band.add(col, at, 1);
+    col.dispose();
+  }
+  for (const g of [plinth, roof, finial]) g.dispose();
+  fence(b('railings'), ring, 1.2, 0.25);
+}
+
+/** A plot's worth of allotment, one 9 m tile: dug soil, rows of greens, a cinder path down one side. */
+let allotmentMap: THREE.CanvasTexture | null = null;
+function allotmentTexture(): THREE.CanvasTexture {
+  if (allotmentMap) return allotmentMap;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#3a2c20';
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 600; i++) {
+    ctx.fillStyle = `rgba(${Math.random() < 0.5 ? '20,14,10' : '90,70,50'},${Math.random() * 0.3})`;
+    ctx.fillRect(Math.random() * size, Math.random() * size, 2 + Math.random() * 5, 2 + Math.random() * 3);
+  }
+  // Rows of cabbages, beans, potatoes: blobs of greens along each row.
+  for (let y = 24; y < size - 10; y += 18) {
+    const crop = Math.random();
+    if (crop < 0.2) continue; // dug over
+    for (let x = 6; x < size - 30; x += 8 + Math.random() * 4) {
+      ctx.fillStyle = `hsl(${85 + crop * 40},${30 + crop * 20}%,${20 + Math.random() * 12}%)`;
+      ctx.beginPath();
+      ctx.arc(x, y + (Math.random() - 0.5) * 3, 3 + crop * 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  // The cinder path between plots, and a grass edge.
+  ctx.fillStyle = '#4a4640';
+  ctx.fillRect(size - 22, 0, 22, size);
+  ctx.fillStyle = '#3d4a2a';
+  ctx.fillRect(0, 0, size, 8);
+  const t = new THREE.CanvasTexture(canvas);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  allotmentMap = t;
+  return t;
 }
 
 /** A box in a building's frame: centred at (x, z), standing on y. */

@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { instancedDynamicBufferAttribute, mul, texture } from 'three/tsl';
+import { airLight } from './lighting';
 
 /**
  * Billboard particles for smoke and steam: one instanced draw, simulated on
@@ -91,7 +92,8 @@ export class ParticleSystem {
     const disc = softDisc();
     material.positionNode = instancedDynamicBufferAttribute(this.posAttr, 'vec3');
     material.scaleNode = instancedDynamicBufferAttribute(this.sizeAttr, 'float');
-    material.colorNode = instancedDynamicBufferAttribute(this.colourAttr, 'vec3');
+    // Smoke and steam are lit by the sky: grey by day, near black at night.
+    material.colorNode = mul(instancedDynamicBufferAttribute(this.colourAttr, 'vec3'), airLight);
     material.opacityNode = mul(instancedDynamicBufferAttribute(this.alphaAttr, 'float'), texture(disc).a);
 
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);

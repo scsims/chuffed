@@ -1,5 +1,9 @@
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { daylightAt, sunDirection, type Daylight } from './daylight';
+import { createGroundMaterial, groundWetness } from './ground';
+import { setLampsLit } from './lighting';
+import { groundWithHole } from './waterMesh';
 
 /** Smoky, overcast northern-industrial light. */
 export const SMOG = 0xb9b3a2;
@@ -9,15 +13,40 @@ export interface World {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   controls: OrbitControls;
+  /** The smoggy sky over dark ground, prefiltered, for shiny things to reflect. */
+  environment: THREE.Texture;
   /** Change the light, fog and ground for the weather: 0 dry, 1 pouring. */
   setWetness(wetness: number): void;
+  /** Cut the river and docks (an outline in the ground plane) out of the ground. */
+  cutGround(water: Array<{ x: number; z: number }>): void;
+  /** Move the sun (or the moon) and light the lamps for a time of day, hours 0–24. */
+  setTimeOfDay(hours: number): Daylight;
 }
 
 /** Sky and fog for dry smog and for heavy rain; drizzle falls between. */
 const WEATHER = {
-  dry: { sky: new THREE.Color(SMOG), near: 40, far: 460, ground: new THREE.Color(0x4b463d), roughness: 1, sun: 1.1 },
-  wet: { sky: new THREE.Color(0x8e8e88), near: 18, far: 260, ground: new THREE.Color(0x2f2d2a), roughness: 0.35, sun: 0.35 },
+  dry: { sky: new THREE.Color(SMOG), near: 40, far: 460, sun: 1.1 },
+  wet: { sky: new THREE.Color(0x8e8e88), near: 18, far: 260, sun: 0.35 },
 };
+
+/**
+ * Night: no stars through the smoke, only the town's own lamps and furnaces
+ * lighting it from beneath, a dull brown-orange; a little thin moonlight.
+ */
+const NIGHT = {
+  sky: new THREE.Color(0x2a241f),
+  wetSky: new THREE.Color(0x232220),
+  hemiSky: new THREE.Color(0x4a4442),
+  hemiGround: new THREE.Color(0x1a1612),
+  hemi: 0.6,
+  moon: new THREE.Color(0x8c98b4),
+  moonIntensity: 0.25,
+};
+const DAY = { hemiSky: new THREE.Color(0xd8d2c0), hemiGround: new THREE.Color(0x3a342c), hemi: 1.6 };
+/** The low sun reddened by the smoke. */
+const DUSK = { sky: new THREE.Color(0xb98d6e), sun: new THREE.Color(0xff9a58) };
+const SUN = new THREE.Color(0xffe6bf);
+
 
 export async function createWorld(container: HTMLElement): Promise<World> {
   const renderer = new THREE.WebGPURenderer({ antialias: true });
@@ -30,13 +59,14 @@ export async function createWorld(container: HTMLElement): Promise<World> {
   scene.background = new THREE.Color(SMOG);
   scene.fog = new THREE.Fog(SMOG, 40, 460);
 
-  scene.add(new THREE.HemisphereLight(0xd8d2c0, 0x3a342c, 1.6));
-  const sun = new THREE.DirectionalLight(0xffe6bf, 1.1);
+  const hemi = new THREE.HemisphereLight(DAY.hemiSky, DAY.hemiGround, DAY.hemi);
+  scene.add(hemi);
+  // The sun by day and the moon by night: one light, so it moves round the sky.
+  const sun = new THREE.DirectionalLight(SUN, 1.1);
   sun.position.set(-80, 120, -60);
   scene.add(sun);
 
-  const groundMaterial = new THREE.MeshStandardMaterial({ color: 0x4b463d, roughness: 1 });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000), groundMaterial);
+  const ground = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>(new THREE.PlaneGeometry(20000, 20000), createGroundMaterial());
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.01;
   scene.add(ground);
@@ -57,17 +87,87 @@ export async function createWorld(container: HTMLElement): Promise<World> {
 
   const fog = scene.fog as THREE.Fog;
   const sky = scene.background as THREE.Color;
-  const setWetness = (wetness: number) => {
-    const w = Math.min(Math.max(wetness, 0), 1);
+  let wetness = 0;
+  let light = daylightAt(13);
+  const day = new THREE.Color();
+  const apply = () => {
+    const w = wetness;
     const { dry, wet } = WEATHER;
-    sky.lerpColors(dry.sky, wet.sky, w);
+    const d = light.daylight;
+    // The sky: the weather's colour by day, reddened at dusk, brown-black by night.
+    day.lerpColors(dry.sky, wet.sky, w).lerp(DUSK.sky, light.glow * 0.55 * (1 - 0.7 * w));
+    sky.lerpColors(w > 0.5 ? NIGHT.wetSky : NIGHT.sky, day, d);
     fog.color.copy(sky);
-    fog.near = dry.near + (wet.near - dry.near) * w;
-    fog.far = dry.far + (wet.far - dry.far) * w;
-    groundMaterial.color.lerpColors(dry.ground, wet.ground, w);
-    groundMaterial.roughness = dry.roughness + (wet.roughness - dry.roughness) * w;
-    sun.intensity = dry.sun + (wet.sun - dry.sun) * w;
-  };
+    const nightFog = 0.75 + 0.25 * d;
+    fog.near = (dry.near + (wet.near - dry.near) * w) * nightFog;
+    fog.far = (dry.far + (wet.far - dry.far) * w) * nightFog;
+    groundWetness.value = w;
 
-  return { renderer, scene, camera, controls, setWetness };
+    hemi.color.lerpColors(NIGHT.hemiSky, DAY.hemiSky, d);
+    hemi.groundColor.lerpColors(NIGHT.hemiGround, DAY.hemiGround, d);
+    hemi.intensity = NIGHT.hemi + (DAY.hemi - NIGHT.hemi) * d;
+
+    const sunUp = Math.max(0, Math.min(1, (light.elevation + 0.02) / 0.15));
+    const weatherSun = dry.sun + (wet.sun - dry.sun) * w;
+    if (sunUp > 0) {
+      const [x, y, z] = sunDirection(light);
+      sun.position.set(x * 150, Math.max(y, 0.02) * 150, z * 150);
+      sun.color.lerpColors(SUN, DUSK.sun, light.glow);
+      sun.intensity = weatherSun * sunUp;
+    } else {
+      // The moon, opposite the sun and high, when the cloud lets it through.
+      const [x, , z] = sunDirection(light);
+      sun.position.set(-x * 80, 120, -z * 80);
+      sun.color.copy(NIGHT.moon);
+      sun.intensity = NIGHT.moonIntensity * (1 - 0.8 * w) * (1 - d);
+    }
+    // Smoke, steam and rain are lit by the sky, not by the lights.
+    setLampsLit(light.lamps, 0.13 + 0.87 * d);
+  };
+  const setWetness = (value: number) => {
+    wetness = Math.min(Math.max(value, 0), 1);
+    apply();
+  };
+  const cutGround = (water: Array<{ x: number; z: number }>) => {
+    ground.geometry.dispose();
+    ground.geometry = groundWithHole(water);
+    ground.rotation.x = 0;
+  };
+  const setTimeOfDay = (hours: number) => {
+    light = daylightAt(hours);
+    apply();
+    return light;
+  };
+  apply();
+
+  return { renderer, scene, camera, controls, environment: skyEnvironment(renderer), setWetness, setTimeOfDay, cutGround };
+}
+
+/**
+ * A sphere of sky for reflections: bright smog overhead, the haze at the
+ * horizon, the sooty town below. Prefiltered so rough surfaces get a soft
+ * sheen and smooth ones a sharper one.
+ */
+function skyEnvironment(renderer: THREE.WebGPURenderer): THREE.Texture {
+  const geometry = new THREE.SphereGeometry(10, 32, 16);
+  const colours: number[] = [];
+  const pos = geometry.getAttribute('position');
+  const top = new THREE.Color(0xd9d3c2);
+  const horizon = new THREE.Color(SMOG);
+  const ground = new THREE.Color(0x2e2a25);
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i) / 10;
+    if (y >= 0) c.lerpColors(horizon, top, Math.pow(y, 0.6));
+    else c.lerpColors(horizon, ground, Math.min(1, -y * 4));
+    colours.push(c.r, c.g, c.b);
+  }
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+  const sky = new THREE.Scene();
+  sky.add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const target = pmrem.fromScene(sky, 0);
+  pmrem.dispose();
+  geometry.dispose();
+  return target.texture;
 }

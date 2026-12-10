@@ -22,8 +22,11 @@ signal box:
 - C / X couple or uncouple the selected vehicle's front / rear (buffers must be close)
 - H pin down or release a hand brake, L load or empty a wagon
 - G sanders on or off, K weather (dry, drizzle on a greasy rail, heavy rain).
+- T / Shift+T move the clock on or back an hour. Otherwise it runs in real
+  time from 13:00; at dusk the lamps are lit, and the town's windows light up.
   Open up too hard on a bad rail and she'll slip: shut the regulator, then
   try again gently or with sand. Brake too hard and the wheels lock.
+- N take water at a column (stop with a tank filler by one)
 - Q whistle, M sound on or off (sound starts on the first key press or click)
 - Drag to orbit, scroll to zoom
 
@@ -47,7 +50,24 @@ Down main get the home (2) and distant (1) automatically. He puts each
 signal back once you've passed it, and the points once you're clear. Pass a
 signal at danger and it's reported; pass 7 at danger and the trap points
 will put you in the sand. Further east along the Down line there's a
-second yard with wagons waiting to be fetched.
+second yard with wagons waiting to be fetched. Each yard has a goods shed
+over Road 4, with a loading platform inside and a canopy over the cart road.
+
+At the west end the line runs into a terminus under a single-span arched
+trainshed of wrought-iron lattice ribs, glazed down the middle, with an
+island platform, a bay road and a carriage siding, and a headhouse with a
+clock tower across the end. The Down stopping trains start from it and
+the Up trains end their run there. A little way out, an engine shed and
+coaling stage stand off the Up line.
+
+East of the second yard, the docks lie low on the south side of the line.
+A branch leaves the Up line and fans out to both quays of a wet basin.
+Portal cranes on rails along the quays swing their jibs out over cargo
+steamers and a coaster moored alongside. Brick warehouses line the north
+quay and transit sheds the south. Wagons of bunker coal stand on the quay
+roads. The basin opens on to the river, which follows the railway across
+the city, through a channel crossed by a swing bridge. Nobody works the
+dock branch's points yet: you can look but not shunt there.
 
 You can also climb aboard. The buttons at the bottom of the screen (or V)
 put you on the footplate at the driver's side (left, as on the LMS) or the
@@ -97,12 +117,124 @@ from the browser console.
     stops, signals and trains ahead, station dwells) and `Traffic`, the
     passenger timetable that brings trains on and takes them off.
 - `src/world/` – the procedural railway (`network.ts`: running lines,
-  yards, stations and the passenger routes over them) and city: seeded districts, blocks and
-  buildings laid out clear of the railway and canal. Pure TypeScript like
+  yards, stations and the passenger routes over them; `docks.ts`: the
+  dock estate's plan, its buildings and the river's outline) and city: seeded districts, blocks and
+  buildings laid out clear of the railway and canal, the gaps where
+  districts' grids meet filled with smaller blocks so the city is close
+  built, each block with a road round it. Pure TypeScript like
   the simulation (it may use `src/sim`, nothing else).
 - `src/render/` – Three.js (WebGPU renderer, with WebGL2 fallback) scene,
   including instanced smoke and steam particles driven by the exhaust beats.
+  Ground surfaces (`ground.ts`) are painted on canvases and sampled in
+  world metres with TSL node materials: stone ballast on the running lines,
+  and for each yard an ash surface with its roads, oil, a rutted cart road
+  and puddles painted in; all of them darken and shine in the rain.
+  The river and basin (`waterMesh.ts`) are cut out of the ground: still,
+  rippled water that reflects the sky, between stone walls. The docks'
+  cranes, ships and swing bridge are in `dockMesh.ts`.
+  The rolling stock gets its relief from procedural normal maps
+  (`surfaceDetail.ts`): riveted, lapped plating and boiler bands on the
+  engines, planking and strapping on wagons and vans, sunk windows and
+  mouldings on coach sides. Parts' UVs are rescaled to metres so rivets stay
+  round, and the stock reflects a soft prefiltered sky so its sheen shows
+  the shapes.
+  The engines are shaped from turned and extruded parts: Belpaire
+  fireboxes, flared chimneys, domes and pop safety valves, dished smokebox
+  doors on saddles, side tanks with rounded (or, on the 2-6-4T, sloped)
+  fronts, bunkers with rounded corners and coal rails, valanced running
+  plates with steps, and cabs with curved roofs.
+  Streets (`cityMesh.ts`) are granite setts between flagged pavements with
+  kerbs, both textured in world metres so neighbouring blocks' roads meet
+  without a seam; the setts stop short of the ballast and the canal.
+  Road vehicles (`world/roadVehicles.ts`, `roadVehicleMesh.ts`): horses
+  and coal carts, drays, petrol lorries, undertype steam wagons, delivery
+  vans and costers' barrows, parked at the kerb on the left in the mix to
+  suit the district, on each goods yard's cart road by the coal wagons, and
+  along the dock road. Instanced, one draw call per kind and material, with
+  paints and horses' coats varied.
+  Vegetation (`world/vegetation.ts`, `vegetationMesh.ts`): weeds in the
+  six-foot between yard roads, along the yard wall and round the buffer
+  stops; rough grass and scrub on the railway's banks; and on unbuilt
+  ground, grass, brambles and buddleia and the odd self-sown tree, kept
+  back from the line. Grass is crossed cards of painted blades. Vegetation
+  and road vehicles are split into chunks (`chunks.ts`) so each can be
+  culled, and hidden beyond the fog.
+  Grime (`grime.ts`) is laid over every facade in the shader, in world
+  space so it doesn't repeat with the bricks: soot in broad patches and
+  heavier higher up, rain streaks down it, a stain under each sill, and a
+  damp, splashed band at the foot of the walls.
+  Residential districts have pubs and corner shops at the ends of the
+  rows, with painted fronts from one atlas (`signs.ts`: fascias and goods
+  in the window, tiled pub fronts under the brewer's name, lit after
+  dark); allotments (by the railway where they can be) with dug plots,
+  sheds and fences; a recreation ground with paths, railings, trees and a
+  bandstand; and public baths, a picture house, a chapel and a club.
+  Zoning follows the period's pattern: the commercial centre (spreading to
+  a second district if one's close); industry along the railway and canal
+  and further from them downwind, to the east, with the gasworks there;
+  close-packed working-class housing beside the works; and villa suburbs
+  upwind to the west, well away from the line, semi-detached pairs and
+  detached houses set back in gardens with hedges and trees.
+  Bridges (`world/bridges.ts`, `bridgeMesh.ts`): hump-backed stone road
+  bridges over the canal every few hundred metres, the towpath under the
+  arch; and two over the river, ramped up from the banks on embanked
+  approaches: one of five segmental stone arches with cutwaters on the
+  piers, one with wrought-iron lattice girders on cast-iron piers. Gas
+  lamps on the parapets; the city keeps off their approaches.
+  Heavy industry (`industryMesh.ts`): a coal-fired power station on the
+  canal, its boiler house, turbine hall, two tall chimneys and steaming
+  hyperboloid cooling towers; the grid carried out of town on lattice
+  pylons, wires sagging between three cross-arms a side, the wayleave
+  kept clear; an ironworks on the railway, blast furnaces with their
+  skip inclines, downcomers and hot-blast stoves, fuming; a colliery out
+  at the edge of town, two headframes with their sheave wheels, winding
+  engine houses, screens and a spoil heap; and a waterworks pumping
+  station with an ornamental chimney.
+  The lie of the land (`world/terrain.ts`, `terrainMesh.ts`): the town
+  stands on a valley floor, the docks lowest of all at the river. North
+  of the line, in its longest open stretches, hills rise to 25–40 m,
+  falling steeply on the south to the river's old bluff, with the canal
+  winding through them in a valley of its own. The line keeps its level:
+  through a shallow hill in a cutting with clay and rock sides, through a
+  deeper one (more than 14 m of cover) in a tunnel, with a sooty brick
+  lining and a masonry headwall at each mouth. The hills are left unbuilt,
+  rough grass with gorse and trees; the colliery sinks its shafts at the
+  foot of one, and pylons and plants stand on the ground's real height.
+  The map of the line (P; `world/blocks.ts`, `ui/networkMap.ts`): a
+  signal-box diagram, the Down line above the Up straightened out by
+  chainage, each block section lit red while occupied, the signals'
+  lamps showing their aspects, stations, yards, docks and tunnels marked,
+  and every train where it is, yours picked out.
+  Liveries (`livery.ts`) are painted on canvases from each vehicle's
+  label: private-owner wagons in their owners' colours with the name, an
+  invented home town, number and load; LMS wagons and vans in grey, lettered
+  small; engines with "LMS" in shaded gold on the tanks, the number on the
+  bunker and a cast plate on the smokebox door (the 2-6-4T lined in red);
+  coaches with "LMS", the number and a "3" on every passenger door.
+  Water (`sim/rolling/water.ts`, `waterColumnMesh.ts`): columns stand at
+  the terminus platform ends, by the engine shed (fed from a tank on a
+  brick tower) and beside each yard's headshunt. Stop with a tank filler
+  within the arm's reach and press N to put the bag in; the arm swings over
+  and the tanks fill at about 1,000 gallons a minute until they are full or
+  the engine moves. The auto-fireman takes water himself when the engine
+  stands at a column with the tanks below 85%.
+  Time of day (`daylight.ts`, `lighting.ts`): the sun moves round a low
+  northern sky, reddens at dusk and gives way to a dim moon under a brown,
+  lamp-lit smog. Nothing but the footplate fire is a real light. Gas lamps
+  in the streets and yards, on the platforms and under the canopies are
+  glowing lanterns with halos and pools of light on the ground. Windows in
+  town light up at random behind their glazing bars. Coaches' compartments,
+  signal boxes, the station clocks, engines' head lamps, brake vans' tail
+  lamps and signal lamps all glow.
 - `src/audio/` – procedural Web Audio sound: chuffs, clanks, rail joints,
   safety valves, blower, injectors, whistle. No recordings.
+  Whistles (`audio/Whistle.ts`) are modelled on a bell whistle: a
+  fundamental with a slightly detuned second voice so it beats, weak
+  harmonics, breath tuned by the bell plus a hiss, a waver in the pitch, a
+  chiff as the valve opens and the note rising as steam builds, sagging as
+  it shuts, following boiler pressure. The Jinty's is shriller than the
+  2-6-4T's, and the passenger engines whistle as they start away. Distance
+  takes the top off a sound and sends more of it into a synthetic town
+  echo, which everything feeds a little.
 - `src/ui/` – HUD and styles.
 - `tests/` – Vitest tests, run in Node.

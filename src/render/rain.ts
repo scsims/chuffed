@@ -46,6 +46,11 @@ export class Rain {
     this.lines.visible = false;
   }
 
+  /** Dim the streaks with the light: 1 by day. */
+  setLight(light: number): void {
+    this.material.color.setHex(0xb8bcc0).multiplyScalar(0.25 + 0.75 * light);
+  }
+
   /** 0 for none, about 0.3 for drizzle, 1 for steady rain. */
   setIntensity(intensity: number): void {
     this.intensity = intensity;

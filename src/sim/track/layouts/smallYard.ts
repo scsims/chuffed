@@ -76,6 +76,22 @@ export interface SmallYard {
   roadSegments: SegmentId[];
   /** Where the signal box stands, and the heading of the line it faces (the direction of traffic). */
   box: { x: number; z: number; heading: number };
+  /**
+   * The yard's own frame in the world: the origin is the headshunt's line at
+   * x = 0 (the top of the ladder), heading the direction of traffic; a point
+   * (x, z) in the frame lies at origin + x·(cos h, sin h) + z·(sin h, −cos h).
+   */
+  frame: { x: number; y: number; z: number; heading: number };
+}
+
+/** The yard's ground in its frame: from beyond the headshunt to past P5, from the main to the cart road. */
+export const YARD_GROUND = { x0: -112, x1: 330, z0: -11.4, z1: 22 } as const;
+
+/** A point in a yard's frame, in the world. */
+export function yardToWorld(frame: SmallYard['frame'], x: number, z: number): { x: number; z: number } {
+  const c = Math.cos(frame.heading);
+  const s = Math.sin(frame.heading);
+  return { x: frame.x + x * c + z * s, z: frame.z + x * s - z * c };
 }
 
 export interface LaidYard extends Omit<SmallYard, 'sites'> {
@@ -182,6 +198,7 @@ export function layYard(main: TrackCursor, options: YardOptions = {}): { main: T
       headshunt: headshunt.openEnd!.seg,
       roadSegments,
       box: { ...boxAt, heading: traffic },
+      frame: { ...world(0, 0), y: toe.y, heading: traffic },
       toe: toePosition,
       yardExit,
     },

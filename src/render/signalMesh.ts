@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { Aspect, SignalBox, SignalSpec, Track } from '../sim';
+import { createLamps, glowAtNight, haloSprite, OIL } from './lighting';
 
 /**
  * LMS upper-quadrant semaphores and ground discs.
@@ -32,6 +33,8 @@ interface SignalView {
   /** Rotates about the line's direction to move the arm or disc. */
   pivot: THREE.Object3D;
   lamp: THREE.MeshBasicMaterial;
+  /** The lamp's halo at night, coloured with its aspect. */
+  halo: THREE.Sprite;
   angle: number;
 }
 
@@ -68,6 +71,7 @@ export class SignalViews {
       v.angle += (target - v.angle) * k;
       v.pivot.rotation.z = v.angle;
       v.lamp.color.setHex(LAMP_COLOURS[aspect]);
+      (v.halo.material as THREE.SpriteMaterial).color.setHex(LAMP_COLOURS[aspect]);
     }
   }
 }
@@ -99,8 +103,10 @@ function buildSemaphore(root: THREE.Object3D, spec: SignalSpec): Omit<SignalView
   const lamp = new THREE.MeshBasicMaterial({ color: LAMP_COLOURS.danger });
   const lens = new THREE.Mesh(new THREE.SphereGeometry(small ? 0.07 : 0.09, 10, 8), lamp);
   lens.position.set(0.22, height - 0.95, -0.15);
-  root.add(lens);
-  return { pivot, lamp };
+  const halo = haloSprite(LAMP_COLOURS.danger, small ? 1 : 1.4, 0.9);
+  halo.position.copy(lens.position).add(new THREE.Vector3(0, 0, -0.12));
+  root.add(lens, halo);
+  return { pivot, lamp, halo };
 }
 
 function buildDisc(root: THREE.Object3D): Omit<SignalView, 'spec' | 'angle'> {
@@ -118,8 +124,10 @@ function buildDisc(root: THREE.Object3D): Omit<SignalView, 'spec' | 'angle'> {
   const lamp = new THREE.MeshBasicMaterial({ color: LAMP_COLOURS.danger });
   const lens = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), lamp);
   lens.position.set(0, 0.4, -0.17);
-  root.add(lens);
-  return { pivot, lamp };
+  const halo = haloSprite(LAMP_COLOURS.danger, 0.7, 0.8);
+  halo.position.copy(lens.position).add(new THREE.Vector3(0, 0, -0.1));
+  root.add(lens, halo);
+  return { pivot, lamp, halo };
 }
 
 /**
@@ -132,7 +140,8 @@ export function createSignalBoxBuilding(name: string, x: number, z: number, faci
   const depth = 4;
   const brick = new THREE.MeshStandardMaterial({ color: 0x7a4530, roughness: 1 });
   const timber = new THREE.MeshStandardMaterial({ color: 0xd9cfb4, roughness: 0.8 });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x252a2e, roughness: 0.2, metalness: 0.3 });
+  // The signalman works by an oil lamp: the windows glow at night.
+  const glass = glowAtNight(new THREE.MeshStandardMaterial({ color: 0x252a2e, roughness: 0.2, metalness: 0.3 }), OIL, 0.55);
   const slate = new THREE.MeshStandardMaterial({ color: 0x3a3d42, roughness: 0.9 });
 
   const base = new THREE.Mesh(new THREE.BoxGeometry(width, 3, depth), brick);
@@ -166,6 +175,8 @@ export function createSignalBoxBuilding(name: string, x: number, z: number, faci
   );
   board.position.set(0, 3.35, depth / 2 + 0.03);
   g.add(board);
+  // A lamp over the steps, and the light from the windows on the ground.
+  g.add(createLamps([{ x: 0, y: 3.1, z: -depth / 2 - 0.3, ground: 0.05, colour: OIL, halo: 1.2, pool: 3.5 }]));
 
   g.position.set(x, 0, z);
   g.rotation.y = THREE.MathUtils.degToRad(facingDeg);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildSmallYard } from '../../src/sim';
-import { CANAL_CLEARANCE, generateCity, PointField, RAIL_CLEARANCE, sampleTrack, type Building, type City, type Vec2 } from '../../src/world';
+import { CANAL_CLEARANCE, generateCity, generateNetwork, PointField, RAIL_CLEARANCE, sampleTrack, type Building, type City, type Vec2 } from '../../src/world';
 
 const rail = sampleTrack(buildSmallYard().track);
 const cache = new Map<number, City>();
@@ -123,6 +123,81 @@ describe('city generator', () => {
       }
     }
     expect([...clashes]).toEqual([]);
+  });
+
+  it.each([1930, 42])('has shops, pubs, allotments, parks and somewhere to spend an evening (seed %i)', (seed) => {
+    const city = cityFor(seed);
+    const kinds = new Set(city.buildings.map((b) => b.kind));
+    for (const k of ['shop', 'pub'] as const) expect(kinds).toContain(k);
+    expect([...kinds].filter((k) => ['baths', 'cinema', 'chapel', 'club'].includes(k)).length).toBeGreaterThanOrEqual(3);
+    expect(city.allotments.length).toBeGreaterThan(0);
+    expect(city.parks.length).toBeGreaterThan(0);
+    for (const b of city.buildings) if (b.sign) expect(Math.abs(b.sign.front)).toBe(1);
+  });
+
+  it.each([1930, 42, 7])('zones the city: works by the line, villas upwind, gas downwind (seed %i)', (seed) => {
+    const network = generateNetwork(seed);
+    const city = generateCity({ seed, rail: [...sampleTrack(network.track), ...network.reserved], line: network.centreline });
+    const railField = new PointField(20);
+    for (const p of sampleTrack(network.track)) railField.add(p.x, p.z);
+    const mean = (kinds: string[], f: (b: Building) => number) => {
+      const list = city.buildings.filter((b) => kinds.includes(b.kind));
+      return list.reduce((n, b) => n + f(b), 0) / list.length;
+    };
+    const toLine = (b: Building) => railField.distance(b.x, b.z, 2000);
+    expect(mean(['mill', 'works'], toLine)).toBeLessThan(mean(['terrace', 'tenement'], toLine));
+    expect(city.buildings.some((b) => b.kind === 'villa')).toBe(true);
+    expect(mean(['villa'], toLine)).toBeGreaterThan(mean(['terrace', 'tenement'], toLine));
+    expect(mean(['villa'], (b) => b.x)).toBeLessThan(mean(['terrace', 'tenement', 'mill', 'works'], (b) => b.x));
+    const middle = (city.bounds.minX + city.bounds.maxX) / 2;
+    for (const g of city.gasholders) expect(g.x).toBeGreaterThan(middle);
+  });
+
+  it.each([1930, 42, 7])('has a power station, ironworks, colliery and pumping station, with the grid carried out clear (seed %i)', (seed) => {
+    const network = generateNetwork(seed);
+    const rail = sampleTrack(network.track);
+    const city = generateCity({ seed, rail: [...rail, ...network.reserved], line: network.centreline });
+    const kinds = new Set(city.structures.map((s) => s.kind));
+    for (const k of ['coolingTower', 'blastFurnace', 'stove', 'headframe', 'spoilHeap'] as const) expect(kinds).toContain(k);
+    expect(city.vents.some((v) => v.plume === 'steam')).toBe(true);
+    expect(city.powerLines.length).toBe(1);
+    const line = city.powerLines[0]!;
+    expect(line.pylons.length).toBeGreaterThan(3);
+    const railField = new PointField(20);
+    for (const p of rail) railField.add(p.x, p.z);
+    for (const p of line.pylons) {
+      expect(railField.near(p.x, p.z, 10)).toBe(false);
+      for (const b of city.buildings) expect(Math.hypot(b.x - p.x, b.z - p.z)).toBeGreaterThan(Math.hypot(b.length, b.depth) / 2 + 5);
+    }
+  });
+
+  it('lays a road round every block, clear of the railway', () => {
+    const city = cityFor(1930);
+    const railField = new PointField(20);
+    for (const p of rail) railField.add(p.x, p.z);
+    for (const b of city.blocks) {
+      expect(b.road).toBeGreaterThanOrEqual(0);
+      expect(b.road).toBeLessThanOrEqual(8);
+      // The road's outer corners stay off the ballast.
+      const c = b.corners;
+      const cx = (c[0].x + c[2].x) / 2;
+      const cz = (c[0].z + c[2].z) / 2;
+      for (const p of c) {
+        const d = Math.hypot(p.x - cx, p.z - cz);
+        const out = { x: p.x + ((p.x - cx) / d) * b.road, z: p.z + ((p.z - cz) / d) * b.road };
+        expect(railField.distance(out.x, out.z, 10)).toBeGreaterThan(3);
+      }
+    }
+  });
+
+  it('packs the blocks close: little ground left bare between districts', () => {
+    const city = cityFor(1930);
+    const area = city.blocks.reduce((sum, b) => {
+      const [a, p, , d] = b.corners;
+      return sum + Math.hypot(p.x - a.x, p.z - a.z) * Math.hypot(d.x - a.x, d.z - a.z);
+    }, 0);
+    const bounds = (city.bounds.maxX - city.bounds.minX) * (city.bounds.maxZ - city.bounds.minZ);
+    expect(area / bounds).toBeGreaterThan(0.45);
   });
 
   it('is quick enough to build at load', () => {

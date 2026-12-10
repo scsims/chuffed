@@ -1,0 +1,263 @@
+import * as THREE from 'three/webgpu';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { City, PowerLine, Structure } from '../world';
+
+/**
+ * Heavy industry's structures, merged into one mesh per material:
+ *
+ * - cooling towers, hyperboloid shells of concrete on a ring of raking legs;
+ * - blast furnaces, plated stacks over the hearth with downcomer pipes and a
+ *   skip incline up to the charging platform, and their hot-blast stoves,
+ *   tall domed cylinders;
+ * - colliery headframes of steel lattice with the two sheave wheels, and
+ *   the spoil heap, a lumpy black cone;
+ * - and the grid: lattice pylons with three cross-arms a side, the wires
+ *   sagging between them.
+ */
+
+const CONCRETE = new THREE.MeshStandardMaterial({ color: 0x8d8a82, roughness: 0.95, side: THREE.DoubleSide });
+const IRON = new THREE.MeshStandardMaterial({ color: 0x2a2826, roughness: 0.7, metalness: 0.4 });
+const RUSTY = new THREE.MeshStandardMaterial({ color: 0x4a3328, roughness: 0.8, metalness: 0.3 });
+const STEEL = new THREE.MeshStandardMaterial({ color: 0x5b5f60, roughness: 0.6, metalness: 0.5 });
+const SPOIL = new THREE.MeshStandardMaterial({ color: 0x24221f, roughness: 1, flatShading: true });
+const WIRE = new THREE.LineBasicMaterial({ color: 0x1c1c1c });
+
+type Into = Map<THREE.Material, THREE.BufferGeometry[]>;
+
+function put(into: Into, m: THREE.Material, g: THREE.BufferGeometry, matrix?: THREE.Matrix4): void {
+  let geometry = g.index ? g.toNonIndexed() : g;
+  if (!geometry.getAttribute('uv')) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(geometry.getAttribute('position').count * 2), 2));
+  if (matrix) geometry = geometry.applyMatrix4(matrix);
+  for (const name of Object.keys(geometry.attributes)) if (!['position', 'normal', 'uv'].includes(name)) geometry.deleteAttribute(name);
+  let list = into.get(m);
+  if (!list) into.set(m, (list = []));
+  list.push(geometry);
+}
+
+/** A straight bar between two points. */
+function bar(a: THREE.Vector3, b: THREE.Vector3, t: number): THREE.BufferGeometry {
+  const len = a.distanceTo(b);
+  const g = new THREE.BoxGeometry(t, len, t);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()));
+  g.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+  return g;
+}
+
+function placed(s: { x: number; z: number; angle: number }, y = 0): THREE.Matrix4 {
+  return new THREE.Matrix4().makeRotationY(-s.angle).setPosition(s.x, y, s.z);
+}
+
+function lathe(profile: Array<[number, number]>, segments: number): THREE.LatheGeometry {
+  return new THREE.LatheGeometry(
+    profile.map(([r, y]) => new THREE.Vector2(r, y)),
+    segments,
+  );
+}
+
+function coolingTower(into: Into, s: Structure): void {
+  const R = s.radius;
+  const H = s.height;
+  const legs = H * 0.08;
+  // r(y) of a hyperboloid: waist at three-quarters of the height.
+  const waist = 0.6 * R;
+  const yw = H * 0.76;
+  const profile: Array<[number, number]> = [];
+  for (let i = 0; i <= 16; i++) {
+    const y = legs + ((H - legs) * i) / 16;
+    const k = (y - yw) / (y < yw ? yw - legs : H - yw);
+    const top = y < yw ? R : R * 0.68;
+    profile.push([Math.sqrt(waist * waist + (top * top - waist * waist) * k * k), y]);
+  }
+  put(into, CONCRETE, lathe(profile, 40), new THREE.Matrix4().setPosition(s.x, 0, s.z));
+  // Raking legs in crossed pairs round the base.
+  const n = 24;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    for (const lean of [-1, 1]) {
+      const b = a + (lean * Math.PI) / n;
+      put(into, CONCRETE, bar(new THREE.Vector3(s.x + Math.cos(a) * R * 1.02, 0, s.z + Math.sin(a) * R * 1.02), new THREE.Vector3(s.x + Math.cos(b) * R, legs + 0.3, s.z + Math.sin(b) * R), 0.5));
+    }
+  }
+  // The pond at the foot.
+  put(into, CONCRETE, new THREE.CylinderGeometry(R * 1.06, R * 1.06, 0.6, 40, 1, true), new THREE.Matrix4().setPosition(s.x, 0.3, s.z));
+}
+
+function blastFurnace(into: Into, s: Structure): void {
+  const H = s.height;
+  const R = s.radius;
+  const at = placed(s);
+  // Hearth, bosh, stack and throat.
+  put(into, RUSTY, lathe([[R * 0.8, 0], [R * 0.85, H * 0.2], [R, H * 0.32], [R * 0.72, H * 0.9], [R * 0.55, H], [0.1, H]], 24), at);
+  // The charging platform and the gas uptakes, joined over the top to the downcomer.
+  put(into, IRON, new THREE.CylinderGeometry(R * 1.1, R * 1.1, 0.6, 16), new THREE.Matrix4().makeTranslation(0, H, 0).premultiply(at));
+  for (const side of [-1, 1]) {
+    put(into, IRON, new THREE.CylinderGeometry(0.5, 0.5, 6, 8), new THREE.Matrix4().makeTranslation(0, H + 3, side * R * 0.45).premultiply(at));
+  }
+  put(into, IRON, bar(new THREE.Vector3(0, H + 6, 0), new THREE.Vector3(0, H + 6, -6), 1.2), at);
+  put(into, IRON, bar(new THREE.Vector3(0, H + 6, -6), new THREE.Vector3(0, 6, -14), 1.4), at);
+  // Columns round the hearth and the skip incline up to the top.
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    put(into, IRON, new THREE.BoxGeometry(0.5, H * 0.32, 0.5), new THREE.Matrix4().makeTranslation(Math.cos(a) * (R + 0.6), H * 0.16, Math.sin(a) * (R + 0.6)).premultiply(at));
+  }
+  for (const side of [-0.8, 0.8]) put(into, STEEL, bar(new THREE.Vector3(R * 5, 0, side), new THREE.Vector3(R * 0.6, H + 0.5, side), 0.45), at);
+  for (let k = 1; k < 8; k++) {
+    const x = R * 5 + (R * 0.6 - R * 5) * (k / 8);
+    const y = (H + 0.5) * (k / 8);
+    put(into, STEEL, bar(new THREE.Vector3(x, 0, 0), new THREE.Vector3(x, y, 0), 0.35), at);
+  }
+}
+
+function stove(into: Into, s: Structure): void {
+  const at = placed(s);
+  put(into, RUSTY, new THREE.CylinderGeometry(s.radius, s.radius, s.height, 20, 1, true), new THREE.Matrix4().makeTranslation(0, s.height / 2, 0).premultiply(at));
+  put(into, RUSTY, new THREE.SphereGeometry(s.radius, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.Matrix4().makeTranslation(0, s.height, 0).premultiply(at));
+}
+
+function headframe(into: Into, s: Structure): void {
+  const H = s.height;
+  const w = s.radius;
+  const at = placed(s);
+  const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  // Four legs tapering in, cross-braced.
+  const corners = (y: number) => {
+    const k = w * (1 - (0.35 * y) / H);
+    return [v(-k, y, -k), v(k, y, -k), v(k, y, k), v(-k, y, k)];
+  };
+  const base = corners(0);
+  const top = corners(H);
+  for (let i = 0; i < 4; i++) put(into, STEEL, bar(base[i]!, top[i]!, 0.35), at);
+  for (let y = 0; y < H - 0.1; y += 4) {
+    const lo = corners(y);
+    const hi = corners(Math.min(H, y + 4));
+    for (let i = 0; i < 4; i++) {
+      put(into, STEEL, bar(hi[i]!, hi[(i + 1) % 4]!, 0.2), at);
+      put(into, STEEL, bar(lo[i]!, hi[(i + 1) % 4]!, 0.12), at);
+    }
+  }
+  // Back legs raking down towards the engine house, taking the ropes' pull.
+  for (const z of [-w, w]) put(into, STEEL, bar(v(0, H - 1, z * 0.7), v(-H * 0.55, 0, z * 1.2), 0.4), at);
+  // The two sheave wheels, side by side, turning in the plane of the ropes.
+  for (const z of [-0.8, 0.8]) {
+    const wheel = new THREE.TorusGeometry(2.4, 0.12, 6, 28);
+    put(into, IRON, wheel, new THREE.Matrix4().makeTranslation(0, H + 1.6, z).premultiply(at));
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI;
+      put(into, IRON, bar(v(-Math.cos(a) * 2.4, H + 1.6 - Math.sin(a) * 2.4, z), v(Math.cos(a) * 2.4, H + 1.6 + Math.sin(a) * 2.4, z), 0.08), at);
+    }
+  }
+  // The ropes down to the winding drums.
+  for (const z of [-0.8, 0.8]) {
+    const g = bar(v(-2.4, H + 1.6, z), v(-20, 6, z * 0.6), 0.06);
+    put(into, IRON, g, at);
+  }
+}
+
+function spoilHeap(into: Into, s: Structure): void {
+  const g = new THREE.ConeGeometry(s.radius, s.height, 22, 5);
+  const p = g.getAttribute('position');
+  let seed = Math.floor(s.x * 13 + s.z * 7);
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) & 0xffff) / 0xffff;
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i);
+    if (y > s.height / 2 - 0.01 || y < -s.height / 2 + 0.01) continue;
+    const k = 1 + (rnd() - 0.5) * 0.25;
+    p.setXYZ(i, p.getX(i) * k, y + (rnd() - 0.5) * 1.2, p.getZ(i) * k);
+  }
+  // Snap duplicate vertices back together so the cone stays closed: it's indexed, so they're shared already.
+  g.computeVertexNormals();
+  put(into, SPOIL, g, new THREE.Matrix4().makeTranslation(0, s.height / 2 - 0.3, 0).premultiply(placed(s)));
+}
+
+/** One pylon, in its own frame (x along the line): the arms' tips, for the wires. */
+const ARMS = [
+  { y: 0.62, reach: 4.6 },
+  { y: 0.78, reach: 5.4 },
+  { y: 0.92, reach: 4.4 },
+];
+
+function pylon(into: Into, at: THREE.Matrix4, H: number): void {
+  const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  const half = (y: number) => 3 - (2.2 * y) / H;
+  const ring = (y: number) => {
+    const k = half(y);
+    return [v(-k, y, -k), v(k, y, -k), v(k, y, k), v(-k, y, k)];
+  };
+  const base = ring(0);
+  const top = ring(H);
+  for (let i = 0; i < 4; i++) put(into, STEEL, bar(base[i]!, top[i]!, 0.25), at);
+  for (let y = 0; y < H - 0.1; y += 3) {
+    const lo = ring(y);
+    const hi = ring(Math.min(H, y + 3));
+    for (let i = 0; i < 4; i++) {
+      put(into, STEEL, bar(hi[i]!, hi[(i + 1) % 4]!, 0.12), at);
+      put(into, STEEL, bar(lo[i]!, hi[(i + 1) % 4]!, 0.08), at);
+    }
+  }
+  for (const a of ARMS) {
+    const y = a.y * H;
+    const k = half(y);
+    for (const side of [-1, 1]) {
+      put(into, STEEL, bar(v(0, y, side * k), v(0, y, side * a.reach), 0.2), at);
+      put(into, STEEL, bar(v(0, y + 1.4, side * k), v(0, y, side * a.reach), 0.12), at);
+      // Insulator strings hanging from the tips.
+      put(into, IRON, new THREE.CylinderGeometry(0.12, 0.12, 1.6, 6), new THREE.Matrix4().makeTranslation(0, y - 0.8, side * a.reach).premultiply(at));
+    }
+  }
+  // The earth wire's peak.
+  put(into, STEEL, bar(v(0, H, 0), v(0, H + 2.5, 0), 0.2), at);
+}
+
+function wires(line: PowerLine, ys: number[]): THREE.LineSegments {
+  const pts: number[] = [];
+  const tip = (p: PowerLine['pylons'][number], y: number, z: number) => {
+    const c = Math.cos(p.angle);
+    const s = Math.sin(p.angle);
+    return [p.x - z * s, y, p.z + z * c] as const;
+  };
+  for (let i = 0; i < line.pylons.length - 1; i++) {
+    const a = line.pylons[i]!;
+    const b = line.pylons[i + 1]!;
+    const span = Math.hypot(b.x - a.x, b.z - a.z);
+    const sag = span * 0.025;
+    const runs: Array<[number, number]> = [[line.height + 2.5, 0]];
+    for (const arm of ARMS) for (const side of [-1, 1]) runs.push([arm.y * line.height - 1.6, side * arm.reach]);
+    for (const [y, z] of runs) {
+      const p = tip(a, y + ys[i]!, z);
+      const q = tip(b, y + ys[i + 1]!, z);
+      const n = 16;
+      for (let k = 0; k < n; k++) {
+        for (const t of [k / n, (k + 1) / n]) {
+          pts.push(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t - sag * 4 * t * (1 - t), p[2] + (q[2] - p[2]) * t);
+        }
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  return new THREE.LineSegments(g, WIRE);
+}
+
+export function createIndustry(city: City, ground: (x: number, z: number) => number = () => 0): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'industry';
+  const into: Into = new Map();
+  for (const s of city.structures) {
+    if (s.kind === 'coolingTower') coolingTower(into, s);
+    else if (s.kind === 'blastFurnace') blastFurnace(into, s);
+    else if (s.kind === 'stove') stove(into, s);
+    else if (s.kind === 'headframe') headframe(into, s);
+    else spoilHeap(into, s);
+  }
+  for (const line of city.powerLines) {
+    const ys = line.pylons.map((p) => ground(p.x, p.z));
+    line.pylons.forEach((p, i) => pylon(into, placed(p, ys[i]), line.height));
+    group.add(wires(line, ys));
+  }
+  for (const [material, list] of into) {
+    const merged = mergeGeometries(list, false);
+    for (const g of list) g.dispose();
+    if (merged) group.add(new THREE.Mesh(merged, material));
+  }
+  return group;
+}

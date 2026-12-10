@@ -7,6 +7,7 @@ export * from './rolling/Vehicle';
 export * from './rolling/stock';
 export * from './rolling/Railway';
 export * from './rolling/adhesion';
+export * from './rolling/water';
 export * from './signalling/SignalBox';
 export * from './signalling/Signalman';
 export * from './signalling/blackbrook';

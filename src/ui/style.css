@@ -296,3 +296,15 @@ body.panels-hidden #footplate,
 body.panels-hidden #signalbox {
   display: none;
 }
+
+#map {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  height: 170px;
+  width: calc(100% - 24px);
+  z-index: 5;
+  border: 1px solid #6b5a3c;
+  pointer-events: none;
+}

@@ -160,6 +160,17 @@ export class SteamLocomotive {
   tankWater: number;
   bunkerCoal: number;
 
+  /** Fill the side tanks at `rate` kg/s for `dt` s; returns the water taken, kg. */
+  takeWater(rate: number, dt: number): number {
+    const taken = Math.min(rate * dt, Math.max(0, this.spec.tankCapacity - this.tankWater));
+    this.tankWater += taken;
+    return taken;
+  }
+
+  get tanksFull(): boolean {
+    return this.tankWater >= this.spec.tankCapacity - 1;
+  }
+
   // Cylinders
   chestPressure: number;
 
