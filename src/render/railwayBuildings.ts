@@ -48,10 +48,10 @@ class Parts {
   readonly lamps: Lamp[] = [];
 
   /** A lantern at `at` with an iron cap, its light falling on the ground at height `ground`. */
-  lantern(at: V3, ground: number, pool = 4.5, halo = 1.7, colour?: THREE.Color): void {
+  lantern(at: V3, ground: number, pool = 4.5, halo = 1.7, colour?: THREE.Color, sheltered = false): void {
     this.box('lamp', at, [0.34, 0.42, 0.34]);
     this.box('iron', [at[0], at[1] + 0.27, at[2]], [0.42, 0.1, 0.42]);
-    this.lamps.push({ x: at[0], y: at[1], z: at[2], ground, pool, halo, colour });
+    this.lamps.push({ x: at[0], y: at[1], z: at[2], ground, pool, halo, colour, sheltered });
   }
 
   /**
@@ -78,7 +78,7 @@ class Parts {
     // The globe, its gallery, and the glowing mantle inside.
     put('iron', new THREE.CylinderGeometry(0.075, 0.075, 0.03, 10), 0.06);
     put('lamp', new THREE.SphereGeometry(0.09, 12, 8), -0.02);
-    this.lamps.push({ x, y, z, ground, pool, halo: 1.1 });
+    this.lamps.push({ x, y, z, ground, pool, halo: 1.1, sheltered: true });
   }
 
   b(k: Key): MeshBuilder {
@@ -305,10 +305,10 @@ function frontage(p: Parts, t: Terminus): THREE.Object3D[] {
   p.box('iron', [x, CANOPY.y - 0.35, zc], [0.2, 0.7, CANOPY.half * 2 + 0.4]);
   for (const side of [-1, 1]) p.box('iron', [(x + face) / 2, CANOPY.y - 0.35, zc + side * (CANOPY.half + 0.2)], [CANOPY.out, 0.7, 0.2]);
   // Lamps hung under the canopy, and over the concourse inside.
-  for (let z = zc - CANOPY.half + 4; z < zc + CANOPY.half - 2; z += 8.5) p.lantern([face - CANOPY.out / 2, CANOPY.y - 0.5, z], 0, 5);
+  for (let z = zc - CANOPY.half + 4; z < zc + CANOPY.half - 2; z += 8.5) p.lantern([face - CANOPY.out / 2, CANOPY.y - 0.5, z], 0, 5, undefined, undefined, true);
   for (let z = z0 + 4; z < z1 - 2; z += 7) {
     p.bar('iron', [-8, 10, z], [-8, 6.8, z], 0.05);
-    p.lantern([-8, 6.5, z], PLATFORM_HEIGHT, 6, 2.2);
+    p.lantern([-8, 6.5, z], PLATFORM_HEIGHT, 6, 2.2, undefined, true);
   }
 
   // The name along the fascia, facing the street.
@@ -532,7 +532,7 @@ function platforms(p: Parts, t: Terminus): void {
     // Lamps down the middle, and a seat or barrow here and there.
     for (let x = pl.x0 + 12; x < pl.x1 - 4; x += 18) {
       p.box('iron', [x, PLATFORM_HEIGHT + 1.6, cz], [0.12, 3.2, 0.12]);
-      p.lantern([x, PLATFORM_HEIGHT + 3.35, cz], PLATFORM_HEIGHT, 6);
+      p.lantern([x, PLATFORM_HEIGHT + 3.35, cz], PLATFORM_HEIGHT, 6, undefined, undefined, x < shedEnd);
       p.box('timber', [x + 6, PLATFORM_HEIGHT + 0.45, cz + 0.8], [1.8, 0.12, 0.45]);
       p.box('iron', [x + 6, PLATFORM_HEIGHT + 0.22, cz + 0.8], [1.6, 0.44, 0.06]);
     }
@@ -542,7 +542,7 @@ function platforms(p: Parts, t: Terminus): void {
     for (let x = pl.x0 + 21; x < Math.min(pl.x1, shedEnd) - 3; x += 18) {
       for (const z of [pl.z0 + 1.3, pl.z1 - 1.3]) {
         p.bar('iron', [x, PLATFORM_HEIGHT + 4.6, z], [x, springing, z], 0.04);
-        p.lantern([x, PLATFORM_HEIGHT + 4.3, z], PLATFORM_HEIGHT, 4.5, 1.6);
+        p.lantern([x, PLATFORM_HEIGHT + 4.3, z], PLATFORM_HEIGHT, 4.5, 1.6, undefined, true);
       }
     }
   }

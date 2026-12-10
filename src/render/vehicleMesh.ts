@@ -1,8 +1,8 @@
 import * as THREE from 'three/webgpu';
-import { color, float, Fn, materialColor, materialRoughness, min, mix, mx_noise_float, normalWorld, positionLocal, smoothstep, texture, vec3, vec4 } from 'three/tsl';
+import { color, float, Fn, materialColor, materialEmissive, materialRoughness, min, mix, mx_noise_float, normalWorld, positionLocal, positionWorld, smoothstep, texture, vec3, vec4 } from 'three/tsl';
 import { FOOT, INCH, type Railway, type Vehicle, type VehicleEnd, type VehicleSpec } from '../sim';
 import { RAIL_TOP } from './trackMesh';
-import { glowAtNight, haloSprite, OIL } from './lighting';
+import { glowAtNight, haloSprite, lampLight, OIL } from './lighting';
 import { coachLettering, engineLettering, parseLabel, smokeboxPlate, vanLettering, wagonColour, wagonSide } from './livery';
 import { BOILER_TILE, boilerNormal, normalMap, planksNormal, PLATE_TILE, plateNormal, scaleBoxUVs, scaleCylinderUVs, scaleShapeUVs, wagonSideNormal } from './surfaceDetail';
 
@@ -71,11 +71,15 @@ function weather(m: THREE.MeshStandardMaterial): void {
   const nodes = m as unknown as { colorNode: unknown; roughnessNode: unknown };
   // A painted map (lettering, a coach side) brings its own alpha. Some are
   // given their map after this, so look when the shader is built.
-  nodes.colorNode = Fn(() => {
-    const base = m.map ? texture(m.map).mul(vec4(color(m.color), 1)) : vec4(materialColor, 1);
-    return vec4(mix(base.rgb, dirt, amount), base.a);
-  })();
+  const albedo = () =>
+    Fn(() => {
+      const base = m.map ? texture(m.map).mul(vec4(color(m.color), 1)) : vec4(materialColor, 1);
+      return vec4(mix(base.rgb, dirt, amount), base.a);
+    })();
+  nodes.colorNode = albedo();
   nodes.roughnessNode = mix(materialRoughness, float(0.92), amount.mul(1.2));
+  // At night, the light of the lamps it passes falls on it (and any glow of its own, a coach's windows, shows still).
+  (m as unknown as { emissiveNode: unknown }).emissiveNode = materialEmissive.add(lampLight(positionWorld, normalWorld, albedo().rgb));
 }
 
 const mat = (color: number, roughness = 0.9, metalness = 0) => register(new THREE.MeshStandardMaterial({ color, roughness, metalness }));

@@ -32,6 +32,9 @@ signal box:
   You hear the rain: a wash all round and drops pattering close by out in
   the open, drumming on the cab roof on the footplate, and only the odd
   echoing drip in a tunnel.
+  Around the railway you hear work going on: doors slamming, barrows and
+  the guard's whistle at the terminus, fitters hammering and engines
+  blowing off in the shed, wagon doors and crane chains at the goods sheds.
 - T / Shift+T move the clock on or back an hour. Otherwise it runs in real
   time from 13:00; at dusk the lamps are lit, and the town's windows light up.
   Open up too hard on a bad rail and she'll slip: shut the regulator, then

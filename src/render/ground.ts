@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu';
-import { cameraPosition, cameraViewMatrix, float, max, mix, mx_noise_float, normalWorldGeometry, positionWorld, smoothstep, texture, uniform, uv, vec2, vec3, vec4, vertexColor } from 'three/tsl';
+import { cameraPosition, cameraViewMatrix, float, Fn, If, max, mix, normalWorldGeometry, positionWorld, smoothstep, texture, uniform, uv, vec2, vec3, vec4, vertexColor } from 'three/tsl';
 import { yardToWorld, YARD_GROUND, type Pose, type SmallYard } from '../sim';
 import { mulberry32, range, type Rng } from '../world/random';
+import { smoothNoise } from './noise';
 import { normalMap } from './surfaceDetail';
 
 /**
@@ -314,10 +315,11 @@ const [COS, SIN] = [Math.cos(TURN), Math.sin(TURN)];
 function twoWays(tile: number, at: Vec2Node = positionWorld.xz) {
   const p = at.div(tile);
   const q = vec2(p.x.mul(COS).sub(p.y.mul(SIN)), p.x.mul(SIN).add(p.y.mul(COS))).mul(SQUASH).add(SHIFT);
-  // Patches a few tiles across, with soft edges between.
-  const second = smoothstep(-0.18, 0.18, mx_noise_float(at.div(tile * 3.3)));
-  return { p, q, second };
+  return { p, q };
 }
+
+/** Which reading of a tile shows where: patches a few tiles across, with soft edges between. */
+const secondReading = (tile: number) => smoothstep(-0.18, 0.18, smoothNoise(positionWorld.xz, tile * 3.3, 0));
 
 type Vec2Node = THREE.Node<'vec2'>;
 
@@ -342,19 +344,33 @@ interface Depth {
  * `amount` scales it all down, for oil-soaked ballast or a flat puddle.
  */
 function surfaceShading(s: Surface, tile: number, depth: Depth, amount: number | THREE.Node<'float'> = 1) {
-  const view = cameraPosition.sub(positionWorld).normalize();
+  const toEye = cameraPosition.sub(positionWorld);
+  const view = toEye.normalize();
+  // Past a few tens of metres a step of millimetres is less than a pixel:
+  // the parallax fades out from NEAR to FAR, and beyond that isn't worked out at all.
+  const distance = toEye.length();
+  const near = smoothstep(PARALLAX_FAR, PARALLAX_NEAR, distance);
   // A step down the line of sight per metre of depth, in x and z; kept short at grazing angles.
-  const step = view.xz.div(max(view.y, 0.55)).negate().mul(float(depth.metres).mul(amount));
+  const step = view.xz.div(max(view.y, 0.55)).negate().mul(float(depth.metres).mul(amount).mul(near));
+  // The patches are metres across and the parallax shifts by centimetres, so
+  // which reading shows is settled once, where the ray enters.
+  const second = secondReading(tile);
   const heightAt = (at: Vec2Node) => {
     const w = twoWays(tile, at);
-    return mix(texture(s.height, w.p).r, texture(s.height, w.q).r, w.second);
+    return mix(texture(s.height, w.p).r, texture(s.height, w.q).r, second);
   };
-  let at: Vec2Node = positionWorld.xz;
-  for (let i = 0; i < 3; i++) at = positionWorld.xz.add(step.mul(float(1).sub(heightAt(at))));
-  const { p, q, second } = twoWays(tile, at);
+  const at = Fn(() => {
+    const at = positionWorld.xz.toVar();
+    // A real branch: the GPU skips the reads for the whole of the distant ground.
+    If(distance.lessThan(PARALLAX_FAR), () => {
+      for (let i = 0; i < 3; i++) at.assign(positionWorld.xz.add(step.mul(float(1).sub(heightAt(at)))));
+    });
+    return at;
+  })() as unknown as Vec2Node;
+  const { p, q } = twoWays(tile, at);
   const h = mix(texture(s.height, p).r, texture(s.height, q).r, second);
 
-  const dapple = mx_noise_float(positionWorld.xz.div(7)).mul(0.12).add(1);
+  const dapple = smoothNoise(positionWorld.xz, 7, 1).mul(0.12).add(1);
   const hollow = mix(float(1 - depth.shade), float(1), smoothstep(depth.hollow[0], depth.hollow[1], h));
   const cavity = mix(float(1), hollow, amount);
   const colour = mix(texture(s.colour, p), texture(s.colour, q), second).rgb.mul(dapple).mul(cavity);
@@ -370,6 +386,10 @@ function surfaceShading(s: Surface, tile: number, depth: Depth, amount: number |
   const normal = cameraViewMatrix.mul(vec4(world, 0)).xyz.normalize();
   return { colour, normal };
 }
+
+/** Within this many metres the parallax is drawn in full; past the second, not at all. */
+const PARALLAX_NEAR = 20;
+const PARALLAX_FAR = 30;
 
 /** Ballast: stones a few centimetres deep, the fines between them in shadow. */
 const BALLAST_DEPTH: Depth = { metres: 0.022, hollow: [0.22, 0.6], shade: 0.5 };
@@ -397,7 +417,7 @@ export function createBallastMaterial(): THREE.Material {
   // Oil dropped in the four-foot (where the vertex colour is darkest), in
   // patches: blacker there, and a dull sheen on it.
   const oil = smoothstep(0.7, 0.45, vertexColor().r);
-  const drips = smoothstep(0.05, 0.5, mx_noise_float(positionWorld.xz.mul(0.9))).mul(oil);
+  const drips = smoothstep(0.05, 0.5, smoothNoise(positionWorld.xz, 1 / 0.9, 2)).mul(oil);
   // Oil fills the gaps between the stones.
   const stones = surfaceShading(ballast, BALLAST_TILE, BALLAST_DEPTH, float(1).sub(drips.mul(0.6)));
   m.colorNode = stones.colour.mul(blotch()).mul(wetDarkening(0.35)).mul(float(1).sub(drips.mul(0.55)));
@@ -687,7 +707,9 @@ export function createYardGround(frame: SmallYard['frame'], paths: Pose[][], see
   geometry.setIndex(idx);
   geometry.computeVertexNormals();
 
-  const m = new THREE.MeshStandardNodeMaterial({ transparent: true });
+  // Opaque, its ragged edge stippled by the antialiasing's samples rather
+  // than blended: blending made it the most expensive thing on the screen.
+  const m = new THREE.MeshStandardNodeMaterial({ alphaToCoverage: true });
   const layout = texture(lookTex, uv());
   // Puddles lie flat: the relief fades out where the ground is wet and shiny.
   const ash = surfaceShading(ashSurface(), ASH_TILE, ASH_DEPTH, smoothstep(0.25, 0.7, texture(roughTex, uv()).r));
@@ -697,8 +719,6 @@ export function createYardGround(frame: SmallYard['frame'], paths: Pose[][], see
   m.roughnessNode = mix(texture(roughTex, uv()).r, float(0.2), groundWetness.mul(0.7));
   const mesh = new THREE.Mesh(geometry, m);
   mesh.name = 'yard ground';
-  // Drawn first among the see-through things, so smoke and steam go over it.
-  mesh.renderOrder = -10;
   return mesh;
 }
 

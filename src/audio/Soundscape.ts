@@ -25,6 +25,16 @@ interface Loop {
 }
 
 const REFERENCE_DISTANCE = 15; // m at which a sound is at full level
+
+/** A place where work goes on and makes itself heard: where, over how wide an area, and how busy. */
+export interface AmbientPlace {
+  kind: 'station' | 'engineShed' | 'goodsShed';
+  at: Vec3;
+  /** Half the area's size, m, in x and z. */
+  spread: { x: number; z: number };
+  /** 1 for usual. */
+  busy?: number;
+}
 /** A whistle carries: it's heard at full strength much further off. */
 const WHISTLE_REFERENCE = 60;
 /** The note of each engine's whistle, Hz: the small engine's shriller. */
@@ -93,6 +103,12 @@ export class Soundscape {
       ['bandpass', 1300, 2.5],
       ['lowpass', 3000, 0.7],
     ]);
+    // A station's people: the low murmur of voices and footsteps under the roof.
+    this.makeLoop('crowd', [
+      ['bandpass', 420, 0.9],
+      ['peaking', 1100, 1.5, 4],
+      ['lowpass', 2200, 0.7],
+    ]);
     // Rain: a wash of high hiss either side, and the low roar of it on the roofs all round.
     this.makeLoop('rainLeft', [
       ['highpass', 1400, 0.5],
@@ -155,7 +171,7 @@ export class Soundscape {
 
   // ---- Building blocks ---------------------------------------------------------
 
-  private output(at: Vec3): { input: GainNode; when: number } | null {
+  private output(at: Vec3, echo = 0): { input: GainNode; when: number } | null {
     const ctx = this.ctx;
     if (!ctx || this._muted) return null;
     const { gain, pan } = this.placement(at);
@@ -167,7 +183,7 @@ export class Soundscape {
     g.connect(p).connect(this.master);
     // A little of everything echoes; more of what's far off.
     const send = ctx.createGain();
-    send.gain.value = 0.08 + 0.25 * (1 - gain);
+    send.gain.value = 0.08 + 0.25 * (1 - gain) + echo;
     p.connect(send).connect(this.reverb);
     return { input: g, when: ctx.currentTime + 0.01 };
   }
@@ -375,6 +391,173 @@ export class Soundscape {
     osc.connect(env).connect(g);
     osc.start(when);
     osc.stop(when + 0.1);
+  }
+
+  // ---- The life of the railway ------------------------------------------------------
+
+  /**
+   * Sounds of work going on around the railway, for this frame: at each
+   * place within earshot, things happen now and then, at random. `activity`
+   * is how busy it is, 1 by day and less at night.
+   */
+  ambience(dt: number, places: readonly AmbientPlace[], activity: number): void {
+    const ctx = this.ctx;
+    if (!ctx || this._muted || dt <= 0) return;
+    const span = Math.min(dt, 0.1);
+    let murmur = 0;
+    for (const place of places) {
+      const { gain } = this.placement(place.at);
+      if (gain < 0.04) continue;
+      const busy = activity * (place.busy ?? 1);
+      const happen = (perMinute: number) => poisson((perMinute / 60) * busy * span);
+      const near = (): Vec3 => ({
+        x: place.at.x + (Math.random() - 0.5) * 2 * place.spread.x,
+        y: place.at.y,
+        z: place.at.z + (Math.random() - 0.5) * 2 * place.spread.z,
+      });
+      if (place.kind === 'station') {
+        murmur = Math.max(murmur, gain * busy);
+        for (let n = happen(14); n > 0; n--) this.doorSlam(near(), 0.12);
+        for (let n = happen(2.5); n > 0; n--) this.barrow(near());
+        for (let n = happen(1.2); n > 0; n--) this.peaWhistle(near());
+      } else if (place.kind === 'engineShed') {
+        for (let n = happen(4); n > 0; n--) this.hammering(near());
+        for (let n = happen(1.5); n > 0; n--) this.droppedTool(near());
+        for (let n = happen(0.5); n > 0; n--) this.blowingOff(near());
+      } else {
+        for (let n = happen(3); n > 0; n--) this.doorSlam(near(), 0.3, true);
+        for (let n = happen(1.5); n > 0; n--) this.chainRattle(near());
+      }
+    }
+    const crowd = this.loops.get('crowd');
+    crowd?.gain.gain.setTargetAtTime(0.05 * murmur, ctx.currentTime, 0.8);
+  }
+
+  /** A carriage door slammed (or a wagon's door, heavier): the thud, and the latch. */
+  private doorSlam(at: Vec3, echo: number, heavy = false): void {
+    const out = this.output(at, echo);
+    if (!out) return;
+    const { input, when } = out;
+    this.noiseBurst(input, when, [['lowpass', heavy ? 160 : 240, 0.9]], heavy ? 1 : 0.8, 0.003, heavy ? 0.3 : 0.18);
+    this.ring(input, when, heavy ? 70 : 95, 0.25, 0.15, 'sine');
+    this.noiseBurst(input, when + 0.01, [['bandpass', 2400, 2]], 0.15, 0.001, 0.03);
+  }
+
+  /** A porter's barrow, iron tyres rumbling over the flags, coming and going. */
+  private barrow(at: Vec3): void {
+    const out = this.output(at, 0.12);
+    if (!out) return;
+    const { input, when } = out;
+    const length = 2 + Math.random() * 3;
+    this.noiseBurst(input, when, [['bandpass', 380, 1.2], ['lowpass', 900, 0.7]], 0.22, length * 0.4, length * 0.6);
+    // The tyres knocking over the joints between the flags.
+    for (let t = 0.2; t < length; t += 0.25 + Math.random() * 0.25) this.noiseBurst(input, when + t, [['bandpass', 700, 1.5]], 0.08, 0.002, 0.05);
+  }
+
+  /** The guard's pea whistle: a shrill trill, warbling as the pea rattles. */
+  private peaWhistle(at: Vec3): void {
+    const out = this.output(at, 0.15);
+    if (!out) return;
+    const ctx = this.ctx!;
+    const { input, when } = out;
+    const blasts = Math.random() < 0.5 ? [0.7] : [0.25, 0.9];
+    let t = when;
+    for (const length of blasts) {
+      const osc = ctx.createOscillator();
+      osc.frequency.value = 2700 + Math.random() * 300;
+      const warble = ctx.createOscillator();
+      warble.frequency.value = 26 + Math.random() * 6;
+      const depth = ctx.createGain();
+      depth.gain.value = 0.5;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0, t);
+      env.gain.linearRampToValueAtTime(0.05, t + 0.02);
+      env.gain.setValueAtTime(0.05, t + length - 0.05);
+      env.gain.linearRampToValueAtTime(0, t + length);
+      // The warble swings the level, as the pea opens and closes the bore.
+      const swing = ctx.createGain();
+      swing.gain.value = 0.5;
+      warble.connect(depth).connect(swing.gain);
+      osc.connect(swing).connect(env).connect(input);
+      for (const o of [osc, warble]) {
+        o.start(t);
+        o.stop(t + length + 0.05);
+      }
+      t += length + 0.2;
+    }
+  }
+
+  /** A fitter at work: a run of blows of a hammer on iron, ringing in the shed. */
+  private hammering(at: Vec3): void {
+    const out = this.output(at, 0.4);
+    if (!out) return;
+    const { input, when } = out;
+    const blows = 3 + Math.floor(Math.random() * 6);
+    const pitch = 900 + Math.random() * 1400;
+    const gap = 0.45 + Math.random() * 0.25;
+    for (let i = 0; i < blows; i++) {
+      const t = when + i * gap * (0.9 + Math.random() * 0.2);
+      this.noiseBurst(input, t, [['bandpass', 3000, 1.2]], 0.25, 0.001, 0.02);
+      this.ring(input, t, pitch, 0.08, 0.25);
+      this.ring(input, t, pitch * 2.76, 0.03, 0.12);
+    }
+  }
+
+  /** A spanner or a bar dropped on the floor: a clang, and a bounce or two. */
+  private droppedTool(at: Vec3): void {
+    const out = this.output(at, 0.4);
+    if (!out) return;
+    const { input, when } = out;
+    const pitch = 1200 + Math.random() * 1600;
+    let t = when;
+    let level = 0.12;
+    for (let i = 0; i < 3; i++) {
+      this.noiseBurst(input, t, [['bandpass', 3500, 1]], level * 1.5, 0.001, 0.02);
+      this.ring(input, t, pitch, level, 0.4);
+      this.ring(input, t, pitch * 1.59, level * 0.5, 0.25);
+      t += 0.12 / (i + 1);
+      level *= 0.45;
+    }
+  }
+
+  /** A stabled engine blowing off at its safety valves: a roar that runs on, then stops. */
+  private blowingOff(at: Vec3): void {
+    const out = this.output(at, 0.3);
+    if (!out) return;
+    const { input, when } = out;
+    const length = 4 + Math.random() * 6;
+    const ctx = this.ctx!;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.loop = true;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 1100;
+    const peak = ctx.createBiquadFilter();
+    peak.type = 'peaking';
+    peak.frequency.value = 2600;
+    peak.Q.value = 1.5;
+    peak.gain.value = 6;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, when);
+    env.gain.linearRampToValueAtTime(0.25, when + 0.15);
+    env.gain.setValueAtTime(0.25, when + length - 0.5);
+    env.gain.linearRampToValueAtTime(0, when + length);
+    src.connect(hp).connect(peak).connect(env).connect(input);
+    src.start(when, Math.random() * 1.5);
+    src.stop(when + length + 0.1);
+  }
+
+  /** A crane's chain running out over its sheave. */
+  private chainRattle(at: Vec3): void {
+    const out = this.output(at, 0.3);
+    if (!out) return;
+    const { input, when } = out;
+    const length = 1 + Math.random() * 2;
+    for (let t = 0; t < length; t += 0.03 + Math.random() * 0.03) {
+      this.noiseBurst(input, when + t, [['bandpass', 2500 + Math.random() * 2000, 3]], 0.05, 0.001, 0.015);
+    }
+    this.ring(input, when + length, 600, 0.06, 0.3);
   }
 
   /** Set the continuous sounds for this frame. */

@@ -32,10 +32,12 @@ import { clockText, wrapHours } from './render/daylight';
 import { describeSteamEvent, renderFootplate } from './ui/footplate';
 import { ParticleSystem } from './render/particles';
 import { ExhaustBeats, LocoEffects } from './render/locoEffects';
-import { Soundscape, WHISTLE_NOTES } from './audio/Soundscape';
+import { Soundscape, WHISTLE_NOTES, type AmbientPlace } from './audio/Soundscape';
 import { RailJoints } from './audio/RailJoints';
 import { Rain } from './render/rain';
 import { createCityMesh, createStreetLamps } from './render/cityMesh';
+import { FogCull } from './render/fogCull';
+import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
 import { dockVehicles, generateCity, generateNetwork, mulberry32, parkInStreets, passengerRoutes, planBoundaries, planVegetation, sampleTrack, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
@@ -160,6 +162,9 @@ setStockEnvironment(world.environment, STOCK_REFLECTION);
 await stage(0.3, 'Ballasting the line…');
 const trackMesh = createTrackMesh(track, network.yards.map((y) => y.layout.frame));
 world.scene.add(freeze(trackMesh.group));
+/** The town and the line beyond the fog, not drawn. */
+const fogCull = new FogCull();
+fogCull.add(trackMesh.group);
 world.scene.add(freeze(createRailwayMesh(network)));
 world.scene.add(freeze(createTerminusMesh(network.terminus)));
 const waterColumns = createWaterColumns(network.waterColumns);
@@ -269,7 +274,9 @@ world.scene.add(freeze(terrainMesh.group));
 shadeTunnels([terrainMesh.lining, ...trackMesh.materials]);
 city.buildings.push(...network.buildings);
 await stage(0.6, 'Building the mills…');
-world.scene.add(freeze(createCityMesh(city)));
+const cityMesh = freeze(createCityMesh(city));
+world.scene.add(cityMesh);
+fogCull.add(cityMesh);
 const streetLamps = createStreetLamps(city);
 world.scene.add(freeze(streetLamps.group));
 world.scene.add(freeze(createBridges([...network.bridges, ...city.bridges])));
@@ -390,6 +397,28 @@ function setClock(hours: number) {
   rain.setLight(0.13 + 0.87 * light.daylight);
 }
 setClock(clock);
+
+/** Where work goes on around the railway, to be heard: worked out once the scene is built. */
+let places: AmbientPlace[] | null = null;
+function ambientPlaces(): AmbientPlace[] {
+  const out: AmbientPlace[] = [];
+  const at = (o: THREE.Object3D, x: number, y: number, z: number) => o.localToWorld(new THREE.Vector3(x, y, z));
+  const t = network.terminus;
+  const station = world.scene.getObjectByName('terminus');
+  if (station) {
+    station.updateWorldMatrix(true, false);
+    const shed = t.shed;
+    out.push({ kind: 'station', at: at(station, (shed.x0 + shed.x1) / 2 - 30, 2, (shed.z0 + shed.z1) / 2), spread: { x: 45, z: 12 } });
+    out.push({ kind: 'station', at: at(station, -8, 2, (shed.z0 + shed.z1) / 2), spread: { x: 6, z: 14 }, busy: 0.6 });
+    const es = t.engineShed;
+    const roads = es.roads;
+    out.push({ kind: 'engineShed', at: at(station, (es.x0 + es.x1) / 2, 2, (roads[0]! + roads[roads.length - 1]!) / 2), spread: { x: (es.x1 - es.x0) / 2, z: 5 } });
+  }
+  world.scene.traverse((o) => {
+    if (o.name === 'goods shed') out.push({ kind: 'goodsShed', at: at(o, 217, 2, -15), spread: { x: 25, z: 4 } });
+  });
+  return out;
+}
 
 /** How hard it's raining, 0–1: for the rain drawn and heard. */
 let rainfall = 0;
@@ -780,6 +809,8 @@ world.renderer.setAnimationLoop(() => {
   for (const c of scattered) c.update(world.camera.position);
   streetLamps.update(world.camera.position);
   trackMesh.update(world.camera.position);
+  fogCull.update(world.camera.position, (world.scene.fog as THREE.Fog).far);
+  updateNearLamps(world.camera.position);
   particles.update(dt);
   const right = new THREE.Vector3().setFromMatrixColumn(world.camera.matrixWorld, 0);
   sound.setListener(world.camera.position, right.x, right.z);
@@ -799,6 +830,10 @@ world.renderer.setAnimationLoop(() => {
   rain.update(dt, world.camera.position);
   const ear = world.camera.position;
   sound.rain(dt, rainfall, network.terrain.underground(ear.x, ear.y, ear.z) ? 'tunnel' : cabCamera.inCab ? 'cab' : 'open');
+  places ??= ambientPlaces();
+  // Busy by day; a few hands about at night.
+  const working = clock > 6 && clock < 20 ? 1 : clock > 5 && clock < 22 ? 0.6 : 0.25;
+  sound.ambience(dt, places, working * (rainfall > 0.5 ? 0.7 : 1));
   water.update(dt);
 
   const near = cabCamera.inCab || world.camera.position.distanceTo(locoRoot.position) < CAB_DETAIL_RANGE;

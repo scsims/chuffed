@@ -11,17 +11,31 @@ import {
   luminance,
   min,
   mix,
+  abs,
+  clamp,
+  dot,
+  Fn,
+  Loop,
+  max,
   modelWorldMatrix,
+  modelWorldMatrixInverse,
+  normalize,
+  positionGeometry,
+  positionWorld,
+  time,
   smoothstep,
   step,
   texture,
   uniform,
+  uniformArray,
   uv,
   vec2,
   vec3,
   vec4,
   vertexColor,
 } from 'three/tsl';
+import { groundWetness } from './ground';
+import { smoothNoise } from './noise';
 
 /**
  * Lamps and lit windows for the evening and the night.
@@ -40,6 +54,81 @@ export const airLight = uniform(1);
 export const GASLIGHT = new THREE.Color(1, 0.78, 0.45);
 /** Paraffin, redder and dimmer. */
 export const OIL = new THREE.Color(1, 0.62, 0.3);
+
+// ---- Lamplight on things that move -----------------------------------------------
+
+/**
+ * The lamps nearest the camera, as real (if simple) lights for the rolling
+ * stock: an engine running under a lamp or standing in a lit shed catches its
+ * glow on the side facing it. Painted pools do for the ground and walls,
+ * which don't move; this is for the things that pass through them.
+ * Each: x, y, z in the world, and the reach of its light (its pool's radius).
+ */
+const NEAR_LAMPS = 16;
+const nearLamps = uniformArray(Array.from({ length: NEAR_LAMPS }, () => new THREE.Vector4(0, -1e4, 0, 1)), 'vec4');
+const placedLamps: Array<{ group: THREE.Object3D; lamps: Lamp[] }> = [];
+let lampIndex: { cells: Map<string, THREE.Vector4[]>; count: number } | null = null;
+const LAMP_CELL = 40;
+
+/**
+ * The light of the nearest lamps on a surface (world position and normal)
+ * of colour `albedo`: the light it scatters, and a soft sheen where a lamp
+ * is mirrored in it, which is most of what shows on black paint.
+ */
+export const lampLight = (at: THREE.Node<'vec3'>, normal: THREE.Node<'vec3'>, albedo: THREE.Node<'vec3'>) =>
+  Fn(() => {
+    const diffuse = float(0).toVar();
+    const sheen = float(0).toVar();
+    const view = normalize(cameraPosition.sub(at));
+    Loop(NEAR_LAMPS, ({ i }) => {
+      const lamp = nearLamps.element(i) as unknown as THREE.Node<'vec4'>;
+      const d = lamp.xyz.sub(at);
+      const reach = lamp.w.mul(1.6);
+      const fall = clamp(float(1).sub(d.length().div(reach)), 0, 1);
+      const toLamp = normalize(d);
+      const facing = max(dot(normal, toLamp), 0);
+      diffuse.addAssign(fall.mul(fall).mul(facing.mul(0.75).add(0.25)));
+      const half = normalize(toLamp.add(view));
+      sheen.addAssign(fall.mul(max(dot(normal, half), 0).pow(24)).mul(facing.greaterThan(0).select(1, 0)));
+    });
+    const light = vec3(GASLIGHT.r, GASLIGHT.g, GASLIGHT.b).mul(lampsLit);
+    return light.mul(albedo.mul(diffuse).mul(1.6).add(sheen.mul(0.18)));
+  })();
+
+/** Bring the nearest lamps to the camera up to date: once a frame. */
+export function updateNearLamps(camera: THREE.Vector3): void {
+  if (!lampIndex || lampIndex.count !== placedLamps.length) {
+    const cells = new Map<string, THREE.Vector4[]>();
+    const v = new THREE.Vector3();
+    for (const { group, lamps } of placedLamps) {
+      group.updateWorldMatrix(true, false);
+      for (const l of lamps) {
+        v.set(l.x, l.y, l.z).applyMatrix4(group.matrixWorld);
+        const k = `${Math.floor(v.x / LAMP_CELL)},${Math.floor(v.z / LAMP_CELL)}`;
+        const at = new THREE.Vector4(v.x, v.y, v.z, Math.max(l.pool ?? 4, 3));
+        const list = cells.get(k);
+        if (list) list.push(at);
+        else cells.set(k, [at]);
+      }
+    }
+    lampIndex = { cells, count: placedLamps.length };
+  }
+  const cx = Math.floor(camera.x / LAMP_CELL);
+  const cz = Math.floor(camera.z / LAMP_CELL);
+  const found: Array<{ at: THREE.Vector4; d: number }> = [];
+  for (let i = cx - 2; i <= cx + 2; i++) {
+    for (let j = cz - 2; j <= cz + 2; j++) {
+      for (const at of lampIndex.cells.get(`${i},${j}`) ?? []) found.push({ at, d: (at.x - camera.x) ** 2 + (at.y - camera.y) ** 2 + (at.z - camera.z) ** 2 });
+    }
+  }
+  found.sort((a, b) => a.d - b.d);
+  const slots = nearLamps.array as THREE.Vector4[];
+  for (let i = 0; i < NEAR_LAMPS; i++) {
+    const f = found[i];
+    if (f) slots[i]!.copy(f.at);
+    else slots[i]!.set(0, -1e4, 0, 1);
+  }
+}
 
 // ---- Materials that glow at night ------------------------------------------------
 
@@ -186,6 +275,8 @@ export interface Lamp {
   halo?: number;
   /** Pool radius, m; 0 for none. */
   pool?: number;
+  /** Under a roof: the ground beneath stays dry, so the lamp casts no reflection in the wet. */
+  sheltered?: boolean;
 }
 
 /**
@@ -196,6 +287,7 @@ export function createLamps(lamps: Lamp[]): THREE.Group {
   const group = new THREE.Group();
   group.name = 'lamps';
   if (lamps.length === 0) return group;
+  placedLamps.push({ group, lamps });
 
   // Halos, fading with distance so the far side of town is a scatter of points.
   const n = lamps.length;
@@ -244,5 +336,67 @@ export function createLamps(lamps: Lamp[]): THREE.Group {
     pools.frustumCulled = false;
     group.add(pools);
   }
+
+  const outside = lamps.filter((l) => !l.sheltered);
+  if (outside.length > 0) group.add(wetReflections(outside));
   return group;
+}
+
+/**
+ * In the wet, each lamp out in the open throws a long glimmering streak of
+ * reflection across the ground towards you: the lamp mirrored in the wet
+ * setts, smeared out along the line of sight by the roughness of the
+ * stone and shimmering as the rain strikes it.
+ *
+ * A strip lying on the ground, one per lamp, set each frame (in the vertex
+ * shader) where the mirrored lamp would be seen: on the line from you to the
+ * lamp, as far out as your eye height is of yours and the lamp's together.
+ * It's drawn only when it's raining, at night, and fades with distance.
+ */
+function wetReflections(lamps: Lamp[]): THREE.Mesh {
+  const n = lamps.length;
+  const at = new Float32Array(n * 4);
+  const rgb = new Float32Array(n * 3);
+  lamps.forEach((l, i) => {
+    at.set([l.x, l.y, l.z, l.ground], i * 4);
+    const c = l.colour ?? GASLIGHT;
+    rgb.set([c.r, c.g, c.b], i * 3);
+  });
+  const lamp = instancedBufferAttribute(new THREE.InstancedBufferAttribute(at, 4), 'vec4') as unknown as ReturnType<typeof vec4>;
+  const colour = instancedBufferAttribute(new THREE.InstancedBufferAttribute(rgb, 3), 'vec3') as unknown as ReturnType<typeof vec3>;
+
+  // All in the lamps' own frame (a building's, say), the camera brought into it.
+  const eye = modelWorldMatrixInverse.mul(vec4(cameraPosition, 1)).xyz;
+  const ground = lamp.w;
+  const lampHigh = max(lamp.y.sub(ground), 0.5);
+  const eyeHigh = max(eye.y.sub(ground), 0.4);
+  const toLamp = lamp.xz.sub(eye.xz);
+  const along = normalize(toLamp);
+  const across = vec2(along.y.negate(), along.x);
+  const seen = eye.xz.add(toLamp.mul(eyeHigh.div(eyeHigh.add(lampHigh))));
+  const far = toLamp.length();
+  // Longer the further and lower you look; it's the stone's roughness drawn out.
+  const length = clamp(far.mul(0.3), 1.5, 16).mul(groundWetness);
+  const width = clamp(far.mul(0.012), 0.35, 1.2);
+  const p = positionGeometry;
+  const flat = seen.add(along.mul(p.y.mul(length))).add(across.mul(p.x.mul(width)));
+
+  const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+  m.positionNode = vec3(flat.x, ground.add(0.06), flat.y);
+  m.polygonOffset = true;
+  m.polygonOffsetFactor = -6;
+  // Bright down the middle and towards the lamp's end, broken by the rain.
+  const u = uv();
+  const middle = float(1).sub(smoothstep(0, 0.5, abs(u.x.sub(0.5))));
+  const lengthwise = smoothstep(0, 0.45, u.y).mul(float(1).sub(smoothstep(0.55, 1, u.y)));
+  const shimmer = smoothNoise(positionWorld.xz.mul(vec2(3, 0.6)).add(vec2(0, time.mul(1.7))), 0.35, 1).mul(1.1).add(0.75);
+  const fade = exp(far.div(-140));
+  m.colorNode = colour.mul(0.9);
+  m.opacityNode = middle.mul(middle).mul(lengthwise).mul(clamp(shimmer, 0, 1.3)).mul(groundWetness).mul(lampsLit).mul(fade).mul(0.55);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), m);
+  mesh.name = 'wet reflections';
+  mesh.count = n;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -4;
+  return mesh;
 }

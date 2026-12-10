@@ -65,7 +65,36 @@ function railFinish() {
 const rightOf = (heading: number) => ({ x: -Math.sin(heading), z: Math.cos(heading) });
 
 /** Rails are drawn in blocks this size, m, each segment in the block its middle falls in. */
-const RAIL_BLOCK = 300;
+const RAIL_BLOCK = 200;
+
+/**
+ * A path cut into runs of at most RAIL_BLOCK metres, each sharing its end
+ * with the next; a straight (sampled at its ends only) gets points between.
+ */
+function cut(path: Pose[]): Pose[][] {
+  let poses = path;
+  if (path.length === 2) {
+    const [a, b] = path as [Pose, Pose];
+    const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / RAIL_BLOCK);
+    if (n > 1) poses = Array.from({ length: n + 1 }, (_, i) => ({ ...a, x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n, z: a.z + ((b.z - a.z) * i) / n }));
+  }
+  const runs: Pose[][] = [];
+  let run: Pose[] = [poses[0]!];
+  let length = 0;
+  for (let i = 1; i < poses.length; i++) {
+    const p = poses[i]!;
+    const q = poses[i - 1]!;
+    length += Math.hypot(p.x - q.x, p.z - q.z);
+    run.push(p);
+    if (length >= RAIL_BLOCK - 1e-6 && i < poses.length - 1) {
+      runs.push(run);
+      run = [p];
+      length = 0;
+    }
+  }
+  runs.push(run);
+  return runs;
+}
 
 function samplePath(track: Track, segId: number): Pose[] {
   const seg = track.segment(segId);
@@ -248,7 +277,30 @@ export function createTrackMesh(
   };
   const inYard = paths.map(yardOf);
 
-  group.add(new THREE.Mesh(ballastGeometry(paths.filter((_, i) => inYard[i] === -1)), createBallastMaterial()));
+  // The line in pieces of a block or less, so that each block's mesh covers
+  // its own patch of ground and can be skipped when out of view or past the fog.
+  const pieces = paths.flatMap(cut);
+  const blockOf = (path: Pose[]) => {
+    const mid = path[Math.floor(path.length / 2)]!;
+    return `${Math.floor(mid.x / RAIL_BLOCK)},${Math.floor(mid.z / RAIL_BLOCK)}`;
+  };
+  const grouped = (list: Pose[][]) => {
+    const blocks = new Map<string, Pose[][]>();
+    for (const path of list) {
+      const key = blockOf(path);
+      const there = blocks.get(key);
+      if (there) there.push(path);
+      else blocks.set(key, [path]);
+    }
+    return [...blocks.values()];
+  };
+
+  const ballastMaterial = createBallastMaterial();
+  for (const block of grouped(paths.filter((_, i) => inYard[i] === -1).flatMap(cut))) {
+    const mesh = new THREE.Mesh(ballastGeometry(block), ballastMaterial);
+    mesh.name = 'ballast';
+    group.add(mesh);
+  }
   yards.forEach((frame, y) => {
     group.add(createYardGround(frame, paths.filter((_, i) => inYard[i] === y), 0x9e3779b9 ^ (y * 7919)));
   });
@@ -258,17 +310,8 @@ export function createTrackMesh(
   // In blocks, so the renderer can skip those out of view rather than drawing
   // every rail on the line each frame.
   const halfGauge = STANDARD_GAUGE / 2 + RAIL_HEAD_WIDTH / 2;
-  const blocks = new Map<string, Pose[][]>();
-  for (const path of paths) {
-    const a = path[0]!;
-    const b = path[path.length - 1]!;
-    const key = `${Math.floor((a.x + b.x) / 2 / RAIL_BLOCK)},${Math.floor((a.z + b.z) / 2 / RAIL_BLOCK)}`;
-    const list = blocks.get(key);
-    if (list) list.push(path);
-    else blocks.set(key, [path]);
-  }
   const railMaterials = railFinish();
-  for (const block of blocks.values()) {
+  for (const block of grouped(pieces)) {
     for (const part of ['head', 'sides'] as const) {
       const g = buildGeometry((out) => {
         for (const path of block) for (const side of [-1, 1]) addRail(out, path, side * halfGauge, part);
@@ -286,26 +329,37 @@ export function createTrackMesh(
     const count = Math.floor(seg.length / SLEEPER.spacing);
     for (let i = 0; i < count; i++) placements.push(poseAlong(seg.geometry, (i + 0.5) * SLEEPER.spacing));
   }
-  const sleepers = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(SLEEPER.width, SLEEPER.depth, SLEEPER.length),
-    createSleeperMaterial(),
-    placements.length,
-  );
-  const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const rng = mulberry32(0x51ee9e);
-  const tint = new THREE.Color();
-  placements.forEach((p, i) => {
+  const matrices = placements.map((p) => {
     q.setFromAxisAngle(up, -p.heading + range(rng, -0.015, 0.015));
-    m.compose(new THREE.Vector3(p.x, p.y + SLEEPER_TOP - SLEEPER.depth / 2, p.z), q, new THREE.Vector3(1, 1, 1));
-    sleepers.setMatrixAt(i, m);
-    // Fresh creosote nearly black; old sleepers silvered grey-brown.
-    const age = rng();
-    tint.setRGB(0.2 + age * 0.3, 0.17 + age * 0.26, 0.14 + age * 0.22);
-    sleepers.setColorAt(i, tint);
+    return new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y + SLEEPER_TOP - SLEEPER.depth / 2, p.z), q, new THREE.Vector3(1, 1, 1));
   });
-  group.add(sleepers);
+  // Fresh creosote nearly black; old sleepers silvered grey-brown.
+  const tints = placements.map(() => {
+    const age = rng();
+    return new THREE.Color(0.2 + age * 0.3, 0.17 + age * 0.26, 0.14 + age * 0.22);
+  });
+  // In chunks, so those out of view or lost in the smog aren't drawn.
+  const sleeperGeometry = new THREE.BoxGeometry(SLEEPER.width, SLEEPER.depth, SLEEPER.length);
+  const sleeperMaterial = createSleeperMaterial();
+  const sleepers = new Chunked(
+    'track:sleepers',
+    placements,
+    (list) => {
+      const mesh = new THREE.InstancedMesh(sleeperGeometry, sleeperMaterial, list.length);
+      list.forEach((i, k) => {
+        mesh.setMatrixAt(k, matrices[i]!);
+        mesh.setColorAt(k, tints[i]!);
+      });
+      mesh.computeBoundingSphere();
+      return [mesh];
+    },
+    160,
+    600,
+  );
+  group.add(sleepers.group);
   // The chairs holding the rails, on every sleeper: small, many and only
   // worth drawing near the camera, so in chunks shown by distance.
   const chairGeometry = chairsGeometry(halfGauge);
@@ -315,10 +369,7 @@ export function createTrackMesh(
     placements,
     (list) => {
       const mesh = new THREE.InstancedMesh(chairGeometry, chairMaterial, list.length);
-      list.forEach((i, k) => {
-        sleepers.getMatrixAt(i, m);
-        mesh.setMatrixAt(k, m);
-      });
+      list.forEach((i, k) => mesh.setMatrixAt(k, matrices[i]!));
       mesh.computeBoundingSphere();
       return [mesh];
     },
@@ -352,5 +403,8 @@ export function createTrackMesh(
   group.traverse((o) => {
     if (o instanceof THREE.Mesh) materials.add(o.material as THREE.Material);
   });
-  return { group, update: (camera) => chairs.update(camera), materials: [...materials] };
+  return { group, update: (camera) => {
+      chairs.update(camera);
+      sleepers.update(camera);
+    }, materials: [...materials] };
 }

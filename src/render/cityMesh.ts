@@ -414,14 +414,23 @@ function streetTextures(kind: 'setts' | 'flags'): { map: THREE.CanvasTexture; no
 }
 
 export function createCityMesh(city: City): THREE.Group {
-  const builders = new Map<Key, MeshBuilder>();
+  // Built in square tiles, one mesh per material in each, so the renderer
+  // can skip the tiles out of view and those lost in the fog (see FogCull).
+  const builders = new Map<string, { key: Key; builder: MeshBuilder }>();
+  let tile = 'all';
+  const at = (x: number, z: number) => {
+    tile = `${Math.floor(x / CITY_TILE)},${Math.floor(z / CITY_TILE)}`;
+  };
+  const middle = (c: Vec2[]) => at(c.reduce((s, p) => s + p.x, 0) / c.length, c.reduce((s, p) => s + p.z, 0) / c.length);
   const b = (k: Key) => {
-    let m = builders.get(k);
-    if (!m) builders.set(k, (m = new MeshBuilder()));
-    return m;
+    const id = `${tile}|${k}`;
+    let m = builders.get(id);
+    if (!m) builders.set(id, (m = { key: k, builder: new MeshBuilder() }));
+    return m.builder;
   };
 
   for (const block of city.blocks) {
+    middle(block.corners);
     addRoad(b('setts'), block.corners, block.road);
     addBlock(b('pavement'), block.corners);
     // Villas stand in gardens: grass inside the pavement.
@@ -430,8 +439,12 @@ export function createCityMesh(city: City): THREE.Group {
       b('grass').quad(g[0], g[3], g[2], g[1], [0, 0, 1, 1], 1);
     }
   }
-  for (const bldg of city.buildings) addBuilding(b, bldg);
+  for (const bldg of city.buildings) {
+    at(bldg.x, bldg.z);
+    addBuilding(b, bldg);
+  }
   for (const c of city.chimneys) {
+    at(c.x, c.z);
     const g = new THREE.CylinderGeometry(c.topRadius, c.baseRadius, c.height, 14, 1, true);
     b('sootyBrick:plain').add(g, new THREE.Matrix4().makeTranslation(c.x, c.height / 2, c.z), 0.85);
     const cap = new THREE.CylinderGeometry(c.topRadius * 1.25, c.topRadius * 1.25, 1.2, 14, 1, true);
@@ -439,9 +452,13 @@ export function createCityMesh(city: City): THREE.Group {
     g.dispose();
     cap.dispose();
   }
-  for (const g of city.gasholders) addGasholder(b, g);
+  for (const g of city.gasholders) {
+    at(g.x, g.z);
+    addGasholder(b, g);
+  }
   // Works tanks: iron vats on a brick plinth, a lid on top.
   for (const t of city.tanks) {
+    at(t.x, t.z);
     const plinth = new THREE.CylinderGeometry(t.radius + 0.3, t.radius + 0.3, 0.8, 20, 1, false);
     const vat = new THREE.CylinderGeometry(t.radius, t.radius, t.height, 24, 1, false);
     const lid = new THREE.ConeGeometry(t.radius + 0.1, 0.8, 24, 1, true);
@@ -452,46 +469,67 @@ export function createCityMesh(city: City): THREE.Group {
     vat.dispose();
     lid.dispose();
   }
-  for (const bldg of city.buildings) if (bldg.sign) addSign(b('sign'), bldg);
-  for (const a of city.allotments) addAllotments(b, a);
-  for (const p of city.parks) addPark(b, p);
+  for (const bldg of city.buildings) {
+    if (!bldg.sign) continue;
+    at(bldg.x, bldg.z);
+    addSign(b('sign'), bldg);
+  }
+  for (const a of city.allotments) {
+    middle(a.corners);
+    addAllotments(b, a);
+  }
+  for (const p of city.parks) {
+    middle(p.corners);
+    addPark(b, p);
+  }
+  tile = 'all';
   addCanal(b, city.canal.path, city.canal.width);
 
   const group = new THREE.Group();
   group.name = 'city';
-  for (const [key, builder] of builders) {
+  const materials = new Map<Key, THREE.Material>();
+  for (const [id, { key, builder }] of builders) {
     if (builder.empty) continue;
-    let material: THREE.Material;
-    if (key === 'sign') {
-      const atlas = signAtlas();
-      material = glowAtNight(new THREE.MeshStandardMaterial({ map: atlas.map, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 0xffc888, 0.3, atlas.lit);
-    } else if (key === 'allotment') {
-      material = new THREE.MeshStandardMaterial({ map: allotmentTexture(), vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-    } else if (key === 'grass') {
-      material = new THREE.MeshStandardMaterial({ color: PART_COLOURS.grass, vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-    } else if (key === 'setts' || key === 'pavement') {
-      const t = key === 'setts' ? streetTextures('setts') : streetTextures('flags');
-      material = new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normal, vertexColors: true, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: key === 'setts' ? -1 : -2, polygonOffsetUnits: key === 'setts' ? -1 : -2 });
-    } else if (key in PART_COLOURS) {
-      const part = key as Part;
-      material = new THREE.MeshStandardMaterial({
-        color: PART_COLOURS[part],
-        vertexColors: true,
-        roughness: part === 'water' ? 0.15 : part === 'glass' ? 0.3 : 0.95,
-        metalness: part === 'gasholder' || part === 'tank' ? 0.3 : 0,
-        side: THREE.DoubleSide,
-      });
-    } else {
-      const [mat, variant] = key.split(':') as [Material, string | undefined];
-      const plain = variant === 'plain';
-      // At night, some of the windows are lit.
-      material = facadeMaterial(mat, !plain, true, variant === 'works');
-    }
+    let material = materials.get(key);
+    if (!material) materials.set(key, (material = cityMaterial(key)));
     const mesh = new THREE.Mesh(builder.build(), material);
-    mesh.name = `city:${key}`;
+    mesh.name = `city:${id}`;
     group.add(mesh);
   }
   return group;
+}
+
+/** The city's tiles, metres square. */
+const CITY_TILE = 320;
+
+function cityMaterial(key: Key): THREE.Material {
+  let material: THREE.Material;
+  if (key === 'sign') {
+    const atlas = signAtlas();
+    material = glowAtNight(new THREE.MeshStandardMaterial({ map: atlas.map, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 0xffc888, 0.3, atlas.lit);
+  } else if (key === 'allotment') {
+    material = new THREE.MeshStandardMaterial({ map: allotmentTexture(), vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+  } else if (key === 'grass') {
+    material = new THREE.MeshStandardMaterial({ color: PART_COLOURS.grass, vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+  } else if (key === 'setts' || key === 'pavement') {
+    const t = key === 'setts' ? streetTextures('setts') : streetTextures('flags');
+    material = new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normal, vertexColors: true, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: key === 'setts' ? -1 : -2, polygonOffsetUnits: key === 'setts' ? -1 : -2 });
+  } else if (key in PART_COLOURS) {
+    const part = key as Part;
+    material = new THREE.MeshStandardMaterial({
+      color: PART_COLOURS[part],
+      vertexColors: true,
+      roughness: part === 'water' ? 0.15 : part === 'glass' ? 0.3 : 0.95,
+      metalness: part === 'gasholder' || part === 'tank' ? 0.3 : 0,
+      side: THREE.DoubleSide,
+    });
+  } else {
+    const [mat, variant] = key.split(':') as [Material, string | undefined];
+    const plain = variant === 'plain';
+    // At night, some of the windows are lit.
+    material = facadeMaterial(mat, !plain, true, variant === 'works');
+  }
+  return material;
 }
 
 /** Street lamps along the pavements, a little in from the kerb. */
