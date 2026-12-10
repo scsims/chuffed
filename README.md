@@ -22,6 +22,9 @@ signal box:
 
 - W/S regulator, A/D reverser (fore/back gear), hold Space for the steam brake
 - 0–3 throw the nearest yard's hand points P0–P3 (refused while a vehicle stands on them)
+- Click points or a signal, out in the world or on the map (P), to work it yourself:
+  hand points are thrown, box points and signals moved by their levers, so the
+  interlocking still decides (it tells you why a lever won't come)
 - Tab / Shift+Tab select a vehicle; the camera follows it
 - C / X couple or uncouple the selected vehicle's front / rear (buffers must be close)
 - H pin down or release a hand brake, L load or empty a wagon
@@ -53,7 +56,7 @@ whistle again, then set back into the yard. Trains approaching along the
 Down main get the home (2) and distant (1) automatically. He puts each
 signal back once you've passed it, and the points once you're clear. Pass a
 signal at danger and it's reported; pass 7 at danger and the trap points
-will put you in the sand. Further east along the Down line there's a
+will turn you into the trap siding and up against its buffer stop. Further east along the Down line there's a
 second yard with wagons waiting to be fetched. Each yard has a goods shed
 over Road 4, with a loading platform inside and a canopy over the cart road.
 
@@ -227,7 +230,12 @@ from the browser console.
   signal-box diagram, the Down line above the Up straightened out by
   chainage, each block section lit red while occupied, the signals'
   lamps showing their aspects, stations, yards, docks and tunnels marked,
-  and every train where it is, yours picked out.
+  and every train where it is, yours picked out. Below it the nearest
+  yard, drawn from its real track with the roads opened out: each set of
+  points showing which way it lies, each signal its aspect, every vehicle
+  in place. Points and signals on the map, and out in the world
+  (`render/worldPick.ts`, `sim/signalling/handWork.ts`), can be clicked to
+  work them.
   Liveries (`livery.ts`) are painted on canvases from each vehicle's
   label: private-owner wagons in their owners' colours with the name, an
   invented home town, number and load; LMS wagons and vans in grey, lettered

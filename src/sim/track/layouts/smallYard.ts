@@ -40,6 +40,8 @@ const MAIN_Z = -3 * YARD_ROAD_SPACING;
 const JUNCTION_X = 300; // toe of P5
 const TRAP_X = 150; // toe of T6
 const MEET_X = 210; // where the exit line, laid from each end, joins up
+const TRAP_DIVERGE = 18; // m of trap siding angling away from the exit line
+const TRAP_RUN = 14; // m of it lying parallel, up to its buffer stop
 
 /** Length of running line the yard stands beside, back from P5's toe, m. */
 export const YARD_LENGTH_BEFORE_TOE = JUNCTION_X + 120;
@@ -159,7 +161,10 @@ export function layYard(main: TrackCursor, options: YardOptions = {}): { main: T
   // Trap points: normally lying for the short trap siding, so anything
   // running away from the yard is derailed clear of the main.
   const t6 = beforeTrap.points(id('T6'), { hand: 'left', ...YARD_TURNOUT, setting: 'reverse' });
-  t6.reverse.straight(8, { name: 'Trap siding' });
+  // The trap siding: out clear of the exit line, back parallel, and on to a
+  // buffer stop, long enough to catch a runaway rather than just derail it.
+  const trap = { name: 'Trap siding' };
+  t6.reverse.straight(TRAP_DIVERGE, trap).curve(radius, mirror(-angleDeg), trap).straight(TRAP_RUN, trap);
   const exitEnd = t6.normal.straight(MEET_X - xOf(t6.normal.pose), { name: 'Yard exit' });
 
   // P5 on the running line, its toe facing the traffic: trailing for trains

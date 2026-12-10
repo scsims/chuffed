@@ -5,6 +5,183 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Chuffed</title>
     <link rel="stylesheet" href="/src/ui/style.css" />
+    <style>
+      /* The splash: a 1930s railway poster with a boiler pressure gauge
+         beneath it, rising as the world is built. Inline, so it shows before
+         any script has loaded. The moving parts are HTML elements animated by
+         CSS transforms, which keep running while the main thread is busy. */
+      #splash {
+        position: fixed;
+        inset: 0;
+        z-index: 950;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: radial-gradient(ellipse at 50% 40%, #2e231c 0%, #140f0c 75%);
+        transition: opacity 0.9s ease;
+      }
+      #splash.gone {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #splash .card {
+        position: relative;
+        width: min(540px, 94vw, 66vh);
+        background: #efe3c8;
+        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+        padding: 2.2%;
+        box-sizing: border-box;
+      }
+      #splash svg.poster {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      #splash .panel {
+        display: flex;
+        align-items: center;
+        gap: 5%;
+        padding: 3% 3% 1.5%;
+        border-top: 2px solid #2a1d16;
+        margin-top: 1%;
+      }
+      #splash .gauge {
+        position: relative;
+        flex: 0 0 30%;
+        aspect-ratio: 1;
+      }
+      #splash .gauge svg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      #splash .quiver {
+        position: absolute;
+        inset: 0;
+        animation: quiver 0.16s ease-in-out infinite alternate;
+      }
+      #splash .needle {
+        position: absolute;
+        left: 48.4%;
+        top: 12%;
+        width: 3.2%;
+        height: 38%;
+        background: linear-gradient(90deg, #111, #3a3a3a, #111);
+        clip-path: polygon(50% 0, 100% 100%, 0 100%);
+        transform-origin: 50% 100%;
+        transform: rotate(-135deg);
+        transition: transform 0.7s cubic-bezier(0.3, 1.4, 0.5, 1);
+      }
+      #splash .boss {
+        position: absolute;
+        left: 45%;
+        top: 45%;
+        width: 10%;
+        height: 10%;
+        border-radius: 50%;
+        background: radial-gradient(circle at 35% 35%, #f2d58c, #8a6224 70%);
+        box-shadow: 0 0 0 1px #3a2a10;
+      }
+      #splash .words {
+        flex: 1;
+        font-family: Georgia, 'Times New Roman', serif;
+        color: #2a1d16;
+      }
+      #splash .label {
+        font-family: 'Gill Sans', 'Gill Sans MT', 'Trebuchet MS', sans-serif;
+        letter-spacing: 0.25em;
+        font-size: clamp(9px, 1.6vh, 12px);
+        color: #8a3b22;
+        margin-bottom: 0.4em;
+      }
+      #splash .caption {
+        font-style: italic;
+        font-size: clamp(13px, 2.4vh, 19px);
+        min-height: 1.4em;
+      }
+      #splash button {
+        margin-top: 0.8em;
+        font-family: 'Gill Sans', 'Gill Sans MT', 'Trebuchet MS', sans-serif;
+        font-size: clamp(12px, 2vh, 16px);
+        letter-spacing: 0.3em;
+        padding: 0.6em 1.4em 0.55em 1.7em;
+        color: #efe3c8;
+        background: #1f4a33;
+        border: 0;
+        border-radius: 6px;
+        box-shadow:
+          inset 0 0 0 2px #1f4a33,
+          inset 0 0 0 4px #efe3c8,
+          0 2px 6px rgba(0, 0, 0, 0.4);
+        cursor: pointer;
+        visibility: hidden;
+        opacity: 0;
+        transition: opacity 0.5s ease, background 0.2s;
+      }
+      #splash.ready button {
+        visibility: visible;
+        opacity: 1;
+      }
+      #splash button:hover,
+      #splash button:focus-visible {
+        background: #2a6045;
+        outline: none;
+      }
+      #splash .hint {
+        font-size: clamp(10px, 1.6vh, 12px);
+        color: #6b5a48;
+        margin-top: 0.5em;
+        visibility: hidden;
+      }
+      #splash.ready .hint {
+        visibility: visible;
+      }
+      #splash .puff {
+        position: absolute;
+        width: 7%;
+        aspect-ratio: 1;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(240, 232, 220, 0.85) 0%, rgba(240, 232, 220, 0) 70%);
+        left: 24.5%;
+        top: 37.5%;
+        animation: puff 3.6s linear infinite;
+        opacity: 0;
+      }
+      #splash .puff:nth-of-type(2) {
+        animation-delay: 1.2s;
+      }
+      #splash .puff:nth-of-type(3) {
+        animation-delay: 2.4s;
+      }
+      @keyframes quiver {
+        from {
+          transform: rotate(-0.8deg);
+        }
+        to {
+          transform: rotate(0.8deg);
+        }
+      }
+      @keyframes puff {
+        0% {
+          transform: translate(0, 0) scale(0.4);
+          opacity: 0.9;
+        }
+        100% {
+          transform: translate(220%, -160%) scale(2.6);
+          opacity: 0;
+        }
+      }
+      #splash.ready .quiver {
+        animation-duration: 0.08s;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #splash .quiver,
+        #splash .puff {
+          animation: none;
+        }
+      }
+    </style>
   </head>
   <body>
     <div id="app"></div>
@@ -13,6 +190,198 @@
     <div id="signalbox"></div>
     <div id="views"></div>
     <div id="cabtip"></div>
+
+    <div id="splash" role="dialog" aria-label="Chuffed is loading">
+      <div class="card">
+        <svg class="poster" viewBox="0 0 600 690" aria-hidden="true">
+          <defs>
+            <linearGradient id="sp-sky" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#3a2d45" />
+              <stop offset="0.45" stop-color="#8f4a3a" />
+              <stop offset="0.8" stop-color="#e09a55" />
+              <stop offset="1" stop-color="#f2c27a" />
+            </linearGradient>
+            <linearGradient id="sp-water" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#5a3a30" />
+              <stop offset="1" stop-color="#1e1512" />
+            </linearGradient>
+            <clipPath id="sp-frame"><rect x="0" y="0" width="600" height="520" /></clipPath>
+          </defs>
+          <g clip-path="url(#sp-frame)">
+            <rect width="600" height="520" fill="url(#sp-sky)" />
+            <!-- The sun going down through the smoke. -->
+            <circle cx="430" cy="300" r="50" fill="#f6cf86" />
+            <path d="M330 250 q60 -14 120 0 t130 -4 v14 q-70 10 -130 2 t-120 2z" fill="#c9764a" opacity="0.55" />
+            <!-- Moorland beyond the town. -->
+            <path d="M0 300 q90 -40 180 -18 t170 -8 t160 -20 t90 10 v80 h-600z" fill="#6a4644" />
+            <!-- Smoke drifting east from the chimneys. -->
+            <path d="M262 92 q30 -26 80 -18 q50 8 90 -10 q40 -16 90 4 q-40 22 -90 14 q-50 -6 -90 16 q-40 18 -80 -6z" fill="#4c3d4a" opacity="0.7" />
+            <path d="M478 150 q30 -18 60 -8 q30 10 62 -6 v18 q-34 14 -62 4 q-30 -10 -60 -8z" fill="#4c3d4a" opacity="0.6" />
+            <!-- The mill, lit for the night shift, its chimney and engine house. -->
+            <rect x="52" y="196" width="180" height="150" fill="#3a2520" />
+            <rect x="60" y="186" width="20" height="12" fill="#3a2520" />
+            <g fill="#f0b35a">
+              <rect x="64" y="208" width="10" height="14" /><rect x="86" y="208" width="10" height="14" /><rect x="130" y="208" width="10" height="14" /><rect x="152" y="208" width="10" height="14" /><rect x="196" y="208" width="10" height="14" />
+              <rect x="64" y="236" width="10" height="14" /><rect x="108" y="236" width="10" height="14" /><rect x="130" y="236" width="10" height="14" /><rect x="174" y="236" width="10" height="14" /><rect x="218" y="236" width="10" height="14" />
+              <rect x="86" y="264" width="10" height="14" /><rect x="108" y="264" width="10" height="14" /><rect x="152" y="264" width="10" height="14" /><rect x="196" y="264" width="10" height="14" /><rect x="218" y="264" width="10" height="14" />
+              <rect x="64" y="292" width="10" height="14" /><rect x="130" y="292" width="10" height="14" /><rect x="152" y="292" width="10" height="14" /><rect x="174" y="292" width="10" height="14" />
+            </g>
+            <polygon points="246,346 250,100 262,100 266,346" fill="#2e1d19" />
+            <rect x="246" y="92" width="20" height="10" fill="#2e1d19" />
+            <polygon points="466,346 470,158 480,158 484,346" fill="#2e1d19" />
+            <rect x="465" y="151" width="20" height="8" fill="#2e1d19" />
+            <!-- Terraced rows climbing away, chimney pots along the ridges. -->
+            <path d="M270 352 v-22 l26 -14 l26 14 v-6 l130 0 v6 l24 -12 l24 12 h100 v22z" fill="#2a1b18" />
+            <g fill="#2a1b18">
+              <rect x="336" y="318" width="6" height="8" /><rect x="362" y="318" width="6" height="8" /><rect x="388" y="318" width="6" height="8" /><rect x="414" y="318" width="6" height="8" /><rect x="440" y="318" width="6" height="8" />
+              <rect x="510" y="322" width="6" height="8" /><rect x="536" y="322" width="6" height="8" /><rect x="562" y="322" width="6" height="8" />
+            </g>
+            <g fill="#e9a356">
+              <rect x="350" y="336" width="5" height="6" /><rect x="402" y="336" width="5" height="6" /><rect x="526" y="338" width="5" height="6" />
+            </g>
+            <!-- The viaduct striding across the valley. -->
+            <rect x="0" y="378" width="600" height="18" fill="#5e2a1d" />
+            <rect x="0" y="374" width="600" height="5" fill="#3a1a12" />
+            <path
+              d="M0 396 h600 v134 h-14 v-74 a40 40 0 0 0 -80 0 v74 h-20 v-74 a40 40 0 0 0 -80 0 v74 h-20 v-74 a40 40 0 0 0 -80 0 v74 h-20 v-74 a40 40 0 0 0 -80 0 v74 h-20 v-74 a40 40 0 0 0 -80 0 v74 h-20 v-74 a40 40 0 0 0 -80 0 v74 h-6z"
+              fill="#6e3424"
+            />
+            <g fill="#4e2216">
+              <rect x="86" y="396" width="20" height="124" /><rect x="186" y="396" width="20" height="124" /><rect x="286" y="396" width="20" height="124" /><rect x="386" y="396" width="20" height="124" /><rect x="486" y="396" width="20" height="124" />
+            </g>
+            <!-- A tank engine and three coaches crossing, westbound. -->
+            <g fill="#151010">
+              <rect x="300" y="350" width="74" height="24" rx="3" />
+              <rect x="380" y="350" width="74" height="24" rx="3" />
+              <rect x="460" y="350" width="74" height="24" rx="3" />
+              <rect x="134" y="352" width="44" height="18" />
+              <rect x="178" y="340" width="32" height="30" />
+              <rect x="174" y="336" width="40" height="6" rx="3" />
+              <rect x="210" y="350" width="22" height="20" />
+              <rect x="146" y="340" width="10" height="14" />
+              <rect x="144" y="336" width="14" height="5" />
+              <rect x="160" y="344" width="10" height="9" rx="4" />
+              <rect x="126" y="364" width="112" height="8" />
+              <circle cx="152" cy="374" r="6" /><circle cx="172" cy="374" r="6" /><circle cx="192" cy="374" r="6" />
+            </g>
+            <g fill="#f0b35a">
+              <rect x="306" y="355" width="62" height="5" /><rect x="386" y="355" width="62" height="5" /><rect x="466" y="355" width="62" height="5" />
+              <rect x="184" y="344" width="8" height="7" />
+            </g>
+            <!-- Steam laid back along the train. -->
+            <path d="M150 336 q-6 -14 10 -22 q14 -10 30 -2 q20 -10 40 2 q24 -6 40 8 q30 -2 44 12 q-30 4 -56 -2 q-30 8 -58 -2 q-30 8 -50 6z" fill="#e8dccb" opacity="0.85" />
+            <!-- The canal under the arches, catching the last of the light. -->
+            <rect x="0" y="470" width="600" height="50" fill="url(#sp-water)" />
+            <g fill="#e9a356" opacity="0.7">
+              <rect x="410" y="478" width="44" height="2" /><rect x="400" y="486" width="64" height="2" /><rect x="418" y="494" width="30" height="2" />
+            </g>
+            <rect x="0" y="512" width="600" height="8" fill="#1a110e" />
+          </g>
+          <rect x="0" y="0" width="600" height="520" fill="none" stroke="#2a1d16" stroke-width="4" />
+          <text x="300" y="604" text-anchor="middle" font-family="'Gill Sans', 'Gill Sans MT', 'Trebuchet MS', sans-serif" font-size="76" font-weight="600" letter-spacing="14" fill="#2a1d16">CHUFFED</text>
+          <text x="300" y="646" text-anchor="middle" font-family="'Gill Sans', 'Gill Sans MT', 'Trebuchet MS', sans-serif" font-size="17" letter-spacing="6" fill="#8a3b22">STEAM IN THE MILL TOWNS · 1934</text>
+        </svg>
+        <div class="puff"></div>
+        <div class="puff"></div>
+        <div class="puff"></div>
+        <div class="panel">
+          <div class="gauge">
+            <svg id="splash-dial" viewBox="-70 -70 140 140" aria-hidden="true">
+              <defs>
+                <radialGradient id="sp-brass" cx="0.35" cy="0.3" r="0.8">
+                  <stop offset="0" stop-color="#f6dc96" />
+                  <stop offset="0.55" stop-color="#b48234" />
+                  <stop offset="1" stop-color="#5a3c12" />
+                </radialGradient>
+              </defs>
+              <circle r="68" fill="url(#sp-brass)" />
+              <circle r="58" fill="#f6f0e1" stroke="#5a3c12" stroke-width="1.5" />
+              <g id="splash-ticks"></g>
+              <text y="20" text-anchor="middle" font-family="Georgia, serif" font-size="8" letter-spacing="1.5" fill="#2a1d16">STEAM</text>
+              <text y="45" text-anchor="middle" font-family="Georgia, serif" font-size="5.5" letter-spacing="0.6" fill="#2a1d16">LB. PER SQ. IN.</text>
+            </svg>
+            <div class="quiver"><div class="needle"></div></div>
+            <div class="boss"></div>
+          </div>
+          <div class="words">
+            <div class="label">RAISING STEAM</div>
+            <div class="caption" id="splash-caption">Coaling up…</div>
+            <button id="splash-go" type="button">RIGHT AWAY</button>
+            <div class="hint">or press Enter</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      // The splash's gauge: its dial, and how the game reports progress to it.
+      (function () {
+        const NS = 'http://www.w3.org/2000/svg';
+        const RED_LINE = 175;
+        const angle = (psi) => -135 + (psi / 200) * 270;
+        const ticks = document.getElementById('splash-ticks');
+        const el = (name, attrs, text) => {
+          const e = document.createElementNS(NS, name);
+          for (const k in attrs) e.setAttribute(k, attrs[k]);
+          if (text) e.textContent = text;
+          ticks.appendChild(e);
+          return e;
+        };
+        // The red arc, from the blowing-off pressure to the top of the scale.
+        const arc = (r, a0, a1) => {
+          const p = (a) => [r * Math.sin((a * Math.PI) / 180), -r * Math.cos((a * Math.PI) / 180)];
+          const [x0, y0] = p(a0);
+          const [x1, y1] = p(a1);
+          return 'M' + x0 + ' ' + y0 + ' A' + r + ' ' + r + ' 0 0 1 ' + x1 + ' ' + y1;
+        };
+        el('path', { d: arc(50, angle(RED_LINE), angle(200)), fill: 'none', stroke: '#b3261e', 'stroke-width': 6 });
+        for (let psi = 0; psi <= 200; psi += 10) {
+          const a = (angle(psi) * Math.PI) / 180;
+          const major = psi % 50 === 0;
+          const r0 = major ? 44 : 48;
+          el('line', { x1: r0 * Math.sin(a), y1: -r0 * Math.cos(a), x2: 54 * Math.sin(a), y2: -54 * Math.cos(a), stroke: '#2a1d16', 'stroke-width': major ? 2 : 1 });
+          if (major) el('text', { x: 35 * Math.sin(a), y: -35 * Math.cos(a) + 3.5, 'text-anchor': 'middle', 'font-family': 'Georgia, serif', 'font-size': 9, fill: '#2a1d16' }, String(psi));
+        }
+
+        const splash = document.getElementById('splash');
+        const needle = splash.querySelector('.needle');
+        const caption = document.getElementById('splash-caption');
+        const go = document.getElementById('splash-go');
+        const set = (fraction, text) => {
+          needle.style.transform = 'rotate(' + angle(Math.max(0, Math.min(1, fraction)) * RED_LINE) + 'deg)';
+          if (text) caption.textContent = text;
+        };
+        // A touch of pressure while the game itself downloads.
+        requestAnimationFrame(() => set(0.05));
+
+        window.chuffedSplash = {
+          progress: set,
+          // Full pressure: wait for the driver to give the right away, then clear.
+          ready() {
+            set(1, 'Blowing off at 175 lb. All aboard!');
+            splash.classList.add('ready');
+            go.focus();
+            return new Promise((resolve) => {
+              const start = () => {
+                window.removeEventListener('keydown', onKey, true);
+                splash.classList.add('gone');
+                setTimeout(() => splash.remove(), 1000);
+                resolve();
+              };
+              const onKey = (e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  start();
+                }
+              };
+              window.addEventListener('keydown', onKey, true);
+              go.addEventListener('click', start, { once: true });
+            });
+          },
+        };
+      })();
+    </script>
     <script>
       // Show the first error on screen rather than leaving a blank sky: a
       // failed start (or a half-saved file in a dev reload) says why.
@@ -25,7 +394,7 @@
           box.id = 'fatal';
           box.style.cssText =
             'position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);max-width:640px;padding:18px 22px;background:#2a2219;color:#efe3c8;font:14px/1.5 Georgia,serif;border:1px solid #6b5a40;z-index:1000;white-space:pre-wrap';
-          box.textContent = 'Chuffed stopped with an error:' + String.fromCharCode(10, 10) + message + String.fromCharCode(10, 10);
+          box.textContent = 'Chuffed stopped with an error:\n\n' + message + '\n\n';
           const again = document.createElement('button');
           again.textContent = 'Reload';
           again.onclick = function () {

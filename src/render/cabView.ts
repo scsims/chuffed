@@ -127,6 +127,11 @@ export class CabInput {
     dom.addEventListener('contextmenu', (e) => this.view.inCab && e.preventDefault());
   }
 
+  /** Whether the pointer is on one of the cab's controls. */
+  over(e: PointerEvent): boolean {
+    return this.view.inCab && this.pick(e) !== null;
+  }
+
   private pick(e: PointerEvent | WheelEvent): { control: CabControl; object: THREE.Object3D } | null {
     const r = this.dom.getBoundingClientRect();
     this.ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);

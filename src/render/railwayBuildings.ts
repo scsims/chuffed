@@ -666,7 +666,8 @@ export function createYardLamps(frame: SmallYard['frame']): THREE.Group {
     p.bar('iron', [x, YARD_LAMP.height - 0.6, Z(z) - 0.4], [x, YARD_LAMP.height - 0.6, Z(z) + 0.4], 0.04); // ladder bar
     p.lantern([x, YARD_LAMP.height + 0.3, Z(z)], 0.13, 8, 2.4);
   };
-  for (let x = -95; x <= 320; x += YARD_LAMP.spacing) post(x, -6.75);
+  // None over the trap siding, which angles across this row from T6.
+  for (let x = -95; x <= 320; x += YARD_LAMP.spacing) if (x < 150 || x > 215) post(x, -6.75);
   for (let x = 20; x <= 262; x += YARD_LAMP.spacing) {
     if (x > GOODS_SHED.x0 - 6 && x < GOODS_SHED.x1 + 6) continue;
     post(x, 21.6);

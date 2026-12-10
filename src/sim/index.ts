@@ -11,6 +11,7 @@ export * from './rolling/water';
 export * from './signalling/SignalBox';
 export * from './signalling/Signalman';
 export * from './signalling/blackbrook';
+export * from './signalling/handWork';
 export * from './steam/steamTables';
 export * from './steam/SteamLocomotive';
 export * from './steam/AutoFireman';

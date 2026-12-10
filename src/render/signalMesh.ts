@@ -38,8 +38,13 @@ interface SignalView {
   angle: number;
 }
 
+/** An invisible box round each signal, for clicking it in the world. */
+const HIT_MATERIAL = new THREE.MeshBasicMaterial({ visible: false });
+
 export class SignalViews {
   readonly group = new THREE.Group();
+  /** Something to click for each signal: post, arm and lamp together. */
+  readonly hits: Array<{ spec: SignalSpec; object: THREE.Object3D }> = [];
   private readonly views: SignalView[];
 
   constructor(
@@ -59,6 +64,15 @@ export class SignalViews {
       root.position.set(pose.x + left.x * offset, pose.y, pose.z + left.z * offset);
       this.group.add(root);
       const view = spec.kind === 'shunt' ? buildDisc(root) : buildSemaphore(root, spec);
+      // Local x is to the left of the line, where the arm points.
+      const height = spec.kind === 'shunt' ? 1.3 : spec.smallArm ? 5 : 8;
+      const hit = new THREE.Mesh(
+        spec.kind === 'shunt' ? new THREE.BoxGeometry(1.1, height, 1) : new THREE.BoxGeometry(2.6, height, 1.2),
+        HIT_MATERIAL,
+      );
+      hit.position.set(spec.kind === 'shunt' ? 0 : 0.6, height / 2, 0);
+      root.add(hit);
+      this.hits.push({ spec, object: hit });
       return { spec, ...view, angle: 0 };
     });
   }

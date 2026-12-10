@@ -1,8 +1,12 @@
 import * as THREE from 'three/webgpu';
+import { ready, stage } from './ui/splash';
 import {
   AutoFireman,
   BRAKE_VAN_20T,
   buildYardBox,
+  leverFor,
+  workPoints,
+  workSignal,
   JINTY,
   LMS_BRAKE_THIRD,
   LMS_THIRD,
@@ -40,6 +44,7 @@ import { createIndustry } from './render/industryMesh';
 import { createTerrain } from './render/terrainMesh';
 import { createRoadVehicles } from './render/roadVehicleMesh';
 import { createSignalBoxBuilding, SignalViews } from './render/signalMesh';
+import { pointsHitBoxes, WorldPicker } from './render/worldPick';
 import { createRailwayMesh } from './render/railwayMesh';
 import { createBoundaries } from './render/boundaryMesh';
 import { createGoodsShedMesh, createTerminusMesh, createWaterTower, createYardLamps } from './render/railwayBuildings';
@@ -62,12 +67,15 @@ import { NetworkMap } from './ui/networkMap';
  */
 
 // The same seed always builds the same railway and city (?seed=N for another).
+await stage(0.12, 'Laying the permanent way…');
 const seed = Number(new URLSearchParams(location.search).get('seed') ?? 1930);
 const network = generateNetwork(seed);
 const { track } = network;
 const railway = new Railway(track);
 /** Each yard with its signal box and signalman, west to east. */
 const yards = network.yards.map((y) => ({ name: y.name, layout: y.layout, ...buildYardBox(railway, y.layout, `${y.name} Sidings`) }));
+/** Every box on the line, for working points by their levers. */
+const boxes = yards.map((y) => y.box);
 const home = yards[0]!;
 type Yard = (typeof yards)[number];
 
@@ -138,9 +146,11 @@ railway.placeRake({ seg: network.docks.quays.south, s: 90, dir: 1 }, [
 
 // ---- Scene ------------------------------------------------------------------
 
+await stage(0.2, 'Polishing the brasswork…');
 const world = await createWorld(document.getElementById('app')!);
 const STOCK_REFLECTION = 0.45;
 setStockEnvironment(world.environment, STOCK_REFLECTION);
+await stage(0.3, 'Ballasting the line…');
 const trackMesh = createTrackMesh(track, network.yards.map((y) => y.layout.frame));
 world.scene.add(trackMesh.group);
 world.scene.add(createRailwayMesh(network));
@@ -216,6 +226,7 @@ drawViewButtons();
 const couplingViews = new CouplingViews();
 world.scene.add(couplingViews.group);
 // The city round the railway, out to near the line's ends.
+await stage(0.42, 'Raising the town…');
 const lineXs = network.centreline.map((p) => p.x);
 const city = generateCity({
   seed,
@@ -230,12 +241,14 @@ network.terrain.setCanal(city.canal.path);
 const groundAt = (x: number, z: number) => network.terrain.heightAt(x, z);
 world.scene.add(createTerrain(network.terrain));
 city.buildings.push(...network.buildings);
+await stage(0.6, 'Building the mills…');
 world.scene.add(createCityMesh(city));
 world.scene.add(createStreetLamps(city));
 world.scene.add(createBridges([...network.bridges, ...city.bridges]));
 world.scene.add(createIndustry(city, groundAt));
 // Weeds and scrub; carts, lorries and the like at the kerbs, in the yards' cart roads and along the dock road.
 // Each is split into chunks, shown only near the camera.
+await stage(0.74, 'Sowing the lineside…');
 const scattered = [
   ...createVegetation(
     planVegetation({ city, rail: sampleTrack(track, 3), reserved: network.reserved, yards: yards.map((y) => y.layout.frame), rng: mulberry32(seed ^ 0x9ee7), ground: groundAt }),
@@ -256,6 +269,32 @@ const signalViews = yards.map((y) => {
   return views;
 });
 
+// Points and signals can be worked by clicking them where they stand.
+const worldPicker = new WorldPicker(
+  world.renderer.domElement,
+  world.camera,
+  [
+    ...pointsHitBoxes(track).map(({ id, object }) => ({
+      object,
+      describe: () => {
+        const by = leverFor(boxes, id);
+        const how = by ? `${by.box.name} lever ${by.lever.number}` : 'hand points';
+        return `${id} (${how}): lying ${track.points(id).setting}. Click to move over`;
+      },
+      act: () => note(workPoints(railway, boxes, id).text),
+    })),
+    ...yards.flatMap((y, i) =>
+      signalViews[i]!.hits.map(({ spec, object }) => ({
+        object,
+        describe: () => `${y.box.name}: ${spec.lever} ${spec.name}, ${y.box.isOff(spec) ? 'off' : 'on'}. Click to ${y.box.isOff(spec) ? 'put it back' : 'clear it'}`,
+        act: () => note(workSignal(y.box, spec).text),
+      })),
+    ),
+  ],
+  document.getElementById('cabtip')!,
+  (e) => cabInput.over(e),
+);
+
 const marker = new THREE.Mesh(
   new THREE.ConeGeometry(0.4, 0.9, 12),
   new THREE.MeshStandardMaterial({ color: 0xf2c35b, emissive: 0x7a5a10 }),
@@ -274,7 +313,13 @@ const citySmoke = new CitySmoke(particles, city.chimneys, city.vents);
 const traffic = new Traffic(railway, { boxes: yards.map((y) => y.box), routes: passengerRoutes(network) });
 
 // ---- The map of the line ------------------------------------------------------
-const networkMap = new NetworkMap(network, railway, yards.map((y) => y.box));
+const networkMap = new NetworkMap(
+  network,
+  railway,
+  yards.map((y) => y.box),
+  yards.map((y) => ({ name: y.name, frame: y.layout.frame, box: y.box })),
+  (text) => note(text),
+);
 document.body.appendChild(networkMap.element);
 let mapRedraw = 0;
 /** Every vehicle of a passenger train: their knocks and engine news aren't the player's business. */
@@ -525,10 +570,7 @@ window.addEventListener('keydown', (e) => {
       break;
     default: {
       const id = e.code.startsWith('Digit') ? nearestYard().layout.ladder[Number(e.code.slice(5))] : undefined;
-      if (id && !e.repeat) {
-        const r = railway.throwPoints(id);
-        note(r.ok ? `${id} thrown to ${r.setting}` : `Can't throw ${r.reason}`);
-      }
+      if (id && !e.repeat) note(workPoints(railway, boxes, id).text);
     }
   }
 });
@@ -622,15 +664,26 @@ const footplate = document.getElementById('footplate')!;
 const signalboxPanel = document.getElementById('signalbox')!;
 
 // Handle for poking at the simulation from the browser console during development.
-if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine, sound, particles, yards, network, world, signalViews, city, traffic, cab, cabCamera } });
+if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine, sound, particles, yards, network, world, signalViews, city, traffic, cab, cabCamera, worldPicker } });
 
 // ---- Loop -------------------------------------------------------------------
+
+// Compile the shaders now, behind the splash, rather than stalling the first frames.
+await stage(0.86, 'Raising steam…');
+try {
+  await world.renderer.compileAsync(world.scene, world.camera);
+} catch (e) {
+  console.warn('Shaders not compiled ahead', e);
+}
+// The clock stands still until the player gives the right away.
+let started = false;
+void ready().then(() => (started = true));
 
 let last = performance.now();
 let hudTimer = 0;
 world.renderer.setAnimationLoop(() => {
   const now = performance.now();
-  const dt = Math.min((now - last) / 1000, 0.1);
+  const dt = started ? Math.min((now - last) / 1000, 0.1) : 0;
   last = now;
 
   const c = loco.controls!;
