@@ -11,8 +11,11 @@ import { RAIL_TOP } from './trackMesh';
 export type ViewMode = 'outside' | 'driver' | 'fireman';
 
 const C = JINTY_CAB;
-/** Standing at your place, eyes about 5 ft 6 in above the boards. */
-const STANDING = { x: -3.1, y: C.floor + 1.66, z: 0.7 };
+/**
+ * Standing at your place, head up to the spectacle: level with the middle of
+ * the lookout and in line with it, so the road ahead shows past the boiler.
+ */
+const STANDING = { x: -3.1, y: C.lookout.y + 0.01, z: C.lookout.z };
 /** Leaning out through the cab side opening, head clear of the sheet. */
 const LEANING = { x: -2.25, y: C.floor + 1.62, z: C.halfWidth + 0.52 };
 const CAB_FOV = 68;
