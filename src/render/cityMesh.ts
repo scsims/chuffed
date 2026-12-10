@@ -3,6 +3,7 @@ import type { Allotments, Building, City, Material, Park, Vec2 } from '../world'
 import { signAtlas, signUV } from './signs';
 import { createLamps, GASLIGHT, glowAtNight, windowGlow, type Lamp } from './lighting';
 import { normalMap } from './surfaceDetail';
+import { Chunked } from './chunks';
 import { grimyColour } from './grime';
 
 /**
@@ -348,7 +349,11 @@ const LAMP_HEIGHT = 3.9;
  * Gas lamps on every street corner and every so often between: iron posts
  * with a lantern on top, lit at dusk.
  */
-export function createStreetLamps(city: City): THREE.Group {
+/**
+ * The street lamps. There are thousands, so the posts and lanterns come in
+ * chunks drawn only within sight; their glows at night are always there.
+ */
+export function createStreetLamps(city: City): { group: THREE.Group; update(camera: THREE.Vector3): void } {
   const spots: Vec2[] = [];
   for (const block of city.blocks) {
     const c = block.corners;
@@ -374,24 +379,30 @@ export function createStreetLamps(city: City): THREE.Group {
   const cap = new THREE.ConeGeometry(0.26, 0.22, 4).rotateY(Math.PI / 4).translate(0, LAMP_HEIGHT + 0.3, 0);
   const iron = new THREE.MeshStandardMaterial({ color: 0x22282a, roughness: 0.6, metalness: 0.3 });
   const lantern = glowAtNight(new THREE.MeshStandardMaterial({ color: 0xd9d2bc, roughness: 0.3 }), GASLIGHT, 2.2);
-  const posts = new THREE.InstancedMesh(post, iron, spots.length);
-  const caps = new THREE.InstancedMesh(cap, iron, spots.length);
-  const glass = new THREE.InstancedMesh(new THREE.BoxGeometry(0.3, 0.42, 0.3).translate(0, LAMP_HEIGHT, 0), lantern, spots.length);
+  const box = new THREE.BoxGeometry(0.3, 0.42, 0.3).translate(0, LAMP_HEIGHT, 0);
   const m = new THREE.Matrix4();
-  const lamps: Lamp[] = [];
-  spots.forEach((p, i) => {
-    m.makeTranslation(p.x, 0.12, p.z);
-    posts.setMatrixAt(i, m);
-    caps.setMatrixAt(i, m);
-    glass.setMatrixAt(i, m);
-    lamps.push({ x: p.x, y: LAMP_HEIGHT + 0.12, z: p.z, ground: 0.12, halo: 2, pool: 5 });
-  });
-  for (const mesh of [posts, caps, glass]) {
-    mesh.computeBoundingSphere();
-    group.add(mesh);
-  }
-  group.add(createLamps(lamps));
-  return group;
+  const standards = new Chunked(
+    'street lamps:standards',
+    spots,
+    (list) =>
+      (
+        [
+          [post, iron],
+          [cap, iron],
+          [box, lantern],
+        ] as const
+      ).map(([geometry, material]) => {
+        const mesh = new THREE.InstancedMesh(geometry, material, list.length);
+        list.forEach((k, i) => mesh.setMatrixAt(i, m.makeTranslation(spots[k]!.x, 0.12, spots[k]!.z)));
+        mesh.computeBoundingSphere();
+        return mesh;
+      }),
+    200,
+    520,
+  );
+  group.add(standards.group);
+  group.add(createLamps(spots.map((p): Lamp => ({ x: p.x, y: LAMP_HEIGHT + 0.12, z: p.z, ground: 0.12, halo: 2, pool: 5 }))));
+  return { group, update: (camera) => standards.update(camera) };
 }
 
 /** Metres of street to one tile of the setts and flags textures. */

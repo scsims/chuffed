@@ -40,6 +40,9 @@ const BALLAST_PROFILE: Array<{ at: number; h: number; tint: [number, number, num
 /** Unit vector to the right of a heading, in the ground plane. */
 const rightOf = (heading: number) => ({ x: -Math.sin(heading), z: Math.cos(heading) });
 
+/** Rails are drawn in blocks this size, m, each segment in the block its middle falls in. */
+const RAIL_BLOCK = 300;
+
 function samplePath(track: Track, segId: number): Pose[] {
   const seg = track.segment(segId);
   const straight = seg.geometry.shape.kind === 'straight';
@@ -208,7 +211,10 @@ function ballastGeometry(paths: Pose[][]): THREE.BufferGeometry {
  * the running lines; and for each yard (given by its frame) its own ground of
  * ash, in which its roads are laid instead.
  */
-export function createTrackMesh(track: Track, yards: Array<SmallYard['frame']> = []): { group: THREE.Group; update(camera: THREE.Vector3): void } {
+export function createTrackMesh(
+  track: Track,
+  yards: Array<SmallYard['frame']> = [],
+): { group: THREE.Group; update(camera: THREE.Vector3): void; /** Every material the track is drawn with. */ materials: THREE.Material[] } {
   const group = new THREE.Group();
   group.name = 'track';
   const paths = track.segments.map((s) => samplePath(track, s.id));
@@ -225,13 +231,33 @@ export function createTrackMesh(track: Track, yards: Array<SmallYard['frame']> =
 
   // Rails: bullhead rail in its true section, the crown bright where the
   // wheels run, the rest brown with rust.
+  // In blocks, so the renderer can skip those out of view rather than drawing
+  // every rail on the line each frame.
   const halfGauge = STANDARD_GAUGE / 2 + RAIL_HEAD_WIDTH / 2;
-  const railPart = (part: 'head' | 'sides') =>
-    buildGeometry((out) => {
-      for (const path of paths) for (const side of [-1, 1]) addRail(out, path, side * halfGauge, part);
-    });
-  group.add(new THREE.Mesh(railPart('head'), new THREE.MeshStandardMaterial({ color: 0x9c978f, metalness: 0.85, roughness: 0.3 })));
-  group.add(new THREE.Mesh(railPart('sides'), new THREE.MeshStandardMaterial({ color: 0x5e4535, metalness: 0.25, roughness: 0.85 })));
+  const blocks = new Map<string, Pose[][]>();
+  for (const path of paths) {
+    const a = path[0]!;
+    const b = path[path.length - 1]!;
+    const key = `${Math.floor((a.x + b.x) / 2 / RAIL_BLOCK)},${Math.floor((a.z + b.z) / 2 / RAIL_BLOCK)}`;
+    const list = blocks.get(key);
+    if (list) list.push(path);
+    else blocks.set(key, [path]);
+  }
+  const railMaterials = {
+    head: new THREE.MeshStandardNodeMaterial({ color: 0x9c978f, metalness: 0.85, roughness: 0.3 }),
+    sides: new THREE.MeshStandardNodeMaterial({ color: 0x5e4535, metalness: 0.25, roughness: 0.85 }),
+  };
+  for (const block of blocks.values()) {
+    for (const part of ['head', 'sides'] as const) {
+      const g = buildGeometry((out) => {
+        for (const path of block) for (const side of [-1, 1]) addRail(out, path, side * halfGauge, part);
+      });
+      g.computeBoundingSphere();
+      const mesh = new THREE.Mesh(g, railMaterials[part]);
+      mesh.name = `rails:${part}`;
+      group.add(mesh);
+    }
+  }
 
   // Sleepers: one instanced box per sleeper, each weathered its own way.
   const placements: Pose[] = [];
@@ -262,7 +288,7 @@ export function createTrackMesh(track: Track, yards: Array<SmallYard['frame']> =
   // The chairs holding the rails, on every sleeper: small, many and only
   // worth drawing near the camera, so in chunks shown by distance.
   const chairGeometry = chairsGeometry(halfGauge);
-  const chairMaterial = new THREE.MeshStandardMaterial({ color: 0x3b2e27, roughness: 0.9, metalness: 0.3 });
+  const chairMaterial = new THREE.MeshStandardNodeMaterial({ color: 0x3b2e27, roughness: 0.9, metalness: 0.3 });
   const chairs = new Chunked(
     'track:chairs',
     placements,
@@ -275,14 +301,15 @@ export function createTrackMesh(track: Track, yards: Array<SmallYard['frame']> =
       mesh.computeBoundingSphere();
       return [mesh];
     },
-    80,
-    150,
+    // Small things: only drawn close to, where you can make them out.
+    50,
+    90,
   );
   group.add(chairs.group);
 
   // Buffer stops at every end of the line.
-  const beamMat = new THREE.MeshStandardMaterial({ color: 0x8a2a1e, roughness: 0.8 });
-  const timberMat = new THREE.MeshStandardMaterial({ color: 0x3a2c22, roughness: 1 });
+  const beamMat = new THREE.MeshStandardNodeMaterial({ color: 0x8a2a1e, roughness: 0.8 });
+  const timberMat = new THREE.MeshStandardNodeMaterial({ color: 0x3a2c22, roughness: 1 });
   for (const seg of track.segments) {
     for (const end of ['A', 'B'] as const) {
       const ref = { seg: seg.id, end };
@@ -300,5 +327,9 @@ export function createTrackMesh(track: Track, yards: Array<SmallYard['frame']> =
     }
   }
 
-  return { group, update: (camera) => chairs.update(camera) };
+  const materials = new Set<THREE.Material>([chairMaterial]);
+  group.traverse((o) => {
+    if (o instanceof THREE.Mesh) materials.add(o.material as THREE.Material);
+  });
+  return { group, update: (camera) => chairs.update(camera), materials: [...materials] };
 }

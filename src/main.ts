@@ -42,6 +42,8 @@ import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
 import { createTerrain } from './render/terrainMesh';
+import { shadeTunnels } from './render/tunnelShade';
+import { freeze } from './render/freeze';
 import { createRoadVehicles } from './render/roadVehicleMesh';
 import { createSignalBoxBuilding, SignalViews } from './render/signalMesh';
 import { pointsHitBoxes, WorldPicker } from './render/worldPick';
@@ -152,16 +154,16 @@ const STOCK_REFLECTION = 0.45;
 setStockEnvironment(world.environment, STOCK_REFLECTION);
 await stage(0.3, 'Ballasting the line…');
 const trackMesh = createTrackMesh(track, network.yards.map((y) => y.layout.frame));
-world.scene.add(trackMesh.group);
-world.scene.add(createRailwayMesh(network));
-world.scene.add(createTerminusMesh(network.terminus));
+world.scene.add(freeze(trackMesh.group));
+world.scene.add(freeze(createRailwayMesh(network)));
+world.scene.add(freeze(createTerminusMesh(network.terminus)));
 const waterColumns = createWaterColumns(network.waterColumns);
-world.scene.add(waterColumns.group, createWaterTower(network.waterTower));
-for (const y of network.yards) world.scene.add(createGoodsShedMesh(y.layout.frame), createYardLamps(y.layout.frame));
+world.scene.add(waterColumns.group, freeze(createWaterTower(network.waterTower)));
+for (const y of network.yards) world.scene.add(freeze(createGoodsShedMesh(y.layout.frame)), freeze(createYardLamps(y.layout.frame)));
 // The river and the docks, let down into the ground.
 world.cutGround(network.docks.water);
 const water = createWater(network.docks);
-world.scene.add(water.group, createDocksMesh(network.docks, seed));
+world.scene.add(freeze(water.group), freeze(createDocksMesh(network.docks, seed)));
 const views = new Map<Vehicle, VehicleView>();
 function addView(v: Vehicle) {
   // A brake coach's van goes at the end away from the rest of its set.
@@ -178,6 +180,21 @@ railway.vehicles.forEach(addView);
 
 const locoRoot = views.get(loco)!.root;
 const cab = new Cab(loco, locoRoot.children[0]!, (text) => note(text));
+/**
+ * The footplate's fittings are a hundred-odd small parts, too small to make
+ * out from any distance: they're only drawn when you're near or aboard.
+ * (Its lights stay: switching a light on or off would rebuild every material.)
+ */
+const CAB_DETAIL_RANGE = 30;
+const cabDetail = new THREE.Group();
+cabDetail.add(
+  ...cab.group.children.filter((o) => {
+    let light = false;
+    o.traverse((x) => (light ||= x instanceof THREE.Light));
+    return !light;
+  }),
+);
+cab.group.add(cabDetail);
 const cabCamera = new CabCamera();
 const cabInput = new CabInput(world.renderer.domElement, world.camera, cab, cabCamera, document.getElementById('cabtip')!);
 /** Where the orbiting camera sat relative to its target before climbing aboard. */
@@ -239,13 +256,17 @@ const city = generateCity({
 });
 network.terrain.setCanal(city.canal.path);
 const groundAt = (x: number, z: number) => network.terrain.heightAt(x, z);
-world.scene.add(createTerrain(network.terrain));
+const terrainMesh = createTerrain(network.terrain);
+world.scene.add(freeze(terrainMesh.group));
+// Dark inside the tunnels: the lining and the track through them.
+shadeTunnels(network.terrain, world.scene.fog as THREE.Fog, [terrainMesh.lining, ...trackMesh.materials]);
 city.buildings.push(...network.buildings);
 await stage(0.6, 'Building the mills…');
-world.scene.add(createCityMesh(city));
-world.scene.add(createStreetLamps(city));
-world.scene.add(createBridges([...network.bridges, ...city.bridges]));
-world.scene.add(createIndustry(city, groundAt));
+world.scene.add(freeze(createCityMesh(city)));
+const streetLamps = createStreetLamps(city);
+world.scene.add(freeze(streetLamps.group));
+world.scene.add(freeze(createBridges([...network.bridges, ...city.bridges])));
+world.scene.add(freeze(createIndustry(city, groundAt)));
 // Weeds and scrub; carts, lorries and the like at the kerbs, in the yards' cart roads and along the dock road.
 // Each is split into chunks, shown only near the camera.
 await stage(0.74, 'Sowing the lineside…');
@@ -259,13 +280,13 @@ const scattered = [
   })(),  // The railway's boundary: fences and walls keeping the public off the line.
   createBoundaries(planBoundaries(network, city)),
 ];
-for (const c of scattered) world.scene.add(c.group);
+for (const c of scattered) world.scene.add(freeze(c.group));
 const signalViews = yards.map((y) => {
   const views = new SignalViews(y.box, track);
   world.scene.add(views.group);
   // The box stands across the main from its yard, looking over the junction.
   const at = y.layout.box;
-  world.scene.add(createSignalBoxBuilding(y.box.name, at.x, at.z, radToDeg(Math.PI - at.heading)));
+  world.scene.add(freeze(createSignalBoxBuilding(y.box.name, at.x, at.z, radToDeg(Math.PI - at.heading))));
   return views;
 });
 
@@ -739,6 +760,7 @@ world.renderer.setAnimationLoop(() => {
   }
   citySmoke.update(dt, world.camera.position);
   for (const c of scattered) c.update(world.camera.position);
+  streetLamps.update(world.camera.position);
   trackMesh.update(world.camera.position);
   particles.update(dt);
   const right = new THREE.Vector3().setFromMatrixColumn(world.camera.matrixWorld, 0);
@@ -758,6 +780,9 @@ world.renderer.setAnimationLoop(() => {
   });
   rain.update(dt, world.camera.position);
   water.update(dt);
+
+  const near = cabCamera.inCab || world.camera.position.distanceTo(locoRoot.position) < CAB_DETAIL_RANGE;
+  cabDetail.visible = near;
 
   const pose = railway.bodyPose(selected);
   marker.position.set(pose.x, pose.y + 5.2, pose.z);

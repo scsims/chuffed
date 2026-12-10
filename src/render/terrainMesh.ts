@@ -6,6 +6,7 @@ import { CUTTING_HALF_WIDTH, CUTTING_SLOPE, type Terrain } from '../world';
  * grass and bracken on the tops, raw clay and rock where the cuttings are
  * dug through), and the tunnels: a sooty brick lining from portal to portal
  * and a masonry headwall at each mouth, filling the end of the cutting.
+ * The lining darkens inside (see tunnelShade.ts).
  */
 
 const STEP = 5;
@@ -17,7 +18,40 @@ const MOOR = [new THREE.Color(0x5b6142), new THREE.Color(0x6b6a44), new THREE.Co
 const CLAY = new THREE.Color(0x6a5642);
 const ROCK = new THREE.Color(0x58524a);
 
+/** Within this of a tunnel mouth, the hill's triangles are checked against the bore, m. */
+const MOUTH_REACH = 25;
+
+/**
+ * Whether a triangle of the hill passes through a tunnel's bore. The height
+ * grid is coarse, so at a mouth it slopes straight from the cutting floor up
+ * to the hillside, across the opening: those triangles are left out, and the
+ * headwall hides the edges.
+ */
+function throughBore(terrain: Terrain, portals: Array<{ x: number; z: number }>, pos: Float32Array, tri: readonly [number, number, number]): boolean {
+  const v = tri.map((k) => [pos[k * 3]!, pos[k * 3 + 1]!, pos[k * 3 + 2]!] as const);
+  const near = portals.some((p) => v.some(([x, , z]) => Math.hypot(x - p.x, z - p.z) < MOUTH_REACH));
+  if (!near) return false;
+  // Sample across the triangle, quarter by quarter.
+  for (let i = 0; i <= 4; i++) {
+    for (let j = 0; j <= 4 - i; j++) {
+      const wa = i / 4;
+      const wb = j / 4;
+      const wc = 1 - wa - wb;
+      const x = v[0]![0] * wa + v[1]![0] * wb + v[2]![0] * wc;
+      const y = v[0]![1] * wa + v[1]![1] * wb + v[2]![1] * wc;
+      const z = v[0]![2] * wa + v[1]![2] * wb + v[2]![2] * wc;
+      const f = terrain.line.locate(x, z);
+      if (!f || Math.abs(f.t) >= BORE_HALF - 0.05) continue;
+      const above = y - terrain.at(f.c).y;
+      const crown = SPRINGING + Math.sqrt(BORE_HALF * BORE_HALF - f.t * f.t);
+      if (above > 0 && above < crown - 0.05) return true;
+    }
+  }
+  return false;
+}
+
 function hillMesh(terrain: Terrain, box: { minX: number; maxX: number; minZ: number; maxZ: number }): THREE.Mesh {
+  const portals = terrain.tunnels.flatMap((t) => [terrain.at(t.c0), terrain.at(t.c1)]);
   const nx = Math.ceil((box.maxX - box.minX) / STEP) + 1;
   const nz = Math.ceil((box.maxZ - box.minZ) / STEP) + 1;
   const pos = new Float32Array(nx * nz * 3);
@@ -40,7 +74,12 @@ function hillMesh(terrain: Terrain, box: { minX: number; maxX: number; minZ: num
       const c = a + nx;
       const d = c + 1;
       if (Math.max(heights[a]!, heights[b]!, heights[c]!, heights[d]!) <= 0.02) continue;
-      index.push(a, c, b, b, c, d);
+      for (const tri of [
+        [a, c, b],
+        [b, c, d],
+      ] as const) {
+        if (!throughBore(terrain, portals, pos, tri)) index.push(...tri);
+      }
     }
   }
   const g = new THREE.BufferGeometry();
@@ -148,11 +187,12 @@ function portal(terrain: Terrain, c: number, inward: number): THREE.BufferGeomet
   return merged;
 }
 
-export function createTerrain(terrain: Terrain): THREE.Group {
+/** The hills and tunnels; `lining` is the tunnels' material, for shading their insides dark. */
+export function createTerrain(terrain: Terrain): { group: THREE.Group; lining: THREE.Material } {
   const group = new THREE.Group();
   group.name = 'terrain';
   for (const hill of terrain.hills) group.add(hillMesh(terrain, terrain.box(hill)));
-  const soot = new THREE.MeshStandardMaterial({ color: 0x2a2521, roughness: 0.95, side: THREE.DoubleSide });
+  const soot = new THREE.MeshStandardNodeMaterial({ color: 0x2a2521, roughness: 0.95, side: THREE.DoubleSide });
   const stone = new THREE.MeshStandardMaterial({ color: 0x5f574b, roughness: 0.92 });
   for (const t of terrain.tunnels) {
     const l = new THREE.Mesh(lining(terrain, t.c0, t.c1), soot);
@@ -167,5 +207,5 @@ export function createTerrain(terrain: Terrain): THREE.Group {
       group.add(m);
     }
   }
-  return group;
+  return { group, lining: soot };
 }

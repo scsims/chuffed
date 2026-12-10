@@ -1280,6 +1280,9 @@ export function createVehicleView(v: Vehicle, options: ViewOptions = {}): Vehicl
   if (engine) {
     for (const end of [-1, 1]) for (const side of [-1, 1]) oilLamp(body, end, end * beam, BUFFER_HEIGHT + 0.35, side * 0.75, HEAD_LAMP);
   } else if (v.spec.kind === 'brake-van') oilLamp(body, -1, -beam, BUFFER_HEIGHT + 0.35, -0.85, TAIL_LAMP);
+  // Everything so far stays put on the body: bake it down to a mesh per material.
+  bakeStatic(body, load);
+
   const style: WheelStyle = engine ? 'spoked' : v.spec.kind.endsWith('coach') ? 'disc' : 'holed';
   const coupled: number[] = [];
   const wheelsets = v.spec.axleOffsets.map((offset, i) => {
@@ -1302,6 +1305,91 @@ export function createVehicleView(v: Vehicle, options: ViewOptions = {}): Vehicl
     load,
     motion: motion(v, body, coupled, v.spec.wheelDiameter / 2),
   };
+}
+
+/**
+ * Merge every mesh under `group` (except under `keep`) into one mesh per
+ * material, in the group's own frame. A vehicle is built from hundreds of
+ * small parts, each its own draw call and its own matrix to update every
+ * frame; baked, it's a handful.
+ */
+function bakeStatic(group: THREE.Group, keep: THREE.Object3D | null): void {
+  group.updateMatrixWorld(true);
+  const toGroup = group.matrixWorld.clone().invert();
+  const kept = new Set<THREE.Object3D>();
+  keep?.traverse((o) => kept.add(o));
+  const byMaterial = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const baked: THREE.Mesh[] = [];
+  const m = new THREE.Matrix4();
+  group.traverse((o) => {
+    if (kept.has(o) || !(o instanceof THREE.Mesh) || o instanceof THREE.InstancedMesh || Array.isArray(o.material)) return;
+    // Something hidden may be shown later: leave it be.
+    for (let p: THREE.Object3D | null = o; p && p !== group; p = p.parent) if (!p.visible) return;
+    m.multiplyMatrices(toGroup, o.matrixWorld);
+    const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(m);
+    // A mirrored part's triangles wind the other way: turn them back.
+    if (m.determinant() < 0) {
+      for (const a of Object.values(g.attributes) as THREE.BufferAttribute[]) {
+        const n = a.itemSize;
+        const arr = a.array;
+        for (let t = 0; t < a.count; t += 3) {
+          for (let k = 0; k < n; k++) {
+            const i1 = (t + 1) * n + k;
+            const i2 = (t + 2) * n + k;
+            const x = arr[i1]!;
+            arr[i1] = arr[i2]!;
+            arr[i2] = x;
+          }
+        }
+      }
+    }
+    const material = o.material as THREE.Material;
+    const list = byMaterial.get(material);
+    if (list) list.push(g);
+    else byMaterial.set(material, [g]);
+    baked.push(o);
+  });
+  // The parts' own geometry was never drawn, so holds nothing on the GPU: let it go.
+  for (const o of baked) o.removeFromParent();
+  // Drop the groups left empty.
+  const empty: THREE.Object3D[] = [];
+  group.traverse((o) => {
+    if (o !== group && o.type === 'Group' && !kept.has(o) && !hasMesh(o)) empty.push(o);
+  });
+  for (const o of empty) o.removeFromParent();
+  for (const [material, parts] of byMaterial) {
+    const mesh = new THREE.Mesh(mergeLike(parts), material);
+    mesh.name = 'baked';
+    group.add(mesh);
+  }
+}
+
+const hasMesh = (o: THREE.Object3D): boolean => o instanceof THREE.Mesh || o.children.some(hasMesh);
+
+/** Merge non-indexed geometries, keeping position, normal and uv (filled in where a part has none). */
+function mergeLike(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const count = parts.reduce((n, p) => n + p.attributes.position!.count, 0);
+  const out: Record<'position' | 'normal' | 'uv', Float32Array> = {
+    position: new Float32Array(count * 3),
+    normal: new Float32Array(count * 3),
+    uv: new Float32Array(count * 2),
+  };
+  const anyUv = parts.some((p) => p.attributes.uv);
+  let at = 0;
+  for (const p of parts) {
+    if (!p.attributes.normal) p.computeVertexNormals();
+    out.position.set(p.attributes.position!.array as Float32Array, at * 3);
+    out.normal.set(p.attributes.normal!.array as Float32Array, at * 3);
+    if (p.attributes.uv) out.uv.set(p.attributes.uv.array as Float32Array, at * 2);
+    at += p.attributes.position!.count;
+    p.dispose();
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(out.position, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(out.normal, 3));
+  if (anyUv) g.setAttribute('uv', new THREE.BufferAttribute(out.uv, 2));
+  g.computeBoundingSphere();
+  return g;
 }
 
 /** Take a view's meshes out of the scene and free what only it uses. */

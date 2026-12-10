@@ -262,7 +262,7 @@ export function createSleeperMaterial(): THREE.Material {
     }
   });
   relief.wrapS = relief.wrapT = THREE.ClampToEdgeWrapping;
-  const m = new THREE.MeshStandardMaterial({ map: grain, normalMap: relief, normalScale: new THREE.Vector2(1, 1), roughness: 0.95 });
+  const m = new THREE.MeshStandardNodeMaterial({ map: grain, normalMap: relief, normalScale: new THREE.Vector2(1, 1), roughness: 0.95 });
   return m;
 }
 
