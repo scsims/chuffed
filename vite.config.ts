@@ -9,5 +9,7 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',
+    // GitHub's runners are several times slower than a desktop, and many tests build a whole city.
+    testTimeout: process.env.CI ? 60_000 : 5_000,
   },
 });
