@@ -28,6 +28,7 @@ const MATERIALS = {
   bufferBeam: mat(0x8c2218, 0.7),
   brass: mat(0xb08a3e, 0.35, 0.8),
   coupling: mat(0x272320, 0.6, 0.5),
+  rod: mat(0x77726a, 0.35, 0.85),
 };
 
 /** Private-owner and company wagon liveries of the period, roughly. */
@@ -54,30 +55,210 @@ export interface VehicleView {
   /** How fast each axle turns relative to the driving wheels (carrying wheels are smaller). */
   wheelScale: number[];
   load: THREE.Object3D | null;
+  /** Moves the rods to suit the coupled wheels' angle. */
+  motion: ((angle: number) => void) | null;
 }
 
-function wheelset(radius: number, crankPins: boolean): THREE.Group {
+// ---- Wheels -------------------------------------------------------------------
+
+/**
+ * Engines run on spoked wheels, coaches on solid (Mansell-pattern) discs and
+ * wagons on three-hole discs. Wheel geometry lies in the xy plane, its axle
+ * along z, and is shared between every wheel of the same kind.
+ */
+type WheelStyle = 'spoked' | 'disc' | 'holed';
+
+/** Quartered cranks: the right-hand (+z) crank leads the left by 90°. */
+const CRANK_PHASE = { [-1]: 0, [1]: Math.PI / 2 } as Record<number, number>;
+/** Crank throw: half the 26 in stroke of both engines' cylinders. */
+const CRANK_THROW = 13 * INCH;
+const TYRE_DEPTH = 0.13;
+
+/** A flat shape extruded `depth` along z, centred on z = 0. */
+function slab(shape: THREE.Shape, depth: number, curveSegments = 32): THREE.BufferGeometry {
+  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments });
+  g.translate(0, 0, -depth / 2);
+  return g;
+}
+
+const annulus = (outer: number, inner: number, from = 0, to = Math.PI * 2): THREE.Shape => {
+  const s = new THREE.Shape();
+  if (to - from >= Math.PI * 2 - 1e-9) {
+    s.absarc(0, 0, outer, 0, Math.PI * 2, false);
+    const hole = new THREE.Path();
+    hole.absarc(0, 0, inner, 0, Math.PI * 2, true);
+    s.holes.push(hole);
+  } else {
+    s.absarc(0, 0, outer, from, to, false);
+    s.absarc(0, 0, inner, to, from, true);
+    s.closePath();
+  }
+  return s;
+};
+
+/** One geometry of several, for a single draw call. Positions and normals only. */
+function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const flat = parts.map((p) => (p.index ? p.toNonIndexed() : p));
+  const count = flat.reduce((n, p) => n + p.attributes.position!.count, 0);
+  const position = new Float32Array(count * 3);
+  const normal = new Float32Array(count * 3);
+  let at = 0;
+  for (const p of flat) {
+    position.set(p.attributes.position!.array as Float32Array, at);
+    normal.set(p.attributes.normal!.array as Float32Array, at);
+    at += p.attributes.position!.count * 3;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  for (const p of [...parts, ...flat]) p.dispose();
+  return g;
+}
+
+const wheelGeometries = new Map<string, THREE.BufferGeometry>();
+
+/**
+ * A wheel. `weightAt`: on a coupled wheel, the angle of its balance weight
+ * (opposite the crank), and the crank boss goes opposite that.
+ */
+function wheelGeometry(radius: number, style: WheelStyle, weightAt: number | null): THREE.BufferGeometry {
+  const key = `${radius.toFixed(3)}:${style}:${weightAt?.toFixed(3) ?? '-'}`;
+  const cached = wheelGeometries.get(key);
+  if (cached) return cached;
+  const rimInner = radius * 0.86;
+  const parts = [slab(annulus(radius, rimInner), TYRE_DEPTH)];
+  const hub = new THREE.CylinderGeometry(radius * 0.19, radius * 0.22, 0.16, 20);
+  hub.rotateX(Math.PI / 2);
+  parts.push(hub);
+  if (style === 'spoked') {
+    // Roughly the spoke counts of the day: 18 on a 5 ft 9 in wheel, 15 on 4 ft 7 in, 10 on a bogie wheel.
+    const n = Math.max(8, Math.round(radius * 21));
+    const inner = radius * 0.18;
+    const length = rimInner - inner + 0.02;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      // Spokes taper outwards; a box with its outer face narrowed does that.
+      const spoke = new THREE.BoxGeometry(length, Math.max(0.045, radius * 0.075), 0.06);
+      const p = spoke.attributes.position!;
+      for (let j = 0; j < p.count; j++) if (p.getX(j) > 0) p.setY(j, p.getY(j) * 0.6);
+      spoke.computeVertexNormals();
+      spoke.translate(inner + length / 2, 0, 0);
+      spoke.rotateZ(a);
+      parts.push(spoke);
+    }
+  } else {
+    const disc = new THREE.Shape();
+    disc.absarc(0, 0, rimInner + 0.01, 0, Math.PI * 2, false);
+    if (style === 'holed') {
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2 + Math.PI / 6;
+        const hole = new THREE.Path();
+        hole.absarc(Math.cos(a) * radius * 0.52, Math.sin(a) * radius * 0.52, radius * 0.15, 0, Math.PI * 2, true);
+        disc.holes.push(hole);
+      }
+    }
+    parts.push(slab(disc, 0.05));
+    // A raised ring where the disc meets the tyre, so a disc wheel isn't featureless.
+    parts.push(slab(annulus(rimInner + 0.01, rimInner - 0.04), 0.09));
+  }
+  if (weightAt !== null) {
+    // The crescent balance weight filling the spokes opposite the crank.
+    const span = 0.75;
+    parts.push(slab(annulus(rimInner + 0.01, radius * 0.5, weightAt - span / 2, weightAt + span / 2), 0.09, 12));
+    const boss = new THREE.CylinderGeometry(0.12, 0.14, 0.14, 16);
+    boss.rotateX(Math.PI / 2);
+    boss.translate(Math.cos(weightAt + Math.PI) * CRANK_THROW, Math.sin(weightAt + Math.PI) * CRANK_THROW, 0);
+    parts.push(boss);
+  }
+  const g = merge(parts);
+  wheelGeometries.set(key, g);
+  return g;
+}
+
+/** Marks a mesh whose geometry other views share, so disposing a view leaves it be. */
+const shared = <T extends THREE.Mesh>(m: T): T => {
+  m.userData.sharedGeometry = true;
+  return m;
+};
+
+const AXLE = new THREE.CylinderGeometry(0.07, 0.07, 1.6, 8).rotateX(Math.PI / 2);
+
+/**
+ * A pair of wheels on their axle. For coupled wheels, `pinLength` is how far
+ * each crank pin stands out from the wheel face: longer where a connecting
+ * rod drives it outside the coupling rod.
+ */
+function wheelset(radius: number, style: WheelStyle, coupled: { pinLength: number } | null): THREE.Group {
   const g = new THREE.Group();
-  const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.6, 8), MATERIALS.ironwork);
-  axle.rotation.x = Math.PI / 2;
-  g.add(axle);
+  g.add(shared(new THREE.Mesh(AXLE, MATERIALS.ironwork)));
   for (const side of [-1, 1]) {
-    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 0.13, 24), MATERIALS.wheel);
-    wheel.rotation.x = Math.PI / 2;
+    const crank = CRANK_PHASE[side]!;
+    const wheel = shared(new THREE.Mesh(wheelGeometry(radius, style, coupled ? crank + Math.PI : null), MATERIALS.wheel));
     wheel.position.z = side * WHEEL_GAUGE_HALF;
     g.add(wheel);
-    // A bright spoke mark (and crank pin on the engine) so rotation shows.
-    const mark = box(radius * 0.9, 0.06, 0.02, crankPins ? MATERIALS.tyre : MATERIALS.bufferHead);
-    mark.position.set(radius * 0.45, 0, side * (WHEEL_GAUGE_HALF + 0.075));
-    g.add(mark);
-    if (crankPins) {
-      const pin = cylinderX(0.07, 0.12, MATERIALS.tyre, radius * 0.6, 0, side * (WHEEL_GAUGE_HALF + 0.12));
-      pin.rotation.set(Math.PI / 2, 0, 0);
+    if (coupled) {
+      const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, coupled.pinLength, 10), MATERIALS.rod);
+      pin.rotation.x = Math.PI / 2;
+      pin.position.set(Math.cos(crank) * CRANK_THROW, Math.sin(crank) * CRANK_THROW, side * (WHEEL_GAUGE_HALF + coupled.pinLength / 2));
       g.add(pin);
     }
   }
   return g;
 }
+
+/** Where a side's crank pin is, relative to its axle, with the wheels turned by `angle`. */
+const crankPin = (side: number, angle: number) => {
+  const a = CRANK_PHASE[side]! + angle;
+  return { x: Math.cos(a) * CRANK_THROW, y: Math.sin(a) * CRANK_THROW };
+};
+
+/** Coupling rods (and, on an engine with outside cylinders, connecting rods) that follow the cranks round. */
+function motion(v: Vehicle, body: THREE.Group, coupled: number[], radius: number): ((angle: number) => void) | null {
+  if (coupled.length < 2) return null;
+  const front = Math.max(...coupled);
+  const back = Math.min(...coupled);
+  const centre = (front + back) / 2;
+  const rodZ = WHEEL_GAUGE_HALF + 0.17;
+  const rods = [-1, 1].map((side) => {
+    const rod = box(front - back + 0.32, 0.11, 0.05, MATERIALS.rod, centre, radius, side * rodZ);
+    body.add(rod);
+    return { side, rod };
+  });
+
+  // Outside cylinders: a connecting rod from the crosshead to the middle coupled axle.
+  const outside = isBigEngine(v.spec);
+  const main = [...coupled].sort((a, b) => a - b)[Math.floor(coupled.length / 2)]!;
+  const conRods = outside
+    ? [-1, 1].map((side) => {
+        const rod = box(CON_ROD, 0.13, 0.05, MATERIALS.rod, 0, 0, side * (rodZ + 0.1));
+        const crosshead = box(0.32, 0.22, 0.14, MATERIALS.rod, 0, 0, side * (rodZ + 0.1));
+        body.add(rod, crosshead);
+        return { side, rod, crosshead };
+      })
+    : [];
+
+  return (angle) => {
+    for (const { side, rod } of rods) {
+      const p = crankPin(side, angle);
+      rod.position.set(centre + p.x, radius + p.y, side * rodZ);
+    }
+    for (const { side, rod, crosshead } of conRods) {
+      const p = crankPin(side, angle);
+      const px = main + p.x;
+      const py = radius + p.y;
+      const dy = CYLINDER_Y - py;
+      const xc = px + Math.sqrt(CON_ROD * CON_ROD - dy * dy);
+      crosshead.position.x = xc;
+      crosshead.position.y = CYLINDER_Y;
+      rod.position.set((px + xc) / 2, (py + CYLINDER_Y) / 2, rod.position.z);
+      rod.rotation.z = Math.atan2(dy, xc - px);
+    }
+  };
+}
+
+/** The 2-6-4T's outside cylinders: centre line height, and connecting rod length, m. */
+const CYLINDER_Y = 0.95;
+const CON_ROD = 2.45;
 
 function buffers(group: THREE.Group, halfLength: number, beam = true) {
   for (const end of [-1, 1]) {
@@ -140,7 +321,7 @@ const isBigEngine = (spec: VehicleSpec) => spec.lengthOverBuffers > 12;
 export function engineFittings(spec: VehicleSpec): EngineFittings {
   return isBigEngine(spec)
     ? { chimney: { x: 5.0, y: 4.0 }, safetyValves: { x: -1.25, y: 3.65 }, whistle: { x: -1.5, y: 4.05 } }
-    : { chimney: { x: 3.25, y: 3.85 }, safetyValves: { x: -1.6, y: 3.45 }, whistle: { x: -1.65, y: 3.95 } };
+    : { chimney: { x: 3.25, y: 3.85 }, safetyValves: { x: -1.25, y: 3.45 }, whistle: { x: -1.65, y: 3.95 } };
 }
 
 /**
@@ -152,7 +333,7 @@ function passengerTank(v: Vehicle): THREE.Group {
   const L = v.spec.lengthOverBuffers;
   const frame = L - 2 * BUFFER_LENGTH;
   const black = MATERIALS.black;
-  g.add(box(frame, 0.55, 1.9, black, 0, 1.05, 0));
+  g.add(box(frame, 0.55, 1.2, black, 0, 1.05, 0)); // frames, inside the wheels
   g.add(box(frame, 0.08, 2.7, black, 0, 1.42, 0)); // running plate
   const boilerR = 0.8;
   const boilerY = 2.62;
@@ -174,8 +355,107 @@ function passengerTank(v: Vehicle): THREE.Group {
   g.add(box(2.6, 1.8, 2.65, black, -5.2, 2.33, 0)); // bunker
   g.add(box(2.4, 0.3, 2.4, MATERIALS.coal, -5.2, 3.25, 0));
   // Outside cylinders, steeply inclined on the real thing; level here.
-  for (const side of [-1, 1]) g.add(cylinderX(0.34, 1.1, black, 3.55, 1.05, side * 1.12, 16));
+  for (const side of [-1, 1]) {
+    g.add(cylinderX(0.34, 1.1, black, 3.95, CYLINDER_Y, side * 1.1, 16));
+    // Slide bars, above and below the crosshead's path.
+    for (const dy of [-0.14, 0.14]) g.add(box(0.95, 0.05, 0.06, MATERIALS.rod, 2.93, CYLINDER_Y + dy, side * 1.02));
+  }
   buffers(g, v.halfLength);
+  return g;
+}
+
+/**
+ * The Jinty's cab, hollow so it can be stood in: the spectacle plate at the
+ * front with its round lookouts, side sheets with their big openings, the
+ * back sheet against the bunker, and a roof curved across. Dimensions are in
+ * `JINTY_CAB`; the fittings inside belong to the footplate (render/cab.ts).
+ */
+export const JINTY_CAB = {
+  front: -1.65,
+  back: -3.65,
+  halfWidth: 1.3,
+  floor: 1.34,
+  eaves: 3.62,
+  /** Centre of each spectacle lookout. */
+  lookout: { z: 0.92, y: 3.2, r: 0.21 },
+};
+
+const SHEET = 0.05;
+
+/** A plate in the vehicle's yz plane (across the engine) with round holes, at `x`. */
+function crossPlate(width: number, bottom: number, top: number, holes: Array<{ z: number; y: number; r: number }>, x: number, m: THREE.Material) {
+  const s = new THREE.Shape();
+  s.moveTo(-width, bottom);
+  s.lineTo(width, bottom);
+  s.lineTo(width, top);
+  s.lineTo(-width, top);
+  s.closePath();
+  for (const h of holes) {
+    const p = new THREE.Path();
+    p.absarc(h.z, h.y, h.r, 0, Math.PI * 2, true);
+    s.holes.push(p);
+  }
+  const g = slab(s, SHEET, 24);
+  // Shape x is across the engine: turning it about y puts it on -z, which suits a symmetrical plate.
+  g.rotateY(Math.PI / 2);
+  const mesh = new THREE.Mesh(g, m);
+  mesh.position.x = x;
+  return mesh;
+}
+
+/** The curved roof: an arc of a big circle across the cab, `rise` above the eaves at the middle. */
+function curvedRoof(length: number, halfWidth: number, eaves: number, rise: number, m: THREE.Material): THREE.Mesh {
+  const R = (halfWidth * halfWidth + rise * rise) / (2 * rise);
+  const half = Math.asin(halfWidth / R);
+  const g = slab(annulus(R + 0.04, R, Math.PI / 2 - half, Math.PI / 2 + half), length, 24);
+  g.translate(0, eaves + rise - R, 0);
+  g.rotateY(Math.PI / 2);
+  return new THREE.Mesh(g, m);
+}
+
+function jintyCab(): THREE.Group {
+  const c = JINTY_CAB;
+  const g = new THREE.Group();
+  const black = MATERIALS.black;
+  const look = c.lookout;
+  // Spectacle plate, cut round the firebox (the backhead fills the gap below).
+  g.add(crossPlate(c.halfWidth, c.floor, c.eaves, [look, { ...look, z: -look.z }], c.front, black));
+  // Back sheet, with lookouts over the bunker.
+  g.add(crossPlate(c.halfWidth, 2.9, c.eaves, [{ z: 0.62, y: 3.22, r: 0.16 }, { z: -0.62, y: 3.22, r: 0.16 }], c.back, black));
+  // Side sheets: solid to the waist, a big opening above with the roof pillars either side.
+  for (const side of [-1, 1]) {
+    const length = c.front - c.back;
+    const s = new THREE.Shape();
+    s.moveTo(0, c.floor - 0.06);
+    s.lineTo(length, c.floor - 0.06);
+    s.lineTo(length, c.eaves);
+    s.lineTo(0, c.eaves);
+    s.closePath();
+    const opening = new THREE.Path();
+    const [x0, x1, y0, y1, r] = [0.28, length - 0.4, 2.38, 3.36, 0.18];
+    opening.moveTo(x0, y0);
+    opening.lineTo(x0, y1 - r);
+    opening.quadraticCurveTo(x0, y1, x0 + r, y1);
+    opening.lineTo(x1 - r, y1);
+    opening.quadraticCurveTo(x1, y1, x1, y1 - r);
+    opening.lineTo(x1, y0);
+    opening.closePath();
+    s.holes.push(opening);
+    const sheet = new THREE.Mesh(slab(s, SHEET, 8), black);
+    sheet.position.set(c.back, 0, side * (c.halfWidth - SHEET / 2));
+    // Beading round the opening's edge: a handrail each side of it.
+    g.add(sheet);
+    for (const x of [c.back + x0 - 0.04, c.back + x1 + 0.04]) {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1.0, 8), MATERIALS.brass);
+      rail.position.set(x, 1.9, side * (c.halfWidth + 0.04));
+      g.add(rail);
+    }
+  }
+  const roof = curvedRoof(c.front - c.back + 0.25, c.halfWidth + 0.1, c.eaves, 0.2, MATERIALS.roof);
+  roof.position.x = (c.front + c.back) / 2;
+  g.add(roof);
+  // The floor of the footplate: wooden boards over the steel.
+  g.add(box(c.front - c.back - 0.05, 0.04, 2 * c.halfWidth - 0.1, mat(0x3a2e22, 0.95), (c.front + c.back) / 2, c.floor + 0.02, 0));
   return g;
 }
 
@@ -185,7 +465,7 @@ function tankEngine(v: Vehicle): THREE.Group {
   const L = v.spec.lengthOverBuffers;
   const frame = L - 2 * BUFFER_LENGTH;
   const black = MATERIALS.black;
-  g.add(box(frame, 0.5, 2.0, black, 0, 1.0, 0));
+  g.add(box(frame, 0.5, 1.2, black, 0, 1.0, 0)); // frames, inside the wheels
   g.add(box(frame, 0.08, 2.6, black, 0, 1.3, 0)); // running plate
   const boilerR = 0.72;
   const boilerY = 2.35;
@@ -197,13 +477,12 @@ function tankEngine(v: Vehicle): THREE.Group {
   const dome = new THREE.Mesh(new THREE.SphereGeometry(0.4, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), black);
   dome.position.set(0.9, boilerY + boilerR - 0.05, 0);
   const valves = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.4, 12), MATERIALS.brass);
-  valves.position.set(-1.6, boilerY + boilerR + 0.15, 0);
+  valves.position.set(-1.25, boilerY + boilerR + 0.15, 0);
   g.add(chimney, dome, valves);
   // Side tanks alongside the boiler.
   for (const side of [-1, 1]) g.add(box(4.6, 1.6, 0.55, black, 0.7, 2.1, side * 1.0));
   // Cab and bunker at the rear.
-  g.add(box(2.0, 2.4, 2.6, black, -2.65, 2.5, 0));
-  g.add(box(2.15, 0.12, 2.75, MATERIALS.roof, -2.65, 3.75, 0));
+  g.add(jintyCab());
   g.add(box(1.4, 1.6, 2.5, black, -4.3, 2.1, 0)); // bunker
   g.add(box(1.2, 0.3, 2.2, MATERIALS.coal, -4.3, 2.95, 0));
   // Cylinders between the frames: inside cylinders, so only the steam chest shows.
@@ -290,7 +569,11 @@ function coach(v: Vehicle, vanEnd: VehicleEnd): THREE.Group {
   g.add(box(frame - 0.2, 0.4, 2.2, MATERIALS.ironwork, 0, 0.95, 0));
   // Bogies: frames round each pair of wheels.
   const bogieCentre = (v.spec.axleOffsets[0]! + v.spec.axleOffsets[1]!) / 2;
-  for (const x of [bogieCentre, -bogieCentre]) g.add(box(3.6, 0.35, 2.15, MATERIALS.ironwork, x, 0.62, 0));
+  // Bogies: a side frame outside each pair of wheels, and a bolster across.
+  for (const x of [bogieCentre, -bogieCentre]) {
+    for (const side of [-1, 1]) g.add(box(3.6, 0.24, 0.08, MATERIALS.ironwork, x, 0.6, side * 0.93));
+    g.add(box(0.4, 0.25, 1.9, MATERIALS.ironwork, x, 0.72, 0));
+  }
 
   const brake = v.spec.kind === 'brake-coach';
   // A box's +z face shows the canvas with its left edge at the rear (-x),
@@ -372,24 +655,36 @@ export function createVehicleView(v: Vehicle, options: ViewOptions = {}): Vehicl
     }
   }
 
+  const engine = v.spec.kind === 'tank-engine';
+  const style: WheelStyle = engine ? 'spoked' : v.spec.kind.endsWith('coach') ? 'disc' : 'holed';
+  const coupled: number[] = [];
   const wheelsets = v.spec.axleOffsets.map((offset, i) => {
     const diameter = v.spec.wheelDiameters?.[i] ?? v.spec.wheelDiameter;
     const radius = diameter / 2;
-    // Crank pins on the coupled wheels only.
-    const ws = wheelset(radius, v.spec.kind === 'tank-engine' && diameter === v.spec.wheelDiameter);
+    // The coupled wheels are the ones of the driving diameter; carrying wheels are smaller.
+    const isCoupled = engine && diameter === v.spec.wheelDiameter;
+    if (isCoupled) coupled.push(offset);
+    const ws = wheelset(radius, style, isCoupled ? { pinLength: 0.3 } : null);
     ws.position.set(offset, radius, 0);
     body.add(ws);
     return { ws, scale: v.spec.wheelDiameter / diameter };
   });
 
-  return { vehicle: v, root, wheelsets: wheelsets.map((w) => w.ws), wheelScale: wheelsets.map((w) => w.scale), load };
+  return {
+    vehicle: v,
+    root,
+    wheelsets: wheelsets.map((w) => w.ws),
+    wheelScale: wheelsets.map((w) => w.scale),
+    load,
+    motion: motion(v, body, coupled, v.spec.wheelDiameter / 2),
+  };
 }
 
 /** Take a view's meshes out of the scene and free what only it uses. */
 export function disposeVehicleView(view: VehicleView): void {
   view.root.removeFromParent();
   view.root.traverse((o) => {
-    if (o instanceof THREE.Mesh) o.geometry.dispose();
+    if (o instanceof THREE.Mesh && !o.userData.sharedGeometry) o.geometry.dispose();
   });
 }
 
@@ -402,6 +697,7 @@ export function updateVehicleView(view: VehicleView, railway: Railway): void {
   // Smaller carrying wheels turn faster than the coupled wheels.
   const angle = -v.wheelTravel / (v.spec.wheelDiameter / 2);
   view.wheelsets.forEach((ws, i) => (ws.rotation.z = angle * (view.wheelScale[i] ?? 1)));
+  view.motion?.(angle);
   if (view.load) view.load.visible = v.load > 0;
 }
 

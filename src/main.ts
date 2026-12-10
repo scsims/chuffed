@@ -31,6 +31,10 @@ import { CitySmoke } from './render/citySmoke';
 import { generateCity, generateNetwork, passengerRoutes, sampleTrack } from './world';
 import { createSignalBoxBuilding, SignalViews } from './render/signalMesh';
 import { createRailwayMesh } from './render/railwayMesh';
+import { Cab } from './render/cab';
+import { CabCamera, CabInput, type ViewMode } from './render/cabView';
+
+const VIEW_ORDER: ViewMode[] = ['outside', 'driver', 'fireman'];
 import { describeSignallingEvent, renderSignalBox } from './ui/signalbox';
 
 /**
@@ -106,6 +110,56 @@ function addView(v: Vehicle) {
   views.set(v, view);
 }
 railway.vehicles.forEach(addView);
+
+// ---- The footplate ----------------------------------------------------------
+
+const locoRoot = views.get(loco)!.root;
+const cab = new Cab(loco, locoRoot.children[0]!, (text) => note(text));
+const cabCamera = new CabCamera();
+const cabInput = new CabInput(world.renderer.domElement, world.camera, cab, cabCamera, document.getElementById('cabtip')!);
+/** Where the orbiting camera sat relative to its target before climbing aboard. */
+const orbitOffset = new THREE.Vector3();
+function setView(mode: ViewMode) {
+  if (mode === cabCamera.mode) return;
+  if (cabCamera.mode === 'outside') orbitOffset.subVectors(world.camera.position, world.controls.target);
+  cabCamera.setMode(mode, world.camera);
+  document.getElementById('cabtip')!.style.display = 'none';
+  world.controls.enabled = mode === 'outside';
+  if (mode === 'outside') {
+    world.camera.position.copy(world.controls.target).add(orbitOffset);
+    world.camera.lookAt(world.controls.target);
+  } else {
+    // On the footplate you're on your own engine.
+    selected = loco;
+  }
+  drawViewButtons();
+}
+function toggleLean() {
+  if (!cabCamera.inCab) return;
+  cabCamera.setLeaning(!cabCamera.leaning);
+  drawViewButtons();
+}
+const viewBar = document.getElementById('views')!;
+function drawViewButtons() {
+  const b = (label: string, on: boolean, action: string, disabled = false) =>
+    `<button class="${on ? 'on' : ''}" data-action="${action}" ${disabled ? 'disabled' : ''}>${label}</button>`;
+  viewBar.innerHTML = [
+    b('Outside', cabCamera.mode === 'outside', 'outside'),
+    b("Driver's side", cabCamera.mode === 'driver', 'driver'),
+    b("Fireman's side", cabCamera.mode === 'fireman', 'fireman'),
+    b('Lean out', cabCamera.leaning, 'lean', !cabCamera.inCab),
+    b(document.body.classList.contains('panels-hidden') ? 'Show panels' : 'Hide panels', false, 'panels'),
+  ].join('');
+}
+viewBar.addEventListener('click', (e) => {
+  const action = (e.target as HTMLElement).closest('button')?.dataset.action;
+  if (action === 'lean') toggleLean();
+  else if (action === 'panels') {
+    document.body.classList.toggle('panels-hidden');
+    drawViewButtons();
+  } else if (action) setView(action as ViewMode);
+});
+drawViewButtons();
 const couplingViews = new CouplingViews();
 world.scene.add(couplingViews.group);
 // The city round the railway, out to near the line's ends.
@@ -302,6 +356,18 @@ window.addEventListener('keydown', (e) => {
         note(sound.muted ? 'Sound off' : 'Sound on');
       }
       break;
+    case 'KeyV':
+      if (!e.repeat) setView(VIEW_ORDER[(VIEW_ORDER.indexOf(cabCamera.mode) + 1) % VIEW_ORDER.length]!);
+      break;
+    case 'KeyZ':
+      if (!e.repeat) toggleLean();
+      break;
+    case 'KeyU':
+      if (!e.repeat) {
+        document.body.classList.toggle('panels-hidden');
+        drawViewButtons();
+      }
+      break;
     case 'KeyY':
       if (!e.repeat) {
         loco.autoFireman = loco.autoFireman ? null : autoFireman;
@@ -394,7 +460,9 @@ function drawHud() {
       W/S regulator · A/D reverser · Space steam brake<br>
       0–3 throw hand points · Tab select vehicle<br>
       C/X couple or uncouple front/rear · H hand brake · L load<br>
-      Q whistle (at a signal: ask for the road) · M sound ${sound.muted ? 'off' : sound.started ? 'on' : '(press any key)'}
+      Q whistle (at a signal: ask for the road) · M sound ${sound.muted ? 'off' : sound.started ? 'on' : '(press any key)'}<br>
+      V outside / driver / fireman · Z lean out · U hide panels<br>
+      On the footplate: drag handles, click valves and coal, drag to look
     </div>
     <div class="log">${log.join('<br>')}</div>`;
   footplate.innerHTML = renderFootplate(loco, railway.railCondition, loco.autoFireman !== null);
@@ -404,7 +472,7 @@ const footplate = document.getElementById('footplate')!;
 const signalboxPanel = document.getElementById('signalbox')!;
 
 // Handle for poking at the simulation from the browser console during development.
-if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine, sound, particles, yards, network, world, signalViews, city, traffic } });
+if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine, sound, particles, yards, network, world, signalViews, city, traffic, cab, cabCamera } });
 
 // ---- Loop -------------------------------------------------------------------
 
@@ -416,8 +484,13 @@ world.renderer.setAnimationLoop(() => {
   last = now;
 
   const c = loco.controls!;
-  c.brake = clamp(c.brake + (held.has('Space') ? 1 : -1) * dt, 0, 1);
-  c.whistle = held.has('KeyQ');
+  // Space works the brake like a held handle that springs back; once it's
+  // been set by hand on the footplate it stays where it was put.
+  if (held.has('Space')) {
+    c.brake = clamp(c.brake + dt, 0, 1);
+    cab.state.brakeByHand = false;
+  } else if (!cab.state.brakeByHand) c.brake = clamp(c.brake - dt, 0, 1);
+  c.whistle = held.has('KeyQ') || cab.state.whistle;
 
   // Passenger trains come and go out of sight of the camera.
   traffic.update(dt, world.camera.position);
@@ -442,6 +515,7 @@ world.renderer.setAnimationLoop(() => {
 
   for (const view of views.values()) updateVehicleView(view, railway);
   couplingViews.update(railway);
+  cab.update(dt);
 
   // Smoke, steam and sound.
   const beats = exhaustBeats.update(loco, dt);
@@ -473,15 +547,22 @@ world.renderer.setAnimationLoop(() => {
 
   const pose = railway.bodyPose(selected);
   marker.position.set(pose.x, pose.y + 5.2, pose.z);
+  marker.visible = !cabCamera.inCab;
 
-  // Keep the camera on the selected vehicle, preserving the user's orbit.
+  // Keep the camera on the selected vehicle, preserving the user's orbit
+  // (and the target following along while you're on the footplate).
   const dx = pose.x - world.controls.target.x;
   const dz = pose.z - world.controls.target.z;
   world.controls.target.x += dx;
   world.controls.target.z += dz;
-  world.camera.position.x += dx;
-  world.camera.position.z += dz;
-  world.controls.update();
+  if (cabCamera.inCab) {
+    cabCamera.update(dt, world.camera, locoRoot, loco.velocity);
+    cabInput.refresh();
+  } else {
+    world.camera.position.x += dx;
+    world.camera.position.z += dz;
+    world.controls.update();
+  }
 
   hudTimer -= dt;
   if (hudTimer <= 0) {

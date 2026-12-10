@@ -49,6 +49,18 @@ signal at danger and it's reported; pass 7 at danger and the trap points
 will put you in the sand. Further east along the Down line there's a
 second yard with wagons waiting to be fetched.
 
+You can also climb aboard. The buttons at the bottom of the screen (or V)
+put you on the footplate at the driver's side (left, as on the LMS) or the
+fireman's side; Z or "Lean out" puts your head out over the cab side for
+the view along the engine, and U hides the panels. On the footplate the
+engine can be worked with the mouse alone: drag the regulator, the steam
+brake handle and the damper lever; drag the reverser and blower wheels up
+or down (or use the scroll wheel on them); click the firehole doors, the
+injector valves, the sanding lever and the hand brake; click the fire or
+the coal to fire a shovelful; and hold the whistle handle down. Drag
+anywhere else to look round. The gauges and the water in the gauge glasses
+show the boiler's state.
+
 You share the line with a stopping passenger service: Fowler 2-6-4 tank
 engines with four crimson-lake suburban coaches, one train each way every
 six minutes, calling at each station. Their drivers obey the signals and

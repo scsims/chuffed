@@ -244,3 +244,55 @@ body {
 #hud .signalman {
   color: #f2c35b;
 }
+
+/* ---- Footplate views ---- */
+#views {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+}
+
+#views button {
+  padding: 6px 12px;
+  background: rgba(28, 24, 20, 0.82);
+  color: #efe6cf;
+  border: 1px solid #6b5a3c;
+  font: 13px Georgia, 'Times New Roman', serif;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+#views button:hover {
+  border-color: #c9a54a;
+}
+
+#views button.on {
+  background: #6b5a3c;
+  color: #fff8e6;
+}
+
+#views button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+#cabtip {
+  display: none;
+  position: absolute;
+  max-width: 320px;
+  padding: 5px 9px;
+  background: rgba(28, 24, 20, 0.88);
+  color: #efe6cf;
+  border: 1px solid #6b5a3c;
+  font: 12px Georgia, 'Times New Roman', serif;
+  pointer-events: none;
+}
+
+body.panels-hidden #hud,
+body.panels-hidden #footplate,
+body.panels-hidden #signalbox {
+  display: none;
+}
