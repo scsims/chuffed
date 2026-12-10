@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { color, float, mix, mx_noise_float, normalWorld, positionWorld, smoothstep, vec3 } from 'three/tsl';
 import { poseAlong, STANDARD_GAUGE, type Pose, type SmallYard, type Track } from '../sim';
 import { createBallastMaterial, createSleeperMaterial, createYardGround, onYardGround } from './ground';
 import { mulberry32, range } from '../world/random';
@@ -20,7 +21,7 @@ const SAMPLE_STEP = 0.5; // m between samples along curves
  * stain: rust below the rails, oil and ash dropped in the four-foot.
  */
 const RUST: [number, number, number] = [0.92, 0.8, 0.7];
-const OILY: [number, number, number] = [0.62, 0.6, 0.58];
+const OILY: [number, number, number] = [0.5, 0.48, 0.46];
 const CLEAN: [number, number, number] = [1.06, 1.05, 1.03];
 const CESS: [number, number, number] = [0.8, 0.76, 0.7];
 const BALLAST_PROFILE: Array<{ at: number; h: number; tint: [number, number, number] }> = [
@@ -29,13 +30,36 @@ const BALLAST_PROFILE: Array<{ at: number; h: number; tint: [number, number, num
   { at: 0.95, h: BALLAST_TOP, tint: [0.97, 0.94, 0.9] },
   { at: 0.72, h: BALLAST_TOP, tint: RUST },
   { at: 0.45, h: BALLAST_TOP, tint: OILY },
-  { at: 0, h: BALLAST_TOP, tint: [0.55, 0.53, 0.51] },
+  { at: 0, h: BALLAST_TOP, tint: [0.4, 0.38, 0.37] },
   { at: -0.45, h: BALLAST_TOP, tint: OILY },
   { at: -0.72, h: BALLAST_TOP, tint: RUST },
   { at: -0.95, h: BALLAST_TOP, tint: [0.97, 0.94, 0.9] },
   { at: -1.5, h: BALLAST_TOP, tint: CLEAN },
   { at: -2.05, h: -0.01, tint: CESS },
 ];
+
+/**
+ * The rails' finish. The crown is polished bright by the wheels, with faint
+ * streaks along it where they slip; the rest is rust, brown in places and
+ * orange in others, the head's shoulders a darker, greasier steel.
+ */
+function railFinish() {
+  const p = positionWorld;
+  const head = new THREE.MeshStandardNodeMaterial({ metalness: 0.92 });
+  const streak = mx_noise_float(vec3(p.x.mul(0.35), p.y.mul(40), p.z.mul(0.35))).mul(0.5).add(0.5);
+  head.colorNode = mix(color(0x8f8a82), color(0xc4c0b8), streak);
+  head.roughnessNode = mix(float(0.32), float(0.16), streak);
+  const sides = new THREE.MeshStandardNodeMaterial({ metalness: 0.2 });
+  const patch = mx_noise_float(p.mul(0.9)).mul(0.5).add(0.5);
+  const fine = mx_noise_float(p.mul(7)).mul(0.5).add(0.5);
+  const rust = mix(color(0x4a3226), color(0x7e4a2a), smoothstep(0.35, 0.75, patch)).mul(fine.mul(0.3).add(0.85));
+  // The shoulders of the head face mostly up: worn steel, not rust.
+  const shoulder = smoothstep(0.35, 0.8, normalWorld.y);
+  sides.colorNode = mix(rust, color(0x3c3834), shoulder);
+  sides.roughnessNode = mix(float(0.9), float(0.5), shoulder);
+  sides.metalnessNode = mix(float(0.15), float(0.6), shoulder);
+  return { head, sides };
+}
 
 /** Unit vector to the right of a heading, in the ground plane. */
 const rightOf = (heading: number) => ({ x: -Math.sin(heading), z: Math.cos(heading) });
@@ -243,10 +267,7 @@ export function createTrackMesh(
     if (list) list.push(path);
     else blocks.set(key, [path]);
   }
-  const railMaterials = {
-    head: new THREE.MeshStandardNodeMaterial({ color: 0x9c978f, metalness: 0.85, roughness: 0.3 }),
-    sides: new THREE.MeshStandardNodeMaterial({ color: 0x5e4535, metalness: 0.25, roughness: 0.85 }),
-  };
+  const railMaterials = railFinish();
   for (const block of blocks.values()) {
     for (const part of ['head', 'sides'] as const) {
       const g = buildGeometry((out) => {

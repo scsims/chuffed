@@ -1,8 +1,7 @@
 import * as THREE from 'three/webgpu';
 import type { SmallYard } from '../sim';
 import { PLATFORM_HEIGHT, type Material, type Terminus } from '../world';
-import { FACADES, facadeTexture, MeshBuilder, type V3 } from './cityMesh';
-import { grimyColour } from './grime';
+import { FACADES, facadeMaterial, MeshBuilder, type V3 } from './cityMesh';
 import { createLamps, GASLIGHT, glowAtNight, type Lamp } from './lighting';
 
 /**
@@ -180,15 +179,11 @@ function material(k: Key): THREE.Material {
   if (m) return m;
   const f = FACADE_OF[k];
   if (f) {
-    const map = facadeTexture(FACADES[f.material], f.windows);
-    const w = FACADES[f.material].window;
-    const n = new THREE.MeshStandardNodeMaterial({ map, vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
     // Railway buildings were the sootiest of all.
-    n.colorNode = grimyColour(map, f.windows ? { x0: (1 - w.w) / 2, x1: (1 + w.w) / 2, y0: w.y, y1: w.y + w.h } : null);
-    m = n;
+    m = facadeMaterial(f.material, f.windows, false);
   }
   else if (k === 'glass') m = new THREE.MeshStandardMaterial({ map: glassTexture(), transparent: true, depthWrite: false, roughness: 0.25, metalness: 0.1, side: THREE.DoubleSide });
-  else if (k === 'lamp') m = glowAtNight(new THREE.MeshStandardMaterial({ color: 0xf2e6c4, roughness: 0.4 }), GASLIGHT, 2.2);
+  else if (k === 'lamp') m = glowAtNight(new THREE.MeshStandardMaterial({ color: 0xf2e6c4, roughness: 0.4 }), GASLIGHT, 1.5);
   else {
     const plain: Record<string, [number, number, number]> = {
       iron: [0x2f3336, 0.55, 0.4],
@@ -293,7 +288,7 @@ function frontage(p: Parts, t: Terminus): THREE.Object3D[] {
   const TOWER = { half: 3, y: 22 };
   const dial = clockTexture();
   // Lit from behind at night, so the town can tell the time.
-  const clockMat = glowAtNight(new THREE.MeshStandardMaterial({ map: dial, roughness: 0.5 }), 0xffe2b0, 0.9, dial);
+  const clockMat = glowAtNight(new THREE.MeshStandardMaterial({ map: dial, roughness: 0.5 }), 0xffd8a0, 0.45, dial);
   const cx = (t.headhouse.x0 + t.headhouse.x1) / 2;
   const clocks = [0, 1, 2, 3].map((i) => {
     const m = new THREE.Mesh(new THREE.CircleGeometry(1.7, 32), clockMat);

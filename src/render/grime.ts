@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { abs, float, fract, mx_noise_float, normalWorld, positionWorld, smoothstep, texture, uv, vec3, vec4, vertexColor } from 'three/tsl';
+import { abs, float, fract, mix, mx_noise_float, normalWorld, positionWorld, smoothstep, texture, uv, vec3, vec4, vertexColor } from 'three/tsl';
 import type { WindowRect } from './lighting';
 
 /**
@@ -18,9 +18,9 @@ export function grime(window: WindowRect | null) {
   const n = normalWorld;
   const along = p.x.mul(abs(n.z)).add(p.z.mul(abs(n.x)));
   const patches = mx_noise_float(vec3(along.mul(0.06), p.y.mul(0.09), p.x.add(p.z).mul(0.013))).mul(0.5).add(0.5);
-  const soot = float(1).sub(smoothstep(0.3, 0.8, patches).mul(0.42)).sub(smoothstep(6, 26, p.y).mul(0.15));
+  const soot = float(1).sub(smoothstep(0.25, 0.8, patches).mul(0.5)).sub(smoothstep(5, 24, p.y).mul(0.22));
   const streaks = mx_noise_float(vec3(along.mul(1.6), p.y.mul(0.07), 0)).mul(0.5).add(0.5);
-  const streaked = float(1).sub(smoothstep(0.5, 0.85, streaks).mul(0.35));
+  const streaked = float(1).sub(smoothstep(0.45, 0.85, streaks).mul(0.45));
   const foot = float(1).sub(float(1).sub(smoothstep(0.2, 1.3, p.y)).mul(0.45));
   let f = soot.mul(streaked).mul(foot);
   if (window) {
@@ -28,7 +28,7 @@ export function grime(window: WindowRect | null) {
     const t = fract(uv());
     const inX = smoothstep(window.x0 - 0.04, window.x0 + 0.02, t.x).mul(smoothstep(window.x1 + 0.04, window.x1 - 0.02, t.x));
     const below = smoothstep(window.y0 - 0.45, window.y0, t.y).mul(smoothstep(window.y0 + 0.001, window.y0 - 0.02, t.y));
-    f = f.mul(float(1).sub(inX.mul(below).mul(0.5)));
+    f = f.mul(float(1).sub(inX.mul(below).mul(0.6)));
   }
   return f;
 }
@@ -36,5 +36,8 @@ export function grime(window: WindowRect | null) {
 /** A facade material's colour: its texture, tinted per building, dirtied. */
 export function grimyColour(map: THREE.Texture, window: WindowRect | null) {
   const base = texture(map, uv());
-  return vec4(base.rgb.mul(vertexColor().rgb).mul(grime(window)), base.a);
+  const g = grime(window);
+  // Soot doesn't only darken: it turns brick and stone towards a brown-black.
+  const sooted = mix(base.rgb, vec3(0.03, 0.025, 0.02), float(1).sub(g).mul(0.6));
+  return vec4(sooted.mul(vertexColor().rgb).mul(g.mul(0.5).add(0.5)), base.a);
 }

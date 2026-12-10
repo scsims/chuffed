@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { color, float, Fn, materialColor, materialRoughness, min, mix, mx_noise_float, normalWorld, positionLocal, smoothstep, texture, vec3, vec4 } from 'three/tsl';
 import { FOOT, INCH, type Railway, type Vehicle, type VehicleEnd, type VehicleSpec } from '../sim';
 import { RAIL_TOP } from './trackMesh';
 import { glowAtNight, haloSprite, OIL } from './lighting';
@@ -24,9 +25,10 @@ const stockMaterials = new Set<THREE.MeshStandardMaterial>();
 const environment = { map: null as THREE.Texture | null, intensity: 1 };
 /** Reflect the sky in `m`, as the rolling stock does (water, too). */
 export function reflectSky<M extends THREE.MeshStandardMaterial>(m: M): M {
-  return register(m);
+  return register(m, false);
 }
-function register<M extends THREE.MeshStandardMaterial>(m: M): M {
+function register<M extends THREE.MeshStandardMaterial>(m: M, dirty = true): M {
+  if (dirty) weather(m);
   stockMaterials.add(m);
   m.envMap = environment.map;
   m.envMapIntensity = environment.intensity;
@@ -49,6 +51,31 @@ export function setStockReflection(intensity: number): void {
   if (Math.abs(intensity - environment.intensity) < 0.005) return;
   environment.intensity = intensity;
   for (const m of stockMaterials) m.envMapIntensity = intensity;
+}
+
+/**
+ * Working grime on the stock, in the shader, in each vehicle's own frame so
+ * it travels with it: brake dust and road dirt heaviest low down, soot and
+ * ash settled on everything facing up, rain streaks running down the sides,
+ * and blotches where it's been wiped or not. Grimy parts lose their sheen.
+ */
+function weather(m: THREE.MeshStandardMaterial): void {
+  const p = positionLocal;
+  const low = float(1).sub(smoothstep(0.3, 2.2, p.y)).mul(0.4);
+  const tops = smoothstep(0.55, 0.95, normalWorld.y).mul(0.35);
+  const streaks = smoothstep(0.15, 0.7, mx_noise_float(vec3(p.x.mul(5), p.y.mul(0.35), p.z.mul(5)))).mul(0.18);
+  const blotch = smoothstep(0, 0.6, mx_noise_float(p.mul(0.8))).mul(0.14);
+  const amount = min(low.add(tops).add(streaks).add(blotch), 0.6);
+  // Linear colours: soot near black, brake dust a dark rusty brown.
+  const dirt = mix(vec3(0.012, 0.011, 0.01), vec3(0.04, 0.026, 0.017), float(1).sub(smoothstep(0.3, 1.5, p.y)));
+  const nodes = m as unknown as { colorNode: unknown; roughnessNode: unknown };
+  // A painted map (lettering, a coach side) brings its own alpha. Some are
+  // given their map after this, so look when the shader is built.
+  nodes.colorNode = Fn(() => {
+    const base = m.map ? texture(m.map).mul(vec4(color(m.color), 1)) : vec4(materialColor, 1);
+    return vec4(mix(base.rgb, dirt, amount), base.a);
+  })();
+  nodes.roughnessNode = mix(materialRoughness, float(0.92), amount.mul(1.2));
 }
 
 const mat = (color: number, roughness = 0.9, metalness = 0) => register(new THREE.MeshStandardMaterial({ color, roughness, metalness }));
@@ -1236,7 +1263,7 @@ function coachMaterial(brake: boolean, mirror: boolean): THREE.Material {
     };
     m = register(withNormals(new THREE.MeshStandardMaterial({ map: mirrored(coachSide(brake)), roughness: 0.5 }), mirrored(coachRelief(brake)), 1));
     // The compartment lights, on at dusk.
-    glowAtNight(m as THREE.MeshStandardMaterial, 0xffffff, 0.8, mirrored(coachSide(brake, true)));
+    glowAtNight(m as THREE.MeshStandardMaterial, 0xffd49a, 0.4, mirrored(coachSide(brake, true)));
     coachMaterials.set(key, m);
   }
   return m;

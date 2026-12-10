@@ -5,6 +5,7 @@ import { createLamps, GASLIGHT, glowAtNight, windowGlow, type Lamp } from './lig
 import { normalMap } from './surfaceDetail';
 import { Chunked } from './chunks';
 import { grimyColour } from './grime';
+import { mulberry32 } from '../world/random';
 
 /**
  * Turns a city plan into a few large meshes: every wall of one material in
@@ -91,72 +92,212 @@ export interface Facade {
   storey: number;
   /** Window as fractions of the tile. */
   window: { w: number; h: number; y: number; frame: string };
+  /**
+   * The glazing: panes across and up in each sash, and how many sashes
+   * (two for a sliding sash window, one for a mill's iron casement). Panes
+   * were small: crown and cylinder glass came no bigger, and plate glass was
+   * dear.
+   */
+  glazing: { across: number; up: number; sashes: 1 | 2 };
 }
 
 export const FACADES: Record<Material, Facade> = {
-  redBrick: { wall: '#8b4a33', joint: '#6f3a28', ashlar: false, bay: 2.5, storey: 3.3, window: { w: 0.44, h: 0.5, y: 0.25, frame: '#d8d2c2' } },
-  sootyBrick: { wall: '#5b3a2f', joint: '#45291f', ashlar: false, bay: 3.5, storey: 3.5, window: { w: 0.5, h: 0.52, y: 0.22, frame: '#9b958a' } },
-  millBrick: { wall: '#7e4532', joint: '#5f3122', ashlar: false, bay: 3.2, storey: 3.8, window: { w: 0.56, h: 0.6, y: 0.18, frame: '#b8b2a5' } },
-  redSandstone: { wall: '#8f4f40', joint: '#7a4033', ashlar: true, bay: 3.5, storey: 3.5, window: { w: 0.42, h: 0.56, y: 0.22, frame: '#e2dccd' } },
-  blondSandstone: { wall: '#b39a72', joint: '#988160', ashlar: true, bay: 3.5, storey: 3.5, window: { w: 0.42, h: 0.56, y: 0.22, frame: '#ece6d6' } },
-  stone: { wall: '#7d766c', joint: '#665f56', ashlar: true, bay: 3.6, storey: 4, window: { w: 0.4, h: 0.58, y: 0.2, frame: '#d4cec0' } },
+  // Terraces: six-over-six sashes.
+  redBrick: { wall: '#8b4a33', joint: '#6f5a4c', ashlar: false, bay: 2.5, storey: 3.3, window: { w: 0.44, h: 0.5, y: 0.25, frame: '#d8d2c2' }, glazing: { across: 3, up: 2, sashes: 2 } },
+  // Warehouses and works offices: eight-over-eight.
+  sootyBrick: { wall: '#5b3a2f', joint: '#4c3f37', ashlar: false, bay: 3.5, storey: 3.5, window: { w: 0.5, h: 0.52, y: 0.22, frame: '#9b958a' }, glazing: { across: 4, up: 2, sashes: 2 } },
+  // Mills: a fine grid of small panes in cast iron.
+  millBrick: { wall: '#7e4532', joint: '#655146', ashlar: false, bay: 3.2, storey: 3.8, window: { w: 0.56, h: 0.6, y: 0.18, frame: '#5a5e60' }, glazing: { across: 6, up: 8, sashes: 1 } },
+  // Tenements in sandstone, and the town's stone buildings: sashes of six or nine panes each.
+  redSandstone: { wall: '#8f4f40', joint: '#7a4033', ashlar: true, bay: 3.5, storey: 3.5, window: { w: 0.42, h: 0.56, y: 0.22, frame: '#e2dccd' }, glazing: { across: 3, up: 2, sashes: 2 } },
+  blondSandstone: { wall: '#b39a72', joint: '#988160', ashlar: true, bay: 3.5, storey: 3.5, window: { w: 0.42, h: 0.56, y: 0.22, frame: '#ece6d6' }, glazing: { across: 3, up: 2, sashes: 2 } },
+  stone: { wall: '#7d766c', joint: '#665f56', ashlar: true, bay: 3.6, storey: 4, window: { w: 0.4, h: 0.58, y: 0.2, frame: '#d4cec0' }, glazing: { across: 3, up: 3, sashes: 2 } },
 };
 
+/** The facade tile's size, px: one bay by one storey. */
+const FACADE_PX = 256;
+
+/** The colour of glass in a window by day: dark, the room behind unlit. */
+const GLASS = '#1a1e21';
+
+/** A wall tile and its relief, painted from the same plan. */
+interface FacadePlan {
+  /** Each brick or block: its rectangle (px) and how much lighter or darker it is. */
+  units: Array<{ x: number; y: number; w: number; h: number; shade: number }>;
+  /** Mortar's width, px. */
+  joint: number;
+}
+
+function planWalling(f: Facade, seed: number): FacadePlan {
+  const rng = mulberry32(seed);
+  const size = FACADE_PX;
+  // Brick courses of 75 mm and stretchers of 225 mm; ashlar courses of 30 cm.
+  const courseM = f.ashlar ? 0.3 : 0.075;
+  const unitM = f.ashlar ? 0.75 : 0.225;
+  const courses = Math.max(1, Math.round(f.storey / courseM));
+  const perRow = Math.max(1, Math.round(f.bay / unitM));
+  const ch = size / courses;
+  const uw = size / perRow;
+  const units: FacadePlan['units'] = [];
+  for (let row = 0; row < courses; row++) {
+    const y = row * ch;
+    // Ashlar blocks vary in length; bricks are laid in stretcher bond.
+    let x = row % 2 ? -uw / 2 : 0;
+    while (x < size) {
+      const w = f.ashlar ? uw * (0.7 + rng() * 0.6) : uw;
+      units.push({ x, y, w, h: ch, shade: (rng() - 0.5) * (f.ashlar ? 0.12 : 0.22) + (rng() < 0.06 ? -0.18 : 0) });
+      x += w;
+    }
+  }
+  return { units, joint: f.ashlar ? 1.2 : 1 };
+}
+
+/** The window's rectangle on the tile, px (canvas y runs down). */
+function windowPx(f: Facade) {
+  const size = FACADE_PX;
+  const w = f.window.w * size;
+  const h = f.window.h * size;
+  return { x: (size - w) / 2, y: size - (f.window.y * size + h), w, h };
+}
+
+/** Glazing bars and the frame, stroked: for the colour tile and the relief alike. */
+function strokeGlazing(ctx: CanvasRenderingContext2D, f: Facade, bar: number, frame: number, meeting: number): void {
+  const { x, y, w, h } = windowPx(f);
+  const { across, up, sashes } = f.glazing;
+  ctx.lineWidth = frame;
+  ctx.strokeRect(x, y, w, h);
+  ctx.beginPath();
+  const sashH = h / sashes;
+  for (let sIdx = 0; sIdx < sashes; sIdx++) {
+    const top = y + sIdx * sashH;
+    for (let i = 1; i < up; i++) {
+      ctx.moveTo(x, top + (sashH * i) / up);
+      ctx.lineTo(x + w, top + (sashH * i) / up);
+    }
+  }
+  for (let i = 1; i < across; i++) {
+    ctx.moveTo(x + (w * i) / across, y);
+    ctx.lineTo(x + (w * i) / across, y + h);
+  }
+  ctx.lineWidth = bar;
+  ctx.stroke();
+  // The meeting rails, where the two sashes overlap.
+  if (sashes === 2) {
+    ctx.beginPath();
+    ctx.moveTo(x, y + sashH);
+    ctx.lineTo(x + w, y + sashH);
+    ctx.lineWidth = meeting;
+    ctx.stroke();
+  }
+}
+
+const shadeHex = (hex: string, k: number) => {
+  const c = new THREE.Color(hex);
+  const f = 1 + k;
+  return `rgb(${Math.min(255, c.r * 255 * f) | 0},${Math.min(255, c.g * 255 * f) | 0},${Math.min(255, c.b * 255 * f) | 0})`;
+};
+
+const facadeSeed = (f: Facade) => [...f.wall].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 17);
+
 export function facadeTexture(f: Facade, windows: boolean): THREE.CanvasTexture {
-  const size = 128;
+  const size = FACADE_PX;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = f.wall;
+  const plan = planWalling(f, facadeSeed(f));
+  ctx.fillStyle = f.joint;
   ctx.fillRect(0, 0, size, size);
-  // Courses of brick or stone, with a little speckle of soot and weather.
-  ctx.strokeStyle = f.joint;
-  ctx.lineWidth = 1;
-  const course = f.ashlar ? 16 : 6;
-  for (let y = 0, row = 0; y < size; y += course, row++) {
-    ctx.beginPath();
-    ctx.moveTo(0, y + 0.5);
-    ctx.lineTo(size, y + 0.5);
-    const unit = f.ashlar ? 32 : 14;
-    for (let x = (row % 2) * (unit / 2); x < size; x += unit) {
-      ctx.moveTo(x + 0.5, y);
-      ctx.lineTo(x + 0.5, y + course);
-    }
-    ctx.stroke();
+  // Each brick or block its own shade, with the mortar showing round it.
+  for (const u of plan.units) {
+    ctx.fillStyle = shadeHex(f.wall, u.shade);
+    for (const dx of [0, size]) ctx.fillRect(u.x + dx - (u.x + u.w > size ? size : 0), u.y + plan.joint / 2, u.w - plan.joint, u.h - plan.joint);
   }
-  for (let i = 0; i < 400; i++) {
-    ctx.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,240,220'},${Math.random() * 0.08})`;
-    ctx.fillRect(Math.random() * size, Math.random() * size, 2 + Math.random() * 4, 1 + Math.random() * 2);
+  // Weathering on the face of the bricks.
+  const rng = mulberry32(facadeSeed(f) ^ 0x5bd1e995);
+  for (let i = 0; i < 900; i++) {
+    ctx.fillStyle = `rgba(${rng() < 0.6 ? '0,0,0' : '255,240,220'},${rng() * 0.08})`;
+    ctx.fillRect(rng() * size, rng() * size, 1 + rng() * 4, 1 + rng() * 2);
   }
   if (windows) {
-    const w = f.window.w * size;
-    const h = f.window.h * size;
-    const x = (size - w) / 2;
-    // The tile's v runs up the wall; canvas y runs down.
-    const y = size - (f.window.y * size + h);
-    ctx.fillStyle = '#e9e3d4';
-    ctx.fillRect(x - 3, y + h, w + 6, 4); // sill
-    ctx.fillStyle = f.wall === FACADES.millBrick.wall ? '#3a3f42' : '#1d2124';
+    const { x, y, w, h } = windowPx(f);
+    // Stone lintel and sill.
+    ctx.fillStyle = '#c9c2b2';
+    ctx.fillRect(x - 6, y - 9, w + 12, 9);
+    ctx.fillStyle = '#e0d9c9';
+    ctx.fillRect(x - 5, y + h, w + 10, 7);
+    // The reveal: the window stands back in the wall, its sides in shadow.
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(x - 3, y, w + 6, h);
+    ctx.fillStyle = GLASS;
     ctx.fillRect(x, y, w, h);
+    // A glint on some panes, from the sky.
+    const { across, up, sashes } = f.glazing;
+    const pw = w / across;
+    const ph = h / (up * sashes);
+    for (let i = 0; i < across; i++) {
+      for (let j = 0; j < up * sashes; j++) {
+        ctx.fillStyle = `rgba(150,160,170,${0.04 + rng() * 0.12})`;
+        ctx.fillRect(x + i * pw, y + j * ph, pw, ph * (0.3 + rng() * 0.5));
+      }
+    }
     ctx.strokeStyle = f.window.frame;
-    ctx.lineWidth = 3;
-    ctx.strokeRect(x, y, w, h);
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(x, y + h / 2);
-    ctx.lineTo(x + w, y + h / 2);
-    ctx.moveTo(x + w / 2, y);
-    ctx.lineTo(x + w / 2, y + h);
-    ctx.stroke();
+    strokeGlazing(ctx, f, 2, 5, 4);
+    // The lintel's shadow on the top of the frame.
     ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    ctx.fillRect(x - 3, y - 5, w + 6, 5); // lintel shadow
+    ctx.fillRect(x - 3, y, w + 6, 4);
   }
   const t = new THREE.CanvasTexture(canvas);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
   return t;
+}
+
+/** The facade's relief, as a normal map: mortar raked back, the window set deep in its reveal, the sill and lintel proud. */
+export function facadeRelief(f: Facade, windows: boolean): THREE.CanvasTexture {
+  const size = FACADE_PX;
+  const plan = planWalling(f, facadeSeed(f));
+  return normalMap(size, size, f.ashlar ? 2.5 : 3, (ctx) => {
+    ctx.fillStyle = 'rgb(70,70,70)';
+    ctx.fillRect(0, 0, size, size);
+    const rng = mulberry32(facadeSeed(f) ^ 0x2545f491);
+    for (const u of plan.units) {
+      const l = 165 + (rng() - 0.5) * 30;
+      ctx.fillStyle = `rgb(${l},${l},${l})`;
+      for (const dx of [0, size]) ctx.fillRect(u.x + dx - (u.x + u.w > size ? size : 0), u.y + plan.joint / 2, u.w - plan.joint, u.h - plan.joint);
+    }
+    if (windows) {
+      const { x, y, w, h } = windowPx(f);
+      ctx.fillStyle = 'rgb(220,220,220)';
+      ctx.fillRect(x - 6, y - 9, w + 12, 9);
+      ctx.fillStyle = 'rgb(240,240,240)';
+      ctx.fillRect(x - 5, y + h, w + 10, 7);
+      ctx.fillStyle = 'rgb(10,10,10)';
+      ctx.fillRect(x - 3, y, w + 6, h);
+      ctx.fillStyle = 'rgb(25,25,25)';
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = 'rgb(90,90,90)';
+      strokeGlazing(ctx, f, 2, 5, 4);
+    }
+  });
+}
+
+/**
+ * The material for walls of a facade: its tile and relief, tinted per
+ * building, dirtied with soot and streaks, and (in town, with windows) some
+ * of its windows lit at night.
+ */
+export function facadeMaterial(material: Material, windows: boolean, lit: boolean): THREE.MeshStandardNodeMaterial {
+  const f = FACADES[material];
+  const map = facadeTexture(f, windows);
+  const m = new THREE.MeshStandardNodeMaterial({ map, normalMap: facadeRelief(f, windows), vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
+  const w = f.window;
+  const rect = windows ? { x0: (1 - w.w) / 2, x1: (1 + w.w) / 2, y0: w.y, y1: w.y + w.h } : null;
+  // Soot, rain streaks, stains under the sills and damp at the foot.
+  m.colorNode = grimyColour(map, rect);
+  if (rect && lit) m.emissiveNode = windowGlow(map, rect);
+  return m;
 }
 
 // ---- Building the meshes -----------------------------------------------------
@@ -296,13 +437,12 @@ export function createCityMesh(city: City): THREE.Group {
 
   const group = new THREE.Group();
   group.name = 'city';
-  const textures = new Map<string, THREE.Texture>();
   for (const [key, builder] of builders) {
     if (builder.empty) continue;
     let material: THREE.Material;
     if (key === 'sign') {
       const atlas = signAtlas();
-      material = glowAtNight(new THREE.MeshStandardMaterial({ map: atlas.map, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 0xffe0b0, 1.1, atlas.lit);
+      material = glowAtNight(new THREE.MeshStandardMaterial({ map: atlas.map, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 0xffc888, 0.3, atlas.lit);
     } else if (key === 'allotment') {
       material = new THREE.MeshStandardMaterial({ map: allotmentTexture(), vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
     } else if (key === 'grass') {
@@ -321,17 +461,8 @@ export function createCityMesh(city: City): THREE.Group {
       });
     } else {
       const [mat, plain] = key.split(':') as [Material, string | undefined];
-      const tk = `${mat}:${plain ? 'plain' : 'windows'}`;
-      let map = textures.get(tk);
-      if (!map) textures.set(tk, (map = facadeTexture(FACADES[mat], !plain)));
-      const m = new THREE.MeshStandardNodeMaterial({ map, vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
-      const w = FACADES[mat].window;
-      const rect = plain ? null : { x0: (1 - w.w) / 2, x1: (1 + w.w) / 2, y0: w.y, y1: w.y + w.h };
-      // Soot, rain streaks, stains under the sills and damp at the foot.
-      m.colorNode = grimyColour(map, rect);
       // At night, some of the windows are lit.
-      if (rect) m.emissiveNode = windowGlow(map, rect);
-      material = m;
+      material = facadeMaterial(mat, !plain, true);
     }
     const mesh = new THREE.Mesh(builder.build(), material);
     mesh.name = `city:${key}`;
@@ -378,7 +509,7 @@ export function createStreetLamps(city: City): { group: THREE.Group; update(came
   const post = new THREE.CylinderGeometry(0.05, 0.08, LAMP_HEIGHT - 0.2, 6).translate(0, (LAMP_HEIGHT - 0.2) / 2, 0);
   const cap = new THREE.ConeGeometry(0.26, 0.22, 4).rotateY(Math.PI / 4).translate(0, LAMP_HEIGHT + 0.3, 0);
   const iron = new THREE.MeshStandardMaterial({ color: 0x22282a, roughness: 0.6, metalness: 0.3 });
-  const lantern = glowAtNight(new THREE.MeshStandardMaterial({ color: 0xd9d2bc, roughness: 0.3 }), GASLIGHT, 2.2);
+  const lantern = glowAtNight(new THREE.MeshStandardMaterial({ color: 0xd9d2bc, roughness: 0.3 }), GASLIGHT, 1.5);
   const box = new THREE.BoxGeometry(0.3, 0.42, 0.3).translate(0, LAMP_HEIGHT, 0);
   const m = new THREE.Matrix4();
   const standards = new Chunked(
@@ -477,11 +608,25 @@ function addBuilding(b: (k: Key) => MeshBuilder, bldg: Building): void {
     [L, -D],
     [-L, -D],
   ];
+  // Windows only in whole bays (stretched a little to fit) and whole
+  // storeys, so none is cut off at a corner or by the eaves: above the last
+  // storey that has room for its window, and in the gables, plain walling.
+  const storeys = v(H);
+  const whole = Math.floor(storeys);
+  const top = storeys - whole >= f.window.y + f.window.h + 0.06 ? H : whole * f.storey;
   for (let i = 0; i < 4; i++) {
     const [x0, z0] = corners[i]!;
     const [x1, z1] = corners[(i + 1) % 4]!;
     const len = Math.hypot(x1 - x0, z1 - z0);
-    walls.quad(P(x0, 0, z0), P(x1, 0, z1), P(x1, H, z1), P(x0, H, z0), [0, 0, u(len), v(H)], tint);
+    const bays = Math.round(u(len));
+    // A terrace's ends are blank gable walls.
+    const blankEnd = bldg.kind === 'terrace' && i % 2 === 1;
+    if (walls === plain || bays < 1 || blankEnd || top <= 0) {
+      plain.quad(P(x0, 0, z0), P(x1, 0, z1), P(x1, H, z1), P(x0, H, z0), [0, 0, u(len), v(H)], tint);
+      continue;
+    }
+    walls.quad(P(x0, 0, z0), P(x1, 0, z1), P(x1, top, z1), P(x0, top, z0), [0, 0, bays, v(top)], tint);
+    if (top < H) plain.quad(P(x0, top, z0), P(x1, top, z1), P(x1, H, z1), P(x0, H, z0), [0, v(top), bays, v(H)], tint);
   }
 
   const rise = Math.min(D * ROOF_PITCH, 6);
@@ -492,8 +637,8 @@ function addBuilding(b: (k: Key) => MeshBuilder, bldg: Building): void {
       slate.quad(P(-L - eave, H, D + eave), P(L + eave, H, D + eave), P(L + eave, H + rise, 0), P(-L - eave, H + rise, 0), [0, 0, 1, 1], tint);
       slate.quad(P(L + eave, H, -D - eave), P(-L - eave, H, -D - eave), P(-L - eave, H + rise, 0), P(L + eave, H + rise, 0), [0, 0, 1, 1], tint);
       // Gables.
-      walls.tri(P(-L, H, -D), P(-L, H, D), P(-L, H + rise, 0), [0, v(0), u(bldg.depth), v(0), u(D), v(rise)], tint);
-      walls.tri(P(L, H, D), P(L, H, -D), P(L, H + rise, 0), [0, v(0), u(bldg.depth), v(0), u(D), v(rise)], tint);
+      plain.tri(P(-L, H, -D), P(-L, H, D), P(-L, H + rise, 0), [0, v(0), u(bldg.depth), v(0), u(D), v(rise)], tint);
+      plain.tri(P(L, H, D), P(L, H, -D), P(L, H + rise, 0), [0, v(0), u(bldg.depth), v(0), u(D), v(rise)], tint);
       break;
     }
     case 'hipped': {
@@ -525,8 +670,8 @@ function addBuilding(b: (k: Key) => MeshBuilder, bldg: Building): void {
       // A pitched roof with a glazed lantern along the ridge, to light and air a casting shop.
       slate.quad(P(-L - eave, H, D + eave), P(L + eave, H, D + eave), P(L + eave, H + rise, 0), P(-L - eave, H + rise, 0), [0, 0, 1, 1], tint);
       slate.quad(P(L + eave, H, -D - eave), P(-L - eave, H, -D - eave), P(-L - eave, H + rise, 0), P(L + eave, H + rise, 0), [0, 0, 1, 1], tint);
-      walls.tri(P(-L, H, -D), P(-L, H, D), P(-L, H + rise, 0), [0, v(0), u(bldg.depth), v(0), u(D), v(rise)], tint);
-      walls.tri(P(L, H, D), P(L, H, -D), P(L, H + rise, 0), [0, v(0), u(bldg.depth), v(0), u(D), v(rise)], tint);
+      plain.tri(P(-L, H, -D), P(-L, H, D), P(-L, H + rise, 0), [0, v(0), u(bldg.depth), v(0), u(D), v(rise)], tint);
+      plain.tri(P(L, H, D), P(L, H, -D), P(L, H + rise, 0), [0, v(0), u(bldg.depth), v(0), u(D), v(rise)], tint);
       const w = Math.min(D * 0.35, 3);
       const ll = L * 0.85;
       const foot = H + rise * (1 - w / D);
@@ -553,8 +698,8 @@ function addBuilding(b: (k: Key) => MeshBuilder, bldg: Building): void {
         const e1 = k === n - 1 ? eave : 0;
         slate.quad(P(-L - eave, H, z1 + e1), P(L + eave, H, z1 + e1), P(L + eave, H + r, zm), P(-L - eave, H + r, zm), [0, 0, 1, 1], tint);
         slate.quad(P(L + eave, H, z0 - e0), P(-L - eave, H, z0 - e0), P(-L - eave, H + r, zm), P(L + eave, H + r, zm), [0, 0, 1, 1], tint);
-        walls.tri(P(-L, H, z0), P(-L, H, z1), P(-L, H + r, zm), [0, v(0), u(sd), v(0), u(sd / 2), v(r)], tint);
-        walls.tri(P(L, H, z1), P(L, H, z0), P(L, H + r, zm), [0, v(0), u(sd), v(0), u(sd / 2), v(r)], tint);
+        plain.tri(P(-L, H, z0), P(-L, H, z1), P(-L, H + r, zm), [0, v(0), u(sd), v(0), u(sd / 2), v(r)], tint);
+        plain.tri(P(L, H, z1), P(L, H, z0), P(L, H + r, zm), [0, v(0), u(sd), v(0), u(sd / 2), v(r)], tint);
       }
       break;
     }
@@ -569,8 +714,8 @@ function addBuilding(b: (k: Key) => MeshBuilder, bldg: Building): void {
         const x1 = x0 + w;
         slate.quad(P(x0, H, -D), P(x0, H, D), P(x1, H + r, D), P(x1, H + r, -D), [0, 0, 1, 1], tint);
         glass.quad(P(x1, H, D), P(x1, H, -D), P(x1, H + r, -D), P(x1, H + r, D), [0, 0, 1, 1], 1);
-        walls.tri(P(x0, H, D), P(x1, H, D), P(x1, H + r, D), [0, 0, u(w), 0, u(w), v(r)], tint);
-        walls.tri(P(x1, H, -D), P(x0, H, -D), P(x1, H + r, -D), [0, 0, u(w), 0, 0, v(r)], tint);
+        plain.tri(P(x0, H, D), P(x1, H, D), P(x1, H + r, D), [0, 0, u(w), 0, u(w), v(r)], tint);
+        plain.tri(P(x1, H, -D), P(x0, H, -D), P(x1, H + r, -D), [0, 0, u(w), 0, 0, v(r)], tint);
       }
       break;
     }

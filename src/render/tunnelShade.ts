@@ -10,7 +10,8 @@ import type { Terrain } from '../world';
  *
  * Each tunnel gets a small map over its ground: how deep each spot lies
  * inside, along the bore, and the rails' height there. Materials of things
- * that stand in tunnels (lining, rails, sleepers, ballast) read it.
+ * that stand or pass through tunnels (lining, track, trains, smoke) read it.
+ * Lamps and the fire give their own light, so they're left bright.
  */
 
 /** How far daylight carries into a tunnel: it falls to 1/e in this, m. */
@@ -63,17 +64,43 @@ function tunnelDepth(terrain: Terrain): FloatNode {
   return depth;
 }
 
-/** Make materials go dark inside the tunnels, taking over the fog for them. */
-export function shadeTunnels(terrain: Terrain, fog: THREE.Fog, materials: THREE.Material[]): void {
-  if (terrain.tunnels.length === 0) return;
+/** Something that makes materials go dark inside the tunnels, taking over the fog for them. */
+export type TunnelShade = (materials: Iterable<THREE.Material>) => void;
+
+/**
+ * Shading for the tunnels. Each material is shaded once, however often it's
+ * passed. Plain three.js materials work too: the renderer copies every
+ * property, the output and fog settings included, when it converts them.
+ */
+export function tunnelShade(terrain: Terrain, fog: THREE.Fog): TunnelShade {
+  if (terrain.tunnels.length === 0) return () => {};
   const depth = tunnelDepth(terrain);
   const light = mix(float(GLOOM), float(1), exp(depth.negate().div(DAYLIGHT_REACH)));
   const through = max(positionView.z.negate().sub(depth), 0);
   const haze = smoothstep(reference('near', 'float', fog), reference('far', 'float', fog), through);
   const shaded = vec4(mix(output.rgb.mul(light), reference('color', 'color', fog), haze), output.a);
-  for (const m of materials) {
-    if (!(m instanceof THREE.NodeMaterial)) throw new Error(`${m.type} can't be shaded for the tunnels: use a node material`);
-    m.fog = false;
-    m.outputNode = shaded;
-  }
+  const done = new WeakSet<THREE.Material>();
+  return (materials) => {
+    for (const m of materials) {
+      if (done.has(m)) continue;
+      done.add(m);
+      const own = m as THREE.Material & { fog: boolean; outputNode: unknown };
+      own.fog = false;
+      own.outputNode = shaded;
+    }
+  };
+}
+
+const LIT = /^Mesh(Standard|Physical|Lambert|Phong)(Node)?Material$/;
+
+/** The lit materials of everything under `root`: what should darken in a tunnel. Self-lit lamps and glows aren't. */
+export function litMaterials(root: THREE.Object3D): Set<THREE.Material> {
+  const out = new Set<THREE.Material>();
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (LIT.test(m.type)) out.add(m);
+    }
+  });
+  return out;
 }

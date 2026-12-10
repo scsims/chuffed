@@ -79,7 +79,8 @@ dock branch's points yet: you can look but not shunt there.
 You can also climb aboard. The buttons at the bottom of the screen (or V)
 put you on the footplate at the driver's side (left, as on the LMS) or the
 fireman's side; Z or "Lean out" puts your head out over the cab side for
-the view along the engine, and U hides the panels. On the footplate the
+the view along the engine, and U hides the panels. J turns off the
+ambient occlusion (the soft shading where things meet), for a slow machine. On the footplate the
 engine can be worked with the mouse alone: drag the regulator, the steam
 brake handle and the damper lever; drag the reverser and blower wheels up
 or down (or use the scroll wheel on them); click the firehole doors, the

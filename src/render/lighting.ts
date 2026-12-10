@@ -75,7 +75,7 @@ export interface WindowRect {
 
 /**
  * Lit windows for a facade whose UVs count bays across and storeys up: about
- * two windows in five lit, each its own shade from paraffin to electric, the
+ * two windows in five lit, each its own shade of paraffin or gas, the
  * pattern different on every building (whose tint, in the vertex colour,
  * seeds it). Only the glass glows, not the glazing bars.
  */
@@ -84,11 +84,13 @@ export function windowGlow(map: THREE.Texture, rect: WindowRect) {
   const cell = floor(p).add(1000);
   const f = fract(p);
   const inside = step(rect.x0, f.x).mul(step(f.x, rect.x1)).mul(step(rect.y0, f.y)).mul(step(f.y, rect.y1));
-  const glass = float(1).sub(smoothstep(0.05, 0.12, luminance(texture(map, p).rgb)));
+  // The glass, not the bars: far off, where the texture blurs the bars into the panes, still mostly glass.
+  const glass = float(1).sub(smoothstep(0.08, 0.35, luminance(texture(map, p).rgb)));
   const seed = cell.x.add(cell.y.mul(131)).add(vertexColor().r.mul(997_331));
   const lit = step(hash(seed), 0.4);
   const shade = hash(seed.add(7919));
-  const colour = mix(vec3(1, 0.55, 0.22), vec3(1, 0.86, 0.6), shade).mul(shade.mul(0.7).add(0.45));
+  // Paraffin and gas behind curtains: a dim orange to a soft yellow, never white.
+  const colour = mix(vec3(1, 0.4, 0.12), vec3(1, 0.6, 0.28), shade).mul(shade.mul(0.12).add(0.05));
   return colour.mul(inside).mul(glass).mul(lit).mul(lampsLit);
 }
 

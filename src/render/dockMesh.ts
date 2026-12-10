@@ -37,8 +37,8 @@ const M = {
   black: paint(0x111111, 0.6),
   lifeboat: paint(0xe3ded2, 0.6),
   bridge: paint(0x3e4a4c, 0.55, 0.4),
-  glass: glowAtNight(paint(0x1d2224, 0.2, 0.3), OIL, 0.7),
-  lantern: glowAtNight(paint(0xd9d2bc, 0.3), GASLIGHT, 2.2),
+  glass: glowAtNight(paint(0x1d2224, 0.2, 0.3), OIL, 0.35),
+  lantern: glowAtNight(paint(0xd9d2bc, 0.3), GASLIGHT, 1.5),
 };
 
 /** Funnel colours: body, band (or null), top. */

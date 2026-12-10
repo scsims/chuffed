@@ -42,7 +42,8 @@ import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
 import { createTerrain } from './render/terrainMesh';
-import { shadeTunnels } from './render/tunnelShade';
+import { litMaterials, tunnelShade } from './render/tunnelShade';
+import { createOcclusion } from './render/postprocess';
 import { freeze } from './render/freeze';
 import { createRoadVehicles } from './render/roadVehicleMesh';
 import { createSignalBoxBuilding, SignalViews } from './render/signalMesh';
@@ -150,6 +151,10 @@ railway.placeRake({ seg: network.docks.quays.south, s: 90, dir: 1 }, [
 
 await stage(0.2, 'Polishing the brasswork…');
 const world = await createWorld(document.getElementById('app')!);
+/** Dark inside the tunnels: for the lining, the track, the trains and the smoke. */
+const shadeTunnels = tunnelShade(network.terrain, world.scene.fog as THREE.Fog);
+/** The picture, with ambient occlusion laid over it. */
+const occlusion = createOcclusion(world.renderer, world.scene, world.camera);
 const STOCK_REFLECTION = 0.45;
 setStockEnvironment(world.environment, STOCK_REFLECTION);
 await stage(0.3, 'Ballasting the line…');
@@ -173,6 +178,7 @@ function addView(v: Vehicle) {
   const view = createVehicleView(v, { vanEnd });
   world.scene.add(view.root);
   views.set(v, view);
+  shadeTunnels(litMaterials(view.root));
 }
 railway.vehicles.forEach(addView);
 
@@ -180,6 +186,7 @@ railway.vehicles.forEach(addView);
 
 const locoRoot = views.get(loco)!.root;
 const cab = new Cab(loco, locoRoot.children[0]!, (text) => note(text));
+shadeTunnels(litMaterials(cab.group));
 /**
  * The footplate's fittings are a hundred-odd small parts, too small to make
  * out from any distance: they're only drawn when you're near or aboard.
@@ -259,7 +266,7 @@ const groundAt = (x: number, z: number) => network.terrain.heightAt(x, z);
 const terrainMesh = createTerrain(network.terrain);
 world.scene.add(freeze(terrainMesh.group));
 // Dark inside the tunnels: the lining and the track through them.
-shadeTunnels(network.terrain, world.scene.fog as THREE.Fog, [terrainMesh.lining, ...trackMesh.materials]);
+shadeTunnels([terrainMesh.lining, ...trackMesh.materials]);
 city.buildings.push(...network.buildings);
 await stage(0.6, 'Building the mills…');
 world.scene.add(freeze(createCityMesh(city)));
@@ -324,6 +331,7 @@ marker.rotation.x = Math.PI;
 world.scene.add(marker);
 
 const particles = new ParticleSystem();
+shadeTunnels([particles.mesh.material as THREE.Material]);
 world.scene.add(particles.mesh);
 const locoEffects = new LocoEffects(particles, railway, loco);
 const exhaustBeats = new ExhaustBeats();
@@ -561,6 +569,13 @@ window.addEventListener('keydown', (e) => {
     case 'KeyZ':
       if (!e.repeat) toggleLean();
       break;
+    case 'KeyJ':
+      // Ambient occlusion off, for a slow machine, or on.
+      if (!e.repeat) {
+        occlusion.enabled = !occlusion.enabled;
+        note(`Ambient occlusion ${occlusion.enabled ? 'on' : 'off'}`);
+      }
+      break;
     case 'KeyU':
       if (!e.repeat) {
         document.body.classList.toggle('panels-hidden');
@@ -674,7 +689,7 @@ function drawHud() {
       C/X couple or uncouple front/rear · H hand brake · L load<br>
       T / Shift+T time of day ±1 hour · K weather<br>
       N take water at a column · Q whistle (at a signal: ask for the road) · M sound ${sound.muted ? 'off' : sound.started ? 'on' : '(press any key)'}<br>
-      V outside / driver / fireman · Z lean out · U hide panels · P map of the line<br>
+      V outside / driver / fireman · Z lean out · U hide panels · P map of the line · J shading on/off<br>
       On the footplate: drag handles, click valves and coal, drag to look
     </div>
     <div class="log">${log.join('<br>')}</div>`;
@@ -685,7 +700,7 @@ const footplate = document.getElementById('footplate')!;
 const signalboxPanel = document.getElementById('signalbox')!;
 
 // Handle for poking at the simulation from the browser console during development.
-if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine, sound, particles, yards, network, world, signalViews, city, traffic, cab, cabCamera, worldPicker } });
+if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine, sound, particles, yards, network, world, signalViews, city, traffic, cab, cabCamera, worldPicker, occlusion } });
 
 // ---- Loop -------------------------------------------------------------------
 
@@ -809,5 +824,5 @@ world.renderer.setAnimationLoop(() => {
     drawHud();
     hudTimer = 0.1;
   }
-  world.renderer.render(world.scene, world.camera);
+  occlusion.render();
 });
