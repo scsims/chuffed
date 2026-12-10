@@ -2,11 +2,40 @@ import type { TrackPosition } from '../track/Track';
 import { SteamLocomotive, type SteamSpec } from '../steam/SteamLocomotive';
 import type { AutoFireman } from '../steam/AutoFireman';
 
-export type VehicleKind = 'tank-engine' | 'open-wagon' | 'brake-van' | 'coach' | 'brake-coach';
+export type VehicleKind =
+  | 'tank-engine'
+  /** An engine that carries its water and coal in a tender behind it. */
+  | 'tender-engine'
+  /** A tender: coupled close behind its engine by a drawbar. */
+  | 'tender'
+  | 'open-wagon'
+  /** A covered goods van. */
+  | 'covered-van'
+  | 'cattle-wagon'
+  /** A flat truck: a container flat or a bolster wagon. */
+  | 'flat-wagon'
+  | 'brake-van'
+  /** A van that runs in passenger trains: parcels, luggage, fish. */
+  | 'passenger-van'
+  | 'coach'
+  | 'brake-coach';
 /** The front of a vehicle is the end its track position faces. */
 export type VehicleEnd = 'front' | 'rear';
 
+/**
+ * An engine's whistle. Fowler's engines kept the Midland's shrill brass
+ * bell; Stanier's carried the Caledonian hooter, deep and hollow.
+ */
+export interface WhistleSpec {
+  /** The note, Hz. */
+  note: number;
+  kind: 'bell' | 'hooter';
+}
+
 export interface TractionSpec {
+  whistle: WhistleSpec;
+  /** Tractive effort at 85% of boiler pressure, lbf, as the books give it. */
+  ratedTractiveEffort: number;
   /** Maximum retarding force of the engine's own steam brake, N. */
   brakeForce: number;
   /** Sand carried in the sandboxes, kg. */
@@ -42,6 +71,8 @@ export interface VehicleSpec {
    */
   vacuumBrakeForce?: number;
   traction?: TractionSpec;
+  /** The tender a tender engine runs with, coupled behind it. */
+  tender?: VehicleSpec;
 }
 
 export interface LocoControls {

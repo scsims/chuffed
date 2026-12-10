@@ -37,7 +37,7 @@ export interface AmbientPlace {
 }
 /** A whistle carries: it's heard at full strength much further off. */
 const WHISTLE_REFERENCE = 60;
-/** The note of each engine's whistle, Hz: the small engine's shriller. */
+/** The note of each engine's whistle, Hz: the small engine's shriller. (Each engine's own is in its spec, `traction.whistle`.) */
 export const WHISTLE_NOTES = { small: 790, big: 640 } as const;
 
 export class Soundscape {
@@ -156,13 +156,13 @@ export class Soundscape {
    * An engine's whistle, `id` naming the engine, for this frame: open or
    * shut, with its boiler pressure as a fraction of working pressure.
    */
-  whistle(id: string, at: Vec3, open: boolean, pressure: number, note: number): void {
+  whistle(id: string, at: Vec3, open: boolean, pressure: number, note: number, kind: 'bell' | 'hooter' = 'bell'): void {
     const ctx = this.ctx;
     if (!ctx) return;
     let w = this.whistles.get(id);
     if (!w) {
       if (!open) return;
-      w = createWhistle(ctx, this.noise, this.master, this.reverb, note);
+      w = createWhistle(ctx, this.noise, this.master, this.reverb, note, kind);
       this.whistles.set(id, w);
     }
     const { gain, pan, distance } = this.placement(at, WHISTLE_REFERENCE);

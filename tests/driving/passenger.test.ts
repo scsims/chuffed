@@ -96,7 +96,7 @@ describe('passenger traffic', () => {
       expect(calls.get(`Up ${s.name}`) ?? 0).toBeGreaterThan(0);
     }
     // Nothing left behind: every vehicle on the railway belongs to a running train.
-    expect(railway.vehicles.length).toBe(traffic.trains.length * 5);
+    expect(railway.vehicles.length).toBe(traffic.trains.reduce((n, t) => n + t.vehicles.length, 0));
   }, 60000);
 
   it('does not bring a train on in sight of the observer', () => {

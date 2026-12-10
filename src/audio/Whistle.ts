@@ -28,7 +28,20 @@ const PARTIALS: Array<[number, number, number]> = [
   [4.02, 0.02, 0],
 ];
 
-export function createWhistle(ctx: AudioContext, noise: AudioBuffer, destination: AudioNode, reverb: AudioNode, note: number): WhistleSound {
+/**
+ * The partials of a hooter: a long pipe stopped at the top, like an organ's
+ * stopped flue, so its odd harmonics speak and the even ones hardly; hollow
+ * and deep, its two voices beating slower.
+ */
+const HOOTER_PARTIALS: Array<[number, number, number]> = [
+  [1, 0.55, 0],
+  [1, 0.28, -4],
+  [3, 0.11, 2],
+  [2, 0.03, 0],
+  [5, 0.035, -3],
+];
+
+export function createWhistle(ctx: AudioContext, noise: AudioBuffer, destination: AudioNode, reverb: AudioNode, note: number, kind: 'bell' | 'hooter' = 'bell'): WhistleSound {
   // Out: level → air (a lowpass that closes with distance) → pan, to the mix and the echo.
   const level = ctx.createGain();
   level.gain.value = 0;
@@ -54,7 +67,7 @@ export function createWhistle(ctx: AudioContext, noise: AudioBuffer, destination
   wobble.connect(slow).connect(depth);
   wobble.start();
 
-  const oscillators = PARTIALS.map(([multiple, amplitude, cents]) => {
+  const oscillators = (kind === 'hooter' ? HOOTER_PARTIALS : PARTIALS).map(([multiple, amplitude, cents]) => {
     const osc = ctx.createOscillator();
     osc.type = 'sine';
     osc.frequency.value = note * multiple * 0.9;
@@ -76,7 +89,7 @@ export function createWhistle(ctx: AudioContext, noise: AudioBuffer, destination
   const tuned = ctx.createBiquadFilter();
   tuned.type = 'bandpass';
   tuned.frequency.value = note;
-  tuned.Q.value = 9;
+  tuned.Q.value = kind === 'hooter' ? 5 : 9;
   const tunedLevel = ctx.createGain();
   tunedLevel.gain.value = 0.55;
   const hiss = ctx.createBiquadFilter();

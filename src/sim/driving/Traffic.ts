@@ -1,7 +1,7 @@
 import { AutoFireman } from '../steam/AutoFireman';
 import type { Railway } from '../rolling/Railway';
-import { FOWLER_4P_TANK, LMS_BRAKE_THIRD, LMS_THIRD } from '../rolling/stock';
-import type { Vehicle, VehicleSpec } from '../rolling/Vehicle';
+import { stoppingTrain } from '../rolling/consists';
+import type { Vehicle } from '../rolling/Vehicle';
 import type { SignalBox } from '../signalling/SignalBox';
 import type { Direction, TrackPosition } from '../track/Track';
 import { Driver, type Stop } from './Driver';
@@ -43,8 +43,6 @@ export interface TrafficOptions {
   lineSpeed?: number;
 }
 
-/** A four-coach suburban set and its engine, rear first. */
-const SET: VehicleSpec[] = [LMS_BRAKE_THIRD, LMS_THIRD, LMS_THIRD, LMS_BRAKE_THIRD, FOWLER_4P_TANK];
 /** Trains appear and vanish only this far from the observer, m: beyond the smog. */
 const OUT_OF_SIGHT = 470;
 /** Clear line wanted ahead of a train coming on, m. */
@@ -110,12 +108,11 @@ export class Traffic {
 
   private start(route: ServiceRoute): void {
     const n = this.count++;
-    const engineNumber = 2300 + ((n * 37) % 125);
-    const labels = [`LMS ${16000 + n * 4}`, `LMS ${12500 + n * 4}`, `LMS ${12501 + n * 4}`, `LMS ${16001 + n * 4}`, `LMS ${engineNumber}`];
-    const placed = this.railway.placeRake(route.start, SET.map((spec, i) => [spec, labels[i]!] as [VehicleSpec, string]));
-    for (const v of placed) v.load = v.spec.capacity * 0.35;
+    const consist = stoppingTrain(n);
+    const placed = this.railway.placeRake(route.start, consist.map((c) => [c.spec, c.label]));
+    placed.forEach((v, i) => (v.load = v.spec.capacity * consist[i]!.load));
     const vehicles = placed.reverse();
-    const engine = vehicles[0]!;
+    const engine = vehicles.find((v) => v.engine)!;
     engine.autoFireman = new AutoFireman();
     const last = route.stops[route.stops.length - 1];
     const name = `${route.name} stopping train${last ? ` to ${last.name}` : ''}`;

@@ -120,6 +120,34 @@ for another.
 In a dev build, `window.chuffed` exposes the railway, track and engine for poking at
 from the browser console.
 
+## Rolling stock
+
+All LMS, as it stood in the mid-1930s (`sim/rolling/stock.ts` for the
+specs, `render/vehicleMesh.ts` for the models, `render/livery.ts` for the
+paint):
+
+- Engines: 3F 0-6-0T "Jinty" (yours), Fowler 4P 2-6-4T, Fowler 4F 0-6-0,
+  Hughes-Fowler 5MT 2-6-0 "Crab", Stanier 5MT 4-6-0 "Black Five", 6P Royal
+  Scot 4-6-0 and 5XP Jubilee 4-6-0. Each has its own mass, axles and wheel
+  sizes, boiler pressure, grate, cylinders and rated tractive effort, and
+  its own whistle: bell whistles on the Midland and Fowler engines, a
+  deeper hooter on Stanier's. Tender engines run with their own tender
+  (Fowler 3,500 gallon, high-sided on the Royal Scots, Stanier 4,000
+  gallon) as a second vehicle on the drawbar. Royal Scots and Jubilees are
+  crimson lake, lined and named; the rest black, the Black Fives lined red.
+- Goods: 12T open wagons (LMS and private owners), 12T covered vans, cattle
+  wagons with limewashed sides, Conflats carrying a "door to door"
+  container, 30T bogie bolsters with rails, and 20T brake vans: the LMS
+  standard, an ex-Midland and an ex-LNWR van.
+- Passenger and parcels: non-corridor thirds and brake thirds, 10T fish
+  vans, a six-wheel passenger brake van and a 50 ft bogie full brake.
+
+Stopping trains (`sim/rolling/consists.ts`) are four coaches, sometimes
+with a van at the back, behind a 2-6-4T or one of the tender engines in
+turn. Goods rakes stand in the yards, a 4F with a goods train ready in one,
+engines on the shed roads, vans in the terminus bay and fish vans on the
+quay.
+
 ## Layout
 
 - `src/sim/` – the simulation: pure TypeScript with no browser, Three.js or
@@ -246,8 +274,11 @@ from the browser console.
   Liveries (`livery.ts`) are painted on canvases from each vehicle's
   label: private-owner wagons in their owners' colours with the name, an
   invented home town, number and load; LMS wagons and vans in grey, lettered
-  small; engines with "LMS" in shaded gold on the tanks, the number on the
-  bunker and a cast plate on the smokebox door (the 2-6-4T lined in red);
+  small; tank engines with "LMS" in shaded gold on the tanks, the number on
+  the bunker and a cast plate on the smokebox door (the 2-6-4T lined in
+  red); tender engines with the number on the cab and "LMS" on the tender,
+  crimson engines lined and their names cast on the splasher; vans in
+  grey, cattle wagons limewashed, passenger-rated vans crimson;
   coaches with "LMS", the number and a "3" on every passenger door.
   Water (`sim/rolling/water.ts`, `waterColumnMesh.ts`): columns stand at
   the terminus platform ends, by the engine shed (fed from a tank on a
@@ -270,8 +301,8 @@ from the browser console.
   fundamental with a slightly detuned second voice so it beats, weak
   harmonics, breath tuned by the bell plus a hiss, a waver in the pitch, a
   chiff as the valve opens and the note rising as steam builds, sagging as
-  it shuts, following boiler pressure. The Jinty's is shriller than the
-  2-6-4T's, and the passenger engines whistle as they start away. Distance
+  it shuts, following boiler pressure. Each class has its own note, the
+  Jinty's shrillest; Stanier's engines have a hooter instead, and the passenger engines whistle as they start away. Distance
   takes the top off a sound and sends more of it into a synthetic town
   echo, which everything feeds a little.
 - `src/ui/` – HUD and styles.
