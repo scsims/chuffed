@@ -1,5 +1,5 @@
 import type { ConsistItem } from '../rolling/consists';
-import type { TrackPosition } from '../track/Track';
+import type { SegmentId, TrackPosition } from '../track/Track';
 
 /**
  * The working timetable: every train of the day, with its times at each
@@ -20,7 +20,15 @@ export type Work =
   | { type: 'detach'; vehicles: 'rear' | 'front'; count: number; road: string }
   | { type: 'attach'; road: string; at: 'rear' | 'front' }
   | { type: 'water' }
-  | { type: 'run-round' };
+  | { type: 'run-round' }
+  /**
+   * Into a yard off the main, out of the way of faster trains: whistle at
+   * the disc (`disc`) for the road in, set back into the headshunt (over
+   * hand points `points`, segment `headshunt`) until the engine is past the
+   * exit signal (`exit`), and at the departure time whistle there to come
+   * out.
+   */
+  | { type: 'refuge'; disc: TrackPosition; exit: TrackPosition; headshunt: SegmentId; points: string };
 
 export interface Call {
   /** The place's id and name. */

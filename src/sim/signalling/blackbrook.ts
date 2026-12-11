@@ -3,6 +3,8 @@ import type { SmallYard } from '../track/layouts/smallYard';
 import { SignalBox, type LeverSpec, type SignalBoxSpec, type SignalSpec } from './SignalBox';
 import { Signalman, type RouteSpec, type SignalmanOptions } from './Signalman';
 
+/** From the main-to-yard disc, in through the connection and past the trap points, m: then he can put the road back. */
+const INTO_YARD_CLEAR = 195;
 /** From the exit signal, out through the trap and the connection to clear of P5's toe (165 m), m: then he can put the points back. */
 const PICK_UP_CLEAR = 170;
 
@@ -235,7 +237,8 @@ export function yardBoxRoutes(withUp = false, withCrossover = false): RouteSpec[
       ],
       call: 'whistle',
       clearAhead: 0,
-      releaseAfter: 220,
+      // Once in past the trap points (175–190 m on): a goods refuging stands with its engine 202 m in.
+      releaseAfter: INTO_YARD_CLEAR,
     },
     {
       name: 'Down main through',

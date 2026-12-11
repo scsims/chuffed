@@ -4,6 +4,8 @@ import type { Vehicle } from '../rolling/Vehicle';
 import type { SignalBox } from '../signalling/SignalBox';
 import type { Direction, TrackPosition } from '../track/Track';
 import { Driver, type Stop } from '../driving/Driver';
+import { Refuge } from '../driving/Refuge';
+import { Guard } from '../driving/Guard';
 import { stoppingCalls, type Call, type GameTime, type TimetabledTrain } from './types';
 
 /**
@@ -22,6 +24,10 @@ export interface RunningTrain {
   driver: Driver;
   /** What actually happened at each call, in order. */
   record: Array<{ call: Call; arrived?: GameTime; departed?: GameTime }>;
+  /** Moving into a yard and out again, out of the way: the driver waits meanwhile. */
+  refuge?: Refuge;
+  /** In the van at the back, if it's a goods. */
+  guard?: Guard;
 }
 
 export type TimetableEvent =
@@ -74,7 +80,8 @@ export class Timetable {
 
   /** The description of the train a vehicle is part of, for the signalmen; none if it isn't a timetabled train's, or runs on the main. */
   routeOf(v: Vehicle): string | undefined {
-    return this.running.find((r) => r.vehicles.includes(v))?.train.route;
+    const r = this.running.find((x) => x.vehicles.includes(v));
+    return r && describeRunning(r.train.route, this.railway.coupledSet(v).includes(r.vehicles.at(-1)!));
   }
 
   /** The next trains due on, soonest first. */
@@ -105,12 +112,24 @@ export class Timetable {
     }
 
     for (const r of [...this.running]) {
-      r.driver.update(dt);
+      r.guard?.update();
+      if (r.refuge) {
+        r.refuge.update(dt, now);
+        if (r.refuge.done) {
+          r.refuge = undefined;
+          r.driver.leaveNow();
+        }
+      } else {
+        r.driver.update(dt);
+      }
       for (const e of r.driver.drainEvents()) {
         const entry = r.record.find((x) => x.call.at === e.stop.at)!;
         const booked = e.type === 'arrived' ? entry.call.arrive ?? entry.call.depart : entry.call.depart ?? entry.call.arrive;
         if (e.type === 'arrived') entry.arrived = now;
         else entry.departed = now;
+        // Into the yard, if he's to wait there.
+        const refuge = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'refuge') : undefined;
+        if (refuge?.type === 'refuge') r.refuge = new Refuge(this.railway, r.vehicles, refuge, entry.call.depart ?? now, this.options.boxes);
         this.events.push({ type: e.type, train: r, call: entry.call, time: now, late: booked === undefined ? 0 : now - booked });
       }
       const link = this.railway.neighbourAt(r.vehicles[0]!, 'front', END_OF_RUN);
@@ -144,6 +163,7 @@ export class Timetable {
       name: t.name,
       vehicles,
       driver: new Driver(this.railway, vehicles, { lineSpeed: t.lineSpeed, boxes: this.options.boxes, stops, clock: () => this.now }),
+      guard: t.kind === 'goods' ? new Guard(this.railway, vehicles.at(-1)!) : undefined,
       record: calls.map((call, i) => ({ call: { ...call, at: stops[i]!.at } })),
     };
     this.running.push(r);
@@ -171,4 +191,16 @@ export class Timetable {
       spans.some((s) => s.seg === v.position.seg && v.position.s + v.halfLength >= s.lo && v.position.s - v.halfLength <= s.hi),
     );
   }
+}
+
+/**
+ * A train's description as the signalmen are told it: a narrowed one
+ * ('main:pick-up', a goods engine away from its train shunting a yard) only
+ * while the engine's off its train; made up, the train goes by the wider
+ * ('main', given as none).
+ */
+export function describeRunning(route: string | undefined, madeUp: boolean): string | undefined {
+  if (!route?.includes(':') || !madeUp) return route;
+  const wide = route.split(':')[0];
+  return wide === 'main' ? undefined : wide;
 }

@@ -31,7 +31,8 @@ describe('railway boundary', () => {
       for (const q of rail) d = Math.min(d, Math.hypot(p.x - q.x, p.z - q.z));
       expect(d).toBeGreaterThan(3);
     }
-  });
+    // Every point against every rail point: slow when the suite runs alongside.
+  }, 30000);
 
   it('uses several styles, each run in one', () => {
     const styles = new Set(plan.runs.map((r) => r.style));

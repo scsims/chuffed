@@ -10,6 +10,8 @@ import {
   buildJunctionBox,
   buildYardBox,
   CATTLE_WAGON,
+  describeRunning,
+  Guard,
   CONFLAT,
   COVERED_VAN,
   CRAB,
@@ -155,6 +157,8 @@ if (choice.prepare) {
   engine.standCold(40 * PSI, 30 * engine.grateScale, 0.35, 0.4);
 }
 const dutyRun = new DutyRun(railway, duty, loco);
+// A goods turn's guard, in the van at the back once the train's on the railway.
+let guard: Guard | null = null;
 
 const loaded = (v: Vehicle) => ((v.load = 12 * LONG_TON), v);
 railway
@@ -637,7 +641,11 @@ let selected: Vehicle = loco;
 /** The yard nearest the engine: its hand points are on the number keys, its box in the panel. */
 /** A train's description for the signalmen: the timetable's for its trains, the duty's for the player's. */
 function describeTrain(v: Vehicle): string | undefined {
-  return traffic.routeOf(v) ?? (railway.coupledSet(v).includes(loco) ? duty.train?.route : undefined);
+  if (traffic.routeOf(v) !== undefined) return traffic.routeOf(v);
+  const set = railway.coupledSet(v);
+  if (!set.includes(loco) || !duty.train) return undefined;
+  // Made up when the train's last vehicle is on behind the engine.
+  return describeRunning(duty.train.route, set.some((x) => x.label === duty.train!.formation[0]!.label));
 }
 function nearestYard(): Yard {
   const p = railway.bodyPose(loco);
@@ -1046,6 +1054,11 @@ world.renderer.setAnimationLoop(() => {
   }
   // The turn: jobs done, calls made, and at the end the ticket.
   for (const text of dutyRun.update(gameClock.time)) note(text);
+  if (!guard && duty.train?.kind === 'goods') {
+    const van = railway.vehicles.find((v) => v.label === duty.train!.formation[0]!.label);
+    if (van) guard = new Guard(railway, van);
+  }
+  guard?.update();
   if (dutyRun.finished && !ticketShown) showTicket();
   // Back to normal time when something comes into view that needs the driver: the next call among them.
   const due = dutyRun.nextCall;

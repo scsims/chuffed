@@ -22,7 +22,7 @@ const TRAIN_TURNS: Array<[string, number]> = [
   ['US', 13 * 3600 + 15 * 60],
   ['DE', 13 * 3600 + 15 * 60],
   ['DB', 14 * 3600],
-  // The first Down goods of the day, in the small hours.
+  // The first Down goods of the day.
   ['DG', 0],
 ];
 
@@ -50,7 +50,9 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     if (!t) return [];
     const engine = t.formation.find((c) => c.spec.traction)!;
     const first = t.calls.find((c) => c.depart !== undefined);
-    const stops = t.calls.filter((c) => c.arrive !== undefined && !(t.enters.place && c === t.calls[0])).map((c) => c.name);
+    const isRefuge = (c: (typeof t.calls)[number]) => c.work.some((w) => w.type === 'refuge');
+    const stops = t.calls.filter((c) => c.arrive !== undefined && !isRefuge(c) && !(t.enters.place && c === t.calls[0])).map((c) => c.name);
+    const refuges = t.calls.filter(isRefuge).map((c) => `${c.name.replace(/ \(into the yard\)$/, '')} (${railwayTime(c.arrive!)} to ${railwayTime(c.depart!)})`);
     const length = Math.round(network.length / 100) / 10;
     // The goods's work at each yard: the wagons labelled for it, put off on any of its roads.
     const tasks: DutyTask[] = [];
@@ -72,7 +74,11 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     const via = junction ? ` Over ${junction.name} on to the branch.` : '';
     const what =
       t.kind === 'goods'
-        ? `Calls at ${stops.slice(0, -1).join(', ')} and ${stops.at(-1)}, standing on the main short of each yard's points. Uncouple behind the wagons for the yard (next to the engine), draw them forward past the disc, whistle, and set them back into the yard's headshunt (hand points 0). Then whistle at the exit signal, come out on to the main, and set back on to your train.`
+        ? `Calls at ${stops.slice(0, -1).join(', ')} and ${stops.at(-1)}, standing on the main short of each yard's points. Uncouple behind the wagons for the yard (next to the engine), draw them forward past the disc, whistle, and set them back into the yard's headshunt (hand points 0). Then whistle at the exit signal, come out on to the main, and set back on to your train.${
+            refuges.length
+              ? ` Booked into the yard out of the way of faster trains at ${refuges.join(' and ')}: once your train's made up, draw on beyond the points, whistle at the disc, and set the whole train back into the headshunt (hand points 0) till the engine's past the exit signal. Whistle there at your time to come out.`
+              : ''
+          }`
         : t.kind === 'express'
           ? `Non-stop the length of the line, ${length} km, through ${network.towns.slice(1).map((x) => x.name).join(' and ')}.`
           : stops.length > 1

@@ -98,6 +98,11 @@ export class Driver {
     return this.train[0]!;
   }
 
+  /** Done at the call he's standing at, whatever his time: away as soon as the road's clear. */
+  leaveNow(): void {
+    if (this.dwell !== null) this.dwell = Math.min(this.dwell, 0.001);
+  }
+
   /** The next station he'll call at, if any. */
   get nextStop(): Stop | null {
     return this.options.stops[this.stopIndex] ?? null;

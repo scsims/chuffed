@@ -292,6 +292,12 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       const formation = goodsTrain(n, drops);
       const preferred = hour * 3600 + (line === 'Down' ? down : up) * 60;
       const others = trains.filter((t) => lineOf(t) === line).map(passing);
+      if (line === 'Down') {
+        // A Down goods can wait in a yard on the way while faster trains go by.
+        const g = pathDownGoods(network, add('goods', line, 0, formation, (p) => calls.includes(p), false), others, preferred, trains.filter((t) => t.kind === 'goods' && lineOf(t) === line).map((t) => t.enters.time));
+        if (g) trains.push(g);
+        continue;
+      }
       const goods = trains.filter((t) => t.kind === 'goods' && lineOf(t) === line).map((t) => t.enters.time);
       // The run, once: its times shift with the time it starts.
       const shape = passing(add('goods', line, 0, formation, (p) => calls.includes(p), false));
@@ -313,6 +319,144 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
   trains.sort((a, b) => a.enters.time - b.enters.time);
   const diagrams = planDiagrams(trains, network);
   return { pattern, trains, diagrams };
+}
+
+/** A refuge's moves, s: on from where it puts off wagons to beyond the yard's points; setting back inside; whistling and coming out. */
+const REFUGE = { move: 2 * 60, setBack: 5 * 60, out: 3 * 60, longest: 100 * 60 };
+/** The rear of a goods stands this far beyond the disc it sets back by, m. */
+const REFUGE_CLEAR = 15;
+
+/** A point on a goods's run: its key as `passing` gives it, booked time from the start, and how many yards it has left behind. */
+interface RunPoint {
+  key: string;
+  t: number;
+  after: number;
+  /** At a yard: which (in order), and the edge of its stay. */
+  yard?: number;
+}
+
+/**
+ * A Down goods's path, from the time it would like: the first start time
+ * from which it can run, waiting in a yard on the way where a faster train
+ * would otherwise catch it. Each stretch between refuges keeps clear of
+ * every other train; at a refuge it's inside, off the main, by the time a
+ * train behind comes by, and comes out after.
+ */
+function pathDownGoods(network: Network, base: TimetabledTrain, others: Array<Map<string, number>>, preferred: GameTime, goodsTimes: GameTime[]): TimetabledTrain | null {
+  // The run's points, at its times from a start at 0.
+  const points: RunPoint[] = [];
+  const yardIds: string[] = [];
+  let yards = 0;
+  base.calls.forEach((c, i) => {
+    if (c.pass !== undefined) {
+      points.push({ key: c.place, t: c.pass, after: yards });
+    } else if (i === 0) {
+      points.push({ key: `${c.place}<`, t: c.depart!, after: 0 });
+    } else {
+      yardIds.push(c.place);
+      points.push({ key: `${c.place}>`, t: c.arrive!, after: yards, yard: yards });
+      points.push({ key: `${c.place}<`, t: c.depart ?? c.arrive! + DWELL.goods, after: yards + 1, yard: yards });
+      yards++;
+    }
+  });
+
+  /** The stretches between refuges, as `passing` maps, for a start at `t0` and refuge departures; points up to `upto` yards on. */
+  const legs = (t0: number, refuges: Array<number | undefined>, upto: number) => {
+    const out = [new Map<string, number>()];
+    const ready: number[] = [];
+    let shift = t0;
+    for (const p of points) {
+      if (p.after > upto) break;
+      const leg = out.at(-1)!;
+      if (p.yard !== undefined && p.key.endsWith('<')) {
+        const leave = p.t + shift;
+        ready[p.yard] = leave + REFUGE.move + REFUGE.setBack + REFUGE.out;
+        const d = refuges[p.yard];
+        if (d !== undefined) {
+          // Inside: the main is clear behind it from then. Then out, on a new stretch.
+          leg.set(p.key, leave + REFUGE.move + REFUGE.setBack);
+          shift = d - p.t;
+          out.push(new Map([[p.key, d]]));
+          continue;
+        }
+        leg.set(p.key, leave);
+      } else if (p.yard !== undefined) {
+        leg.set(p.key, p.t + shift);
+      } else if (p.key.endsWith('<')) {
+        leg.set(p.key, p.t + shift);
+      } else {
+        leg.set(`${p.key}>`, p.t + shift);
+        leg.set(`${p.key}<`, p.t + shift);
+      }
+    }
+    return { legs: out, ready };
+  };
+  const ok = (t0: number, refuges: Array<number | undefined>, upto: number) => legs(t0, refuges, upto).legs.every((leg) => others.every((o) => clear(leg, o)));
+
+  for (let k = 0; k < 24 * 30; k++) {
+    const t0 = (preferred + k * 120) % (24 * 3600);
+    if (t0 < 3 * 3600) continue;
+    if (goodsTimes.some((g) => Math.abs(g - t0) < GOODS_APART)) continue;
+    const refuges: Array<number | undefined> = [];
+    let failed = false;
+    for (let upto = 0; upto <= yards && !failed; upto++) {
+      if (ok(t0, refuges, upto)) continue;
+      // Caught on the way to the next yard: wait in the last one, as long as need be.
+      const j = upto - 1;
+      // Not in the last yard: it's done there, and runs on off the line.
+      if (j < 0 || j === yards - 1) {
+        failed = true;
+        break;
+      }
+      const from = refuges[j] !== undefined ? refuges[j]! + 60 : legs(t0, refuges, upto).ready[j]!;
+      failed = true;
+      for (let d = from; d <= from + REFUGE.longest; d += 60) {
+        refuges[j] = d;
+        if (ok(t0, refuges, upto)) {
+          failed = false;
+          break;
+        }
+      }
+    }
+    if (!failed) return withRefuges(network, base, t0, yardIds, refuges);
+  }
+  return null;
+}
+
+/** The goods's calls at a start of `t0`, with its refuges: after putting off its wagons at a yard, into it until the time it leaves. */
+function withRefuges(network: Network, base: TimetabledTrain, t0: number, yardIds: string[], refuges: Array<number | undefined>): TimetabledTrain {
+  const length = base.formation.reduce((s, c) => s + c.spec.lengthOverBuffers, 0);
+  let shift = t0;
+  const calls: Call[] = [];
+  const at = (x: number | undefined) => (x === undefined ? undefined : x + shift);
+  for (const c of base.calls) {
+    const k = c.arrive !== undefined && c.depart !== undefined ? yardIds.indexOf(c.place) : -1;
+    const moved: Call = { ...c };
+    for (const f of ['arrive', 'depart', 'pass'] as const) if (c[f] !== undefined) moved[f] = at(c[f]);
+    calls.push(moved);
+    const d = k >= 0 ? refuges[k] : undefined;
+    if (d === undefined) continue;
+    const yard = network.yards.find((y) => `${y.name} Sidings` === c.name)!.layout;
+    const disc = yard.sites.mainToYard;
+    calls.push({
+      place: c.place,
+      name: `${c.name} (into the yard)`,
+      // Beyond the yard's points, its rear clear of the disc.
+      at: network.track.move({ ...disc, dir: (-disc.dir) as 1 | -1 }, REFUGE_CLEAR + length).position,
+      arrive: moved.depart! + REFUGE.move,
+      depart: d,
+      work: [{ type: 'refuge', disc, exit: yard.sites.yardExit, headshunt: yard.headshunt, points: yard.junction.points.replace(/P5$/, 'P0') }],
+    });
+    shift = d - c.depart!;
+  }
+  const time = calls[0]!.depart!;
+  return {
+    ...base,
+    id: `DG${railwayTime(time).replace('.', '')}`,
+    name: base.name.replace(/^\d+\.\d+/, railwayTime(time)),
+    enters: { ...base.enters, time: time - READY_BEFORE },
+    calls,
+  };
 }
 
 /** Where a train is at each place it calls at or passes, and at the east end if it comes on there, s. */

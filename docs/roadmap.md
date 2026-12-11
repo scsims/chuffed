@@ -379,6 +379,29 @@ where neither depends on the other.
     - Descriptions narrow after a colon and match a route for the wider
       one, so the junctions still route `main:pick-up` by the main. Yard
       boxes are now told trains' descriptions.
+  - Refuging: the Down goods now run in the daytime, near the hours they
+    want, waiting in a yard on the way where a faster train would catch
+    them (`pathDownGoods`). Each stretch between refuges keeps clear of
+    every other train; in a refuge the goods is off the main by the time
+    the train behind comes by. Never in the last yard: the goods is done
+    there and runs on off the line. The Up goods still run at night.
+    - The refuge is a call of its own after the yard's (`refuge` work):
+      stand beyond the points, whistle at the disc, set the whole train
+      back into the headshunt till the engine's past the exit signal, and
+      whistle there at the booked time. A computer goods does it with
+      `Refuge`; the player is told how in the turn's summary.
+    - A duty counts the train away from a refuge only once it has stood
+      inside (engine on the exit road or headshunt) and comes out.
+    - A goods train's guard (`Guard`) screws down the van's handbrake while
+      no engine is coupled to the train, and takes it off when one is.
+      Without it the train left on the main ran away down the grade.
+    - The road into a yard is put back once the train is 195 m in, past
+      the trap points, so the main is free for the train behind.
+    - `refuge.test.ts` runs a computer goods through a refuge while a
+      faster train goes by: off the main meanwhile, out on time, nothing
+      run through, no signal passed at danger.
+    - A train is described `main:pick-up` only while its engine is off it.
+      Made up, it goes by the main, so a refuging train gets the starter.
 
 ## Step 9 (W): Scale safeguards
 

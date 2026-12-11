@@ -16,14 +16,15 @@ describe('the generated day', () => {
     expect(new Set(days.map((p) => JSON.stringify(p))).size).toBeGreaterThan(1);
   });
 
-  it.each([1930, 42])('paths each goods clear of every other train, calling at the yards with wagons labelled for each (seed %i)', (seed) => {
+  it.each([1930, 42])('paths each goods clear of every other train between refuges, calling at the yards with wagons labelled for each (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const { trains } = workingDay(n);
     const goods = trains.filter((t) => t.kind === 'goods');
     expect(goods.length).toBeGreaterThanOrEqual(4);
     const yards = n.places.filter((p) => p.kind === 'yard').map((p) => p.id);
     for (const g of goods) {
-      const calls = g.calls.filter((c) => c.arrive !== undefined && yards.includes(c.place));
+      const refuge = (c: (typeof g.calls)[number]) => c.work.some((w) => w.type === 'refuge');
+      const calls = g.calls.filter((c) => c.arrive !== undefined && yards.includes(c.place) && !refuge(c));
       // A Down goods starts beyond the home yard by the terminus.
       expect(calls.length).toBe(yards.length - (g.id[0] === 'D' ? 1 : 0));
       for (const c of calls) {
@@ -35,11 +36,22 @@ describe('the generated day', () => {
       const wagons = g.formation.filter((v) => v.for);
       expect(wagons.at(-1)!.for).toBe(calls[0]!.place);
       expect(wagons[0]!.for).toBe(calls.at(-1)!.place);
-      // Never within four minutes of another train on its line at any place they share, nor passing one.
+      // Only a Down goods refuges, after putting off wagons at the same yard, and comes out later.
+      for (const r of g.calls.filter(refuge)) {
+        expect(g.id[0]).toBe('D');
+        const at = g.calls.indexOf(r);
+        expect(g.calls[at - 1]!.place).toBe(r.place);
+        expect(r.depart! - r.arrive!).toBeGreaterThan(0);
+      }
+      // Never within four minutes of another train on its line at any place they share, nor passing one but in a refuge.
       const line = g.id[0];
       for (const o of trains.filter((t) => t !== g && t.id[0] === line)) {
         let order = 0;
         for (const c of g.calls) {
+          if (refuge(c)) {
+            order = 0;
+            continue;
+          }
           const oc = o.calls.find((x) => x.place === c.place);
           if (!oc) continue;
           for (const [mine, theirs] of [

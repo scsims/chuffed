@@ -19,6 +19,8 @@ export * from './steam/steamTables';
 export * from './steam/SteamLocomotive';
 export * from './steam/AutoFireman';
 export * from './driving/Driver';
+export * from './driving/Refuge';
+export * from './driving/Guard';
 export * from './driving/lookahead';
 export * from './driving/Lookout';
 export * from './clock';

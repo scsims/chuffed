@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { buildYardBox, DutyRun, Railway, Timetable, type SignallingEvent, type Vehicle } from '../../src/sim';
+import { buildYardBox, DutyRun, Guard, Railway, Timetable, type SignallingEvent, type Vehicle } from '../../src/sim';
 import { dayTimetable, generateNetwork, playerDuties } from '../../src/world';
 
 const DT = 1 / 30;
@@ -24,6 +24,7 @@ it('puts off a yard\'s wagons under the signalman, and gets back to its train', 
   const runThrough: string[] = [];
   let driven: Vehicle | null = null;
   let run: DutyRun | null = null;
+  let guard: Guard | null = null;
   let speed = 0;
   let now = duty.train!.enters.time;
   const step = () => {
@@ -44,6 +45,7 @@ it('puts off a yard\'s wagons under the signalman, and gets back to its train', 
     }
     for (const e of railway.drainEvents()) if (e.type === 'points-run-through') runThrough.push(`${e.points} by ${e.vehicle.label}`);
     run?.update(now);
+    guard?.update();
   };
   /** Drive at `v` until `done`, then stand. */
   const drive = (v: number, done: () => boolean, max = 240) => {
@@ -70,6 +72,7 @@ it('puts off a yard\'s wagons under the signalman, and gets back to its train', 
     step();
     const e = timetable.running[0]?.vehicles.find((v) => v.engine);
     if (!run && e) run = new DutyRun(railway, duty, e);
+    if (!guard && e) guard = new Guard(railway, timetable.running[0]!.vehicles.at(-1)!);
     record = timetable.running[0]?.record.find((r) => r.call.place === first.place) ?? null;
   }
   expect(record?.arrived).toBeDefined();

@@ -14,6 +14,8 @@ export interface CallRecord {
   call: Call;
   arrived?: GameTime;
   departed?: GameTime;
+  /** At a refuge: when the whole train was first in off the main. */
+  inside?: GameTime;
   /** For a call passed without stopping. */
   passed?: GameTime;
 }
@@ -101,6 +103,9 @@ export class DutyRun {
     const c = this.calls[i];
     if (c) {
       const stops = c.call.pass === undefined;
+      // A refuge's train is in once it stands with the engine, going in last, on the exit road or the headshunt.
+      const refuge = c.call.work.find((w) => w.type === 'refuge');
+      if (refuge?.type === 'refuge' && c.arrived !== undefined && c.inside === undefined && speed < 0.1 && [refuge.exit.seg, refuge.headshunt].includes(this.engine.position.seg)) c.inside = now;
       if (stops) {
         if (c.arrived === undefined && speed < 0.1 && there(i)) {
           c.arrived = now;
@@ -132,6 +137,8 @@ export class DutyRun {
   private readyToGo(c: CallRecord): boolean {
     const work = this.duty.tasks.every((t, k) => t.call !== c.call.place || this.done[k]);
     const rear = this.duty.train?.formation[0]?.label;
+    // Setting back into a refuge isn't leaving it: coming out is.
+    if (c.call.work.some((w) => w.type === 'refuge') && c.inside === undefined) return false;
     return work && (rear === undefined || this.train.some((v) => v.label === rear));
   }
 
