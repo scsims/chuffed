@@ -77,11 +77,11 @@ import { litMaterials, tunnelShade } from './render/tunnelShade';
 import { createOcclusion } from './render/postprocess';
 import { freeze } from './render/freeze';
 import { createRoadVehicles } from './render/roadVehicleMesh';
-import { createSignalBoxBuilding, SignalViews } from './render/signalMesh';
+import { SignalViews } from './render/signalMesh';
 import { pointsHitBoxes, WorldPicker } from './render/worldPick';
 import { createRailwayMesh } from './render/railwayMesh';
 import { createBoundaries } from './render/boundaryMesh';
-import { createGoodsShedMesh, createTerminusMesh, createWaterTower, createYardLamps } from './render/railwayBuildings';
+import { createGoodsShedMesh, createSignalBoxBuilding, createTerminusMesh, createWaterTower, createYardLamps } from './render/railwayBuildings';
 import { createWaterColumns } from './render/waterColumnMesh';
 import { RAIL_TOP } from './render/trackMesh';
 import { createDocksMesh } from './render/dockMesh';
@@ -484,7 +484,7 @@ const signalViews = signalling.map((y) => {
   world.scene.add(views.group);
   // A yard's box stands across the main from its yard, a junction's across from the branch: looking over the points it works.
   const at = y.at;
-  world.scene.add(freeze(createSignalBoxBuilding(y.box.name, at.x, at.z, radToDeg(Math.PI - at.heading))));
+  world.scene.add(freeze(createSignalBoxBuilding(y.box.name, at.x, at.z, radToDeg(Math.PI - at.heading), y.box.levers.length)));
   return views;
 });
 

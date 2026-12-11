@@ -34,6 +34,21 @@ describe('railway boundary', () => {
     // Every point against every rail point: slow when the suite runs alongside.
   }, 30000);
 
+  it('keeps the signal boxes inside, on the line side of the boundary', () => {
+    const frame = network.terrain.line;
+    for (const box of [...network.yards, ...network.junctions, ...network.minerals].map((x) => x.layout.box)) {
+      const at = frame.locate(box.x, box.z)!;
+      const side = at.t >= 0 ? 1 : -1;
+      // The boundary that side, where it passes the box.
+      for (const r of plan.runs.filter((x) => x.side === side)) {
+        for (const p of r.points) {
+          const f = frame.locate(p.x, p.z);
+          if (f && Math.abs(f.c - at.c) < 8) expect(Math.abs(f.t)).toBeGreaterThan(Math.abs(at.t) + 5);
+        }
+      }
+    }
+  });
+
   it('uses several styles, each run in one', () => {
     const styles = new Set(plan.runs.map((r) => r.style));
     expect(styles.size).toBeGreaterThanOrEqual(5);

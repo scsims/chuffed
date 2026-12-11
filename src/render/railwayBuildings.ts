@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import type { SmallYard } from '../sim';
 import { PLATFORM_HEIGHT, type Material, type Terminus } from '../world';
 import { FACADES, facadeMaterial, MeshBuilder, type V3 } from './cityMesh';
-import { createLamps, GASLIGHT, glowAtNight, type Lamp } from './lighting';
+import { createLamps, GASLIGHT, glowAtNight, OIL, type Lamp } from './lighting';
 
 /**
  * The railway's larger buildings, each put together in its own frame and
@@ -15,7 +15,8 @@ import { createLamps, GASLIGHT, glowAtNight, type Lamp } from './lighting';
  * - its engine shed (three roads under a triple-pitched roof with smoke
  *   vents) and coaling stage;
  * - a goods shed in each yard, over Road 4, with its loading platform and
- *   a canopy over the cart road.
+ *   a canopy over the cart road;
+ * - the signal boxes.
  */
 
 type Key =
@@ -32,7 +33,14 @@ type Key =
   | 'enamel'
   | 'enamelInside'
   | 'brass'
-  | 'lamp';
+  | 'lamp'
+  | 'blueBrick'
+  | 'boxCream'
+  | 'boxBrown'
+  | 'boxGlass'
+  | 'pane'
+  | 'ridge'
+  | 'white';
 
 /** Brick walls are textured with the city's facades: one tile per bay and storey. */
 const FACADE_OF: Partial<Record<Key, { material: Material; windows: boolean }>> = {
@@ -213,6 +221,8 @@ function material(k: Key): THREE.Material {
     m = facadeMaterial(f.material, f.windows, false);
   }
   else if (k === 'glass') m = new THREE.MeshStandardMaterial({ map: glassTexture(), transparent: true, depthWrite: false, roughness: 0.25, metalness: 0.1, side: THREE.DoubleSide });
+  // The signalman works by an oil lamp: the windows glow at night.
+  else if (k === 'boxGlass') m = glowAtNight(new THREE.MeshStandardMaterial({ color: 0x252a2e, roughness: 0.2, metalness: 0.3, side: THREE.DoubleSide }), OIL, 0.55);
   else if (k === 'lamp') m = glowAtNight(new THREE.MeshStandardMaterial({ color: 0xf2e6c4, roughness: 0.4 }), GASLIGHT, 1.5);
   else {
     const plain: Record<string, [number, number, number]> = {
@@ -227,6 +237,12 @@ function material(k: Key): THREE.Material {
       enamel: [0x1f3b2c, 0.35, 0],
       enamelInside: [0xd8d2c0, 0.4, 0],
       brass: [0x8a6a32, 0.45, 0.7],
+      blueBrick: [0x2c2b30, 0.9, 0],
+      boxCream: [0xcdbf9c, 0.85, 0],
+      boxBrown: [0x4b2f1f, 0.85, 0],
+      pane: [0x1b1e21, 0.3, 0.2],
+      ridge: [0x6a3428, 0.9, 0],
+      white: [0xd8d4c8, 0.8, 0],
     };
     const [color, roughness, metalness] = plain[k]!;
     m = new THREE.MeshStandardMaterial({ color, roughness, metalness, vertexColors: true, side: THREE.DoubleSide });
@@ -730,4 +746,207 @@ export function createYardLamps(frame: SmallYard['frame']): THREE.Group {
   }
   p.build(group);
   return group;
+}
+
+// ---- Signal boxes ------------------------------------------------------------------
+
+/** Height of the operating floor above the ground, m. */
+const BOX_FLOOR = 3.2;
+/** Height of the operating room, floor to eaves, m. */
+const BOX_ROOM = 2.9;
+
+/**
+ * A signal box, built to one of two late-Victorian patterns, which one and
+ * its size following from its name and its levers:
+ *
+ * - a timber box (the Midland's, taken on by the LMS): a brick locking
+ *   room with round-headed windows on a blue-brick plinth, and over it a
+ *   cream-and-brown timber operating room glazed on three sides in small
+ *   panes, under a hipped slate roof with a stove pipe through it;
+ * - a brick box (the North Western's): brick up to the cills of the
+ *   operating room too, brick piers at its corners, and a gabled roof with
+ *   fretted bargeboards and finials, and a brick chimney.
+ *
+ * Both have a stone string course at the floor, a walkway along the front
+ * for cleaning the windows, the name board under the front windows, and
+ * outside stairs up the back to a landing and the door, lit by a lamp.
+ * The front (+z) faces the line.
+ */
+export function createSignalBoxBuilding(name: string, x: number, z: number, facingDeg = 0, levers = 20): THREE.Group {
+  let hash = 0;
+  for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  const brickTop = hash % 5 < 2;
+  // A lever every 4½ inches, and room at the ends: from about 6 m to 12 m.
+  const W = Math.min(12, Math.max(6, 2.4 + levers * 0.115 + (hash % 3) * 0.4));
+  const D = 3.6;
+  const F = D / 2;
+  const T = 0.34; // wall thickness
+  const E = BOX_FLOOR + BOX_ROOM;
+  const p = new Parts();
+
+  // ---- The locking room ----------------------------------------------------------
+  p.box('blueBrick', [0, 0.25, 0], [W + 0.12, 0.5, D + 0.12]);
+  const arches = (len: number) => windowsAlong(len, 1.7, 0.9, 2.5, 0.8);
+  p.wall('sootyPlain', [-W / 2, F - T / 2], [W / 2, F - T / 2], 0, BOX_FLOOR, T, arches(W));
+  p.wall('sootyPlain', [W / 2, -F + T / 2], [-W / 2, -F + T / 2], 0, BOX_FLOOR, T, [{ u0: 0.7, u1: 1.6, v0: 0, v1: 2.1 }]);
+  for (const sx of [-1, 1]) p.wall('sootyPlain', [(sx * W) / 2 - (sx * T) / 2, -F + T], [(sx * W) / 2 - (sx * T) / 2, F - T], 0, BOX_FLOOR, T, sx > 0 ? arches(D - 2 * T) : []);
+  // Glass in the arched windows (the locking room's dark inside), and the door.
+  for (const o of arches(W)) p.box('pane', [-W / 2 + (o.u0 + o.u1) / 2, (o.v0 + o.v1) / 2, F - T / 2], [o.u1 - o.u0, o.v1 - o.v0, 0.05]);
+  for (const o of arches(D - 2 * T)) p.box('pane', [W / 2 - T / 2, (o.v0 + o.v1) / 2, -F + T + (o.u0 + o.u1) / 2], [0.05, o.v1 - o.v0, o.u1 - o.u0]);
+  p.box('boxBrown', [W / 2 - 1.15, 1.05, -F + T / 2], [0.9, 2.1, 0.06]);
+  // Stone cills under the arches, and the string course at the floor.
+  for (const o of arches(W)) p.box('coping', [-W / 2 + (o.u0 + o.u1) / 2, o.v0 - 0.05, F + 0.04], [o.u1 - o.u0 + 0.2, 0.1, 0.12]);
+  p.box('coping', [0, BOX_FLOOR - 0.08, 0], [W + 0.16, 0.18, D + 0.16]);
+
+  // ---- The operating room ------------------------------------------------------------
+  const cill = BOX_FLOOR + 0.95;
+  const head = E - 0.4;
+  if (brickTop) {
+    // Brick to the cills, brick piers at the corners, brick at the back.
+    p.box('sootyPlain', [0, (BOX_FLOOR + cill) / 2, F - T / 2], [W, cill - BOX_FLOOR, T]);
+    for (const sx of [-1, 1]) {
+      p.box('sootyPlain', [(sx * (W - T)) / 2, (BOX_FLOOR + cill) / 2, 0], [T, cill - BOX_FLOOR, D - 2 * T]);
+      p.box('sootyPlain', [(sx * (W - 0.5)) / 2, (cill + E) / 2, F - 0.25], [0.5, E - cill, 0.5]);
+    }
+    p.wall('sootyPlain', [W / 2, -F + T / 2], [-W / 2, -F + T / 2], BOX_FLOOR, E, T, [{ u0: 0.4, u1: 1.3, v0: BOX_FLOOR, v1: BOX_FLOOR + 2.1 }]);
+    p.box('boxBrown', [W / 2 - 0.85, BOX_FLOOR + 1.05, -F + T / 2], [0.9, 2.1, 0.06]);
+    p.box('coping', [0, cill, F + 0.02], [W + 0.04, 0.1, 0.12]);
+  } else {
+    // Boarded below the windows in brown, framed in cream; boarded at the back.
+    p.box('boxBrown', [0, (BOX_FLOOR + cill) / 2, F - 0.1], [W, cill - BOX_FLOOR, 0.12]);
+    for (const sx of [-1, 1]) p.box('boxBrown', [(sx * (W - 0.12)) / 2, (BOX_FLOOR + cill) / 2, 0], [0.12, cill - BOX_FLOOR, D - 0.2]);
+    p.box('boxBrown', [0, (BOX_FLOOR + E) / 2, -F + 0.1], [W, E - BOX_FLOOR, 0.12]);
+    for (let u = -W / 2 + 0.4; u < W / 2 - 0.2; u += 0.45) p.box('boxCream', [u, (BOX_FLOOR + cill) / 2, F - 0.02], [0.06, cill - BOX_FLOOR - 0.1, 0.04]);
+    p.box('boxCream', [0, cill, F - 0.02], [W, 0.1, 0.1]);
+    for (const c of [-1, 1]) for (const sx of [-1, 1]) p.box('boxCream', [(sx * (W - 0.12)) / 2, (BOX_FLOOR + E) / 2, (c * (D - 0.12)) / 2], [0.16, E - BOX_FLOOR, 0.16]);
+    p.box('boxCream', [W / 2 - 0.85, BOX_FLOOR + 1.05, -F + 0.15], [0.9, 2.1, 0.06]);
+  }
+  // The glazing: three sides, in sashes of small panes.
+  const glassFrom = brickTop ? 0.5 : 0.12;
+  const glazeFront = W - 2 * glassFrom;
+  const glazeEnd = D - 0.5;
+  p.box('boxGlass', [0, (cill + head) / 2, F - 0.12], [glazeFront, head - cill, 0.03]);
+  for (const sx of [-1, 1]) p.box('boxGlass', [(sx * (W - 0.24)) / 2, (cill + head) / 2, 0.1], [0.03, head - cill, glazeEnd]);
+  const bars = (along: number, at: (u: number, y: number, len: number, upright: boolean) => void) => {
+    // Sashes about 0.9 m wide, each of four panes across and three up.
+    const sashes = Math.max(1, Math.round(along / 0.9));
+    for (let i = 0; i <= sashes * 4; i++) at(-along / 2 + (along * i) / (sashes * 4), (cill + head) / 2, head - cill, true);
+    for (let j = 0; j <= 3; j++) at(0, cill + ((head - cill) * j) / 3, along, false);
+  };
+  bars(glazeFront, (u, y, len, upright) => p.box('white', [u, y, F - 0.1], upright ? [0.035, len, 0.05] : [len, 0.035, 0.05]));
+  for (const sx of [-1, 1]) bars(glazeEnd, (u, y, len, upright) => p.box('white', [(sx * (W - 0.2)) / 2, y, 0.1 + u], upright ? [0.05, len, 0.035] : [0.05, 0.035, len]));
+  // The frieze over the windows, under the eaves.
+  p.box(brickTop ? 'sootyPlain' : 'boxCream', [0, (head + E) / 2, F - 0.1], [W, E - head, 0.14]);
+  for (const sx of [-1, 1]) p.box(brickTop ? 'sootyPlain' : 'boxCream', [(sx * (W - 0.12)) / 2, (head + E) / 2, 0], [0.14, E - head, D]);
+  p.box('boxBrown', [0, E + 0.02, 0], [W - 0.05, 0.06, D - 0.05]);
+
+  // ---- The roof ------------------------------------------------------------------------
+  const o = 0.5; // overhang
+  const rx = W / 2 + o;
+  const rz = F + o;
+  const rise = rz * 0.75;
+  const ridgeY = E + rise;
+  if (brickTop) {
+    // Gabled, the gables boarded in, with bargeboards and finials.
+    const r = p.b('slate');
+    r.quad([-rx, E, rz], [rx, E, rz], [rx, ridgeY, 0], [-rx, ridgeY, 0], [0, 0, 1, 1], 1);
+    r.quad([rx, E, -rz], [-rx, E, -rz], [-rx, ridgeY, 0], [rx, ridgeY, 0], [0, 0, 1, 1], 1);
+    for (const sx of [-1, 1]) {
+      const gx = (sx * W) / 2;
+      p.b('boxCream').tri([gx, E, F], [gx, E, -F], [gx, E + F * 0.75, 0], [0, 0, 1, 0, 0.5, 1], 1);
+      for (const c of [-1, 1]) p.bar('boxBrown', [sx * rx, E - 0.05, c * rz], [sx * rx, ridgeY + 0.02, 0], 0.08, 0.32);
+      p.bar('boxBrown', [sx * rx, ridgeY - 0.3, 0], [sx * rx, ridgeY + 0.9, 0], 0.09);
+      p.box('boxBrown', [sx * rx, ridgeY + 0.95, 0], [0.16, 0.16, 0.16]);
+    }
+    p.box('ridge', [0, ridgeY + 0.05, 0], [2 * rx, 0.14, 0.2]);
+    // The stove's chimney, through the back slope.
+    p.box('sootyPlain', [-W / 2 + 1.2, ridgeY - 0.1, -1.0], [0.62, 2.0, 0.62]);
+    p.box('coping', [-W / 2 + 1.2, ridgeY + 0.95, -1.0], [0.78, 0.12, 0.78]);
+    p.box('ridge', [-W / 2 + 1.2, ridgeY + 1.2, -1.0], [0.2, 0.4, 0.2]);
+  } else {
+    // Hipped, a short ridge along the middle.
+    const hx = Math.max(0.2, rx - rz);
+    const r = p.b('slate');
+    r.quad([-rx, E, rz], [rx, E, rz], [hx, ridgeY, 0], [-hx, ridgeY, 0], [0, 0, 1, 1], 1);
+    r.quad([rx, E, -rz], [-rx, E, -rz], [-hx, ridgeY, 0], [hx, ridgeY, 0], [0, 0, 1, 1], 1);
+    r.tri([rx, E, rz], [rx, E, -rz], [hx, ridgeY, 0], [0, 0, 1, 0, 0.5, 1], 1);
+    r.tri([-rx, E, -rz], [-rx, E, rz], [-hx, ridgeY, 0], [0, 0, 1, 0, 0.5, 1], 1);
+    p.box('ridge', [0, ridgeY + 0.04, 0], [2 * hx + 0.1, 0.12, 0.18]);
+    for (const sx of [-1, 1]) p.bar('ridge', [sx * rx, E + 0.04, rz], [sx * hx, ridgeY + 0.04, 0], 0.12), p.bar('ridge', [sx * rx, E + 0.04, -rz], [sx * hx, ridgeY + 0.04, 0], 0.12);
+    // A finial at each end of the ridge, and the stove pipe with its cowl.
+    for (const sx of [-1, 1]) p.bar('iron', [sx * hx, ridgeY, 0], [sx * hx, ridgeY + 0.7, 0], 0.06);
+    p.bar('iron', [-W / 2 + 1.2, E - 0.5, -0.9], [-W / 2 + 1.2, ridgeY + 0.9, -0.9], 0.18);
+    p.box('iron', [-W / 2 + 1.2, ridgeY + 1.0, -0.9], [0.4, 0.08, 0.4]);
+  }
+  // The fascia boards round the eaves.
+  p.box('boxBrown', [0, E - 0.08, rz], [2 * rx, 0.2, 0.04]);
+  p.box('boxBrown', [0, E - 0.08, -rz], [2 * rx, 0.2, 0.04]);
+  if (!brickTop) for (const sx of [-1, 1]) p.box('boxBrown', [sx * rx, E - 0.08, 0], [0.04, 0.2, 2 * rz]);
+
+  // ---- The walkway along the front, for cleaning the windows --------------------------
+  const walk = BOX_FLOOR - 0.05;
+  p.box('timber', [0, walk, F + 0.32], [W + 0.4, 0.06, 0.6]);
+  for (let u = -W / 2; u <= W / 2 + 0.01; u += W / Math.max(2, Math.round(W / 1.8))) {
+    p.bar('white', [u, walk - 0.55, F + 0.02], [u, walk, F + 0.55], 0.05);
+    p.bar('white', [u, walk, F + 0.6], [u, walk + 1.0, F + 0.6], 0.04);
+  }
+  p.bar('white', [-W / 2 - 0.2, walk + 1.0, F + 0.6], [W / 2 + 0.2, walk + 1.0, F + 0.6], 0.04);
+
+  // ---- The stairs up the back to the landing and the door ------------------------------
+  const doorX = W / 2 - 0.85;
+  const landing = { x0: doorX - 0.7, x1: W / 2 + 0.1, z0: -F - 1.15, z1: -F };
+  p.box('timber', [(landing.x0 + landing.x1) / 2, BOX_FLOOR - 0.06, (landing.z0 + landing.z1) / 2], [landing.x1 - landing.x0, 0.1, landing.z1 - landing.z0]);
+  for (const [lx, lz] of [[landing.x0, landing.z0], [landing.x1, landing.z0]] as const) p.bar('timber', [lx, 0, lz], [lx, BOX_FLOOR, lz], 0.14);
+  const steps = 16;
+  const going = 0.24;
+  const top = landing.x0;
+  const foot = top - steps * going;
+  const sz = (landing.z0 + landing.z1) / 2;
+  for (let i = 0; i < steps; i++) {
+    const y = (BOX_FLOOR * (i + 1)) / (steps + 1);
+    p.box('timber', [foot + (i + 0.5) * going, y, sz], [going + 0.03, 0.05, 0.9]);
+  }
+  for (const c of [-1, 1]) {
+    p.bar('timber', [foot, 0, sz + c * 0.48], [top, BOX_FLOOR - 0.06, sz + c * 0.48], 0.06, 0.25);
+  }
+  // The handrails: up the stairs on the open side, and round the landing.
+  const open = landing.z0 + 0.05;
+  p.bar('white', [foot, 0.95, open], [top, BOX_FLOOR + 0.95, open], 0.045);
+  for (let i = 0; i <= 4; i++) {
+    const u = foot + ((top - foot) * i) / 4;
+    const y = (BOX_FLOOR * (u - foot)) / (top - foot);
+    p.bar('white', [u, y, open], [u, y + 0.95, open], 0.04);
+  }
+  p.bar('white', [top, BOX_FLOOR + 0.95, open], [landing.x1, BOX_FLOOR + 0.95, open], 0.045);
+  p.bar('white', [landing.x1, BOX_FLOOR + 0.95, open], [landing.x1, BOX_FLOOR + 0.95, landing.z1], 0.045);
+  for (const [lx, lz] of [[landing.x1, open], [landing.x1, (open + landing.z1) / 2]] as const) p.bar('white', [lx, BOX_FLOOR, lz], [lx, BOX_FLOOR + 0.95, lz], 0.04);
+  // A lamp over the door.
+  p.lantern([doorX, BOX_FLOOR + 2.35, -F - 0.3], 0.05, 3.5, 1.2, OIL);
+
+  const g = new THREE.Group();
+  g.name = `signal box:${name}`;
+  p.build(g);
+
+  // The name board on the front, under the windows.
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#1d1d1d';
+  ctx.fillRect(0, 0, 512, 64);
+  ctx.fillStyle = '#efe8d6';
+  ctx.font = 'bold 38px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(name.toUpperCase(), 256, 34);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const boardWidth = Math.min(W - 0.8, 5.6);
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(boardWidth, boardWidth / 8), new THREE.MeshBasicMaterial({ map: texture }));
+  board.position.set(0, (BOX_FLOOR + cill) / 2 + 0.02, F + (brickTop ? 0.02 : 0.05));
+  g.add(board);
+
+  g.position.set(x, 0, z);
+  g.rotation.y = THREE.MathUtils.degToRad(facingDeg);
+  return g;
 }

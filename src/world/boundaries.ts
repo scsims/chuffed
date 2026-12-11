@@ -15,8 +15,8 @@ import { mulberry32, type Rng } from './random';
  * already, and the docks have an estate of their own.
  *
  * Each side of the line the boundary follows the edge of the railway's
- * land, a few metres beyond its outermost track or building, out round the
- * yards (with a gate on to the cart road) and along the top of the
+ * land, a few metres beyond its outermost track or building (the signal
+ * boxes among them), out round the yards (with a gate on to the cart road) and along the top of the
  * cuttings.
  */
 
@@ -68,6 +68,8 @@ const STEP = 5;
 const MARGIN = 4;
 /** Railway ground reaching further out than this is an estate of its own (the docks): no boundary there, m. */
 const ESTATE = 45;
+/** From a signal box's middle out round its stairs and walkway, m. */
+const BOX_REACH = 6.5;
 /** Below this formation height the line is on the ground; above, a viaduct's walls fence it, m. */
 const ON_GROUND = 0.3;
 /** Each style holds for at least this far along before the neighbourhood may change it, m. */
@@ -153,6 +155,10 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
     const c = Math.cos(b.angle);
     const s = Math.sin(b.angle);
     for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) claim({ x: b.x + (u * b.length * c) / 2 - (v * b.depth * s) / 2, z: b.z + (u * b.length * s) / 2 + (v * b.depth * c) / 2 });
+  }
+  // The signal boxes, with the stairs up their backs.
+  for (const box of [...network.yards, ...network.junctions, ...network.minerals].map((x) => x.layout.box)) {
+    for (let i = 0; i < 12; i++) claim({ x: box.x + Math.cos((i * Math.PI) / 6) * BOX_REACH, z: box.z + Math.sin((i * Math.PI) / 6) * BOX_REACH });
   }
   // The yards' cart roads are railway land too, out to the yard's far side.
   const yardSpans: Array<[number, number]> = [];
