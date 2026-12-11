@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { buildYardBox, Railway, Timetable, type RailwayEvent } from '../../src/sim';
+import { buildJunctionBox, buildYardBox, Railway, Timetable, type RailwayEvent } from '../../src/sim';
 import { dayTimetable, generateNetwork } from '../../src/world';
 
 const DT = 1 / 30;
+// The hour from 07.40: DB0815 goes out along the branch, UB0745 and UB0845 come back from it.
 
 describe('the day timetable', () => {
   it('books every train in order, at whole minutes, calling where it stops and passing the rest', () => {
@@ -14,29 +15,50 @@ describe('the day timetable', () => {
       const times = t.calls.flatMap((c) => [c.arrive, c.depart, c.pass].filter((x): x is number => x !== undefined));
       expect(times).toEqual([...times].sort((a, b) => a - b));
       for (const x of times) expect(x % 60).toBe(0);
-      for (const c of t.calls) expect(c.at === undefined).toBe(c.pass !== undefined);
+      for (const c of t.calls) expect(c.at).toBeDefined();
     }
     // The stopping trains call at every station; the expresses at none between the ends.
     const stations = n.places.filter((p) => p.kind === 'station').length;
-    for (const t of day.filter((x) => x.kind === 'stopping')) expect(t.calls.filter((c) => c.arrive !== undefined && c.place !== n.places[0]!.id).length).toBe(stations);
+    for (const t of day.filter((x) => x.kind === 'stopping' && !x.route)) expect(t.calls.filter((c) => c.arrive !== undefined && c.place !== n.places[0]!.id).length).toBe(stations);
     for (const t of day.filter((x) => x.kind === 'express')) expect(t.calls.filter((c) => c.pass !== undefined).length).toBe(stations);
+    // Branch trains: hourly each way, between the two termini by the junction.
+    const branch = day.filter((t) => t.route === 'branch');
+    const ends = n.places.filter((p) => p.kind === 'terminus').map((p) => p.id);
+    expect(branch.length).toBe(2 * 16);
+    for (const t of branch) {
+      expect(ends).toContain(t.calls[0]!.place);
+      expect(ends).toContain(t.calls.at(-1)!.place);
+      expect(t.calls[0]!.place).not.toBe(t.calls.at(-1)!.place);
+      expect(t.calls.filter((c) => c.pass !== undefined).map((c) => c.name)).toEqual([n.junctions[0]!.name]);
+    }
   });
 
   it.each([1930, 42])('runs an hour of the morning to time, safely, never leaving early (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const railway = new Railway(n.track);
-    const boxes = n.yards.map((y) => buildYardBox(railway, y.layout, y.name));
+    let timetable: Timetable | null = null;
+    const boxes = [
+      ...n.yards.map((y) => buildYardBox(railway, y.layout, y.name)),
+      ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, { describe: (v) => timetable?.routeOf(v) })),
+    ];
     const start = 7 * 3600 + 40 * 60;
     const day = dayTimetable(n).filter((t) => t.enters.time >= start);
-    const timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: day });
+    timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: day });
     const trouble: string[] = [];
     const late: number[] = [];
     let now = start;
     let arrivals = 0;
     let gone = 0;
+    const branchSeen = new Set<string>();
     for (let t = 0; t < 3600; t += DT) {
       now += DT;
       timetable.update(DT, now, null);
+      for (const r of timetable.trains) {
+        // Branch trains on the branch, and the rest on the main.
+        const where = n.track.segment(r.vehicles[0]!.position.seg).name ?? '';
+        if (r.train.route !== 'branch' && /^(Branch|Platform [12]$)/.test(where)) trouble.push(`${r.name} on the branch`);
+        if (r.train.route === 'branch') branchSeen.add(r.train.id + (/^Platform 1$/.test(where) ? ' out' : /^Up main$/.test(where) && r.train.id.startsWith('UB') ? ' back' : ''));
+      }
       railway.step(DT);
       for (const b of boxes) {
         b.signalman.update(DT);
@@ -59,6 +81,9 @@ describe('the day timetable', () => {
     expect(trouble).toEqual([]);
     expect(arrivals).toBeGreaterThan(15);
     expect(gone).toBeGreaterThan(4);
+    // A branch train out to the branch terminus, and one back from it on to the main.
+    expect([...branchSeen].some((x) => x.endsWith(' out'))).toBe(true);
+    expect([...branchSeen].some((x) => x.endsWith(' back'))).toBe(true);
     // Mostly to time: half the departures within two minutes, none more than ten late.
     late.sort((a, b) => a - b);
     expect(late[Math.floor(late.length / 2)]!).toBeLessThan(120);

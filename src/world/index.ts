@@ -7,6 +7,7 @@ export * from './PointField';
 export * from './network';
 export * from './places';
 export * from './dayTimetable';
+export * from './duties';
 export * from './docks';
 export * from './roadVehicles';
 export * from './vegetation';

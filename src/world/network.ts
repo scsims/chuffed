@@ -1,4 +1,14 @@
 import {
+  BRANCH_DISTANT,
+  BRANCH_HOME,
+  curveOntoBranch,
+  FACING_POINTS_LENGTH,
+  FACING_STUB,
+  JUNCTION_SIGNAL_OFFSETS,
+  JUNCTION_TURNOUT,
+  layFacingPoints,
+  trailingToeAhead,
+  type DoubleJunction,
   layYard,
   poseAlong,
   radToDeg,
@@ -17,7 +27,7 @@ import {
   type TrackPosition,
   type WaterColumn,
 } from '../sim';
-import type { Building } from './city';
+import type { Building, Vec2 } from './city';
 import { DOCK, planDocks, type Docks } from './docks';
 import { deadEnd, place, roadOf, toBuffers, type Place } from './places';
 import { bridgeClearance, type Bridge } from './bridges';
@@ -38,7 +48,9 @@ import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
  *   and some up on brick viaducts, as the lines came into Manchester;
  * - the docks, low down on the south side, where a branch off the Up line
  *   fans out along the quays of a basin opening on to the river. The river
- *   keeps the railway company across the city, a little to the south.
+ *   keeps the railway company across the city, a little to the south;
+ * - a double junction, where a branch leaves to the north for a small
+ *   terminus a few kilometres out, with a loop for engines to run round.
  *
  * Between them the line climbs and falls at up to 1 in 70 to change level. Each
  * running line is laid against its traffic, so every connection's toe comes
@@ -84,10 +96,44 @@ export const PLATFORM_HEIGHT = 0.9;
 const STOP_SHORT = 6;
 /** Chainage from each end of the line where trains come on, m. */
 const START_IN = 25;
+/** A junction's level straight, and P1's toe on it. */
+const JUNCTION_STRAIGHT = 480;
+const JUNCTION_TOE = 200;
+/** Plain line before a junction, for its Down distant to stand clear of whatever's in rear, m. */
+const JUNCTION_LINK = 900;
+/**
+ * The branch terminus, in metres on from the end of the branch's route:
+ * the throat crossover's Up end, the platforms, the release crossover's Up
+ * end, and the buffer stops. Platform 1 (on the Down road) takes arrivals,
+ * Platform 2 (the Up road) departures; an engine runs round its train by
+ * the two crossovers.
+ */
+const BRANCH_TERMINUS = { throat: 20, platformFrom: 90, platformTo: 240, release: 250, buffers: 340 } as const;
 
 export interface NetworkYard {
   name: string;
   layout: SmallYard;
+}
+
+export interface NetworkJunction {
+  /** 'Thornley Junction': the box's name too. */
+  name: string;
+  /** Chainage of P1's toe. */
+  chainage: number;
+  layout: DoubleJunction;
+}
+
+export interface NetworkBranch {
+  /** Its terminus's name, which names the branch. */
+  name: string;
+  /** The junction it leaves the main at. */
+  junction: string;
+  /** The branch's centre line from the end of the junction's curves out to the buffer stops, every 5 m, with distance along it. */
+  centreline: Array<Pose & { chainage: number }>;
+  /** The terminus's two platforms, either side of its roads (from and to are metres along the branch). */
+  terminus: Station;
+  /** Where a train leaving the terminus stands: its rear in Platform 2, facing the way it runs. */
+  start: TrackPosition;
 }
 
 export interface Station {
@@ -142,6 +188,9 @@ export interface Network {
   /** The hills north of the line, and its cuttings and tunnels through them. */
   terrain: Terrain;
   yards: NetworkYard[];
+  /** Where branches leave the main, each with its box. */
+  junctions: NetworkJunction[];
+  branches: NetworkBranch[];
   stations: Station[];
   terminus: Terminus;
   docks: Docks;
@@ -180,15 +229,40 @@ interface Section extends Piece {
 type Feature =
   | { kind: 'yard'; c0: number; toe: number; name: string }
   | { kind: 'station'; c0: number; height: number; name: string }
-  | { kind: 'docks'; c0: number; name: string };
+  | { kind: 'docks'; c0: number; name: string }
+  | { kind: 'junction'; c0: number; toe: number; name: string };
 
-interface Plan {
+export interface Plan {
   pieces: Piece[];
   length: number;
   profile: Array<{ c: number; h: number }>;
   features: Feature[];
-  terminus: string;
+  /** The terminus at the start of the route, if it has one. */
+  terminus?: string;
 }
+
+export type FeatureKind = Feature['kind'];
+
+/** What a route is to be: where it starts and (perhaps) ends, and what lies along it. */
+export interface RouteSpec {
+  /** Where the route starts, heading along it. */
+  start: Pose;
+  /**
+   * Where it ends, heading the way it arrives. Without one the route runs
+   * on out past its last feature and is centred on the origin: the line
+   * across the city.
+   */
+  end?: Pose;
+  /** A terminus and its engine shed at the start. */
+  terminus: boolean;
+  /** Along the route, in order. */
+  features: FeatureKind[];
+  /** Place names already taken (and their initials), shared between routes so all differ. */
+  used?: Set<string>;
+}
+
+/** Radius of the curves that bring a route round on to its end pose, m. */
+const FINISH_RADIUS = 1000;
 
 /**
  * The terminus's layout, in chainage from the buffer stops and offsets from
@@ -226,7 +300,18 @@ const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x
 export function generateNetwork(seed: number): Network {
   // A stream of its own, so the railway and the city don't share one.
   const rng = mulberry32((seed ^ 0x5bd1e995) >>> 0);
-  const plan = planLine(rng);
+  const used = new Set<string>();
+  return layNetwork(seed, rng, planLine(rng, used), used);
+}
+
+/**
+ * Lay the railway planned for a line with a terminus at its start: both
+ * running lines, the terminus and shed, each yard, station and the docks,
+ * with their signals, water and buildings, and the ground about them.
+ */
+function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Network {
+  const terminusName = plan.terminus;
+  if (!terminusName) throw new Error('The line needs a terminus at its start');
   const sections = splitAtGrades(plan);
   const track = new Track();
   const heightAt = profileFunction(plan.profile);
@@ -264,7 +349,7 @@ export function generateNetwork(seed: number): Network {
   const origin: Pose = { ...centreAt(plan.pieces, 0), y: 0 };
   const along = (p: Pose) => (p.x - origin.x) * Math.cos(origin.heading) + (p.z - origin.z) * Math.sin(origin.heading);
   // Initials from the place's own name, before "Central" or the like.
-  const prefix = `${initials(plan.terminus.split(' ')[0]!)} `;
+  const prefix = `${initials(terminusName.split(' ')[0]!)} `;
   const { radius, length: legLength } = YARD_TURNOUT;
   const crossing = radToDeg(legLength / radius);
   /** From a turnout's toe: the diverging leg, a diagonal and a curve back, `offset` metres over; hand 'right' turns right. */
@@ -367,11 +452,100 @@ export function generateNetwork(seed: number): Network {
       return p.normal;
     },
   });
-  const down = layLine(track, sections, -HALF, 'Down main', 'backward', hooks);
-  const up = layLine(track, sections, HALF, 'Up main', 'forward', shedHooks);
+  // The junction: P1 facing on the Down main, laid from beyond it; P2 trailing on the Up.
+  // Both branch lines turn off to the left (north) and on round to the branch's angle.
+  const junction = plan.features.find((f): f is Extract<Feature, { kind: 'junction' }> => f.kind === 'junction');
+  const legs: { down?: TrackCursor; up?: TrackCursor } = {};
+  if (junction) {
+    const pre = `${initials(junction.name)} `;
+    hooks.push({
+      c: junction.toe + JUNCTION_TURNOUT.length,
+      consumed: FACING_POINTS_LENGTH,
+      lay: (cursor) => {
+        const r = layFacingPoints(cursor, `${pre}P1`, { hand: 'left', ...JUNCTION_TURNOUT }, 'Down main');
+        legs.down = curveOntoBranch(r.leg, 'left', 'Branch Down');
+        return r.line;
+      },
+    });
+    shedHooks.push({
+      c: junction.toe + trailingToeAhead(TRACK_SPACING),
+      consumed: JUNCTION_TURNOUT.length,
+      lay: (cursor) => {
+        const p = cursor.points(`${pre}P2`, { hand: 'left', ...JUNCTION_TURNOUT });
+        legs.up = curveOntoBranch(p.reverse, 'left', 'Branch Up');
+        return p.normal;
+      },
+    });
+  }
+  const down = layLine(track, sections, -HALF, 'Down main', 'backward', hooks).at;
+  const up = layLine(track, sections, HALF, 'Up main', 'forward', shedHooks).at;
 
   const centreline: Network['centreline'] = [];
   for (let c = 0; c <= plan.length; c += 5) centreline.push({ ...centreAt(plan.pieces, c), y: heightAt(c), chainage: c });
+
+  // The branch and its junction's signals.
+  const junctions: NetworkJunction[] = [];
+  const branches: NetworkBranch[] = [];
+  const branchPlaces: Place[] = [];
+  const branchBuildings: Building[] = [];
+  const branchReserved: Vec2[] = [];
+  const branchWater: WaterColumn[] = [];
+  if (junction) {
+    const name = `${junction.name} Junction`;
+    const upCurve = legs.up!.openEnd!.seg;
+    // The two lines come out parallel, but one a little ahead of the other: bring the other up abreast.
+    const h = legs.down!.pose.heading;
+    const lag = (legs.up!.pose.x - legs.down!.pose.x) * Math.cos(h) + (legs.up!.pose.z - legs.down!.pose.z) * Math.sin(h);
+    if (lag < 0) legs.up = legs.up!.straight(-lag, { name: 'Branch Up' });
+    else if (lag > 0) legs.down = legs.down!.straight(lag, { name: 'Branch Down' });
+    const branch = layBranch(track, mulberry32((seed ^ 0x2545f491) >>> 0), used, { down: legs.down!, up: legs.up! }, centreline, name);
+    const curveLength = track.segment(upCurve).length + JUNCTION_TURNOUT.length;
+    /** A spot on plain line near chainage c, clear of any points. */
+    const plain = (line: typeof down, c: number, facing: Direction) => {
+      for (const d of [0, 20, -20, 40, -40, 60, -60, 80, -80, 100, -100]) {
+        try {
+          return line(c + d, facing);
+        } catch {
+          // Points there: try a little further.
+        }
+      }
+      throw new Error(`${name}: no plain line near ${c.toFixed(0)}`);
+    };
+    const o = JUNCTION_SIGNAL_OFFSETS;
+    const t = junction.toe;
+    const mid = centreAt(plan.pieces, t + 40);
+    const side = rightOf(mid.heading);
+    const layout: DoubleJunction = {
+      points: { facing: `${initials(junction.name)} P1`, trailing: `${initials(junction.name)} P2` },
+      sites: {
+        downDistant: plain(down, t + o.downDistant, 1),
+        downHome: down(t + o.downHome, 1),
+        upHome: up(t + o.upHome, -1),
+        upDistant: plain(up, t + o.upDistant, -1),
+        // Out along the branch Up: on the junction's curve, clear beyond the diamond; and on the branch itself.
+        branchHome: { seg: upCurve, s: BRANCH_HOME - JUNCTION_TURNOUT.length, dir: -1 },
+        branchDistant: branch.up(BRANCH_DISTANT - curveLength, -1),
+      },
+      // Beside the Up main, across from where the branch leaves.
+      box: { x: mid.x + side.x * (HALF + 7), z: mid.z + side.z * (HALF + 7), heading: mid.heading },
+    };
+    junctions.push({ name, chainage: t, layout });
+    branches.push(branch.branch);
+    const along = (d: number) => t + curveLength + d;
+    branchPlaces.push(
+      place(name, 'junction', t, [
+        { name: 'Down main', at: down(t - 20, 1) },
+        { name: 'Branch Up', at: layout.sites.branchHome },
+      ]),
+      place(branch.branch.name, 'terminus', along(branch.branch.terminus.from), [
+        { name: 'Down platform', at: branch.branch.terminus.stops.down },
+        { name: 'Up platform', at: branch.branch.terminus.stops.up },
+      ], branch.branch.name),
+    );
+    branchBuildings.push(branch.building);
+    branchReserved.push(...branch.reserved);
+    branchWater.push(branch.water);
+  }
 
   const stations: Station[] = [];
   const buildings: Building[] = [];
@@ -411,7 +585,7 @@ export function generateNetwork(seed: number): Network {
 
   const t = TERMINUS;
   const terminus: Terminus = {
-    name: plan.terminus,
+    name: terminusName,
     origin,
     roads: { down: -HALF, up: HALF, bay: t.bay, siding: t.siding },
     platforms: [
@@ -429,8 +603,8 @@ export function generateNetwork(seed: number): Network {
   };
   const dockPlan = planDocks({ name: dockFeature.name, origin: dockOrigin, chainage: dockFeature.c0, basinX0, quays, centreline, rng });
   const docks: Docks = dockPlan.docks;
-  const reserved: Network['reserved'] = [...dockPlan.reserved];
-  buildings.push(...dockPlan.buildings);
+  const reserved: Network['reserved'] = [...dockPlan.reserved, ...branchReserved];
+  buildings.push(...dockPlan.buildings, ...branchBuildings);
   const f = { x: Math.cos(origin.heading), z: Math.sin(origin.heading) };
   const r = rightOf(origin.heading);
   for (let x = t.headhouse.x0 - 6; x <= t.shed.x1; x += 8) {
@@ -468,6 +642,7 @@ export function generateNetwork(seed: number): Network {
       const f = l.yard.frame;
       return { ...yardToWorld(f, -55, -2.7), y: f.y, heading: f.heading };
     }),
+    ...branchWater,
   ];
   const towerAt = atTerminus(shedColumnX + 2, t.shedRoads[2] + 7.5);
   const waterTower = { ...towerAt, length: 9, width: 6, height: 9 };
@@ -507,13 +682,23 @@ export function generateNetwork(seed: number): Network {
   for (const f of plan.features) {
     if (f.kind === 'yard') busy.push([f.c0 - 350, f.c0 + YARD_STRAIGHT + 150]);
     else if (f.kind === 'station') busy.push([f.c0 - 200, f.c0 + STATION_STRAIGHT + 200]);
+    else if (f.kind === 'junction') busy.push([f.c0 - 150, f.c0 + JUNCTION_STRAIGHT + 150]);
     else busy.push([f.c0 - 200, f.c0 + DOCK.straight + 200]);
+  }
+  // No hill where a branch runs out across its ground.
+  const frame = new LineFrame(centreline);
+  for (const b of branches) {
+    for (let i = 0; i < b.centreline.length; i += 4) {
+      const p = b.centreline[i]!;
+      const f = frame.locate(p.x, p.z);
+      if (f && Math.abs(f.t) < 800) busy.push([f.c - 150, f.c + 150]);
+    }
   }
   for (const b of bridges) {
     const near = centreline.reduce((a, q) => ((q.x - b.x) ** 2 + (q.z - b.z) ** 2 < (a.x - b.x) ** 2 + (a.z - b.z) ** 2 ? q : a));
     busy.push([near.chainage - 90, near.chainage + 90]);
   }
-  const terrain = new Terrain(planHills(busy, plan.length, mulberry32(seed ^ 0x51ab)), new LineFrame(centreline));
+  const terrain = new Terrain(planHills(busy, plan.length, mulberry32(seed ^ 0x51ab)), frame);
 
   // West to east: the Down line was laid from the east, so reverse.
   const networkYards: NetworkYard[] = laid.reverse().map((l) => {
@@ -540,7 +725,7 @@ export function generateNetwork(seed: number): Network {
       { name: 'Bay', at: toBuffers(track, terminus.bay) },
       { name: 'Carriage siding', at: toBuffers(track, terminus.siding) },
     ]),
-    place(`${plan.terminus.split(' ')[0]} Shed`, 'shed', TERMINUS.shedX[0], [1, 2, 3].map((n) => ({ name: `Shed road ${n}`, at: toBuffers(track, deadEnd(track, `Shed road ${n}`)) }))),
+    place(`${terminusName.split(' ')[0]} Shed`, 'shed', TERMINUS.shedX[0], [1, 2, 3].map((n) => ({ name: `Shed road ${n}`, at: toBuffers(track, deadEnd(track, `Shed road ${n}`)) }))),
     ...stations.map((st) => place(st.name, 'station', st.from, [
       { name: 'Down platform', at: st.stops.down },
       { name: 'Up platform', at: st.stops.up },
@@ -555,6 +740,7 @@ export function generateNetwork(seed: number): Network {
       { name: 'South quay', at: toBuffers(track, docks.quays.south) },
       { name: 'Headshunt', at: toBuffers(track, deadEnd(track, 'Dock headshunt')) },
     ]),
+    ...branchPlaces,
   ].sort((a, b) => a.chainage - b.chainage);
 
   return {
@@ -568,6 +754,8 @@ export function generateNetwork(seed: number): Network {
     docks,
     reserved,
     yards: networkYards,
+    junctions,
+    branches,
     stations,
     // Trains come on near the start of each line, the rear a little way in from the buffers.
     starts: { down: down(START_IN, 1), up: up(plan.length - START_IN, -1) },
@@ -580,9 +768,26 @@ export function generateNetwork(seed: number): Network {
 
 // ---- Planning the line -------------------------------------------------------
 
-function planLine(rng: Rng): Plan {
+/** The line across the city: from the terminus out east, past two yards, two stations, the junction and the docks. */
+function planLine(rng: Rng, used: Set<string>): Plan {
+  return planRoute(rng, {
+    start: { x: 0, y: 0, z: range(rng, -120, 120), heading: range(rng, -0.12, 0.12) },
+    terminus: true,
+    features: ['yard', 'station', 'yard', 'junction', 'docks', 'station'],
+    used,
+  });
+}
+
+/**
+ * Plan a route: its course as pieces of straight and curve, its level
+ * profile, and where its features lie. Between features the line wanders a
+ * little, curving back towards the straight line from its start to its end
+ * (or to the line z = 0 when it has no end); with an end, it's brought round
+ * on to the end pose at the last.
+ */
+export function planRoute(rng: Rng, spec: RouteSpec): Plan {
   const pieces: Piece[] = [];
-  let pose: Pose = { x: 0, y: 0, z: range(rng, -120, 120), heading: range(rng, -0.12, 0.12) };
+  let pose: Pose = { ...spec.start, y: 0 };
   let c = 0;
   const add = (length: number, curvature: number) => {
     if (length < 1e-6) return;
@@ -590,10 +795,16 @@ function planLine(rng: Rng): Plan {
     pose = poseAlong(geometry(pose, length, curvature), length);
     c += length;
   };
-  /** A curve towards a new heading, drawing the line back towards the middle of the city. */
+  // The line the route keeps to: from start to end, or along z = 0 heading east.
+  const end = spec.end;
+  const ref = end ? { x: spec.start.x, z: spec.start.z, h: Math.atan2(end.z - spec.start.z, end.x - spec.start.x) } : { x: 0, z: 0, h: 0 };
+  /** A curve towards a new heading, drawing the line back towards the reference line. */
   const curve = () => {
-    const target = clamp(-pose.z / 900 + range(rng, -0.25, 0.25), -0.32, 0.32);
-    const angle = target - pose.heading;
+    const lateral = -(pose.x - ref.x) * Math.sin(ref.h) + (pose.z - ref.z) * Math.cos(ref.h);
+    const target = ref.h + clamp(-lateral / 900 + range(rng, -0.25, 0.25), -0.32, 0.32);
+    let angle = target - pose.heading;
+    while (angle > Math.PI) angle -= 2 * Math.PI;
+    while (angle < -Math.PI) angle += 2 * Math.PI;
     if (Math.abs(angle) < 0.03) return;
     const radius = range(rng, 700, 1500);
     add(radius * Math.abs(angle), Math.sign(angle) / radius);
@@ -610,17 +821,8 @@ function planLine(rng: Rng): Plan {
     add(min - (c - start), 0);
   };
 
-  // Every place a different name, and different initials (they prefix its points).
-  const used = new Set<string>();
-  const name = () => {
-    for (;;) {
-      const n = pick(rng, FIRST) + pick(rng, SECOND);
-      if (!used.has(n) && !used.has(initials(n))) {
-        used.add(n).add(initials(n));
-        return n;
-      }
-    }
-  };
+  const used = spec.used ?? new Set<string>();
+  const name = () => placeName(rng, used);
 
   const features: Feature[] = [];
   const profile: Plan['profile'] = [{ c: 0, h: 0 }];
@@ -636,14 +838,18 @@ function planLine(rng: Rng): Plan {
   const rampRoom = (h: number) => Math.abs(h - lastHeight) * RAMP + 80;
 
   // The terminus and its engine shed on a long straight, then room before the
-  // first yard for its distant signal and the approach to it.
-  const terminus = `${name()} ${pick(rng, TERMINUS_SUFFIX)}`;
-  add(TERMINUS.straight, 0);
-  link(800);
-  const order = ['yard', 'station', 'yard', 'docks', 'station'] as const;
-  order.forEach((kind, i) => {
+  // first feature for its distant signal and the approach to it.
+  let terminus: string | undefined;
+  if (spec.terminus) {
+    terminus = `${name()} ${pick(rng, TERMINUS_SUFFIX)}`;
+    add(TERMINUS.straight, 0);
+    link(800);
+  } else {
+    link(600);
+  }
+  spec.features.forEach((kind, i) => {
     const height = kind === 'station' && chance(rng, 0.65) ? VIADUCT_HEIGHT : 0;
-    const linkLength = Math.max(kind === 'station' ? 200 : 320, rampRoom(height));
+    const linkLength = Math.max(kind === 'station' ? 200 : kind === 'junction' ? JUNCTION_LINK : 320, rampRoom(height));
     if (i > 0) {
       const from = c;
       link(linkLength);
@@ -654,6 +860,9 @@ function planLine(rng: Rng): Plan {
     if (kind === 'yard') {
       add(YARD_STRAIGHT, 0);
       features.push({ kind, c0, toe: c0 + YARD_LENGTH_BEFORE_TOE, name: name() });
+    } else if (kind === 'junction') {
+      add(JUNCTION_STRAIGHT, 0);
+      features.push({ kind, c0, toe: c0 + JUNCTION_TOE, name: name() });
     } else if (kind === 'docks') {
       // Low-lying, and straight past the whole basin.
       add(DOCK.straight, 0);
@@ -665,8 +874,20 @@ function planLine(rng: Rng): Plan {
     }
     profile.push({ c, h: height });
   });
-  // Down to the ground again, and on out of the city.
+  // Down to the ground again, and on: out of the city, or round on to the end.
   const from = c;
+  if (end) {
+    const need = Math.max(250, rampRoom(0));
+    let path = finish(pose, end, FINISH_RADIUS);
+    if (path.length < need) {
+      add(need - path.length, 0);
+      path = finish(pose, end, FINISH_RADIUS);
+    }
+    for (const p of path.pieces) add(p.length, p.curvature);
+    ramp(from, 0);
+    profile.push({ c, h: 0 });
+    return { pieces, length: c, profile, features, ...(terminus ? { terminus } : {}) };
+  }
   link(Math.max(250, rampRoom(0)));
   ramp(from, 0);
   add(300, 0);
@@ -674,12 +895,92 @@ function planLine(rng: Rng): Plan {
   // Centre the line on the city.
   const shift = -pose.x / 2;
   for (const p of pieces) p.start = { ...p.start, x: p.start.x + shift };
-  return { pieces, length: c, profile, features, terminus };
+  return { pieces, length: c, profile, features, ...(terminus ? { terminus } : {}) };
+}
+
+/**
+ * The shortest way from `a` to `b` by an arc, a straight and an arc of
+ * radius `r` (a Dubins path), as pieces to lay. Each candidate is laid out
+ * and kept only if it really arrives at `b`.
+ */
+export function finish(a: Pose, b: Pose, r: number): { length: number; pieces: Array<{ length: number; curvature: number }> } {
+  const mod = (x: number) => ((x % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const d = Math.hypot(dx, dz) / r;
+  const theta = Math.atan2(dz, dx);
+  const al = mod(a.heading - theta);
+  const be = mod(b.heading - theta);
+  const sa = Math.sin(al);
+  const sb = Math.sin(be);
+  const ca = Math.cos(al);
+  const cb = Math.cos(be);
+  const cab = Math.cos(al - be);
+  // [first turn, straight, second turn] in units of r; turns signed +1 (heading increasing) or -1.
+  const candidates: Array<[number, number, number, number, number]> = [];
+  {
+    const p2 = 2 + d * d - 2 * cab + 2 * d * (sa - sb);
+    if (p2 >= 0) {
+      const tmp = Math.atan2(cb - ca, d + sa - sb);
+      candidates.push([mod(-al + tmp), Math.sqrt(p2), mod(be - tmp), 1, 1]);
+    }
+  }
+  {
+    const p2 = 2 + d * d - 2 * cab + 2 * d * (sb - sa);
+    if (p2 >= 0) {
+      const tmp = Math.atan2(ca - cb, d - sa + sb);
+      candidates.push([mod(al - tmp), Math.sqrt(p2), mod(-be + tmp), -1, -1]);
+    }
+  }
+  {
+    const p2 = -2 + d * d + 2 * cab + 2 * d * (sa + sb);
+    if (p2 >= 0) {
+      const p = Math.sqrt(p2);
+      const tmp = Math.atan2(-ca - cb, d + sa + sb) - Math.atan2(-2, p);
+      candidates.push([mod(-al + tmp), p, mod(-mod(be) + tmp), 1, -1]);
+    }
+  }
+  {
+    const p2 = -2 + d * d + 2 * cab - 2 * d * (sa + sb);
+    if (p2 >= 0) {
+      const p = Math.sqrt(p2);
+      const tmp = Math.atan2(ca + cb, d - sa - sb) - Math.atan2(2, p);
+      candidates.push([mod(al - tmp), p, mod(be - tmp), -1, 1]);
+    }
+  }
+  let best: { length: number; pieces: Array<{ length: number; curvature: number }> } | null = null;
+  for (const [t, p, q, k1, k2] of candidates) {
+    const pieces = [
+      { length: t * r, curvature: k1 / r },
+      { length: p * r, curvature: 0 },
+      { length: q * r, curvature: k2 / r },
+    ].filter((x) => x.length > 1e-9);
+    let at: Pose = { ...a, y: 0 };
+    for (const x of pieces) at = poseAlong(geometry(at, x.length, x.curvature), x.length);
+    const off = Math.hypot(at.x - b.x, at.z - b.z);
+    const turn = Math.abs(Math.atan2(Math.sin(at.heading - b.heading), Math.cos(at.heading - b.heading)));
+    if (off > 1e-6 * Math.max(1, d * r) || turn > 1e-9) continue;
+    const length = (t + p + q) * r;
+    if (!best || length < best.length) best = { length, pieces };
+  }
+  if (!best) throw new Error('No way round on to the end pose');
+  return best;
 }
 
 const FIRST = ['Black', 'Mill', 'Stone', 'Ash', 'Bram', 'Thorn', 'Kirk', 'Craig', 'Hollin', 'Moss', 'Cold', 'Clay', 'Brad', 'Rush', 'Whin', 'Pol'];
 const SECOND = ['brook', 'gate', 'field', 'ley', 'hill', 'side', 'bank', 'burn', 'cross', 'haugh', 'wood', 'shaw', 'mount', 'lee'];
 const STATION_SUFFIX = ['', ' Road', ' Street', ' Central', ' Bridge'];
+
+/** A place's name: every place a different one, with different initials (they prefix its points). */
+function placeName(rng: Rng, used: Set<string>): string {
+  for (;;) {
+    const n = pick(rng, FIRST) + pick(rng, SECOND);
+    if (!used.has(n) && !used.has(initials(n))) {
+      used.add(n).add(initials(n));
+      return n;
+    }
+  }
+}
 
 /** Two letters for a name's points: "Millgate" → "MG". */
 function initials(name: string): string {
@@ -752,7 +1053,7 @@ function layLine(
   name: string,
   way: 'forward' | 'backward',
   hooks: Hook[],
-): (c: number, facing: Direction) => TrackPosition {
+): LaidLine {
   /** Each piece of plain line laid: chainage at its A and B ends, and metres of line per metre of chainage. */
   const laid: Array<{ seg: SegmentId; cA: number; cB: number; factor: number }> = [];
   const record = (cA: number, cB: number, factor = 1) => laid.push({ seg: cursor.openEnd!.seg, cA, cB, factor });
@@ -770,6 +1071,7 @@ function layLine(
           return { ...end, y: first.h1, heading: end.heading + Math.PI };
         })();
   let cursor = new TrackCursor(track, startPose, null);
+  const firstEnd: EndRef = { seg: track.segments.length, end: 'A' };
 
   for (const s of ordered) {
     // A parallel curve: tighter on the inside, easier on the outside.
@@ -808,10 +1110,168 @@ function layLine(
     }
   }
 
-  return (c, facing) => {
+  const at = (c: number, facing: Direction): TrackPosition => {
     const piece = laid.find((p) => c >= Math.min(p.cA, p.cB) - 1e-9 && c <= Math.max(p.cA, p.cB) + 1e-9);
     if (!piece) throw new Error(`${name}: no plain line at chainage ${c.toFixed(1)}`);
     const forward = piece.cB > piece.cA;
     return { seg: piece.seg, s: Math.abs(c - piece.cA) * piece.factor, dir: (forward ? facing : -facing) as Direction };
+  };
+  return { at, first: firstEnd, last: cursor };
+}
+
+interface LaidLine {
+  /** Where a chainage falls on the line, facing a given way along it (1: towards increasing chainage). */
+  at: (c: number, facing: Direction) => TrackPosition;
+  /** The free end it was laid from, and the cursor at the far end. */
+  first: EndRef;
+  last: TrackCursor;
+}
+
+// ---- Laying a branch -----------------------------------------------------------
+
+/**
+ * Plan and lay a branch from the ends of its junction's curves: a few
+ * kilometres of double track out across open ground, clear of the main
+ * line, to a small terminus. Its Down line is laid from the terminus back,
+ * its Up from the junction out, like the main's.
+ */
+function layBranch(
+  track: Track,
+  rng: Rng,
+  used: Set<string>,
+  legs: { down: TrackCursor; up: TrackCursor },
+  main: Network['centreline'],
+  junction: string,
+): {
+  branch: NetworkBranch;
+  /** Where a distance along the branch's route falls on its Up line. */
+  up: LaidLine['at'];
+  building: Building;
+  reserved: Vec2[];
+  water: WaterColumn;
+} {
+  const { down: d, up: u } = legs;
+  const gap = Math.hypot(d.pose.x - u.pose.x, d.pose.z - u.pose.z);
+  if (Math.abs(gap - TRACK_SPACING) > 0.01) throw new Error(`${junction}: the branch lines come out ${gap.toFixed(3)} m apart`);
+  const start: Pose = { x: (d.pose.x + u.pose.x) / 2, y: 0, z: (d.pose.z + u.pose.z) / 2, heading: d.pose.heading };
+
+  // Out to the north and east, a few kilometres, keeping well clear of the main.
+  const frame = new LineFrame(main);
+  const clear = (plan: Plan) => {
+    for (let c = 300; c <= plan.length; c += 20) {
+      const p = centreAt(plan.pieces, c);
+      const f = frame.locate(p.x, p.z);
+      if (f && Math.hypot(p.x - frame.at(f.c).x, p.z - frame.at(f.c).z) < 150) return false;
+    }
+    return true;
+  };
+  let plan: Plan | null = null;
+  for (let attempt = 0; attempt < 30 && !plan; attempt++) {
+    const length = range(rng, 3000, 4000);
+    const bearing = start.heading + range(rng, -0.3, 0.05);
+    const end: Pose = { x: start.x + Math.cos(bearing) * length, y: 0, z: start.z + Math.sin(bearing) * length, heading: bearing + range(rng, -0.25, 0.25) };
+    const tried = planRoute(rng, { start, end, terminus: false, features: [], used });
+    if (clear(tried)) plan = tried;
+  }
+  if (!plan) throw new Error(`${junction}: no way out for the branch`);
+  const name = placeName(rng, used);
+  const pre = `${initials(name)} `;
+
+  const sections = splitAtGrades(plan);
+  const down = layLine(track, sections, -HALF, 'Branch Down', 'backward', []);
+  const up = layLine(track, sections, HALF, 'Branch Up', 'forward', []);
+  const near = (a: Pose, b: Pose) => Math.hypot(a.x - b.x, a.z - b.z) < 0.01;
+  const upStart = track.segment(up.first.seg).geometry.start;
+  if (!near(down.last.pose, d.pose) || !near(upStart, u.pose)) throw new Error(`${junction}: the branch doesn't meet its junction`);
+  track.connect(down.last.openEnd!, d.openEnd!);
+  track.connect(u.openEnd!, up.first);
+
+  // The terminus, on a straight beyond the end of the route. `at` is in its
+  // frame: x on from the route's end, z to the right looking out.
+  const T = BRANCH_TERMINUS;
+  const E: Pose = { ...centreAt(plan.pieces, plan.length), y: 0 };
+  const f = { x: Math.cos(E.heading), z: Math.sin(E.heading) };
+  const r = rightOf(E.heading);
+  const at = (x: number, z: number): Pose => ({ x: E.x + f.x * x + r.x * z, y: 0, z: E.z + f.z * x + r.z * z, heading: E.heading });
+  const turnout = { hand: 'left' as const, ...YARD_TURNOUT };
+  const { length: L } = YARD_TURNOUT;
+  const X = CROSSOVER.span;
+
+  // Platform 1, the Down road: on from the branch's Down line to the buffers,
+  // with each crossover's Down end laid from beyond (its toe facing back
+  // towards the junction), and its diagonal left open for the Up end.
+  let c = new TrackCursor(track, at(0, -HALF), null).straight(T.throat + X - L, { name: 'Platform 1' });
+  track.connect({ seg: c.openEnd!.seg, end: 'A' }, down.first);
+  const throat = layFacingPoints(c, `${pre}P1`, turnout, 'Platform 1');
+  const throatDiagonal = throat.leg.straight(CROSSOVER.diagonal, { name: 'Crossover' }).openEnd!;
+  const p1From = T.throat + X + FACING_STUB;
+  c = throat.line.straight(T.release + X - L - p1From, { name: 'Platform 1' });
+  const platform1 = c.openEnd!.seg;
+  const release = layFacingPoints(c, `${pre}P3`, turnout, 'Platform 1');
+  const releaseDiagonal = release.leg.straight(CROSSOVER.diagonal, { name: 'Crossover' }).openEnd!;
+  release.line.straight(T.buffers - (T.release + X + FACING_STUB), { name: 'Platform 1' });
+
+  // Platform 2, the Up road: from the buffers' end of the branch's Up line, the crossovers' Up ends joining their diagonals.
+  const a = up.last.straight(T.throat, { name: 'Platform 2' }).points(`${pre}P2`, turnout);
+  a.reverse.joinTo(throatDiagonal);
+  const p2From = T.throat + L;
+  c = a.normal.straight(T.release - p2From, { name: 'Platform 2' });
+  const platform2 = c.openEnd!.seg;
+  const b = c.points(`${pre}P4`, turnout);
+  b.reverse.joinTo(releaseDiagonal);
+  b.normal.straight(T.buffers - T.release - L, { name: 'Platform 2' });
+
+  // Where trains stand: arrivals draw up to the far end of Platform 1; departures stand in Platform 2.
+  const path: Pose[] = [];
+  for (let x = T.platformFrom; x <= T.platformTo + 1e-6; x += 5) path.push(at(x, 0));
+  const routeLength = plan.length;
+  const terminus: Station = {
+    name,
+    from: routeLength + T.platformFrom,
+    to: routeLength + T.platformTo,
+    height: 0,
+    path,
+    stops: {
+      down: { seg: platform1, s: T.platformTo - STOP_SHORT - p1From, dir: 1 },
+      up: { seg: platform2, s: T.platformFrom + STOP_SHORT - p2From, dir: -1 },
+    },
+  };
+
+  const centreline: NetworkBranch['centreline'] = [];
+  for (let x = 0; x <= routeLength; x += 5) centreline.push({ ...centreAt(plan.pieces, x), y: 0, chainage: x });
+  for (let x = 5; x <= T.buffers; x += 5) centreline.push({ ...at(x, 0), chainage: routeLength + x });
+
+  // The booking office behind Platform 1, a column at its end for engines
+  // running round, and the ground about the station kept clear.
+  const mid = at((T.platformFrom + T.platformTo) / 2, -(HALF + PLATFORM_EDGE + PLATFORM_WIDTH + 5));
+  const building: Building = {
+    kind: 'station',
+    x: mid.x,
+    z: mid.z,
+    length: 22,
+    depth: 8,
+    angle: E.heading,
+    height: 6,
+    storeys: 1,
+    roof: 'hipped',
+    material: chance(rng, 0.5) ? 'stone' : 'redBrick',
+    tint: rng(),
+  };
+  const reserved: Vec2[] = [];
+  for (let x = -20; x <= T.buffers + 30; x += 10) for (let z = -24; z <= 24; z += 8) reserved.push(at(x, z));
+  const water: WaterColumn = { ...at(T.platformTo + 8, -HALF - 2.3), y: 0 };
+
+  return {
+    branch: {
+      name,
+      junction,
+      centreline,
+      terminus,
+      start: { seg: platform2, s: T.platformTo - p2From, dir: -1 },
+    },
+    up: up.at,
+    building,
+    reserved,
+    water,
   };
 }

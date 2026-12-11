@@ -1,11 +1,13 @@
 import * as THREE from 'three/webgpu';
-import { ready, stage } from './ui/splash';
+import { chooseDuty, ready, stage } from './ui/splash';
+import { renderDuty, renderTicket } from './ui/duty';
 import {
   AutoFireman,
   BLACK_FIVE,
   BOGIE_BOLSTER,
   BOGIE_VAN,
   BRAKE_VAN_20T,
+  buildJunctionBox,
   buildYardBox,
   CATTLE_WAGON,
   CONFLAT,
@@ -43,6 +45,9 @@ import {
   COLUMN_RATE,
   GameClock,
   Lookout,
+  DutyRun,
+  PSI,
+  railwayTime,
 } from './sim';
 import { createWorld } from './render/scene';
 import { createTrackMesh } from './render/trackMesh';
@@ -58,7 +63,7 @@ import { createCityMesh, createStreetLamps } from './render/cityMesh';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { dockVehicles, generateCity, generateNetwork, mulberry32, dayTimetable, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardVehicles } from './world';
+import { dockVehicles, generateCity, generateNetwork, mulberry32, dayTimetable, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -98,19 +103,57 @@ const { track } = network;
 const railway = new Railway(track);
 /** Each yard with its signal box and signalman, west to east. */
 const yards = network.yards.map((y) => ({ name: y.name, layout: y.layout, ...buildYardBox(railway, y.layout, `${y.name} Sidings`) }));
+/**
+ * Each junction with its box. Its signalman routes each train by its
+ * description: the timetable's, or for the player's own, the duty's.
+ */
+const junctions = network.junctions.map((j) => ({ name: j.name, layout: j.layout, ...buildJunctionBox(railway, j.layout, j.name, { describe: (v) => describeTrain(v) }) }));
+/** Every box on the line, its signalman, and where it stands. */
+const signalling = [
+  ...yards.map((y) => ({ box: y.box, signalman: y.signalman, at: y.layout.box })),
+  ...junctions.map((j) => ({ box: j.box, signalman: j.signalman, at: j.layout.box })),
+];
 /** Every box on the line, for working points by their levers. */
-const boxes = yards.map((y) => y.box);
+const boxes = signalling.map((s) => s.box);
 const home = yards[0]!;
 type Yard = (typeof yards)[number];
+
+// ---- The turn of duty ----------------------------------------------------------
+
+/** The day's working timetable. */
+const day = dayTimetable(network);
+const offered = playerDuties(network, day);
+// Chosen on the start screen (or ?duty=pilot|DS1320|...&prepare=1 to skip it).
+const params = new URLSearchParams(location.search);
+const choice = params.has('duty')
+  ? { id: params.get('duty')!, prepare: params.get('prepare') === '1' }
+  : await chooseDuty(
+      offered.map((d) => ({ id: d.id, time: railwayTime(d.bookOn), title: d.title, summary: d.summary })),
+      'pilot',
+    );
+let duty = offered.find((d) => d.id === choice.id) ?? offered[0]!;
 
 // ---- Stock ------------------------------------------------------------------
 
 const road = (yard: Yard, n: number) => yard.layout.roadSegments[n - 1]!;
-const loco = railway.addVehicle(JINTY, { seg: home.layout.headshunt, s: 40, dir: 1 }, 'LMS 7456');
+/** The player's engine: the yard pilot on the headshunt, or at the head of the train of the turn. */
+const loco = (() => {
+  const t = duty.train;
+  if (!t) return railway.addVehicle(JINTY, { seg: home.layout.headshunt, s: 40, dir: 1 }, 'LMS 7456');
+  const placed = railway.placeRake(t.enters.at, t.formation.map((c) => [c.spec, c.label]));
+  placed.forEach((v, i) => (v.load = v.spec.capacity * t.formation[i]!.load));
+  return placed.find((v) => v.engine)!;
+})();
 const engine = loco.engine!;
-// The assist starts on so the yard can be worked straight away; Y hands the shovel over.
+// The assist starts on so the work can be got on with straight away; Y hands the shovel over.
+// Preparing the engine yourself, she's found cold, and the shovel's yours.
 const autoFireman = new AutoFireman();
-loco.autoFireman = autoFireman;
+loco.autoFireman = choice.prepare ? null : autoFireman;
+if (choice.prepare) {
+  duty = withPreparation(duty, { workingPressure: engine.spec.workingPressure, grateScale: engine.grateScale });
+  engine.standCold(40 * PSI, 30 * engine.grateScale, 0.35, 0.4);
+}
+const dutyRun = new DutyRun(railway, duty, loco);
 
 const loaded = (v: Vehicle) => ((v.load = 12 * LONG_TON), v);
 railway
@@ -416,11 +459,11 @@ const scattered = [
   createBoundaries(planBoundaries(network, city)),
 ];
 for (const c of scattered) world.scene.add(freeze(c.group));
-const signalViews = yards.map((y) => {
+const signalViews = signalling.map((y) => {
   const views = new SignalViews(y.box, track);
   world.scene.add(views.group);
-  // The box stands across the main from its yard, looking over the junction.
-  const at = y.layout.box;
+  // A yard's box stands across the main from its yard, a junction's across from the branch: looking over the points it works.
+  const at = y.at;
   world.scene.add(freeze(createSignalBoxBuilding(y.box.name, at.x, at.z, radToDeg(Math.PI - at.heading))));
   return views;
 });
@@ -439,7 +482,7 @@ const worldPicker = new WorldPicker(
       },
       act: () => note(workPoints(railway, boxes, id).text),
     })),
-    ...yards.flatMap((y, i) =>
+    ...signalling.flatMap((y, i) =>
       signalViews[i]!.hits.map(({ spec, object }) => ({
         object,
         describe: () => `${y.box.name}: ${spec.lever} ${spec.name}, ${y.box.isOff(spec) ? 'off' : 'on'}. Click to ${y.box.isOff(spec) ? 'put it back' : 'clear it'}`,
@@ -471,19 +514,19 @@ const citySmoke = new CitySmoke(particles, city.chimneys, city.vents);
  * Game time: it runs at the real rate unless the player runs it faster
  * ([ and ]), and T and Shift+T move it on or back an hour.
  */
-const gameClock = new GameClock(13 * 3600);
+const gameClock = new GameClock(duty.bookOn);
 
 /** The day's working timetable, from the time play starts: the stopping trains, expresses and parcels. */
 const traffic = new Timetable(railway, {
-  boxes: yards.map((y) => y.box),
-  trains: dayTimetable(network).filter((t) => t.enters.time >= gameClock.time - 5 * 60),
+  boxes,
+  trains: day.filter((t) => t.enters.time >= gameClock.time - 5 * 60 && t.id !== duty.train?.id),
 });
 
 // ---- The map of the line ------------------------------------------------------
 const networkMap = new NetworkMap(
   network,
   railway,
-  yards.map((y) => y.box),
+  boxes,
   yards.map((y) => ({ name: y.name, frame: y.layout.frame, box: y.box })),
   (text) => note(text),
 );
@@ -589,6 +632,10 @@ const centreOf = (v: Vehicle) => {
 
 let selected: Vehicle = loco;
 /** The yard nearest the engine: its hand points are on the number keys, its box in the panel. */
+/** A train's description for the signalmen: the timetable's for its trains, the duty's for the player's. */
+function describeTrain(v: Vehicle): string | undefined {
+  return traffic.routeOf(v) ?? (railway.coupledSet(v).includes(loco) ? duty.train?.route : undefined);
+}
 function nearestYard(): Yard {
   const p = railway.bodyPose(loco);
   const d = (y: Yard) => Math.hypot(y.layout.box.x - p.x, y.layout.box.z - p.z);
@@ -850,6 +897,7 @@ function drawHud() {
   const gear =
     c.reverser === 0 ? 'mid gear' : `${c.reverser > 0 ? 'fore' : 'back'} gear ${Math.abs(c.reverser * 100).toFixed(0)}%`;
   const yard = nearestYard();
+  const here = railway.bodyPose(loco);
   const points = yard.layout.ladder
     .map((id, i) => {
       const setting = track.points(id).setting;
@@ -859,12 +907,12 @@ function drawHud() {
     .join('');
   const s = selected;
   hud.innerHTML = `
-    <h1>Chuffed · ${yard.name} goods yard · ${clockText(clock)}${gameClock.rate > 1 ? ` <span class="reverse">×${gameClock.rate}</span>` : ''}</h1>
+    <h1>Chuffed · ${duty.title} · ${clockText(clock)}${gameClock.rate > 1 ? ` <span class="reverse">×${gameClock.rate}</span>` : ''}</h1>
     <div><b>${loco.label}</b> ${(Math.abs(loco.velocity) / MPH).toFixed(1)} mph</div>
     <div>Next trains: ${traffic.upcoming(2).map((t) => t.name).join(' · ') || 'none till morning'}</div>
     <div>Regulator ${(c.regulator * 100).toFixed(0)}% · ${gear} · brake ${(c.brake * 100).toFixed(0)}%</div>
     <div class="points">${points}</div>
-    <div><b>${s.label}</b>${s.load > 0 ? ' (loaded)' : ''}${s.handBrakeOn ? ' · <span class="reverse">hand brake on</span>' : ''}</div>
+    <div><b>${s.label}</b>${duty.destinations[s.label] ? ` · for ${duty.destinations[s.label]}` : ''}${s.load > 0 ? ' (loaded)' : ''}${s.handBrakeOn ? ' · <span class="reverse">hand brake on</span>' : ''}</div>
     <div>front: ${endState(s, 'front')}</div>
     <div>rear: ${endState(s, 'rear')}</div>
     <div class="keys">
@@ -878,7 +926,20 @@ function drawHud() {
     </div>
     <div class="log">${log.join('<br>')}</div>`;
   footplate.innerHTML = renderFootplate(loco, railway.railCondition, loco.autoFireman !== null);
-  signalboxPanel.innerHTML = renderSignalBox(yard.box, yard.signalman);
+  const nearestBox = signalling.reduce((a, b) => (Math.hypot(b.at.x - here.x, b.at.z - here.z) < Math.hypot(a.at.x - here.x, a.at.z - here.z) ? b : a));
+  signalboxPanel.innerHTML = renderSignalBox(nearestBox.box, nearestBox.signalman);
+  dutyPanel.innerHTML = renderDuty(dutyRun, gameClock.time);
+}
+const dutyPanel = document.getElementById('duty')!;
+const ticketPanel = document.getElementById('ticket')!;
+let ticketShown = false;
+/** The driver's ticket at the end of the turn; the railway carries on behind it. */
+function showTicket() {
+  ticketShown = true;
+  gameClock.setRate(1);
+  ticketPanel.innerHTML = renderTicket(dutyRun);
+  ticketPanel.hidden = false;
+  document.getElementById('ticket-close')!.addEventListener('click', () => (ticketPanel.hidden = true), { once: true });
 }
 const footplate = document.getElementById('footplate')!;
 const signalboxPanel = document.getElementById('signalbox')!;
@@ -891,6 +952,7 @@ if (import.meta.env.DEV)
       track,
       gameClock,
       lookout,
+      dutyRun,
       loco,
       engine,
       sound,
@@ -961,21 +1023,28 @@ world.renderer.setAnimationLoop(() => {
     railway.step(h);
     updateWatering(h);
     for (const e of railway.drainEvents()) {
+      if (e.type === 'buffer-impact') dutyRun.impact(e.a, e.b, e.speed);
       if ('vehicle' in e ? serviceVehicles.has(e.vehicle) : serviceVehicles.has(e.a)) continue;
       hear(e);
       const text = describe(e);
       if (text) note(text);
     }
-    for (const y of yards) {
+    for (const y of signalling) {
       y.signalman.update(h);
       for (const e of y.signalman.drainEvents()) {
+        if (e.type === 'spad') dutyRun.spad(e.vehicle);
         const text = describeSignallingEvent(e);
         if (text) note(text);
       }
     }
   }
-  // Back to normal time when something comes into view that needs the driver.
-  const sighted = lookout.watch(loco, traffic.trains);
+  // The turn: jobs done, calls made, and at the end the ticket.
+  for (const text of dutyRun.update(gameClock.time)) note(text);
+  if (dutyRun.finished && !ticketShown) showTicket();
+  // Back to normal time when something comes into view that needs the driver: the next call among them.
+  const due = dutyRun.nextCall;
+  const marks = due?.call.at && due.call.pass === undefined ? [{ id: due.call.place, text: `${due.call.name} coming up`, at: due.call.at }] : [];
+  const sighted = lookout.watch(loco, traffic.trains, marks);
   if (sighted.length > 0 && gameClock.rate > 1) {
     gameClock.setRate(1);
     note(`Normal time: ${sighted.map((x) => x.text).join('; ')}`);

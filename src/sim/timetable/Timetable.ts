@@ -72,6 +72,11 @@ export class Timetable {
     return e;
   }
 
+  /** The description of the train a vehicle is part of, for the signalmen; none if it isn't a timetabled train's, or runs on the main. */
+  routeOf(v: Vehicle): string | undefined {
+    return this.running.find((r) => r.vehicles.includes(v))?.train.route;
+  }
+
   /** The next trains due on, soonest first. */
   upcoming(count = 5): TimetabledTrain[] {
     return this.waiting.slice(0, count);

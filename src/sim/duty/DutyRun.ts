@@ -1,0 +1,207 @@
+import type { Railway } from '../rolling/Railway';
+import type { Vehicle } from '../rolling/Vehicle';
+import type { Track, TrackPosition } from '../track/Track';
+import type { Call, GameTime } from '../timetable/types';
+import type { Duty, DutyTask } from './types';
+
+/**
+ * The player's turn as it goes: which jobs are done, when the train got to
+ * and left each call, signals passed at danger and rough shunts. At the end
+ * it makes out the driver's ticket.
+ */
+
+export interface CallRecord {
+  call: Call;
+  arrived?: GameTime;
+  departed?: GameTime;
+  /** For a call passed without stopping. */
+  passed?: GameTime;
+}
+
+export interface Ticket {
+  duty: string;
+  lines: Array<{ place: string; booked: string; actual: string; late: number | null }>;
+  tasksDone: number;
+  tasksTotal: number;
+  spads: number;
+  roughShunts: number;
+  /** Minutes late at the last call, if there was a train. */
+  finalLate: number | null;
+  remark: string;
+}
+
+/** Near enough a call's mark to count as being there, m, either way along the line. */
+const AT_CALL = 60;
+/** Buffing up harder than this, m/s (4 mph), is a rough shunt. */
+const ROUGH = 1.8;
+
+export class DutyRun {
+  readonly done: boolean[];
+  readonly calls: CallRecord[];
+  spads = 0;
+  roughShunts = 0;
+  private finishedAt: GameTime | null = null;
+  private readonly spans: Array<Array<{ seg: number; lo: number; hi: number }>>;
+
+  constructor(
+    readonly railway: Railway,
+    readonly duty: Duty,
+    readonly engine: Vehicle,
+  ) {
+    this.done = duty.tasks.map(() => false);
+    this.calls = (duty.train?.calls ?? []).map((call) => ({ call }));
+    this.spans = this.calls.map((c) => (c.call.at ? around(railway.track, c.call.at, AT_CALL) : []));
+  }
+
+  /** The vehicles moving with the engine. */
+  get train(): Vehicle[] {
+    return this.railway.coupledSet(this.engine);
+  }
+
+  /** The first call not yet finished with, or null. */
+  get nextCall(): CallRecord | null {
+    return this.calls.find((c, i) => !this.callDone(c, i)) ?? null;
+  }
+
+  get finished(): boolean {
+    return this.finishedAt !== null;
+  }
+
+  /** Jobs still to do, in order. */
+  get openTasks(): DutyTask[] {
+    return this.duty.tasks.filter((_, i) => !this.done[i]);
+  }
+
+  /** A train vehicle of ours passed a signal at danger, or buffered up hard: tell the run. */
+  spad(vehicle: Vehicle): void {
+    if (this.train.includes(vehicle)) this.spads++;
+  }
+
+  impact(a: Vehicle, b: Vehicle | null, speed: number): void {
+    const ours = this.train;
+    if (speed > ROUGH && (ours.includes(a) || (b !== null && ours.includes(b)))) this.roughShunts++;
+  }
+
+  /** Call each frame with the game time. Returns what's newly done, for the player to be told. */
+  update(now: GameTime): string[] {
+    const news: string[] = [];
+    if (this.finishedAt !== null) return news;
+    this.duty.tasks.forEach((t, i) => {
+      if (!this.done[i] && this.check(t)) {
+        this.done[i] = true;
+        news.push(`Done: ${t.text}`);
+      }
+    });
+
+    const train = this.train;
+    const speed = Math.abs(this.engine.velocity);
+    const there = (i: number) => train.some((v) => this.spans[i]!.some((s) => s.seg === v.position.seg && v.position.s >= s.lo && v.position.s <= s.hi));
+    // Calls in order: only the next one counts, so a platform passed on the way back doesn't.
+    const i = this.calls.findIndex((c, k) => !this.callDone(c, k));
+    const c = this.calls[i];
+    if (c) {
+      const stops = c.call.pass === undefined;
+      if (stops) {
+        if (c.arrived === undefined && speed < 0.1 && there(i)) {
+          c.arrived = now;
+          if (c.call.depart !== undefined || i === 0) news.push(`At ${c.call.name}`);
+        } else if (c.arrived !== undefined && c.departed === undefined && c.call.depart !== undefined && speed > 0.5) {
+          c.departed = now;
+          const late = Math.round((now - c.call.depart) / 60);
+          news.push(late < 0 ? `Left ${c.call.name} ${-late} min early!` : `Left ${c.call.name}${late > 0 ? `, ${late} late` : ', right time'}`);
+        }
+      } else if (c.passed === undefined && there(i)) {
+        c.passed = now;
+      }
+    }
+
+    const tasksDone = this.done.every(Boolean);
+    const callsDone = this.calls.every((x, k) => this.callDone(x, k));
+    if (tasksDone && callsDone) {
+      this.finishedAt = now;
+      news.push('Turn finished');
+    }
+    return news;
+  }
+
+  private callDone(c: CallRecord, i: number): boolean {
+    if (c.call.pass !== undefined) return c.passed !== undefined;
+    const last = i === this.calls.length - 1;
+    // The last call ends the turn on arrival; others once the train's away again.
+    return last || c.call.depart === undefined ? c.arrived !== undefined : c.departed !== undefined;
+  }
+
+  private check(t: DutyTask): boolean {
+    const k = t.check;
+    const e = this.engine.engine!;
+    switch (k.type) {
+      case 'stand': {
+        const ours = new Set(this.train);
+        return k.labels.every((label) => {
+          const v = this.railway.vehicles.find((x) => x.label === label);
+          return v !== undefined && k.segments.includes(v.position.seg) && (!k.detached || !ours.has(v));
+        });
+      }
+      case 'steam':
+        return e.pressureGauge >= k.pressure;
+      case 'fire':
+        return e.fireMass >= k.mass;
+      case 'glass':
+        return e.glassLevel >= k.level;
+      case 'tanks':
+        return e.tankWater >= e.spec.tankCapacity * k.fraction;
+    }
+  }
+
+  /** The driver's ticket for the turn so far. */
+  ticket(): Ticket {
+    const time = (t: number | undefined) => (t === undefined ? '—' : clock(t));
+    const lines = this.calls.map((r) => {
+      const booked = r.call.depart ?? r.call.pass ?? r.call.arrive;
+      const actual = r.call.depart !== undefined ? r.departed : r.call.pass !== undefined ? r.passed : r.arrived;
+      return {
+        place: r.call.name,
+        booked: `${r.call.pass !== undefined ? 'pass ' : r.call.depart !== undefined ? 'dep ' : 'arr '}${time(booked)}`,
+        actual: time(actual),
+        late: booked !== undefined && actual !== undefined ? Math.round((actual - booked) / 60) : null,
+      };
+    });
+    const last = [...lines].reverse().find((l) => l.late !== null);
+    const finalLate = this.calls.length > 0 ? (last?.late ?? null) : null;
+    const tasksDone = this.done.filter(Boolean).length;
+    return {
+      duty: this.duty.title,
+      lines,
+      tasksDone,
+      tasksTotal: this.done.length,
+      spads: this.spads,
+      roughShunts: this.roughShunts,
+      finalLate,
+      remark: remark(this.spads, this.roughShunts, finalLate, tasksDone === this.done.length),
+    };
+  }
+}
+
+/** The stretch of line within `d` metres of a position, both ways. */
+function around(track: Track, at: TrackPosition, d: number): Array<{ seg: number; lo: number; hi: number }> {
+  const out: Array<{ seg: number; lo: number; hi: number }> = [];
+  for (const dir of [1, -1] as const) {
+    track.walk(at.seg, at.s, (at.dir * dir) as 1 | -1, d, (s) => void out.push({ seg: s.seg, lo: Math.min(s.from, s.to), hi: Math.max(s.from, s.to) }));
+  }
+  return out;
+}
+
+function clock(seconds: number): string {
+  const m = Math.floor((((seconds / 60) % 1440) + 1440) % 1440);
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}.${String(m % 60).padStart(2, '0')}`;
+}
+
+/** What the shed foreman has to say. */
+function remark(spads: number, rough: number, late: number | null, allDone: boolean): string {
+  if (spads > 0) return 'Passed a signal at danger. You\'ll be seeing the District Superintendent about that.';
+  if (!allDone) return 'Work left undone. Somebody else will have to finish it.';
+  if (rough > 2) return 'The guard says he\'s still picking himself up off the van floor. Gently with them.';
+  if (late !== null && late > 5) return 'Lost time. The Control will want to know why.';
+  if (late !== null && late <= 0 && rough === 0) return 'Right time and not a bump. A credit to the shed.';
+  return 'A fair turn. Book off and get your tea.';
+}

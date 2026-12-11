@@ -89,6 +89,8 @@ describe('city generator', () => {
     for (const c of [...city.chimneys, ...city.gasholders]) {
       expect(railField.distance(c.x, c.z, 80)).toBeGreaterThan(railMin + ('radius' in c ? c.radius : 0));
     }
+    // The canal never runs under the rails: it ends short of the branch where the branch crosses its course.
+    for (const p of city.canal.path) expect(railField.distance(p.x, p.z, 60)).toBeGreaterThan(RAIL_CLEARANCE);
   });
 
   it.each([1930, 42])('never builds one building into another (seed %i)', (seed) => {

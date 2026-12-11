@@ -227,6 +227,21 @@ export class SteamLocomotive {
     this.heatToWater = BOILER_HEAT_LOSS;
   }
 
+  /**
+   * As the engine is found at the start of a turn the player prepares
+   * themselves: steam low, a thin fire, and water to be got.
+   */
+  standCold(pressureGauge: number, burning: number, glassLevel: number, tankFraction: number): void {
+    this.pressure = ATMOSPHERE + pressureGauge;
+    const b = this.spec.boiler;
+    const height = b.glassBottom + glassLevel * (b.glassTop - b.glassBottom);
+    this.waterMass = (b.crownVolume + height * b.waterSurfaceArea) / vf(this.pressure);
+    this.energy = this.waterMass * hf(this.pressure);
+    this.burning = burning;
+    this.green = 0;
+    this.tankWater = this.spec.tankCapacity * tankFraction;
+  }
+
   // ---- Readouts ------------------------------------------------------------
 
   get pressureGauge(): number {

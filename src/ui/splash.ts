@@ -5,8 +5,14 @@
  * gauge and its caption be drawn.
  */
 
+export interface DutyChoice {
+  id: string;
+  prepare: boolean;
+}
+
 interface SplashApi {
   progress(fraction: number, caption?: string): void;
+  choose(duties: Array<{ id: string; time: string; title: string; summary: string }>, chosen: string): Promise<DutyChoice>;
   ready(): Promise<void>;
 }
 
@@ -28,6 +34,11 @@ const drawn = () =>
 export async function stage(fraction: number, caption: string): Promise<void> {
   api?.progress(fraction, caption);
   await drawn();
+}
+
+/** Offer today's turns and wait for the player to book on to one. */
+export function chooseDuty(duties: Array<{ id: string; time: string; title: string; summary: string }>, chosen: string): Promise<DutyChoice> {
+  return api ? api.choose(duties, chosen) : Promise.resolve({ id: chosen, prepare: false });
 }
 
 /** Show full pressure and wait for the player to give the right away. */

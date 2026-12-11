@@ -1,0 +1,70 @@
+import { PSI, railwayTime, type Duty, type DutyTask, type TimetabledTrain } from '../sim';
+import type { Network } from './network';
+
+/**
+ * The turns of duty on offer: the yard pilot at the first yard, and four
+ * trains out of the day's timetable. Each can be taken with the engine
+ * ready in steam, or found cold to be prepared first.
+ */
+
+/** How long before the booked time a turn starts when the player prepares the engine, s. */
+export const PREPARATION_TIME = 40 * 60;
+
+/** The trains offered, by timetable id: a Down stopper, an Up stopper, a Down express, and the branch train. */
+const TRAIN_TURNS = ['DS1320', 'US1330', 'DE1350', 'DB1415'];
+
+export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
+  const home = network.yards[0]!;
+  const yardName = `${home.name} Sidings`;
+  const road = (n: number) => home.layout.roadSegments[n - 1]!;
+  const road3 = ['Hulme Gas Works 9', 'Irwell Chemical 33', 'Pendlebury Coal 270'];
+  const cattle = ['LMS 14402', 'LMS 14517'];
+  const pilot: Duty = {
+    id: 'pilot',
+    title: `${yardName} pilot`,
+    summary: `Jinty LMS 7456, on the headshunt. Put Road 3's three wagons with the coal on Road 2 (one has its brake pinned down), then get the two cattle wagons out of Road 1 and stand them on Road 3.`,
+    bookOn: 13 * 3600,
+    engine: 'LMS 7456',
+    tasks: [
+      { text: `Road 3's wagons on to Road 2`, check: { type: 'stand', labels: road3, segments: [road(2)], detached: true } },
+      { text: 'The cattle wagons from Road 1 on to Road 3', check: { type: 'stand', labels: cattle, segments: [road(3)], detached: true } },
+    ],
+    destinations: Object.fromEntries([...road3.map((l) => [l, `${yardName}, Road 2`]), ...cattle.map((l) => [l, `${yardName}, Road 3`])]),
+  };
+
+  const trains = TRAIN_TURNS.flatMap((id) => {
+    const t = day.find((x) => x.id === id);
+    if (!t) return [];
+    const engine = t.formation.find((c) => c.spec.traction)!;
+    const first = t.calls.find((c) => c.depart !== undefined);
+    const stops = t.calls.filter((c) => c.arrive !== undefined && !(t.enters.place && c === t.calls[0])).map((c) => c.name);
+    const starts = t.enters.place ? `in the platform at ${t.calls[0]!.name}` : 'coming on from the east';
+    // A branch train's route is the signalman's business: he'll set it from the description.
+    const junction = t.route === 'branch' ? t.calls.find((c) => c.pass !== undefined) : undefined;
+    const via = junction ? ` Over ${junction.name} on to the branch.` : '';
+    const duty: Duty = {
+      id: t.id,
+      title: t.name,
+      summary: `${engine.label} (${engine.spec.name}), ${starts}. ${stops.length > 1 ? `Calls at ${stops.slice(0, -1).join(', ')} and ${stops.at(-1)}.` : 'Non-stop.'}${via}`,
+      // In time to look round the engine before the right away.
+      bookOn: t.enters.place && first?.depart !== undefined ? first.depart - 5 * 60 : t.enters.time - 60,
+      engine: engine.label,
+      train: { ...t, crew: 'player' },
+      tasks: [],
+      destinations: {},
+    };
+    return [duty];
+  });
+  return [pilot, ...trains];
+}
+
+/** The turn taken with the engine found cold: book on earlier, and get her ready first. */
+export function withPreparation(duty: Duty, engine: { workingPressure: number; grateScale: number }): Duty {
+  const prep: DutyTask[] = [
+    { text: 'Build up the fire', check: { type: 'fire', mass: 150 * engine.grateScale }, preparation: true },
+    { text: 'Raise steam to within 15 lb of the red line', check: { type: 'steam', pressure: engine.workingPressure - 15 * PSI }, preparation: true },
+    { text: 'Get the water to half a glass', check: { type: 'glass', level: 0.5 }, preparation: true },
+    { text: 'Fill the tanks at a water column', check: { type: 'tanks', fraction: 0.95 }, preparation: true },
+  ];
+  return { ...duty, bookOn: duty.bookOn - PREPARATION_TIME, tasks: [...prep, ...duty.tasks], summary: `${duty.summary} Book on at ${railwayTime(duty.bookOn - PREPARATION_TIME)} to prepare her.` };
+}

@@ -4,14 +4,17 @@ import { generateNetwork, roadOf, SHORT_OF_BUFFERS } from '../../src/world';
 const SEEDS = [1930, 1, 42, 1066];
 
 describe('places on the network', () => {
-  it.each(SEEDS)('lists the terminus, shed, stations, yards and docks, west to east, each once (seed %i)', (seed) => {
+  it.each(SEEDS)('lists the terminus, shed, stations, yards, junction and docks, west to east, each once (seed %i)', (seed) => {
     const n = generateNetwork(seed);
-    const kinds = n.places.map((p) => p.kind);
+    const kinds = n.places.filter((p) => !p.branch).map((p) => p.kind);
     expect(kinds.filter((k) => k === 'terminus')).toHaveLength(1);
     expect(kinds.filter((k) => k === 'shed')).toHaveLength(1);
     expect(kinds.filter((k) => k === 'station')).toHaveLength(n.stations.length);
     expect(kinds.filter((k) => k === 'yard')).toHaveLength(n.yards.length);
     expect(kinds.filter((k) => k === 'docks')).toHaveLength(1);
+    expect(kinds.filter((k) => k === 'junction')).toHaveLength(n.junctions.length);
+    // Each branch has its terminus.
+    expect(n.places.filter((p) => p.branch).map((p) => p.kind)).toEqual(n.branches.map(() => 'terminus'));
     expect(new Set(n.places.map((p) => p.id)).size).toBe(n.places.length);
     const chainages = n.places.map((p) => p.chainage);
     expect(chainages).toEqual([...chainages].sort((a, b) => a - b));
@@ -23,14 +26,15 @@ describe('places on the network', () => {
     for (const p of n.places.filter((x) => x.kind === 'station' || x.kind === 'terminus')) {
       for (const line of ['Down', 'Up'] as const) {
         const at = roadOf(p, `${line} platform`).at;
-        expect(n.track.segment(at.seg).name).toBe(`${line} main`);
+        // The branch terminus's Platform 1 takes arrivals off the branch Down, Platform 2 sends them off up the branch.
+        expect(n.track.segment(at.seg).name).toBe(p.branch ? `Platform ${line === 'Down' ? 1 : 2}` : `${line} main`);
       }
     }
   });
 
   it.each(SEEDS)('stands trains on dead-end roads just short of the buffer stops, facing them (seed %i)', (seed) => {
     const n = generateNetwork(seed);
-    const deadEnds = n.places.flatMap((p) => p.roads.filter((r) => !/platform$/.test(r.name)).map((r) => ({ p, r })));
+    const deadEnds = n.places.filter((p) => p.kind !== 'junction').flatMap((p) => p.roads.filter((r) => !/platform$/.test(r.name)).map((r) => ({ p, r })));
     expect(deadEnds.length).toBeGreaterThan(10);
     for (const { p, r } of deadEnds) {
       const run = n.track.move(r.at, 100);

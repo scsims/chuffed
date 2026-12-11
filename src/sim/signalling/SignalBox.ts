@@ -57,6 +57,8 @@ export interface SignalSpec {
    * that route. Other movements past it are hand-signalled shunts.
    */
   appliesWhen?: { points: PointsId; setting: PointsSetting };
+  /** One arm of a junction bracket: the taller doll reads for the main, the other for the branch. */
+  bracket?: 'main' | 'branch';
 }
 
 /** Stop signals and discs show danger or clear; a distant shows caution or clear. */

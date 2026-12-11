@@ -27,6 +27,17 @@ export interface RouteSpec {
   clearAhead: number;
   /** How far past the entrance the train must be clear before he puts the points back, m. */
   releaseAfter: number;
+  /**
+   * Only for trains of this description ('main', 'branch'), where the
+   * routes from a signal part. He's told each train's description; one he
+   * knows nothing of goes by the main.
+   */
+  via?: string;
+}
+
+export interface SignalmanOptions {
+  /** The description of the train a vehicle belongs to, if he's been told it. */
+  describe?: (v: Vehicle) => string | undefined;
 }
 
 export type SignallingEvent =
@@ -78,10 +89,14 @@ export class Signalman {
   private readonly retryAt = new Map<RouteSpec, number>();
   private events: SignallingEvent[] = [];
 
+  private readonly describe: (v: Vehicle) => string | undefined;
+
   constructor(
     readonly box: SignalBox,
     readonly routes: RouteSpec[],
+    options: SignalmanOptions = {},
   ) {
+    this.describe = options.describe ?? (() => undefined);
     for (const s of box.signals) this.beyond.set(s, new Set());
   }
 
@@ -207,7 +222,9 @@ export class Signalman {
       if (route.call === 'whistle') continue;
       if (this.active.some((a) => a.spec === route)) continue;
       if ((this.retryAt.get(route) ?? 0) > this.time) continue;
-      if (this.nearestInRear(route.entrance, route.call.approach, () => true, true) === null) continue;
+      const via = route.via;
+      const forIt = (v: Vehicle) => !via || (this.describe(v) ?? 'main') === via;
+      if (this.nearestInRear(route.entrance, route.call.approach, forIt, true) === null) continue;
       this.retryAt.set(route, this.time + APPROACH_RETRY);
       this.request(route);
     }

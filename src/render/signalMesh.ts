@@ -60,10 +60,13 @@ export class SignalViews {
       const root = new THREE.Group();
       // Local axes: x to the left of the line, y up, z the way trains go.
       root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(left, up, forward));
-      const offset = spec.kind === 'shunt' ? 1.5 : 2.3;
+      // A junction bracket's arms stand side by side on their dolls, the branch's further out (it turns off to the left).
+      const doll = spec.bracket === 'main' ? 0.9 : spec.bracket === 'branch' ? 2.3 : 0;
+      const offset = (spec.kind === 'shunt' ? 1.5 : 2.3) + doll;
       root.position.set(pose.x + left.x * offset, pose.y, pose.z + left.z * offset);
       this.group.add(root);
       const view = spec.kind === 'shunt' ? buildDisc(root) : buildSemaphore(root, spec);
+      if (spec.bracket === 'main') buildBracket(root, doll);
       // Local x is to the left of the line, where the arm points.
       const height = spec.kind === 'shunt' ? 1.3 : spec.smallArm ? 5 : 8;
       const hit = new THREE.Mesh(
@@ -90,9 +93,20 @@ export class SignalViews {
   }
 }
 
+/** The bracket under a junction signal's dolls: a stout post beside the line, and a beam out to both dolls. */
+function buildBracket(root: THREE.Object3D, doll: number): void {
+  const beamAt = 4.6;
+  const post = new THREE.Mesh(new THREE.BoxGeometry(0.26, beamAt, 0.26), MATERIALS.post);
+  post.position.set(-doll, beamAt / 2, 0);
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(2.4 + doll, 0.22, 0.5), MATERIALS.dark);
+  beam.position.set((1.4 - doll) / 2, beamAt, 0);
+  root.add(post, beam);
+}
+
 function buildSemaphore(root: THREE.Object3D, spec: SignalSpec): Omit<SignalView, 'spec' | 'angle'> {
   const small = spec.smallArm ?? false;
-  const height = small ? 4.5 : 7.5;
+  // On a bracket, the main arm's doll stands taller than the branch's.
+  const height = small ? 4.5 : spec.bracket === 'branch' ? 6.5 : 7.5;
   const armLength = small ? 0.8 : 1.3;
   const armWidth = small ? 0.18 : 0.26;
 

@@ -39,7 +39,7 @@ export function createRailwayMesh(network: Network): THREE.Group {
   addViaducts(b, network.centreline);
   const group = new THREE.Group();
   group.name = 'railway';
-  for (const s of network.stations) {
+  for (const s of [...network.stations, ...network.branches.map((x) => x.terminus)]) {
     addPlatforms(b, s);
     for (const board of nameboards(s)) group.add(board);
   }

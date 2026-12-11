@@ -121,6 +121,8 @@ export class Driver {
         const stop = this.nextStop!;
         this.dwell = null;
         this.stopIndex++;
+        // The next stop is a new one: not yet seen, so not yet lost sight of.
+        this.lastStopDistance = null;
         this.events.push({ type: 'departed', stop });
       }
       return;
@@ -189,7 +191,8 @@ export class Driver {
         this.events.push({ type: 'departed', stop });
         this.stopIndex++;
       }
-      this.lastStopDistance = d;
+      // (Its distance stands for whichever stop is next now.)
+      this.lastStopDistance = this.nextStop === stop ? d : null;
     }
 
     // Stop signals at danger ahead, for this direction.

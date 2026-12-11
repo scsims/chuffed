@@ -1,0 +1,43 @@
+import type { SegmentId } from '../track/Track';
+import type { GameTime, TimetabledTrain } from '../timetable/types';
+
+/**
+ * A turn of duty for the player: the engine they take, the train they work
+ * (if any) with its calls and times, and the jobs to do. Jobs are checked by
+ * where things end up, not how they got there: no shunting rules are
+ * enforced.
+ */
+
+export type TaskCheck =
+  /** These vehicles all stand on these segments; `detached`: and not coupled to the engine. */
+  | { type: 'stand'; labels: string[]; segments: SegmentId[]; detached: boolean }
+  /** Boiler pressure at least this, Pa gauge. */
+  | { type: 'steam'; pressure: number }
+  /** A fire of at least this many kg on the grate. */
+  | { type: 'fire'; mass: number }
+  /** Water in the gauge glass at least this high (0 bottom nut, 1 top). */
+  | { type: 'glass'; level: number }
+  /** Tanks or tender at least this full. */
+  | { type: 'tanks'; fraction: number };
+
+export interface DutyTask {
+  text: string;
+  check: TaskCheck;
+  /** Preparation of the engine, done before the train leaves. */
+  preparation?: boolean;
+}
+
+export interface Duty {
+  id: string;
+  title: string;
+  /** A line or two for the start screen. */
+  summary: string;
+  bookOn: GameTime;
+  /** The engine's label, and for a pilot turn its class. */
+  engine: string;
+  /** The train worked, with its calls; none for a yard pilot. */
+  train?: TimetabledTrain;
+  tasks: DutyTask[];
+  /** Where vehicles are to go, by label, shown on their labels: 'Stoneburn Sidings, Road 2'. */
+  destinations: Record<string, string>;
+}

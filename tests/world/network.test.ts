@@ -46,23 +46,47 @@ describe('the railway network', () => {
     expect(homeX[0]).toBeLessThan(homeX[1]!);
   });
 
-  it.each(SEEDS)('runs end to end on each line, meeting only trailing points the right way (seed %i)', (seed) => {
-    const { track } = generateNetwork(seed);
+  it.each(SEEDS)('runs end to end on each line, meeting only trailing points the right way, but for the junction (seed %i)', (seed) => {
+    const { track, junctions } = generateNetwork(seed);
+    const facing = junctions.map((j) => j.layout.points.facing);
     // Down trains run east, Up trains west.
     const down = runLine(track, 'Down main', 'west');
     const up = runLine(track, 'Up main', 'east');
     for (const r of [down, up]) {
       expect(r.blocked).toBe(true);
-      expect(r.names.has('points-facing')).toBe(false);
+      // The only facing points a train meets are at the junction, where the Down main and the branch part.
+      const met = r.events.filter((e: TrackEvent) => e.type === 'points-facing').map((e) => ('points' in e ? e.points : ''));
+      expect(met).toEqual(r === down ? facing : []);
       expect(r.names.has('points-run-through')).toBe(false);
     }
     expect(down.endX).toBeGreaterThan(1500);
     expect(up.endX).toBeLessThan(-1500);
     // Out of the terminus, then past each yard's junction and the crossover beyond it.
     expect(down.events.filter((e: TrackEvent) => e.type === 'points-trailing')).toHaveLength(5);
-    // The Up line passes each yard's crossover, and the dock branch's and the engine shed's points on its way in.
-    expect(up.events.filter((e: TrackEvent) => e.type === 'points-trailing')).toHaveLength(4);
+    // The Up line passes the branch's junction, each yard's crossover, and the dock branch's and the engine shed's points on its way in.
+    expect(up.events.filter((e: TrackEvent) => e.type === 'points-trailing')).toHaveLength(5);
     expect(track.segment(down.position.seg).name).toBe('Down main');
+  });
+
+  it.each(SEEDS)('runs out along the branch and back, meeting only trailing points beyond the junction (seed %i)', (seed) => {
+    const { track, junctions, branches } = generateNetwork(seed);
+    const j = junctions[0]!;
+    const branch = branches[0]!;
+    // Out: down the main, over the junction set for the branch, to the buffers at the end of Platform 1.
+    track.setPoints(j.layout.points.facing, 'reverse');
+    const out = runLine(track, 'Down main', 'west');
+    expect(out.blocked).toBe(true);
+    expect(track.segment(out.position.seg).name).toBe('Platform 1');
+    const outFacing = out.events.filter((e: TrackEvent) => e.type === 'points-facing').map((e) => ('points' in e ? e.points : ''));
+    expect(outFacing).toEqual([j.layout.points.facing]);
+    // Back: from the buffers at the end of Platform 2, up the branch, over the diamond on to the Up main, and in to the terminus.
+    track.setPoints(j.layout.points.trailing, 'reverse');
+    const back = track.move(branch.start, 100_000);
+    expect(back.blocked).toBe(true);
+    expect(back.events.some((e: TrackEvent) => e.type === 'points-facing' || e.type === 'points-run-through')).toBe(false);
+    expect(track.segment(back.position.seg).name).toBe('Up main');
+    expect(back.events.some((e: TrackEvent) => e.type === 'points-trailing' && 'points' in e && e.points === j.layout.points.trailing)).toBe(true);
+    expect(track.poseAt(back.position).x).toBeLessThan(-1500);
   });
 
   it.each(SEEDS)('keeps the yards level on the ground, and no gradient steeper than 1 in 70 (seed %i)', (seed) => {
@@ -82,7 +106,8 @@ describe('the railway network', () => {
   it.each(SEEDS)('lays the Down line to the left of the centre line and the Up to the right, one spacing apart (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     // The crossovers between the lines aside.
-    const crossing = (name: string) => name === 'Crossover' || / P[78] reverse$/.test(name);
+    const crossing = (name: string) =>
+      name === 'Crossover' || / P[78] reverse$/.test(name) || name.startsWith('Branch ') || n.junctions.some((j) => name === `${j.layout.points.trailing} reverse` || name === `${j.layout.points.facing} reverse`);
     const samples = n.track.segments.filter((s) => !crossing(s.name ?? '')).flatMap((s) => {
       const k = Math.ceil(s.length);
       return Array.from({ length: k + 1 }, (_, i) => ({ ...n.track.poseAt({ seg: s.id, s: (s.length * i) / k, dir: 1 }), name: s.name ?? '' }));
@@ -234,7 +259,7 @@ describe('the docks', () => {
       const s = track.segment(seg);
       const r = track.move({ seg, s: s.length - 1, dir: -1 }, 1500);
       // On the Up main (or a crossover's points, which are part of it).
-      expect(track.segment(r.position.seg).name).toMatch(/^Up main$| P8 normal$/);
+      expect(track.segment(r.position.seg).name).toMatch(/^Up main$| P\d normal$/);
     }
   });
 
@@ -278,8 +303,8 @@ describe('the docks', () => {
 
 describe('water', () => {
   const network = generateNetwork(1234);
-  it('has a column at each platform end, the shed and every yard', () => {
-    expect(network.waterColumns.length).toBe(3 + network.yards.length);
+  it('has a column at each platform end, the shed, every yard and each branch terminus', () => {
+    expect(network.waterColumns.length).toBe(3 + network.yards.length + network.branches.length);
   });
 
   it('stands its columns clear of the track', () => {

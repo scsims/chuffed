@@ -52,7 +52,8 @@ export function lineSignals(frame: LineFrame, railway: Railway, boxes: SignalBox
   const out: LineSignal[] = [];
   for (const box of boxes) {
     for (const spec of box.signals) {
-      if (spec.kind === 'shunt') continue;
+      // A junction's branch arm stands beside its main arm: the main's block begins at the main arm.
+      if (spec.kind === 'shunt' || spec.bracket === 'branch') continue;
       // Where it reads, on the track, facing the way it governs.
       const pose = railway.track.poseAt(spec.at);
       const f = frame.locate(pose.x, pose.z);

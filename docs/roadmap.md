@@ -100,8 +100,13 @@ where neither depends on the other.
   route from the terminus out east, with the same features, so seed 1930
   still looks much the same.
 - Split `generateNetwork` into planning (routes and their features) and
-  laying (`layLine` and the hooks, per route). The terminus, yards, stations
-  and docks become hooks that any route can carry.
+  laying (`layLine` and the hooks, per route).
+- *Done:* `planRoute` steers towards the straight line from start to end
+  and finishes on the end pose with a Dubins path (arc, straight, arc).
+  `generateNetwork` is now `planLine` then `layNetwork`, and today's
+  networks come out identical. Laying still expects the terminus and docks
+  of today's line; laying a route without them moves to step 5, where the
+  branch is the first such route.
 - **Tests:** all of today's network tests, run on the route. A route ends
   within a few metres of its target pose and heading.
 
@@ -125,6 +130,28 @@ where neither depends on the other.
   - every line can be run end to end meeting only trailing points, as now;
   - a train is routed each way;
   - conflicting routes are locked against each other.
+- *Done:*
+  - `doubleJunction.ts` lays the junction: P1 facing on the Down main (laid
+    from beyond its toe, as the Down is laid against its traffic), P2
+    trailing on the Up, and both branch lines on round at 400 m to 25°. The
+    diamond is geometry only: the locking keeps trains apart on it.
+  - `junctionBox.ts` is the box: a bracket Down home (an arm for each way,
+    each reading only when P1 lies its way), homes and distants on the Up
+    main and the branch Up, and locking against the diamond.
+  - The `Signalman` takes a `describe` callback and a route can carry
+    `via`; trains he's told nothing of go by the main. `main.ts` describes
+    timetabled trains by their `route`, and the player's by the duty's.
+  - The main line plan has a `junction` feature between the second yard and
+    the docks. `layBranch` plans the branch (3–4 km to the north, kept 150 m
+    clear of the main) and lays it, with a terminus of two platforms and two
+    crossovers to run round by.
+  - The timetable has a branch train each way every hour, and the 14.15 to
+    the branch terminus is offered as a turn.
+  - Along the way: the canal now ends short of a branch that crosses its
+    course, hills are capped at 950 m along the line, and the driver no
+    longer gives up a stop that isn't yet in sight on leaving the last one.
+  - Every seed's town and line change once, as the junction moves the
+    features after it.
 
 ## Step 6 (W): Districts seeded by place
 

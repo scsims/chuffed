@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+import { buildYardBox, CATTLE_WAGON, DutyRun, JINTY, OPEN_WAGON_12T, Railway, Timetable } from '../../src/sim';
+import { dayTimetable, generateNetwork, playerDuties, withPreparation } from '../../src/world';
+
+const DT = 1 / 30;
+
+describe('turns of duty', () => {
+  it.each([1930, 42])('offers the yard pilot and four trains from the day, one of them for the branch (seed %i)', (seed) => {
+    const n = generateNetwork(seed);
+    const duties = playerDuties(n, dayTimetable(n));
+    expect(duties.map((d) => d.id)).toEqual(['pilot', 'DS1320', 'US1330', 'DE1350', 'DB1415']);
+    const branch = duties.at(-1)!;
+    expect(branch.train!.route).toBe('branch');
+    expect(branch.summary).toContain(n.junctions[0]!.name);
+    for (const d of duties.slice(1)) {
+      expect(d.train!.crew).toBe('player');
+      expect(d.bookOn).toBeLessThanOrEqual(d.train!.enters.time + 60);
+    }
+  });
+
+  it('ticks off the pilot jobs by where the wagons stand, and finishes when both are done', () => {
+    const n = generateNetwork(1930);
+    const railway = new Railway(n.track);
+    const pilot = playerDuties(n, dayTimetable(n))[0]!;
+    const road = (k: number) => n.yards[0]!.layout.roadSegments[k - 1]!;
+    const engine = railway.addVehicle(JINTY, { seg: n.yards[0]!.layout.headshunt, s: 40, dir: 1 }, 'LMS 7456');
+    const run = new DutyRun(railway, pilot, engine);
+    ['Hulme Gas Works 9', 'Irwell Chemical 33', 'Pendlebury Coal 270'].forEach((l, i) => railway.addVehicle(OPEN_WAGON_12T, { seg: road(3), s: 70 + i * 7, dir: 1 }, l));
+    const cattle = ['LMS 14402', 'LMS 14517'].map((l, i) => railway.addVehicle(CATTLE_WAGON, { seg: road(1), s: 50 + i * 8, dir: 1 }, l));
+    expect(run.update(0)).toEqual([]);
+    // Shunted (here, simply put) on to Road 2.
+    railway.removeVehicles(railway.vehicles.filter((v) => /Hulme|Irwell|Pendlebury/.test(v.label)));
+    ['Hulme Gas Works 9', 'Irwell Chemical 33', 'Pendlebury Coal 270'].forEach((l, i) => railway.addVehicle(OPEN_WAGON_12T, { seg: road(2), s: 70 + i * 7, dir: 1 }, l));
+    expect(run.update(60)).toEqual(["Done: Road 3's wagons on to Road 2"]);
+    expect(run.finished).toBe(false);
+    railway.removeVehicles(cattle);
+    ['LMS 14402', 'LMS 14517'].forEach((l, i) => railway.addVehicle(CATTLE_WAGON, { seg: road(3), s: 50 + i * 8, dir: 1 }, l));
+    expect(run.update(120)).toContain('Turn finished');
+    const ticket = run.ticket();
+    expect(ticket.tasksDone).toBe(2);
+    expect(ticket.lines).toEqual([]);
+    expect(ticket.remark).toMatch(/credit|fair/i);
+  });
+
+  it('finds the engine cold when the player prepares it, and ticks the preparation off as she comes round', () => {
+    const n = generateNetwork(1930);
+    const railway = new Railway(n.track);
+    const engine = railway.addVehicle(JINTY, { seg: n.yards[0]!.layout.headshunt, s: 40, dir: 1 }, 'LMS 7456');
+    const e = engine.engine!;
+    const duty = withPreparation(playerDuties(n, dayTimetable(n))[0]!, { workingPressure: e.spec.workingPressure, grateScale: e.grateScale });
+    expect(duty.bookOn).toBe(13 * 3600 - 40 * 60);
+    e.standCold(40 * 6894.757, 40, 0.3, 0.4);
+    const run = new DutyRun(railway, duty, engine);
+    run.update(0);
+    expect(run.done.slice(0, 4)).toEqual([false, false, false, false]);
+    e.standCold(e.spec.workingPressure - 5 * 6894.757, 200, 0.7, 1);
+    run.update(1);
+    expect(run.done.slice(0, 4)).toEqual([true, true, true, true]);
+  });
+
+  it('keeps the times of a train worked along the line, and makes out the ticket', () => {
+    const n = generateNetwork(1930);
+    const railway = new Railway(n.track);
+    const boxes = n.yards.map((y) => buildYardBox(railway, y.layout, y.name));
+    const duty = playerDuties(n, dayTimetable(n)).find((d) => d.id === 'DS1320')!;
+    // Let a steady driver work it, standing in for the player.
+    const timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: [{ ...duty.train!, crew: 'ai' }] });
+    let now = duty.bookOn;
+    let run: DutyRun | null = null;
+    const news: string[] = [];
+    for (let t = 0; t < 30 * 60 && !run?.finished; t += DT) {
+      now += DT;
+      timetable.update(DT, now, null);
+      railway.step(DT);
+      for (const b of boxes) b.signalman.update(DT);
+      const engine = timetable.running[0]?.vehicles.find((v) => v.engine);
+      if (!run && engine) run = new DutyRun(railway, duty, engine);
+      if (run) news.push(...run.update(now));
+      for (const e of railway.drainEvents()) if (e.type === 'buffer-impact' && run) run.impact(e.a, e.b, e.speed);
+    }
+    expect(run?.finished).toBe(true);
+    const ticket = run!.ticket();
+    expect(ticket.lines.length).toBe(duty.train!.calls.length);
+    for (const l of ticket.lines) expect(l.actual).not.toBe('—');
+    expect(ticket.spads).toBe(0);
+    expect(ticket.finalLate!).toBeLessThan(5);
+    expect(news.some((x) => x.startsWith(`Left ${duty.train!.calls[0]!.name}`))).toBe(true);
+  }, 120000);
+});

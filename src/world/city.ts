@@ -292,7 +292,7 @@ export function generateCity(options: CityOptions): City {
   for (const p of options.open ?? []) open.add(p.x, p.z);
 
   const line = options.line && options.line.length > 1 ? options.line : null;
-  const canal = layCanal(rng, bounds, line);
+  const canal = clearOfRail(layCanal(rng, bounds, line), rail);
   const canalField = new PointField(20);
   for (let i = 0; i < canal.path.length - 1; i++) {
     const a = canal.path[i]!;
@@ -540,6 +540,24 @@ function layCanal(rng: Rng, b: Bounds, line: Vec2[] | null): Canal {
     path.push({ x, z: railZ + base + 50 * Math.sin(x / 260 + p1) + 22 * Math.sin(x / 97 + p2) });
   }
   return { path, width: CANAL_WIDTH };
+}
+
+/**
+ * The canal keeps beside the main line, but a branch going off across its
+ * course would cross it on the level: there, it ends short of the rails, as
+ * at a wharf. The longest stretch clear of the railway is kept.
+ */
+function clearOfRail(canal: Canal, rail: PointField): Canal {
+  const runs: Vec2[][] = [[]];
+  for (const p of canal.path) {
+    if (rail.near(p.x, p.z, RAIL_CLEARANCE + canal.width)) {
+      if (runs.at(-1)!.length > 0) runs.push([]);
+    } else {
+      runs.at(-1)!.push(p);
+    }
+  }
+  const longest = runs.reduce((a, b) => (b.length > a.length ? b : a));
+  return longest.length === canal.path.length ? canal : { ...canal, path: longest };
 }
 
 function placeDistricts(rng: Rng, b: Bounds, rail: PointField, canal: PointField, line: Vec2[] | null, canalLine: Canal): District[] {

@@ -26,7 +26,7 @@ export interface Call {
   /** The place's id and name. */
   place: string;
   name: string;
-  /** Where the front of the train stands, facing the way it runs; absent where it only passes. */
+  /** Where the front of the train stands, facing the way it runs (where it passes, the platform it runs by). */
   at?: TrackPosition;
   arrive?: GameTime;
   depart?: GameTime;
@@ -51,6 +51,8 @@ export interface TimetabledTrain {
   lineSpeed: number;
   /** Who works it. Only 'ai' trains are run by the timetable runner for now. */
   crew: 'ai' | 'player' | 'either';
+  /** Its description for the signalmen, where routes part: 'branch' for a train to or from a branch; none for the main. */
+  route?: string;
 }
 
 /** Where a train stops: its calls with a stand position, and arrival or departure times. */

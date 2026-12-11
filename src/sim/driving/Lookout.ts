@@ -1,6 +1,7 @@
 import type { Railway } from '../rolling/Railway';
 import type { Vehicle, VehicleEnd } from '../rolling/Vehicle';
 import type { SignalBox } from '../signalling/SignalBox';
+import type { TrackPosition } from '../track/Track';
 import { indexSignals, signalsAhead, type SignalIndex } from './lookahead';
 
 /**
@@ -58,14 +59,14 @@ export class Lookout {
    * reverser is set). `others` are the other trains about. Returns what has
    * come into view since the last look.
    */
-  watch(engine: Vehicle, others: Array<{ name: string; vehicles: Vehicle[] }> = []): Sighting[] {
-    const now = this.look(engine, others);
+  watch(engine: Vehicle, others: Array<{ name: string; vehicles: Vehicle[] }> = [], marks: Array<{ id: string; text: string; at: TrackPosition }> = []): Sighting[] {
+    const now = this.look(engine, others, marks);
     const fresh = now.filter((s) => !this.seen.has(s.id));
     this.seen = new Set(now.map((s) => s.id));
     return fresh;
   }
 
-  private look(engine: Vehicle, others: Array<{ name: string; vehicles: Vehicle[] }>): Sighting[] {
+  private look(engine: Vehicle, others: Array<{ name: string; vehicles: Vehicle[] }>, marks: Array<{ id: string; text: string; at: TrackPosition }>): Sighting[] {
     const out: Sighting[] = [];
     const { railway } = this;
     const { track } = railway;
@@ -90,6 +91,18 @@ export class Lookout {
       if (a.sig.kind === 'shunt') continue;
       if (a.sig.kind === 'distant' ? a.aspect !== 'caution' : a.aspect !== 'danger') continue;
       out.push({ id: `signal:${a.box.name}:${a.sig.lever}:${a.aspect}`, text: `${a.box.name} ${a.sig.name} at ${a.aspect}` });
+    }
+
+    // Places to stop at: a call coming up, say.
+    if (marks.length > 0) {
+      track.walk(front.seg, front.s, front.dir, range, (span) => {
+        for (const m of marks) {
+          if (m.at.seg !== span.seg || m.at.dir !== span.travel) continue;
+          const lo = Math.min(span.from, span.to);
+          const hi = Math.max(span.from, span.to);
+          if (m.at.s >= lo && m.at.s <= hi) out.push({ id: `mark:${m.id}`, text: m.text });
+        }
+      });
     }
 
     const link = railway.neighbourAt(lead, end, range);

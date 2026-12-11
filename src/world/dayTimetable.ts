@@ -11,6 +11,11 @@ import { roadOf, type Place } from './places';
  *
  * Down trains start from the terminus; Up trains come on from the east, as
  * if from the rest of the railway, and run in to the terminus.
+ *
+ * Each branch has a train each way every hour: down the main from the
+ * terminus, calling at the stations short of the junction, and out along
+ * the branch to its terminus; and back, from the branch terminus to the
+ * main's.
  */
 
 export interface DayOptions {
@@ -40,8 +45,8 @@ function runningTime(d: number, v: number, start: boolean, stop: boolean): numbe
 export function dayTimetable(network: Network, options: DayOptions = {}): TimetabledTrain[] {
   const from = options.from ?? 5;
   const to = options.to ?? 23;
-  const terminus = network.places.find((p) => p.kind === 'terminus')!;
-  const stations = network.places.filter((p) => p.kind === 'station');
+  const terminus = network.places.find((p) => p.kind === 'terminus' && !p.branch)!;
+  const stations = network.places.filter((p) => p.kind === 'station' && !p.branch);
   const trains: TimetabledTrain[] = [];
   const counts = new Map<TrainKind, number>();
   const nth = (k: TrainKind) => {
@@ -80,7 +85,7 @@ export function dayTimetable(network: Network, options: DayOptions = {}): Timeta
         t = arrive + dwell;
         calls.push({ place: p.id, name: p.name, at: roadOf(p, `${line} platform`).at, arrive, depart: t, work: [kind === 'parcels' ? { type: 'parcels', minutes: dwell / 60 } : { type: 'passengers' }] });
       } else {
-        calls.push({ place: p.id, name: p.name, pass: minute(t), work: [] });
+        calls.push({ place: p.id, name: p.name, at: roadOf(p, `${line} platform`).at, pass: minute(t), work: [] });
       }
     }
     if (line === 'Up') {
@@ -118,6 +123,76 @@ export function dayTimetable(network: Network, options: DayOptions = {}): Timeta
     if (h % 4 === 2) {
       add('parcels', 'Down', h * 3600 + 5 * 60, parcelsTrain(nth('parcels')), (p) => parcelsAt.has(p.id));
       add('parcels', 'Up', h * 3600 + 35 * 60, parcelsTrain(nth('parcels')), (p) => parcelsAt.has(p.id));
+    }
+  }
+  // The branch trains.
+  for (const branch of network.branches) {
+    const end = network.places.find((p) => p.branch === branch.name && p.kind === 'terminus')!;
+    const junction = network.places.find((p) => p.kind === 'junction' && p.name === branch.junction)!;
+    const short = stations.filter((p) => p.chainage < junction.chainage);
+    const v = SPEED.stopping;
+    const passengers: Call['work'] = [{ type: 'passengers' }];
+    /** Calls along a way: where it starts, places it stops at, where it passes the junction, where it ends. */
+    const run = (time: GameTime, way: Array<{ p: Place; road: string; pass?: boolean }>): Call[] => {
+      const calls: Call[] = [];
+      let t = time;
+      way.forEach(({ p, road, pass }, i) => {
+        const at = roadOf(p, road).at;
+        if (i === 0) {
+          calls.push({ place: p.id, name: p.name, at, depart: time, work: [] });
+          return;
+        }
+        const prev = way[i - 1]!;
+        t += runningTime(p.chainage - prev.p.chainage, v, !prev.pass, !pass);
+        if (pass) {
+          calls.push({ place: p.id, name: p.name, at, pass: minute(t), work: [] });
+        } else if (i === way.length - 1) {
+          calls.push({ place: p.id, name: p.name, at, arrive: minute(t), work: [] });
+        } else {
+          const arrive = minute(t);
+          t = arrive + DWELL.stopping;
+          calls.push({ place: p.id, name: p.name, at, arrive, depart: t, work: passengers });
+        }
+      });
+      return calls;
+    };
+    for (let h = Math.max(from, 6); h <= Math.min(to, 21); h++) {
+      const down = h * 3600 + 15 * 60;
+      const up = h * 3600 + 45 * 60;
+      trains.push(
+        {
+          id: `DB${railwayTime(down).replace('.', '')}`,
+          name: `${railwayTime(down)} ${terminus.name} to ${end.name}`,
+          kind: 'stopping',
+          enters: { at: network.starts.down, time: down - READY_BEFORE, place: terminus.id },
+          formation: stoppingTrain(nth('stopping')),
+          calls: run(down, [
+            { p: terminus, road: 'Down platform' },
+            ...short.map((p) => ({ p, road: 'Down platform' })),
+            { p: junction, road: 'Down main', pass: true },
+            { p: end, road: 'Down platform' },
+          ]),
+          lineSpeed: v,
+          crew: 'ai',
+          route: 'branch',
+        },
+        {
+          id: `UB${railwayTime(up).replace('.', '')}`,
+          name: `${railwayTime(up)} ${end.name} to ${terminus.name}`,
+          kind: 'stopping',
+          enters: { at: branch.start, time: up - READY_BEFORE, place: end.id },
+          formation: stoppingTrain(nth('stopping')),
+          calls: run(up, [
+            { p: end, road: 'Up platform' },
+            { p: junction, road: 'Branch Up', pass: true },
+            ...[...short].reverse().map((p) => ({ p, road: 'Up platform' })),
+            { p: terminus, road: 'Up platform' },
+          ]),
+          lineSpeed: v,
+          crew: 'ai',
+          route: 'branch',
+        },
+      );
     }
   }
   return trains.sort((a, b) => a.enters.time - b.enters.time);

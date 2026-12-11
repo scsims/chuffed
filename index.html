@@ -172,6 +172,57 @@
           opacity: 0;
         }
       }
+      /* Today's turns, pinned over the poster like a roster sheet in the lobby. */
+      #splash .duties {
+        position: absolute;
+        left: 4%;
+        right: 4%;
+        top: 3%;
+        padding: 3% 4%;
+        background: #f4ead2;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+        font-family: Georgia, 'Times New Roman', serif;
+        color: #2a1d16;
+        max-height: 66%;
+        overflow-y: auto;
+      }
+      #splash .duties[hidden] {
+        display: none;
+      }
+      #splash .duties ul {
+        list-style: none;
+        margin: 0.4em 0;
+        padding: 0;
+      }
+      #splash .duties li label {
+        display: grid;
+        grid-template-columns: auto 3.4em 1fr;
+        gap: 0 0.5em;
+        padding: 0.35em 0.2em;
+        border-bottom: 1px dotted #b8a888;
+        cursor: pointer;
+        font-size: clamp(11px, 1.8vh, 14px);
+      }
+      #splash .duties li label:hover {
+        background: #ece0c2;
+      }
+      #splash .duties li .time {
+        font-weight: bold;
+      }
+      #splash .duties li .summary {
+        grid-column: 3;
+        font-size: 0.85em;
+        color: #5a4a38;
+      }
+      #splash .duties .prep {
+        display: block;
+        margin-top: 0.5em;
+        font-size: clamp(10px, 1.6vh, 13px);
+      }
+      #splash .duties button {
+        visibility: visible;
+        opacity: 1;
+      }
       #splash.ready .quiver {
         animation-duration: 0.08s;
       }
@@ -188,6 +239,8 @@
     <div id="hud"></div>
     <div id="footplate"></div>
     <div id="signalbox"></div>
+    <div id="duty"></div>
+    <div id="ticket" hidden></div>
     <div id="views"></div>
     <div id="cabtip"></div>
 
@@ -284,6 +337,12 @@
         <div class="puff"></div>
         <div class="puff"></div>
         <div class="puff"></div>
+        <div class="duties" id="splash-duties" hidden>
+          <div class="label">TODAY'S TURNS &middot; TAKE YOUR PICK</div>
+          <ul id="splash-duty-list"></ul>
+          <label class="prep"><input type="checkbox" id="splash-prepare" /> Prepare the engine yourself: find her cold, build the fire, raise steam and take water</label>
+          <button id="splash-book" type="button">BOOK ON</button>
+        </div>
         <div class="panel">
           <div class="gauge">
             <svg id="splash-dial" viewBox="-70 -70 140 140" aria-hidden="true">
@@ -356,6 +415,45 @@
 
         window.chuffedSplash = {
           progress: set,
+          // Today's turns: show them over the poster, and wait for one to be picked.
+          choose(duties, chosen) {
+            const sheet = document.getElementById('splash-duties');
+            const list = document.getElementById('splash-duty-list');
+            const book = document.getElementById('splash-book');
+            list.replaceChildren(
+              ...duties.map((d) => {
+                const li = document.createElement('li');
+                const label = document.createElement('label');
+                const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'duty', value: d.id, checked: d.id === chosen });
+                const time = Object.assign(document.createElement('span'), { className: 'time', textContent: d.time });
+                const title = Object.assign(document.createElement('span'), { textContent: d.title });
+                const summary = Object.assign(document.createElement('span'), { className: 'summary', textContent: d.summary });
+                label.append(radio, time, title, summary);
+                li.append(label);
+                return li;
+              }),
+            );
+            sheet.hidden = false;
+            set(0.12, 'Choose your turn, then book on');
+            book.focus();
+            return new Promise((resolve) => {
+              const done = () => {
+                window.removeEventListener('keydown', onKey, true);
+                sheet.hidden = true;
+                const picked = list.querySelector('input:checked');
+                resolve({ id: picked ? picked.value : chosen, prepare: document.getElementById('splash-prepare').checked });
+              };
+              const onKey = (e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  done();
+                }
+              };
+              window.addEventListener('keydown', onKey, true);
+              book.addEventListener('click', done, { once: true });
+            });
+          },
           // Full pressure: wait for the driver to give the right away, then clear.
           ready() {
             set(1, 'Blowing off at 175 lb. All aboard!');

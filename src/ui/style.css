@@ -293,7 +293,8 @@ body {
 
 body.panels-hidden #hud,
 body.panels-hidden #footplate,
-body.panels-hidden #signalbox {
+body.panels-hidden #signalbox,
+body.panels-hidden #duty {
   display: none;
 }
 
@@ -306,4 +307,110 @@ body.panels-hidden #signalbox {
   width: calc(100% - 24px);
   z-index: 5;
   border: 1px solid #6b5a3c;
+}
+
+/* The duty card: the turn, the next call and its time, and the jobs to do. */
+#duty {
+  position: absolute;
+  bottom: 70px;
+  right: 12px;
+  width: 300px;
+  padding: 10px 14px;
+  background: rgba(244, 234, 210, 0.92);
+  color: #2a1d16;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 12px;
+  line-height: 1.45;
+  border: 1px solid #6b5a3c;
+  pointer-events: none;
+}
+
+#duty:empty {
+  display: none;
+}
+
+#duty h2 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+
+#duty .next {
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+
+#duty .late {
+  color: #8a3b22;
+  font-weight: bold;
+}
+
+#duty .early {
+  color: #1f4a33;
+}
+
+#duty ul {
+  margin: 4px 0 0;
+  padding-left: 1.2em;
+}
+
+#duty li.done {
+  text-decoration: line-through;
+  color: #7a6a58;
+}
+
+/* The driver's ticket, made out at the end of the turn. */
+#ticket {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(460px, 90vw);
+  padding: 18px 22px;
+  background: #f4ead2;
+  color: #2a1d16;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 13px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+  z-index: 900;
+}
+
+#ticket[hidden] {
+  display: none;
+}
+
+#ticket h2 {
+  margin: 0 0 2px;
+  font-size: 15px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+#ticket table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0;
+}
+
+#ticket td,
+#ticket th {
+  text-align: left;
+  padding: 2px 4px;
+  border-bottom: 1px dotted #b8a888;
+}
+
+#ticket .remark {
+  font-style: italic;
+  margin: 10px 0;
+}
+
+#ticket button {
+  font-family: 'Gill Sans', 'Gill Sans MT', 'Trebuchet MS', sans-serif;
+  letter-spacing: 0.2em;
+  padding: 6px 14px;
+  color: #efe3c8;
+  background: #1f4a33;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
 }

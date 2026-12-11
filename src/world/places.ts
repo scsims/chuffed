@@ -7,7 +7,7 @@ import type { SegmentId, Track, TrackPosition } from '../sim';
  * track positions are worked out here, once, from what was laid.
  */
 
-export type PlaceKind = 'terminus' | 'station' | 'yard' | 'docks' | 'shed';
+export type PlaceKind = 'terminus' | 'station' | 'yard' | 'docks' | 'shed' | 'junction';
 
 export interface PlaceRoad {
   /** 'Down platform', 'Road 2', 'North quay'... */
@@ -25,9 +25,14 @@ export interface Place {
   id: string;
   name: string;
   kind: PlaceKind;
-  /** Chainage along the main line, m: places sort west to east by it. */
+  /**
+   * Chainage along the main line, m: places sort west to east by it. On a
+   * branch, the junction's chainage and the distance on out along the branch.
+   */
   chainage: number;
   roads: PlaceRoad[];
+  /** The branch it's on, by its terminus's name; the main line's places have none. */
+  branch?: string;
 }
 
 /** How far short of the buffer stops a train draws up on a dead-end road, m. */
@@ -57,8 +62,8 @@ export function deadEnd(track: Track, name: string): SegmentId {
   return seg.id;
 }
 
-export function place(name: string, kind: PlaceKind, chainage: number, roads: PlaceRoad[]): Place {
-  return { id: placeId(name), name, kind, chainage, roads };
+export function place(name: string, kind: PlaceKind, chainage: number, roads: PlaceRoad[], branch?: string): Place {
+  return { id: placeId(name), name, kind, chainage, roads, ...(branch ? { branch } : {}) };
 }
 
 /** A place's road by name, or an error naming what there is. */

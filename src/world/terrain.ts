@@ -288,12 +288,20 @@ export function planHills(busy: Array<[number, number]>, length: number, rng: ()
   if (length > c) gaps.push([c, length]);
   gaps.sort((a, b) => b[1] - b[0] - (a[1] - a[0]));
   const hills: Hill[] = [];
+  // No hill longer than this along the line, m, centred in its gap: a tunnel through it stays a few hundred metres.
+  const longest = 950;
+  const within = ([a, b]: [number, number]): [number, number] => {
+    const spare = Math.max(0, b - a - longest) / 2;
+    return [a + spare, b - spare];
+  };
   const [first, second] = gaps;
   if (first && first[1] - first[0] >= 500) {
-    hills.push({ c0: first[0], c1: first[1], height: 34 + rng() * 8, peak: 40 + rng() * 60, breadth: 260 + rng() * 60 });
+    const [c0, c1] = within(first);
+    hills.push({ c0, c1, height: 34 + rng() * 8, peak: 40 + rng() * 60, breadth: 260 + rng() * 60 });
   }
   if (second && second[1] - second[0] >= 300) {
-    hills.push({ c0: second[0], c1: second[1], height: 24 + rng() * 6, peak: 230 + rng() * 40, breadth: 220 + rng() * 40 });
+    const [c0, c1] = within(second);
+    hills.push({ c0, c1, height: 24 + rng() * 6, peak: 230 + rng() * 40, breadth: 220 + rng() * 40 });
   }
   return hills;
 }
