@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { Cab, CabControl } from './cab';
-import { JINTY_CAB } from './vehicleMesh';
+import { JINTY_CAB, type CabSpec } from './vehicleMesh';
 import { RAIL_TOP } from './trackMesh';
 
 /**
@@ -10,14 +10,15 @@ import { RAIL_TOP } from './trackMesh';
  */
 export type ViewMode = 'outside' | 'driver' | 'fireman';
 
-const C = JINTY_CAB;
+type Place = { x: number; y: number; z: number };
 /**
  * Standing at your place, head up to the spectacle: level with the middle of
- * the lookout and in line with it, so the road ahead shows past the boiler.
+ * the lookout and in line with it, so the road ahead shows past the boiler,
+ * far enough back from the backhead to work at it.
  */
-const STANDING = { x: -3.1, y: C.lookout.y + 0.01, z: C.lookout.z };
-/** Leaning out through the cab side opening, head clear of the sheet. */
-const LEANING = { x: -2.25, y: C.floor + 1.62, z: C.halfWidth + 0.52 };
+const standing = (c: CabSpec): Place => ({ x: Math.max(c.front - 1.45, c.back + 0.35), y: c.lookout.y + 0.01, z: c.lookout.z });
+/** Leaning out through the cab side opening, near its front edge, head clear of the sheet. */
+const leaning = (c: CabSpec): Place => ({ x: c.back + c.opening.x1 - 0.2, y: c.floor + 1.62, z: c.halfWidth + 0.52 });
 const CAB_FOV = 68;
 
 export class CabCamera {
@@ -29,6 +30,15 @@ export class CabCamera {
   private lean = 0;
   private outsideFov = 55;
   private readonly eye = new THREE.Vector3();
+  /** Where you stand and where you lean out to, in the engine's frame: see `footplate`. */
+  private standAt: Place = { x: -3.1, y: JINTY_CAB.lookout.y + 0.01, z: JINTY_CAB.lookout.z };
+  private leanAt: Place = { x: -2.25, y: JINTY_CAB.floor + 1.62, z: JINTY_CAB.halfWidth + 0.52 };
+
+  /** The cab you stand in: the engine's own, in its body's frame. */
+  set footplate(c: CabSpec) {
+    this.standAt = standing(c);
+    this.leanAt = leaning(c);
+  }
   private readonly q = new THREE.Quaternion();
   private readonly turn = new THREE.Quaternion();
   private readonly tilt = new THREE.Quaternion();
@@ -77,6 +87,7 @@ export class CabCamera {
     // A footplate is never still: she rocks and pitches with the speed.
     const t = performance.now() / 1000;
     const shake = Math.min(1, Math.abs(speed) / 15);
+    const { standAt: STANDING, leanAt: LEANING } = this;
     this.eye.set(
       STANDING.x + (LEANING.x - STANDING.x) * s,
       STANDING.y + (LEANING.y - STANDING.y) * s + RAIL_TOP + shake * 0.012 * Math.sin(t * 11.3),
@@ -114,6 +125,7 @@ export class CabInput {
     private readonly view: CabCamera,
     private readonly tip: HTMLElement,
   ) {
+    view.footplate = cab.footplate;
     for (const c of cab.controls) {
       for (const h of c.hit) {
         this.hitRoots.push(h);

@@ -1092,7 +1092,7 @@ function sandboxes(g: THREE.Group, x: number, y: number, z: number): void {
 }
 
 /** A cab's shape: as `JINTY_CAB`, plus the side opening (from the back, along, and up). */
-interface CabSpec {
+export interface CabSpec {
   front: number;
   back: number;
   halfWidth: number;
@@ -1237,6 +1237,19 @@ function cabShell(c: CabSpec): THREE.Group {
 
 const JINTY_SHELL: CabSpec = { ...JINTY_CAB, rise: 0.2, opening: { x0: 0.28, x1: 1.6, y0: 2.38, y1: 3.36 }, backSheet: 2.9 };
 
+/** The 2-6-4T's cab, its floor on the running plate. */
+const FOWLER_4P_CAB: CabSpec = {
+  front: -1.6,
+  back: -3.9,
+  halfWidth: 1.37,
+  floor: 1.46,
+  eaves: 3.85,
+  lookout: { z: 0.95, y: 3.3, r: 0.22 },
+  rise: 0.22,
+  opening: { x0: 0.35, x1: 1.85, y0: 2.5, y1: 3.45 },
+  backSheet: 3.0,
+};
+
 /**
  * The Fowler 2-6-4T: long side tanks cut down in a slope at the front, a
  * roomy cab and a big bunker, outside cylinders under a running plate that
@@ -1252,17 +1265,7 @@ function passengerTank(v: Vehicle): THREE.Group {
   runningPlate(g, -frame / 2, frame / 2, plateY, 1.35, [[-2.75, plateY], [5.0, 1.18]], { at: 4.55, to: 1.18 });
   const boilerR = 0.8;
   const boilerY = 2.62;
-  const cab: CabSpec = {
-    front: -1.6,
-    back: -3.9,
-    halfWidth: 1.37,
-    floor: plateY,
-    eaves: 3.85,
-    lookout: { z: 0.95, y: 3.3, r: 0.22 },
-    rise: 0.22,
-    opening: { x0: 0.35, x1: 1.85, y0: 2.5, y1: 3.45 },
-    backSheet: 3.0,
-  };
+  const cab = FOWLER_4P_CAB;
   g.add(boilerX(boilerR, 4.3, 2.0, boilerY)); // the barrel, from the firebox to the smokebox
   belpaire(g, cab.front, 2.05, plateY, boilerY + boilerR + 0.1, 0.8);
   smokebox(g, 4.95, 1.3, boilerY, boilerR + 0.06, 1.33);
@@ -1477,6 +1480,16 @@ const TENDER_ENGINES: Record<string, TenderEngineDesign> = {
 
 /** The design to build a tender engine to: its class's, or the 4F's for one not drawn. */
 const designOf = (spec: VehicleSpec) => TENDER_ENGINES[spec.name] ?? TENDER_ENGINES['LMS 4F 0-6-0']!;
+
+/**
+ * An engine's cab, in its body's frame: where the footplate's fittings
+ * (render/cab.ts) and the crew's places (render/cabView.ts) go, the
+ * backhead standing just behind `front`.
+ */
+export function footplateOf(spec: VehicleSpec): CabSpec {
+  if (spec.kind === 'tender-engine') return designOf(spec).cab;
+  return isBigEngine(spec) ? FOWLER_4P_CAB : JINTY_SHELL;
+}
 
 /** A taper boiler's barrel along x: radius r0 at x0 (the firebox end), r1 at x1. */
 function taperBoiler(r0: number, r1: number, x0: number, x1: number, y: number): THREE.Mesh {
