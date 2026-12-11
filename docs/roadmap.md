@@ -433,6 +433,18 @@ where neither depends on the other.
     6.5 m either side of the centre, with sides of 1 in 1.5. The viaduct
     walls stop where it begins, the railway's boundary runs along its foot,
     and a fine strip of ground meshes it.
+  - The computer Down goods now puts its wagons off at each yard itself
+    (`PutOff`), as the player does, and each yard down the line has a pilot
+    (`YardPilot`, a 3F tank) at the buffer end of its headshunt that pushes
+    them into the road with most room, then comes home. A goods asks the
+    pilot first: home at the buffers to put wagons off, out on a road to
+    refuge. Refuge stands allow for the wagons already put off. The Up
+    goods's wagons are still notional: putting off from the Up main means
+    crossing over twice. Along the way the signalmen got stricter: a goods
+    stood at the starter whistles for it (its own route); they look before
+    pulling a route whose points already lie; and a train counts as waiting
+    at a signal only if what's nearest it has an engine and the way ahead's
+    clear.
 
 ## Step 9 (W): Scale safeguards
 

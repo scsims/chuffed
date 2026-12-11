@@ -5,6 +5,8 @@ import type { SignalBox } from '../signalling/SignalBox';
 import type { Direction, TrackPosition } from '../track/Track';
 import { Driver, type Stop } from '../driving/Driver';
 import { Refuge } from '../driving/Refuge';
+import { PutOff } from '../driving/PutOff';
+import type { YardPilot } from '../driving/YardPilot';
 import { Guard } from '../driving/Guard';
 import { stoppingCalls, type Call, type GameTime, type TimetabledTrain } from './types';
 
@@ -26,6 +28,8 @@ export interface RunningTrain {
   record: Array<{ call: Call; arrived?: GameTime; departed?: GameTime }>;
   /** Moving into a yard and out again, out of the way: the driver waits meanwhile. */
   refuge?: Refuge;
+  /** Putting off wagons at a yard: the driver waits meanwhile. */
+  putOff?: PutOff;
   /** In the van at the back, if it's a goods. */
   guard?: Guard;
 }
@@ -41,6 +45,8 @@ export interface TimetableOptions {
   trains: TimetabledTrain[];
   /** A train that can't come on within this many seconds of its time is cancelled. */
   giveUpAfter?: number;
+  /** The yards' pilots, by headshunt: a goods asks its yard's before using the headshunt. */
+  pilots?: Map<number, YardPilot>;
 }
 
 /** Trains appear and vanish only this far from the observer, m: beyond the smog. */
@@ -114,11 +120,21 @@ export class Timetable {
       }
     }
 
+    for (const p of this.options.pilots?.values() ?? []) p.update(dt);
     for (const r of [...this.running]) {
       r.guard?.update();
-      if (r.refuge) {
+      if (r.putOff) {
+        r.putOff.update(dt);
+        r.driver.passTime(dt);
+        if (r.putOff.done) {
+          // Gone from the train: they're the yard's now.
+          for (const v of r.putOff.left) r.vehicles.splice(r.vehicles.indexOf(v), 1);
+          r.putOff = undefined;
+        }
+      } else if (r.refuge) {
         r.refuge.update(dt, now);
         if (r.refuge.done) {
+          r.refuge.pilot?.release(r.refuge);
           r.refuge = undefined;
           r.driver.leaveNow();
         }
@@ -132,7 +148,13 @@ export class Timetable {
         else entry.departed = now;
         // Into the yard, if he's to wait there.
         const refuge = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'refuge') : undefined;
-        if (refuge?.type === 'refuge') r.refuge = new Refuge(this.railway, r.vehicles, refuge, entry.call.depart ?? now, this.options.boxes);
+        if (refuge?.type === 'refuge') r.refuge = new Refuge(this.railway, r.vehicles, refuge, entry.call.depart ?? now, this.options.boxes, this.options.pilots?.get(refuge.headshunt));
+        // Wagons off for the yard, if he's to put them off himself.
+        const detach = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'detach') : undefined;
+        if (detach?.type === 'detach' && detach.yard && detach.count > 0) {
+          const labels = new Set(r.train.formation.filter((c) => c.for === entry.call.place).map((c) => c.label));
+          if (labels.size) r.putOff = new PutOff(this.railway, r.vehicles, labels, detach.yard, this.options.boxes, this.options.pilots?.get(detach.yard.headshunt));
+        }
         this.events.push({ type: e.type, train: r, call: entry.call, time: now, late: booked === undefined ? 0 : now - booked });
       }
       const link = this.railway.neighbourAt(r.vehicles[0]!, 'front', END_OF_RUN);
@@ -165,7 +187,7 @@ export class Timetable {
       train: t,
       name: t.name,
       vehicles,
-      driver: new Driver(this.railway, vehicles, { lineSpeed: t.lineSpeed, boxes: this.options.boxes, stops, clock: () => this.now }),
+      driver: new Driver(this.railway, vehicles, { lineSpeed: t.lineSpeed, boxes: this.options.boxes, stops, clock: () => this.now, whistleAtSignals: t.kind === 'goods' }),
       guard: t.kind === 'goods' ? new Guard(this.railway, vehicles.at(-1)!) : undefined,
       record: calls.map((call, i) => ({ call: { ...call, at: stops[i]!.at } })),
     };

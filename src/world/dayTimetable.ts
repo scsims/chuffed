@@ -112,6 +112,13 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
    * One train. `stops` are the stations it calls at (the rest it passes).
    * Down trains leave the terminus at `time`; Up trains come on at the east end then.
    */
+  /** At a yard off the Down main, what a Down goods needs to put its wagons off itself; an Up goods's are left to the yard. */
+  const putOff = (p: Place, line: 'Down' | 'Up') => {
+    const yard = line === 'Down' ? network.yards.find((y) => `${y.name} Sidings` === p.name)?.layout : undefined;
+    if (!yard) return {};
+    const points = yard.junction.points.replace(/P5$/, 'P0');
+    return { yard: { disc: yard.sites.mainToYard, exit: yard.sites.yardExit, headshunt: yard.headshunt, points, junction: yard.junction.points } };
+  };
   const add = (kind: Kind, line: 'Down' | 'Up', time: GameTime, formation: ConsistItem[], stops: (p: Place) => boolean, keep = true): TimetabledTrain => {
     const v = SPEED[kind];
     const dwell = DWELL[kind];
@@ -141,7 +148,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
         t = arrive + dwell;
         const here = formation.filter((c) => c.for === p.id).length;
         const work: Call['work'] =
-          kind === 'goods' ? [{ type: 'detach', vehicles: 'front', count: here, road: 'Road 1' }] : [kind === 'parcels' ? { type: 'parcels', minutes: dwell / 60 } : { type: 'passengers' }];
+          kind === 'goods' ? [{ type: 'detach', vehicles: 'front', count: here, road: 'Road 1', ...putOff(p, line) }] : [kind === 'parcels' ? { type: 'parcels', minutes: dwell / 60 } : { type: 'passengers' }];
         calls.push({ place: p.id, name: p.name, at: roadOf(p, road).at, arrive, depart: t, work });
       } else {
         calls.push({ place: p.id, name: p.name, at: roadOf(p, road).at, pass: minute(t), work: [] });
@@ -525,7 +532,9 @@ function timeAt(t: TimetabledTrain, chainage: Map<string, number>, at: number): 
 
 /** The goods's calls at a start of `t0`, with its refuges: after putting off its wagons at a yard, into it until the time it leaves. */
 function withRefuges(network: Network, base: TimetabledTrain, line: 'Down' | 'Up', t0: number, yardIds: string[], refuges: Array<number | undefined>): TimetabledTrain {
-  const length = base.formation.reduce((s, c) => s + c.spec.lengthOverBuffers, 0);
+  // A Down goods puts its wagons off as it goes: its length at each yard is what it has left.
+  const dropped = new Set<string>();
+  const lengthNow = () => base.formation.filter((c) => !c.for || !dropped.has(c.for)).reduce((s, c) => s + c.spec.lengthOverBuffers, 0);
   const moves = REFUGE[line];
   let shift = t0;
   const calls: Call[] = [];
@@ -535,6 +544,7 @@ function withRefuges(network: Network, base: TimetabledTrain, line: 'Down' | 'Up
     const moved: Call = { ...c };
     for (const f of ['arrive', 'depart', 'pass'] as const) if (c[f] !== undefined) moved[f] = at(c[f]);
     calls.push(moved);
+    if (line === 'Down' && c.work.some((w) => w.type === 'detach' && w.yard)) dropped.add(c.place);
     const d = k >= 0 ? refuges[k] : undefined;
     if (d === undefined) continue;
     const yard = network.yards.find((y) => `${y.name} Sidings` === c.name)!.layout;
@@ -548,8 +558,8 @@ function withRefuges(network: Network, base: TimetabledTrain, line: 'Down' | 'Up
       // A Down goods beyond the yard's points, its rear clear of the disc; an Up goods beyond the crossover, its rear short of the Up disc.
       at:
         line === 'Down'
-          ? network.track.move({ ...disc, dir: (-disc.dir) as 1 | -1 }, REFUGE_CLEAR + length).position
-          : network.track.move({ ...up!.disc, dir: (-up!.disc.dir) as 1 | -1 }, UP_REFUGE_SHORT + length).position,
+          ? network.track.move({ ...disc, dir: (-disc.dir) as 1 | -1 }, REFUGE_CLEAR + lengthNow()).position
+          : network.track.move({ ...up!.disc, dir: (-up!.disc.dir) as 1 | -1 }, UP_REFUGE_SHORT + lengthNow()).position,
       arrive: moved.depart! + moves.move,
       depart: d,
       work: [work],

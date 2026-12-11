@@ -30,7 +30,9 @@ describe('the generated day', () => {
       for (const c of calls) {
         const count = g.formation.filter((v) => v.for === c.place).length;
         expect(count).toBeGreaterThanOrEqual(2);
-        expect(c.work).toEqual([{ type: 'detach', vehicles: 'front', count, road: 'Road 1' }]);
+        expect(c.work).toMatchObject([{ type: 'detach', vehicles: 'front', count, road: 'Road 1' }]);
+        // A Down goods puts its own wagons off, into the yard off the Down main; an Up goods's are left to the yard.
+        expect(c.work[0]!.type === 'detach' && c.work[0]!.yard !== undefined).toBe(g.id[0] === 'D');
       }
       // Those for the first call next to the engine (the formation is listed rear first).
       const wagons = g.formation.filter((v) => v.for);

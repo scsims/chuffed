@@ -50,6 +50,7 @@ import {
   DutyRun,
   PSI,
   railwayTime,
+  yardPilots,
 } from './sim';
 import { createWorld } from './render/scene';
 import { createTrackMesh } from './render/trackMesh';
@@ -522,9 +523,18 @@ const citySmoke = new CitySmoke(particles, city.chimneys, city.vents);
  */
 const gameClock = new GameClock(duty.bookOn);
 
+/**
+ * Each yard down the line has a pilot at the end of its headshunt, to put
+ * away what the goods leave there. (The first yard's is the player's, on
+ * the pilot turn; the Down goods start beyond it.)
+ */
+const pilots = yardPilots(railway, yards.slice(1).map((y) => y.layout));
+for (const p of pilots.values()) standing.push(p.engine);
+
 /** The day's working timetable, from the time play starts: the stopping trains, expresses and parcels. */
 const traffic = new Timetable(railway, {
   boxes,
+  pilots,
   // The player's engine's other trains in its diagram are left out: she's the player's for the day.
   trains: day.filter((t) => t.enters.time >= gameClock.time - 5 * 60 && t.id !== duty.train?.id && !t.formation.some((c) => c.label === duty.engine)),
 });

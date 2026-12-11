@@ -3,6 +3,7 @@ import type { Vehicle } from '../rolling/Vehicle';
 import type { SignalBox, SignalSpec } from '../signalling/SignalBox';
 import type { GameTime, Work } from '../timetable/types';
 import type { TrackPosition } from '../track/Track';
+import type { YardPilot } from './YardPilot';
 
 /**
  * A computer goods driver's moves into a yard and out again, to let faster
@@ -55,6 +56,7 @@ export class Refuge {
   /** How long she's stood with steam on, s: he opens up more till she moves. */
   private stalled = 0;
   private time = 0;
+  private pointsSet = false;
 
   constructor(
     readonly railway: Railway,
@@ -63,6 +65,8 @@ export class Refuge {
     readonly work: RefugeWork,
     readonly depart: GameTime,
     boxes: SignalBox[],
+    /** The yard's pilot, if it has one: it must be out of the headshunt before he goes in. */
+    readonly pilot?: YardPilot,
   ) {
     this.engine = train.find((v) => v.engine)!;
     const find = (at: TrackPosition | undefined) => {
@@ -78,12 +82,22 @@ export class Refuge {
     this.overDisc = find(work.over?.disc);
     this.back = find(work.over?.back);
     this.phase = work.over ? 'over' : 'in';
-    // The hand points by the headshunt: he sets them himself, as a goods guard would.
-    railway.track.setPoints(work.points, 'reverse');
   }
 
   get done(): boolean {
     return this.phase === 'done';
+  }
+
+  /** The headshunt's his, the pilot out of it, and the hand points set for it: he sets them himself, as a goods guard would. */
+  private yardReady(): boolean {
+    if (this.pointsSet) return true;
+    if (this.pilot && !this.pilot.claim(this, false)) return false;
+    if (this.railway.track.points(this.work.points).setting !== 'reverse') {
+      if (this.railway.pointsOccupied(this.work.points)) return false;
+      this.railway.track.setPoints(this.work.points, 'reverse');
+    }
+    this.pointsSet = true;
+    return true;
   }
 
   /** Whether he's to be described to the signalmen as coming out to cross over: an Up goods out of the yard to the crossover. */
@@ -110,6 +124,7 @@ export class Refuge {
       }
       case 'in':
         this.stand();
+        if (!this.yardReady()) return;
         if (this.off(this.disc)) this.phase = 'back';
         else this.ask();
         return;

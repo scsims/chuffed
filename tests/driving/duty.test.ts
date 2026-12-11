@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { buildYardBox, CATTLE_WAGON, DutyRun, JINTY, OPEN_WAGON_12T, Railway, Timetable } from '../../src/sim';
+import { buildYardBox, CATTLE_WAGON, DutyRun, JINTY, OPEN_WAGON_12T, Railway, Timetable, type TimetabledTrain } from '../../src/sim';
 import { dayTimetable, generateNetwork, playerDuties, withPreparation } from '../../src/world';
 
+
+/**
+ * The player's train, driven here by a steady driver who puts nothing off:
+ * no put-offs of his own, and no refuges (their stands are for the train
+ * once it's shorter).
+ */
+const byHand = (t: TimetabledTrain): TimetabledTrain => ({
+  ...t,
+  calls: t.calls.filter((c) => !c.work.some((w) => w.type === 'refuge')).map((c) => ({ ...c, work: c.work.map((w) => (w.type === 'detach' ? { type: w.type, vehicles: w.vehicles, count: w.count, road: w.road } : w)) })),
+});
 const DT = 1 / 30;
 
 describe('turns of duty', () => {
@@ -73,7 +83,7 @@ describe('turns of duty', () => {
     const boxes = n.yards.map((y) => buildYardBox(railway, y.layout, y.name));
     const duty = playerDuties(n, dayTimetable(n)).find((d) => d.id.startsWith('DS'))!;
     // Let a steady driver work it, standing in for the player.
-    const timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: [{ ...duty.train!, crew: 'ai' }] });
+    const timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: [{ ...byHand(duty.train!), crew: 'ai' }] });
     let now = duty.bookOn;
     let run: DutyRun | null = null;
     const news: string[] = [];
@@ -108,10 +118,10 @@ describe('turns of duty', () => {
       expect(t.check.detached).toBe(true);
       for (const l of t.check.labels) expect(duty.destinations[l]).toBe(yards.find((c) => c.place === t.call)!.name);
     }
-    // A steady driver works it to the first yard and on, never putting anything off: it's never away from there.
+    // A steady driver works it to the first yard and on (whistling up the starter), never putting anything off: it's never away from there.
     const railway = new Railway(n.track);
     const boxes = n.yards.map((y) => buildYardBox(railway, y.layout, y.name));
-    const timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: [{ ...duty.train!, crew: 'ai' }] });
+    const timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: [{ ...byHand(duty.train!), crew: 'ai' }] });
     let now = duty.train!.enters.time;
     let run: DutyRun | null = null;
     const first = yards[0]!;
@@ -125,7 +135,7 @@ describe('turns of duty', () => {
       if (!run && engine) run = new DutyRun(railway, duty, engine);
       run?.update(now);
       record = run?.calls.find((c) => c.call.place === first.place) ?? null;
-      if (record?.arrived !== undefined && now > first.depart! + 120) break;
+      if (record?.arrived !== undefined && now > first.depart! + 240) break;
     }
     expect(record?.arrived).toBeDefined();
     expect(Math.abs(timetable.running[0]!.vehicles[0]!.velocity)).toBeGreaterThan(0.5);

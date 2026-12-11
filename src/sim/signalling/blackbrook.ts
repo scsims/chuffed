@@ -7,6 +7,10 @@ import { Signalman, type RouteSpec, type SignalmanOptions } from './Signalman';
 const INTO_YARD_CLEAR = 195;
 /** From the exit signal, out through the trap and the connection to clear of P5's toe (165 m), m: then he can put the points back. */
 const PICK_UP_CLEAR = 170;
+/** Clear beyond the Down starter before he pulls it for a train stood there, m: as far as the through road's clear beyond it. */
+const STARTER_CLEAR = 250;
+/** A whistle's for the starter only from a train standing at it, m in rear. */
+const STARTER_REACH = 30;
 
 /**
  * A yard box, such as Blackbrook Sidings: a small LMS box working the
@@ -306,6 +310,17 @@ export function yardBoxRoutes(withUp = false, withCrossover = false, upOver?: nu
       clearAhead: 0,
       // Once in past the trap points (175–190 m on): a goods refuging stands with its engine 202 m in.
       releaseAfter: INTO_YARD_CLEAR,
+    },
+    {
+      // A goods that's called on the main, made up again and stood at the starter: the starter only, clear beyond it.
+      name: 'Down main from the starter',
+      entrance: 3,
+      levers: [{ lever: 5, state: 'normal' }, ...(withCrossover ? [{ lever: 11, state: 'normal' as const }] : []), { lever: 3, state: 'reverse' }],
+      call: 'whistle',
+      // Stood at it: not one on the main further back, whistling for the disc into the yard.
+      whistleReach: STARTER_REACH,
+      clearAhead: STARTER_CLEAR,
+      releaseAfter: 100,
     },
     {
       name: 'Down main through',

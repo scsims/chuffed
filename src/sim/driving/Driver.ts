@@ -36,6 +36,12 @@ export interface DriverOptions {
   stops: Stop[];
   /** Game time, seconds, for keeping to booked departures. */
   clock?: () => number;
+  /**
+   * Stood at a stop signal at danger, he whistles now and again to remind
+   * the signalman he's there: a goods that's called on the main, which the
+   * signalman clears the starter for only when asked.
+   */
+  whistleAtSignals?: boolean;
 }
 
 export type DriverEvent = { type: 'arrived'; stop: Stop } | { type: 'departed'; stop: Stop };
@@ -48,6 +54,8 @@ const LOOKAHEAD = 1500;
 const STOP_LOOKAHEAD = 8000;
 /** Where he stops short of a signal, a train or the buffers, m. */
 const STAND_OFF = { signal: 12, train: 25, bufferStop: 10 };
+/** Stood at a signal, he first whistles after this long, then this often, s. */
+const SIGNAL_WHISTLE = { first: 10, again: 30 };
 /** Close enough to the mark to count as stopped at the platform, m. */
 const STOP_TOLERANCE = 4;
 /** Seconds of whistle before starting away. */
@@ -64,6 +72,8 @@ interface Limit {
 export class Driver {
   /** What he's doing, for display. */
   status = 'Ready';
+  /** How long he's stood at a signal at danger, s. */
+  private stoodAtSignal = 0;
   private stopIndex = 0;
   /** Seconds left standing at a station, or null while running. */
   private dwell: number | null = null;
@@ -104,6 +114,11 @@ export class Driver {
   }
 
   /** The next station he'll call at, if any. */
+  /** Time passes at a stop while the train's being worked on: his wait runs on, leaving him time to whistle and go. */
+  passTime(dt: number): void {
+    if (this.dwell !== null) this.dwell = Math.max(WHISTLE_TIME + 1, this.dwell - dt);
+  }
+
   get nextStop(): Stop | null {
     return this.options.stops[this.stopIndex] ?? null;
   }
@@ -162,8 +177,14 @@ export class Driver {
       c.regulator = 0;
       c.brake = HOLDING_BRAKE;
       this.status = nearest.why === 'signal' ? 'Waiting at a signal at danger' : nearest.why === 'train' ? 'Waiting behind a train' : 'At the buffer stops';
+      this.stoodAtSignal = nearest.why === 'signal' ? this.stoodAtSignal + dt : 0;
+      if (this.options.whistleAtSignals && this.stoodAtSignal >= SIGNAL_WHISTLE.first) {
+        const into = (this.stoodAtSignal - SIGNAL_WHISTLE.first) % SIGNAL_WHISTLE.again;
+        c.whistle = into < WHISTLE_TIME;
+      }
       return;
     }
+    this.stoodAtSignal = 0;
 
     // ---- Driving to the target speed ----------------------------------------
     if (speed > target + 0.3) {

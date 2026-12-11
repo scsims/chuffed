@@ -17,7 +17,18 @@ export type TrainKind = 'express' | 'stopping' | 'parcels' | 'goods' | 'mineral'
 export type Work =
   | { type: 'passengers' }
   | { type: 'parcels'; minutes: number }
-  | { type: 'detach'; vehicles: 'rear' | 'front'; count: number; road: string }
+  | {
+      type: 'detach';
+      vehicles: 'rear' | 'front';
+      count: number;
+      road: string;
+      /**
+       * At a yard off a Down main, for a computer goods to put them off itself:
+       * the main-to-yard disc, the yard exit signal, the headshunt and its hand
+       * points, and the yard connection's points.
+       */
+      yard?: { disc: TrackPosition; exit: TrackPosition; headshunt: SegmentId; points: string; junction: string };
+    }
   | { type: 'attach'; road: string; at: 'rear' | 'front' }
   | { type: 'water' }
   | { type: 'run-round' }

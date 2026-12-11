@@ -23,6 +23,8 @@ export interface RouteSpec {
   levers: Lock[];
   /** How he's asked: a whistle at the entrance signal, or a train approaching within this distance (m). */
   call: 'whistle' | { approach: number };
+  /** For a whistle: how near the signal in rear the train must stand, m, if nearer than usual. */
+  whistleReach?: number;
   /** Line that must be clear beyond the entrance before he clears it, m (0: a permissive shunt move). */
   clearAhead: number;
   /** How far past the entrance the train must be clear before he puts the points back, m. */
@@ -139,11 +141,26 @@ export class Signalman {
       this.say(off ? `You've got the road for ${route.name}.` : `Hold on, I'm setting ${route.name}.`);
       return true;
     }
+    // He looks before he pulls anything, where the points already lie for it: a starter pulled and put back again
+    // would fool a driver stood at it.
+    const pointsLie = route.levers.every((l) => this.box.lever(l.lever).kind !== 'points' || this.box.lever(l.lever).state === l.state);
+    if (route.clearAhead > 0 && pointsLie) {
+      const ahead = this.pathVehicles(route.entrance, route.clearAhead);
+      if (ahead.length > 0) {
+        this.say(`Line's occupied ahead of ${route.entrance} by ${ahead[0]!.label}; I can't clear it.`);
+        return false;
+      }
+    }
     for (const other of [...this.active]) {
       if (!this.conflicts(route, other)) continue;
       // Held while a train's on it: cleared for one standing at its signal, about to start; past its first signal
       // with others still off ahead of it; or anywhere near the start of it.
-      const waiting = !other.used && this.nearestInRear(other.spec.entrance, STANDING_REACH, () => true, false) !== null;
+      // (Not if the way's blocked ahead of it, so it can't go yet anyway; nor if what's nearest the signal has no engine,
+      // so can't go at all: a goods's train, say, while its engine's off working the yard.)
+      const waiting =
+        !other.used &&
+        this.trainWaitingAt(other.spec.entrance) &&
+        this.pathVehicles(other.spec.entrance, other.spec.clearAhead).length === 0;
       // (A train stopped part-way to work, asking for another road, gives up its own.)
       const ownTrain = by !== undefined && this.pathVehicles(other.spec.entrance, other.spec.clearAhead).some((v) => by.has(v));
       const running = !ownTrain && other.used && other.spec.levers.some((l) => this.box.lever(l.lever).kind !== 'points' && this.box.lever(l.lever).state === 'reverse');
@@ -229,7 +246,7 @@ export class Signalman {
     for (const route of this.routes) {
       if (route.call !== 'whistle') continue;
       if (!describedFor(description, route.via)) continue;
-      const d = this.nearestInRear(route.entrance, WHISTLE_REACH, (v) => train.has(v), false);
+      const d = this.nearestInRear(route.entrance, route.whistleReach ?? WHISTLE_REACH, (v) => train.has(v), false);
       // A train standing across a signal, partly past it, isn't waiting at it.
       if (d !== null && this.pathVehicles(route.entrance, 2).some((v) => train.has(v))) continue;
       // Nearest; and at the same signal, the route made for trains like this one before one for any.
@@ -356,6 +373,14 @@ export class Signalman {
    * signal, within `reach`, or null. If `approaching`, only vehicles moving
    * towards the signal count.
    */
+  /** A train standing at a signal, or near it in rear, that could go if it came off: the nearest vehicle's train has an engine. */
+  private trainWaitingAt(lever: number): boolean {
+    const any = this.nearestInRear(lever, STANDING_REACH, () => true, false);
+    if (any === null) return false;
+    const powered = this.nearestInRear(lever, STANDING_REACH, (v) => this.box.railway.coupledSet(v).some((x) => x.engine), false);
+    return powered !== null && powered <= any + 0.01;
+  }
+
   private nearestInRear(lever: number, reach: number, match: (v: Vehicle) => boolean, approaching: boolean): number | null {
     const sig = this.box.signal(lever);
     const { railway } = this.box;
