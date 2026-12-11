@@ -24,7 +24,8 @@ describe('the generated day', () => {
     const yards = n.places.filter((p) => p.kind === 'yard').map((p) => p.id);
     for (const g of goods) {
       const calls = g.calls.filter((c) => c.arrive !== undefined && yards.includes(c.place));
-      expect(calls.length).toBe(yards.length);
+      // A Down goods starts beyond the home yard by the terminus.
+      expect(calls.length).toBe(yards.length - (g.id[0] === 'D' ? 1 : 0));
       for (const c of calls) {
         const count = g.formation.filter((v) => v.for === c.place).length;
         expect(count).toBeGreaterThanOrEqual(2);

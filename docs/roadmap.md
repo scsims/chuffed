@@ -344,6 +344,23 @@ where neither depends on the other.
   - Not done: computer goods don't put their wagons off (the detach is
     booked only), and goods can't be put inside a yard to let a passenger
     train by.
+- *8e done:*
+  - The Down express turn says what it is: non-stop the length of the line,
+    32 km, through the other two towns.
+  - A new turn: the first Down pick-up goods (a 4F, about 03.00). It leaves
+    the terminus and calls at every yard but the home one beside it. At each
+    yard it stands on the Down main short of the yard's points, which trail.
+    The player draws the wagons labelled for the yard (next to the engine)
+    forward past the points, sets them back on to any yard road, and comes
+    back for the train. A task for each yard checks the wagons stand
+    detached on one of its roads.
+  - `DutyTask.call` ties a task to a call. The duty doesn't count the train
+    away from a call until that work is done and the train is made up again
+    (its brake van behind the engine), so shunting the yard isn't leaving.
+  - The computer driver plans its stops within the train's own brakes: a
+    loose-coupled goods, braked only by the engine, used to overrun its
+    calls.
+  - Not tried by hand: working the goods turn's shunts in the game.
 
 ## Step 9 (W): Scale safeguards
 

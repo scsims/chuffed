@@ -74,6 +74,8 @@ export class Driver {
   private readonly signals: SignalIndex;
   /** Best deceleration the train's brakes can give, m/s². */
   private readonly brakeDecel: number;
+  /** The deceleration stops are planned at, m/s². */
+  private readonly planDecel: number;
 
   constructor(
     readonly railway: Railway,
@@ -88,6 +90,8 @@ export class Driver {
     const mass = train.reduce((m, v) => m + v.mass, 0);
     const force = train.reduce((f, v) => f + (v.spec.vacuumBrakeForce ?? 0) + (v.spec.traction?.brakeForce ?? 0), 0);
     this.brakeDecel = force / mass;
+    // A loose-coupled goods has only the engine's brakes: plan stops within them, with something in hand.
+    this.planDecel = Math.min(PLAN_DECEL, this.brakeDecel * 0.6);
   }
 
   get front(): Vehicle {
@@ -147,7 +151,7 @@ export class Driver {
     }
 
     const room = nearest ? Math.max(0, nearest.distance - 1) : Infinity;
-    const target = Math.min(this.options.lineSpeed, Math.sqrt(2 * PLAN_DECEL * room));
+    const target = Math.min(this.options.lineSpeed, Math.sqrt(2 * this.planDecel * room));
     if (nearest && nearest.distance < 2 && Math.abs(speed) < 0.2) {
       // Stood at a signal, behind a train or at the buffers: wait.
       c.regulator = 0;

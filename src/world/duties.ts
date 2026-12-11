@@ -2,8 +2,10 @@ import { PSI, railwayTime, type Duty, type DutyTask, type TimetabledTrain } from
 import type { Network } from './network';
 
 /**
- * The turns of duty on offer: the yard pilot at the first yard, and four
- * trains out of the day's timetable. Each can be taken with the engine
+ * The turns of duty on offer: the yard pilot at the first yard, and five
+ * trains out of the day's timetable: a stopper each way, the Down express
+ * the length of the line, a branch train, and the pick-up goods, putting off
+ * wagons at every yard on the way. Each can be taken with the engine
  * ready in steam, or found cold to be prepared first.
  */
 
@@ -20,6 +22,8 @@ const TRAIN_TURNS: Array<[string, number]> = [
   ['US', 13 * 3600 + 15 * 60],
   ['DE', 13 * 3600 + 15 * 60],
   ['DB', 14 * 3600],
+  // The first Down goods of the day, in the small hours.
+  ['DG', 0],
 ];
 
 export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
@@ -47,20 +51,41 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     const engine = t.formation.find((c) => c.spec.traction)!;
     const first = t.calls.find((c) => c.depart !== undefined);
     const stops = t.calls.filter((c) => c.arrive !== undefined && !(t.enters.place && c === t.calls[0])).map((c) => c.name);
+    const length = Math.round(network.length / 100) / 10;
+    // The goods's work at each yard: the wagons labelled for it, put off on any of its roads.
+    const tasks: DutyTask[] = [];
+    const destinations: Record<string, string> = {};
+    if (t.kind === 'goods') {
+      for (const c of t.calls) {
+        const wagons = t.formation.filter((v) => v.for === c.place).map((v) => v.label);
+        const yard = network.yards.find((y) => `${y.name} Sidings` === c.name);
+        if (!wagons.length || !yard) continue;
+        tasks.push({ text: `Put off the ${wagons.length} wagons for ${c.name} on a road there`, check: { type: 'stand', labels: wagons, segments: [...yard.layout.roadSegments], detached: true }, call: c.place });
+        for (const w of wagons) destinations[w] = c.name;
+      }
+    }
     const starts = t.enters.place ? `in the platform at ${t.calls[0]!.name}` : 'coming on from the east';
     // A branch train's route is the signalman's business: he'll set it from the description.
     const junction = t.route === 'branch' ? t.calls.find((c) => c.pass !== undefined) : undefined;
     const via = junction ? ` Over ${junction.name} on to the branch.` : '';
+    const what =
+      t.kind === 'goods'
+        ? `Calls at ${stops.slice(0, -1).join(', ')} and ${stops.at(-1)}, standing on the main short of each yard's points: draw the wagons for the yard (next to the engine) forward, set them back on to a road, and come back for the train.`
+        : t.kind === 'express'
+          ? `Non-stop the length of the line, ${length} km, through ${network.towns.slice(1).map((x) => x.name).join(' and ')}.`
+          : stops.length > 1
+            ? `Calls at ${stops.slice(0, -1).join(', ')} and ${stops.at(-1)}.`
+            : 'Non-stop.';
     const duty: Duty = {
       id: t.id,
       title: t.name,
-      summary: `${engine.label} (${engine.spec.name}), ${starts}. ${stops.length > 1 ? `Calls at ${stops.slice(0, -1).join(', ')} and ${stops.at(-1)}.` : 'Non-stop.'}${via}`,
+      summary: `${engine.label} (${engine.spec.name}), ${starts}. ${what}${via}`,
       // In time to look round the engine before the right away.
       bookOn: t.enters.place && first?.depart !== undefined ? first.depart - 5 * 60 : t.enters.time - 60,
       engine: engine.label,
       train: { ...t, crew: 'player' },
-      tasks: [],
-      destinations: {},
+      tasks,
+      destinations,
     };
     return [duty];
   });

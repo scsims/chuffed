@@ -105,7 +105,7 @@ export class DutyRun {
         if (c.arrived === undefined && speed < 0.1 && there(i)) {
           c.arrived = now;
           if (c.call.depart !== undefined || i === 0) news.push(`At ${c.call.name}`);
-        } else if (c.arrived !== undefined && c.departed === undefined && c.call.depart !== undefined && speed > 0.5) {
+        } else if (c.arrived !== undefined && c.departed === undefined && c.call.depart !== undefined && speed > 0.5 && this.readyToGo(c)) {
           c.departed = now;
           const late = Math.round((now - c.call.depart) / 60);
           news.push(late < 0 ? `Left ${c.call.name} ${-late} min early!` : `Left ${c.call.name}${late > 0 ? `, ${late} late` : ', right time'}`);
@@ -122,6 +122,17 @@ export class DutyRun {
       news.push('Turn finished');
     }
     return news;
+  }
+
+  /**
+   * Away from a call only with the work there done and the train made up
+   * again (its last vehicle behind the engine): shunting the yard is not
+   * leaving it.
+   */
+  private readyToGo(c: CallRecord): boolean {
+    const work = this.duty.tasks.every((t, k) => t.call !== c.call.place || this.done[k]);
+    const rear = this.duty.train?.formation[0]?.label;
+    return work && (rear === undefined || this.train.some((v) => v.label === rear));
   }
 
   private callDone(c: CallRecord, i: number): boolean {

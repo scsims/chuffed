@@ -25,6 +25,8 @@ export interface DutyTask {
   check: TaskCheck;
   /** Preparation of the engine, done before the train leaves. */
   preparation?: boolean;
+  /** Work at a call (the place's id): the train isn't away from there until it's done. */
+  call?: string;
 }
 
 export interface Duty {

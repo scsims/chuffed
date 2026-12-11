@@ -5,18 +5,20 @@ import { dayTimetable, generateNetwork, playerDuties, withPreparation } from '..
 const DT = 1 / 30;
 
 describe('turns of duty', () => {
-  it.each([1930, 42])('offers the yard pilot and four trains from the day, one of them for the branch (seed %i)', (seed) => {
+  it.each([1930, 42])('offers the yard pilot and five trains from the day, one for the branch and one a goods (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const duties = playerDuties(n, dayTimetable(n));
     // A Down and an Up stopper, the Down express, and the branch train, from the early afternoon.
-    expect(duties.map((d) => d.id.replace(/\d+$/, ''))).toEqual(['pilot', 'DS', 'US', 'DE', 'DB']);
+    expect(duties.map((d) => d.id.replace(/\d+$/, ''))).toEqual(['pilot', 'DS', 'US', 'DE', 'DB', 'DG']);
     // Each the first of its kind from its time: within the hour, as every pattern runs stoppers and branch trains at least
     // hourly; the express within two, as some run every other hour between the peaks.
     for (const [d, after, within] of [[duties[1]!, 1315, 100], [duties[2]!, 1315, 100], [duties[3]!, 1315, 200], [duties[4]!, 1400, 100]] as const) {
       expect(Number(d.id.slice(2))).toBeGreaterThanOrEqual(after);
       expect(Number(d.id.slice(2))).toBeLessThan(after + within);
     }
-    const branch = duties.at(-1)!;
+    const branch = duties.find((d) => d.id.startsWith('DB'))!;
+    // The express runs the length of the line.
+    expect(duties.find((d) => d.id.startsWith('DE'))!.summary).toContain(`${Math.round(n.length / 100) / 10} km`);
     expect(branch.train!.route).toBe('branch');
     expect(branch.summary).toContain(n.junctions[0]!.name);
     for (const d of duties.slice(1)) {
@@ -92,5 +94,42 @@ describe('turns of duty', () => {
     expect(ticket.spads).toBe(0);
     expect(ticket.finalLate!).toBeLessThan(5);
     expect(news.some((x) => x.startsWith(`Left ${duty.train!.calls[0]!.name}`))).toBe(true);
+  }, 120000);
+
+  it("the pick-up goods puts off wagons at every yard, and isn't away from one until it has", () => {
+    const n = generateNetwork(1930);
+    const duty = playerDuties(n, dayTimetable(n)).find((d) => d.id.startsWith('DG'))!;
+    const yards = duty.train!.calls.filter((c) => c.arrive !== undefined && c.name.endsWith('Sidings'));
+    // Every yard but the home one by the terminus, where it starts.
+    expect(yards.length).toBe(n.yards.length - 1);
+    expect(duty.tasks.map((t) => t.call)).toEqual(yards.map((c) => c.place));
+    for (const t of duty.tasks) {
+      if (t.check.type !== 'stand') throw new Error('a stand check');
+      expect(t.check.detached).toBe(true);
+      for (const l of t.check.labels) expect(duty.destinations[l]).toBe(yards.find((c) => c.place === t.call)!.name);
+    }
+    // A steady driver works it to the first yard and on, never putting anything off: it's never away from there.
+    const railway = new Railway(n.track);
+    const boxes = n.yards.map((y) => buildYardBox(railway, y.layout, y.name));
+    const timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: [{ ...duty.train!, crew: 'ai' }] });
+    let now = duty.train!.enters.time;
+    let run: DutyRun | null = null;
+    const first = yards[0]!;
+    let record = null as DutyRun['calls'][number] | null;
+    for (let t = 0; t < 40 * 60; t += DT) {
+      now += DT;
+      timetable.update(DT, now, null);
+      railway.step(DT);
+      for (const b of boxes) b.signalman.update(DT);
+      const engine = timetable.running[0]?.vehicles.find((v) => v.engine);
+      if (!run && engine) run = new DutyRun(railway, duty, engine);
+      run?.update(now);
+      record = run?.calls.find((c) => c.call.place === first.place) ?? null;
+      if (record?.arrived !== undefined && now > first.depart! + 120) break;
+    }
+    expect(record?.arrived).toBeDefined();
+    expect(Math.abs(timetable.running[0]!.vehicles[0]!.velocity)).toBeGreaterThan(0.5);
+    expect(record?.departed).toBeUndefined();
+    expect(run!.nextCall?.call.place).toBe(first.place);
   }, 120000);
 });

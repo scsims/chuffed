@@ -283,7 +283,8 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
   pattern.goods.forEach((hour, i) => {
     for (const line of ['Down', 'Up'] as const) {
       const n = nth('goods');
-      const calls = line === 'Down' ? yards : [...yards].reverse();
+      // A Down goods starts beyond the first yard, beside the terminus (it's the home yard, where its train was made up).
+      const calls = line === 'Down' ? yards.slice(1) : [...yards].reverse();
       // Two to four wagons for each yard; the drops in the order it calls.
       const drops = calls.map((p, k) => ({ place: p.id, count: 2 + ((n * 5 + k * 3 + i) % 3) }));
       const formation = goodsTrain(n, drops);
@@ -291,7 +292,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       const others = trains.filter((t) => lineOf(t) === line).map(passing);
       const goods = trains.filter((t) => t.kind === 'goods' && lineOf(t) === line).map((t) => t.enters.time);
       // The run, once: its times shift with the time it starts.
-      const shape = passing(add('goods', line, 0, formation, (p) => p.kind === 'yard', false));
+      const shape = passing(add('goods', line, 0, formation, (p) => calls.includes(p), false));
       // Through the rest of the day, then from the small hours back up to the time it wanted.
       for (let k = 0; k < 24 * 30; k++) {
         const time = (preferred + k * 120) % (24 * 3600);
@@ -300,7 +301,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
         if (goods.some((g) => Math.abs(g - time) < GOODS_APART)) continue;
         const at = new Map([...shape].map(([p, x]) => [p, x + time]));
         if (others.every((o) => clear(at, o))) {
-          const g = add('goods', line, time, formation, (p) => p.kind === 'yard', false);
+          const g = add('goods', line, time, formation, (p) => calls.includes(p), false);
           trains.push(g);
           break;
         }
