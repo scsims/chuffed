@@ -17,6 +17,9 @@ const SPRINGING = 4.0;
 const MOOR = [new THREE.Color(0x5b6142), new THREE.Color(0x6b6a44), new THREE.Color(0x4f5a3c), new THREE.Color(0x6f5f3e)];
 const CLAY = new THREE.Color(0x6a5642);
 const ROCK = new THREE.Color(0x58524a);
+/** A quarry's fresh-cut face, and its floor, trodden with stone dust. */
+const QUARRY_FACE = new THREE.Color(0x9d988c);
+const QUARRY_FLOOR = new THREE.Color(0x6f6b63);
 /** The valley floor's trodden earth (see ground.ts), a little darkened as its blotches darken it: low ground fades into it. */
 const EARTH = new THREE.Color(0x544b3c);
 /** The fields: grazed grass, hay meadow, plough, rough grazing, and the floor of a wood. */
@@ -134,6 +137,10 @@ function groundMesh(
     // Where it leaves the valley floor, the same earth.
     const h = heights[k]!;
     if (!field) c.lerp(EARTH, 1 - Math.min(1, Math.max(0, (h - 0.3) / 5.7)));
+    if (!field && terrain.quarried(x, z)) {
+      if (h < 0) c.lerp(QUARRY_FLOOR, 0.75);
+      else if (steep > 0.3) c.lerp(QUARRY_FACE, Math.min(1, (steep - 0.3) * 3)).multiplyScalar(0.85 + patch * 0.3);
+    }
     colours.set([c.r, c.g, c.b], k * 3);
   }
   g.setAttribute('color', new THREE.BufferAttribute(colours, 3));
@@ -149,6 +156,16 @@ function hillMesh(terrain: Terrain, box: { minX: number; maxX: number; minZ: num
   const nz = Math.ceil((box.maxZ - box.minZ) / STEP) + 1;
   const mesh = new THREE.Mesh(groundMesh(terrain, nx, nz, (i, j) => ({ x: box.minX + i * STEP, z: box.minZ + j * STEP })), groundMaterial());
   mesh.name = 'terrain:hill';
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** The ground about a works, drawn as finely as a hill's, its fields with it. */
+function detailMesh(terrain: Terrain, box: { minX: number; maxX: number; minZ: number; maxZ: number }, fields?: Countryside): THREE.Mesh {
+  const nx = Math.ceil((box.maxX - box.minX) / STEP) + 1;
+  const nz = Math.ceil((box.maxZ - box.minZ) / STEP) + 1;
+  const mesh = new THREE.Mesh(groundMesh(terrain, nx, nz, (i, j) => ({ x: box.minX + i * STEP, z: box.minZ + j * STEP }), undefined, fields), groundMaterial());
+  mesh.name = 'terrain:works';
   mesh.receiveShadow = true;
   return mesh;
 }
@@ -169,6 +186,7 @@ function countryMeshes(terrain: Terrain, k: Country, fields?: Countryside): THRE
   const at = (i: number, j: number) => ({ x: box.minX + i * COUNTRY_STEP, z: box.minZ + j * COUNTRY_STEP });
   const inside = (idx: number) => {
     const p = at(idx % nx, Math.floor(idx / nx));
+    if (terrain.details.some((d) => p.x > d.minX + COUNTRY_STEP && p.x < d.maxX - COUNTRY_STEP && p.z > d.minZ + COUNTRY_STEP && p.z < d.maxZ - COUNTRY_STEP)) return true;
     const f = terrain.line.locate(p.x, p.z);
     return !!f && Math.abs(f.t) < STRIP.inside;
   };
@@ -306,6 +324,7 @@ export function createTerrain(terrain: Terrain, fields?: Countryside): { group: 
   group.name = 'terrain';
   for (const hill of terrain.hills) group.add(hillMesh(terrain, terrain.box(hill)));
   for (const k of terrain.country) group.add(...countryMeshes(terrain, k, fields));
+  for (const d of terrain.details) group.add(detailMesh(terrain, d, fields));
   for (const e of terrain.embankments) {
     const m = embankmentMesh(terrain, e, fields);
     if (m) group.add(m);

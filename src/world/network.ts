@@ -28,12 +28,13 @@ import {
   type TrackPosition,
   type WaterColumn,
 } from '../sim';
-import type { Building, Vec2 } from './city';
+import type { Building, City, Vec2 } from './city';
 import { DOCK, planDocks, type Docks } from './docks';
 import { deadEnd, place, placeId, roadOf, toBuffers, type Place } from './places';
 import { bridgeClearance, type Bridge } from './bridges';
-import { CUTTING_HALF_WIDTH, LineFrame, planCountry, planHills, Terrain, type Cut } from './terrain';
+import { CUTTING_HALF_WIDTH, LineFrame, planCountry, planHills, Terrain, type Cut, type Knoll } from './terrain';
 import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
+import { planWorks, type WorksKind, type WorksSite } from './works';
 
 /**
  * The railway, laid out from a seed.
@@ -142,7 +143,7 @@ export interface NetworkBranch {
 }
 
 /** What a mineral branch serves. */
-export type WorksKind = 'colliery' | 'powerStation' | 'brickworks' | 'quarry';
+export type { WorksKind };
 const WORKS_SUFFIX: Record<WorksKind, string> = { colliery: 'Colliery', powerStation: 'Power Station', brickworks: 'Brickworks', quarry: 'Quarry' };
 
 /**
@@ -239,8 +240,10 @@ export interface Network {
   /** Poses along the centre line between the running lines every 5 m, at formation height, with chainage. */
   centreline: Array<Pose & { chainage: number }>;
   length: number;
-  /** Station buildings, for the city to draw. */
+  /** Station buildings, and the works's at the end of the mineral branches, for the city to draw. */
   buildings: Building[];
+  /** The works's structures, chimneys, steam and grid lines, for the city to draw with its own. */
+  industry: Pick<City, 'structures' | 'chimneys' | 'vents' | 'powerLines'>;
   /** Everywhere a train can be booked to, west to east: see `places.ts`. */
   places: Place[];
   /** The towns the line runs through, west to east, and the open country between them, chainage. */
@@ -629,13 +632,22 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
   const minerals: NetworkMineral[] = [];
   const mineralPlaces: Place[] = [];
   const mineralBuildings: Building[] = [];
+  const industry: Network['industry'] = { structures: [], chimneys: [], vents: [], powerLines: [] };
+  const knolls: Knoll[] = [];
+  const worksCuts: Cut[][] = [];
   const cuts: Cut[] = [];
   const routeRng = mulberry32((seed ^ 0x3c79ab) >>> 0);
   mineralSites.forEach((m, i) => {
     const r = layMineral(track, routeRng, used, m, mineralLegs[i]!, plan, frame, down, up);
     minerals.push(r.mineral);
     mineralPlaces.push(...r.places);
-    mineralBuildings.push(...r.buildings);
+    mineralBuildings.push(...r.works.buildings);
+    industry.structures.push(...r.works.structures);
+    industry.chimneys.push(...r.works.chimneys);
+    industry.vents.push(...r.works.vents);
+    industry.powerLines.push(...r.works.powerLines);
+    knolls.push(...r.works.knolls);
+    worksCuts.push(r.works.cuts);
     cuts.push(...r.cuts);
   });
 
@@ -798,6 +810,8 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
   }
   const terrain = new Terrain(planHills(busy, plan.length, mulberry32(seed ^ 0x51ab)), frame, country);
   terrain.addCuts(cuts);
+  for (const k of knolls) terrain.addKnoll(k);
+  for (const c of worksCuts) terrain.addDetail(c);
 
   // West to east: the Down line was laid from the east, so reverse.
   const networkYards: NetworkYard[] = laid.reverse().map((l) => {
@@ -869,6 +883,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     junctions,
     branches,
     minerals,
+    industry,
     stations,
     // Trains come on near the start of each line, the rear a little way in from the buffers.
     starts: { down: down(START_IN, 1), up: up(plan.length - START_IN, -1) },
@@ -997,7 +1012,7 @@ function layMineral(
   frame: LineFrame,
   down: LaidLine['at'],
   up: LaidLine['at'],
-): { mineral: NetworkMineral; places: Place[]; buildings: Building[]; cuts: Cut[] } {
+): { mineral: NetworkMineral; places: Place[]; works: WorksSite; cuts: Cut[] } {
   const firstSeg = track.segments.length;
   const pre = `${initials(m.base)} `;
   const lineName = `${m.name} branch`;
@@ -1069,7 +1084,11 @@ function layMineral(
   meet(road2, crossTo(p6.leg, 'right', 'Road 2'), 'the run-round loop');
   const p7 = p6.line.straight(25, { name: 'Works line' }).points(`${pre}P7`, { hand: 'right', ...YARD_TURNOUT });
   const siding1 = p7.normal.straight(MINERAL.siding, { name: 'Works siding 1' });
-  const siding2 = crossTo(p7.reverse, 'right', 'Works siding 2').straight(MINERAL.siding - X, { name: 'Works siding 2' });
+  const over = crossTo(p7.reverse, 'right', 'Works siding 2');
+  /** Along the works's frame. */
+  const xOf = (q: { x: number; z: number }) => (q.x - E.x) * fw.x + (q.z - E.z) * fw.z;
+  const sidingsFrom = xOf(over.pose);
+  const siding2 = over.straight(MINERAL.siding - X, { name: 'Works siding 2' });
 
   // The signals: the main's as at a double junction, the branch's home and distant on the single line.
   const t = m.toe;
@@ -1115,12 +1134,9 @@ function layMineral(
   }
   for (let x = -20; x <= WORKS_LENGTH + 20; x += 10) for (let z = -40; z <= 30; z += 10) cuts.push({ ...at(x, z), w: 10 });
 
-  // A placeholder for the works till it's built: a brick shed and its chimney beyond the sidings, to the north.
-  const tall = m.kind === 'powerStation' ? 45 : m.kind === 'colliery' ? 30 : 24;
-  const shed = at(MINERAL.loopTo + 110, -28);
-  const buildings: Building[] = [
-    { kind: 'works', x: shed.x, z: shed.z, length: 46, depth: 20, angle: E.heading, height: m.kind === 'powerStation' ? 16 : 10, storeys: 2, roof: 'pitched', material: 'sootyBrick', tint: rng(), stack: { offset: 14, height: tall } },
-  ];
+  // The works itself, about its sidings.
+  const works = planWorks(m.kind, { at, heading: E.heading, loop: MINERAL.loopTo, sidings: [sidingsFrom, xOf(siding1.pose)], spacing: TRACK_SPACING }, rng);
+  cuts.push(...works.cuts);
 
   const along = (s: TrackCursor) => ({ seg: s.openEnd!.seg, s: Math.max(0, track.segment(s.openEnd!.seg).length - 6), dir: 1 as Direction });
   const places: Place[] = [
@@ -1139,7 +1155,7 @@ function layMineral(
   return {
     mineral: { name: m.name, kind: m.kind, junction, chainage: t, layout, description: `main:${placeId(m.name)}`, centreline, works: E },
     places,
-    buildings,
+    works,
     cuts,
   };
 }

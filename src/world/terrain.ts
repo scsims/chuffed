@@ -67,15 +67,30 @@ export const TUNNEL_COVER = 14;
 /** Half the width of the cutting's floor, from the centre line, m; and its sides' slope, across per up. */
 export const CUTTING_HALF_WIDTH = 7.5;
 export const CUTTING_SLOPE = 1.2;
-/** Ground kept level about a point off the main: out to `w` from it, m. */
+/**
+ * Ground kept level about a point off the main: out to `w` from it, m, at
+ * `floor` (default just under the rails at the valley floor's level), and
+ * rising beyond at `slope` across per up (default a cutting's). A pit has
+ * its floor below the valley floor; a quarry face is a steep slope.
+ */
 export interface Cut {
   x: number;
   z: number;
   w: number;
+  floor?: number;
+  slope?: number;
+}
+/** A rounded hill off the main: for a quarry to be cut into. */
+export interface Knoll {
+  x: number;
+  z: number;
+  radius: number;
+  height: number;
 }
 /** The cuts' cells, m, and how many cells round a point are looked in: far enough for the highest ground to be cut down. */
 const CUT_CELL = 40;
 const CUT_LOOK = 3;
+const cellKey = (i: number, j: number) => i * 1_000_003 + j;
 /** An embankment's top, either side of the line's centre, and the fall of its sides (across per up), m. */
 export const EMBANKMENT_HALF_WIDTH = 6.5;
 export const EMBANKMENT_SLOPE = 1.5;
@@ -243,6 +258,11 @@ export class Terrain {
   private canal: Map<string, Vec2[]> | null = null;
   /** The ground kept down to the valley floor besides the main line's: the branches' lines and their works, by cell. */
   private cuts: Map<string, Cut[]> | null = null;
+  private readonly knolls: Knoll[] = [];
+  /** Ground off the line drawn finer, so a quarry's face and a pit's sides come out true: the works's. */
+  readonly details: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+  /** The cells with a cut within CUT_LOOK of them. */
+  private readonly nearCuts = new Set<number>();
   /** Each hill's and stretch of country's reach on the ground: beyond it, the valley floor. */
   private readonly reach: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
   /** Where the line is raised in open country, on an earth embankment rather than a viaduct: chainage spans. */
@@ -318,12 +338,41 @@ export class Terrain {
       const list = this.cuts.get(key);
       if (list) list.push(p);
       else this.cuts.set(key, [p]);
+      const i = Math.floor(p.x / CUT_CELL);
+      const j = Math.floor(p.z / CUT_CELL);
+      for (let di = -CUT_LOOK; di <= CUT_LOOK; di++) for (let dj = -CUT_LOOK; dj <= CUT_LOOK; dj++) this.nearCuts.add(cellKey(i + di, j + dj));
     }
+  }
+
+  /** Whether any cut is near enough a point to matter. */
+  private nearCut(x: number, z: number): boolean {
+    return this.nearCuts.has(cellKey(Math.floor(x / CUT_CELL), Math.floor(z / CUT_CELL)));
+  }
+
+  addKnoll(k: Knoll): void {
+    this.knolls.push(k);
+  }
+
+  /** Whether a point is in a quarry: within a hill raised for one to be cut into. */
+  quarried(x: number, z: number): boolean {
+    return this.knolls.some((k) => Math.hypot(x - k.x, z - k.z) < k.radius);
+  }
+
+  /** Have the ground over these cuts drawn finer (see `details`). */
+  addDetail(cuts: Cut[], margin = 30): void {
+    if (cuts.length === 0) return;
+    const reach = (c: Cut) => c.w + margin;
+    this.details.push({
+      minX: Math.min(...cuts.map((c) => c.x - reach(c))),
+      maxX: Math.max(...cuts.map((c) => c.x + reach(c))),
+      minZ: Math.min(...cuts.map((c) => c.z - reach(c))),
+      maxZ: Math.max(...cuts.map((c) => c.z + reach(c))),
+    });
   }
 
   /** How far a point is outside the nearest cut's level ground, m (negative: inside it); Infinity with none near. */
   clearOfCuts(x: number, z: number): number {
-    if (!this.cuts) return Infinity;
+    if (!this.cuts || !this.nearCut(x, z)) return Infinity;
     const i = Math.floor(x / CUT_CELL);
     const j = Math.floor(z / CUT_CELL);
     let best = Infinity;
@@ -339,6 +388,36 @@ export class Terrain {
 
   /** The ground's height above the valley floor. */
   heightAt(x: number, z: number): number {
+    let h = this.alongLine(x, z);
+    for (const k of this.knolls) {
+      const d = Math.hypot(x - k.x, z - k.z);
+      if (d < k.radius) h = Math.max(h, k.height * (1 - smoothstep(k.radius * 0.25, k.radius, d)) * (1 + 0.12 * fbm(x, z)));
+    }
+    // And the branches' cuttings, their works's level ground, a pit or a quarry.
+    if (this.cuts && this.nearCut(x, z)) {
+      const low = this.lowest(x, z);
+      if (h > 0 || low < -0.31) h = Math.min(h, low);
+    }
+    return h;
+  }
+
+  /** The lowest the cuts near a point let the ground be there; Infinity with none near. */
+  private lowest(x: number, z: number): number {
+    const i = Math.floor(x / CUT_CELL);
+    const j = Math.floor(z / CUT_CELL);
+    let best = Infinity;
+    for (let di = -CUT_LOOK; di <= CUT_LOOK; di++) {
+      for (let dj = -CUT_LOOK; dj <= CUT_LOOK; dj++) {
+        const list = this.cuts!.get(`${i + di},${j + dj}`);
+        if (!list) continue;
+        for (const p of list) best = Math.min(best, (p.floor ?? -0.3) + Math.max(0, Math.hypot(p.x - x, p.z - z) - p.w) / (p.slope ?? CUTTING_SLOPE));
+      }
+    }
+    return best;
+  }
+
+  /** The ground by the main line: the hills and country it runs through, cut and banked for it. */
+  private alongLine(x: number, z: number): number {
     // Most of the ground is the valley floor: don't look for the line there.
     if (!this.reach.some((r) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ)) return 0;
     const f = this.line.locate(x, z);
@@ -352,11 +431,6 @@ export class Terrain {
     if (!this.inTunnel(f.c)) {
       const rails = this.at(f.c).y - 0.3;
       h = Math.min(h, rails + Math.max(0, Math.abs(f.t) - CUTTING_HALF_WIDTH) / CUTTING_SLOPE);
-    }
-    // And the branches' cuttings.
-    if (h > 0 && this.cuts) {
-      const d = this.clearOfCuts(x, z);
-      if (d < Infinity) h = Math.min(h, -0.3 + Math.max(0, d) / CUTTING_SLOPE);
     }
     return h;
   }

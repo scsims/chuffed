@@ -90,3 +90,123 @@ describe('mineral branches', () => {
     }
   });
 });
+
+/** Each mineral branch's works's own buildings and structures: those within its reach. */
+function worksOf(n: Network, m: Network['minerals'][number]) {
+  const near = (p: { x: number; z: number }) => Math.hypot(p.x - m.works.x, p.z - m.works.z) < 900;
+  return {
+    buildings: n.buildings.filter(near),
+    structures: n.industry.structures.filter(near),
+    chimneys: n.industry.chimneys.filter(near),
+    powerLines: n.industry.powerLines.filter((l) => near(l.pylons[0]!)),
+  };
+}
+
+/** A point in a frame at (x, z) turned `angle`: along it and across it. */
+function local(p: { x: number; z: number }, o: { x: number; z: number; angle: number }) {
+  const dx = p.x - o.x;
+  const dz = p.z - o.z;
+  return { u: dx * Math.cos(o.angle) + dz * Math.sin(o.angle), v: -dx * Math.sin(o.angle) + dz * Math.cos(o.angle) };
+}
+
+describe('the works at the end of the mineral branches', () => {
+  const SEEDS = [1930, 42, 7];
+
+  it('builds every kind of works across these seeds', () => {
+    const kinds = new Set(SEEDS.flatMap((seed) => generateNetwork(seed).minerals.map((m) => m.kind)));
+    expect([...kinds].sort()).toEqual(['brickworks', 'colliery', 'powerStation', 'quarry']);
+  });
+
+  it.each(SEEDS)('gives each works what its kind needs (seed %i)', (seed) => {
+    const n = generateNetwork(seed);
+    for (const m of n.minerals) {
+      const w = worksOf(n, m);
+      const count = (k: string) => w.structures.filter((s) => s.kind === k).length;
+      expect(w.chimneys.length, m.name).toBeGreaterThan(0);
+      if (m.kind === 'colliery') {
+        expect(count('headframe')).toBe(2);
+        expect(count('screens')).toBe(1);
+        expect(w.structures.some((s) => s.kind === 'stockpile' && s.tone === 'spoil')).toBe(true);
+      } else if (m.kind === 'powerStation') {
+        expect(count('coolingTower')).toBe(2);
+        expect(w.chimneys.length).toBe(2);
+        expect(w.structures.some((s) => s.kind === 'stockpile' && s.tone === 'coal')).toBe(true);
+        expect(w.powerLines).toHaveLength(1);
+      } else if (m.kind === 'brickworks') {
+        expect(w.buildings.some((b) => b.kind === 'kiln')).toBe(true);
+        expect(count('bricks')).toBe(1);
+      } else {
+        expect(count('hopper')).toBe(1);
+        expect(w.structures.some((s) => s.kind === 'stockpile' && s.tone === 'stone')).toBe(true);
+      }
+    }
+  });
+
+  it.each(SEEDS)('keeps the buildings and structures off the track, and sidings clear under what straddles them (seed %i)', (seed) => {
+    const n = generateNetwork(seed);
+    const rails = n.track.segments.flatMap((s) => {
+      const k = Math.ceil(s.length / 2);
+      return Array.from({ length: k + 1 }, (_, i) => n.track.poseAt({ seg: s.id, s: (s.length * i) / k, dir: 1 }));
+    });
+    // Out to the loading gauge's edge and a little beyond.
+    const CLEAR = 2.4;
+    for (const m of n.minerals) {
+      const w = worksOf(n, m);
+      const near = rails.filter((r) => Math.hypot(r.x - m.works.x, r.z - m.works.z) < 1000);
+      for (const b of w.buildings) {
+        for (const r of near) {
+          const { u, v } = local(r, b);
+          expect(Math.abs(u) < b.length / 2 + CLEAR && Math.abs(v) < b.depth / 2 + CLEAR, `${m.name}: a ${b.kind} on the track`).toBe(false);
+        }
+      }
+      for (const s of w.structures) {
+        for (const r of near) {
+          const { u, v } = local(r, s);
+          const what = `${m.name}: its ${s.kind} on the track`;
+          if (s.kind === 'screens' || s.kind === 'hopper') {
+            if (Math.abs(u) > (s.length ?? 0) / 2 + 1) continue;
+            // Under it, or clear of its legs.
+            expect(Math.abs(Math.abs(v) - s.radius), what).toBeGreaterThan(CLEAR);
+            expect(s.height).toBeGreaterThan(9);
+          } else if (s.kind === 'conveyor') {
+            const high = 1.2 + ((s.height - 1.2) * Math.max(0, u)) / s.radius;
+            if (u > -1 && u < s.radius + 1 && Math.abs(v) < 1.6 + CLEAR) expect(high, what).toBeGreaterThan(5);
+          } else if (s.kind === 'stockpile' || s.kind === 'bricks') {
+            const half = Math.max(0, (s.length ?? 0) / 2 - (s.kind === 'stockpile' ? s.radius : 0));
+            const d = Math.hypot(Math.max(0, Math.abs(u) - half), v);
+            const reach = s.kind === 'stockpile' ? s.radius * 1.1 : Math.hypot(1, s.radius);
+            expect(d, what).toBeGreaterThan(reach + CLEAR);
+          } else {
+            expect(Math.hypot(u, v), what).toBeGreaterThan(s.radius * (s.kind === 'headframe' ? 1.5 : 1.1) + CLEAR);
+            if (s.kind === 'headframe') expect(Math.hypot(u + s.height * 0.55, v), what).toBeGreaterThan(2 * s.radius + CLEAR);
+          }
+        }
+      }
+      for (const c of w.chimneys) for (const r of near) expect(Math.hypot(r.x - c.x, r.z - c.z)).toBeGreaterThan(c.baseRadius + CLEAR);
+    }
+  });
+
+  it.each(SEEDS)('stands each works on level ground, with no fields under it, a pit dug for clay and a face cut into a hill for stone (seed %i)', (seed) => {
+    const n = generateNetwork(seed);
+    const country = new Countryside(n.terrain, seed);
+    for (const m of n.minerals) {
+      const w = worksOf(n, m);
+      for (const b of w.buildings) {
+        expect(Math.abs(n.terrain.heightAt(b.x, b.z)), `${m.name}: its ${b.kind}`).toBeLessThan(0.5);
+        expect(country.farmland(b.x, b.z)).toBe(false);
+      }
+      // How deep and high the ground goes about the works.
+      let low = Infinity;
+      let high = -Infinity;
+      for (let x = -400; x <= 400; x += 10) {
+        for (let z = -400; z <= 400; z += 10) {
+          const h = n.terrain.heightAt(m.works.x + x, m.works.z + z);
+          low = Math.min(low, h);
+          high = Math.max(high, h);
+        }
+      }
+      if (m.kind === 'brickworks') expect(low, m.name).toBeLessThan(-5);
+      if (m.kind === 'quarry') expect(high, m.name).toBeGreaterThan(25);
+    }
+  });
+});

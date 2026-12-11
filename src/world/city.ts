@@ -131,7 +131,13 @@ export interface Chimney {
 }
 
 /** A heavy-industry structure that isn't a building: drawn by its own renderer. */
-export type StructureKind = 'coolingTower' | 'blastFurnace' | 'stove' | 'headframe' | 'spoilHeap';
+/**
+ * Also, at the mineral branches' works: a colliery's screens and a quarry's
+ * loading hopper, each on legs straddling the sidings; a conveyor rising
+ * from the ground; a stockpile of coal, stone or spoil; and a brickworks's
+ * stacks of finished bricks.
+ */
+export type StructureKind = 'coolingTower' | 'blastFurnace' | 'stove' | 'headframe' | 'spoilHeap' | 'screens' | 'hopper' | 'conveyor' | 'stockpile' | 'bricks';
 
 export interface Structure {
   kind: StructureKind;
@@ -140,8 +146,16 @@ export interface Structure {
   /** Which way it faces: a headframe's wheels turn in this plane, a furnace's incline climbs along it. */
   angle: number;
   height: number;
-  /** Base radius (a headframe's: half its footprint). */
+  /**
+   * Base radius (a headframe's: half its footprint; a straddling
+   * structure's, a stockpile's or a stack yard's: half its width across; a
+   * conveyor's: its length along the ground).
+   */
   radius: number;
+  /** Length along `angle`, for what's longer than it's wide. */
+  length?: number;
+  /** A stockpile's: what it's a heap of. */
+  tone?: 'coal' | 'stone' | 'spoil';
 }
 
 /** A line of pylons carrying the grid out of the city from the power station. */

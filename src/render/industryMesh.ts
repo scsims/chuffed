@@ -12,7 +12,10 @@ import type { City, PowerLine, Structure } from '../world';
  * - colliery headframes of steel lattice with the two sheave wheels, and
  *   the spoil heap, a lumpy black cone;
  * - and the grid: lattice pylons with three cross-arms a side, the wires
- *   sagging between them.
+ *   sagging between them;
+ * - and at the mineral branches' works: a colliery's screens and a quarry's
+ *   loading hopper, on steel legs over the sidings; conveyors on trestles;
+ *   stockpiles of coal, stone and spoil; stacks of new bricks.
  */
 
 const CONCRETE = new THREE.MeshStandardMaterial({ color: 0x8d8a82, roughness: 0.95, side: THREE.DoubleSide });
@@ -21,6 +24,14 @@ const RUSTY = new THREE.MeshStandardMaterial({ color: 0x4a3328, roughness: 0.8, 
 const STEEL = new THREE.MeshStandardMaterial({ color: 0x5b5f60, roughness: 0.6, metalness: 0.5 });
 const SPOIL = new THREE.MeshStandardMaterial({ color: 0x24221f, roughness: 1, flatShading: true });
 const WIRE = new THREE.LineBasicMaterial({ color: 0x1c1c1c });
+/** Corrugated iron and tarred boarding, black with coal dust. */
+const CLADDING = new THREE.MeshStandardMaterial({ color: 0x2e2b27, roughness: 0.9, metalness: 0.15 });
+const HEAP: Record<NonNullable<Structure['tone']>, THREE.Material> = {
+  spoil: SPOIL,
+  coal: new THREE.MeshStandardMaterial({ color: 0x141312, roughness: 0.85, flatShading: true }),
+  stone: new THREE.MeshStandardMaterial({ color: 0x8b877e, roughness: 1, flatShading: true }),
+};
+const BRICKS = new THREE.MeshStandardMaterial({ color: 0x8c4a36, roughness: 0.95 });
 
 type Into = Map<THREE.Material, THREE.BufferGeometry[]>;
 
@@ -238,6 +249,107 @@ function wires(line: PowerLine, ys: number[]): THREE.LineSegments {
   return new THREE.LineSegments(g, WIRE);
 }
 
+/** A box from its centre and size, in a structure's frame. */
+function block(into: Into, m: THREE.Material, at: THREE.Matrix4, c: [number, number, number], size: [number, number, number]): void {
+  put(into, m, new THREE.BoxGeometry(...size).translate(...c), at);
+}
+
+/**
+ * A building on steel legs over the sidings, wagons running beneath: the
+ * colliery's screens (long, with chutes down to each road) or the quarry's
+ * loading hopper (a bin tapering to its doors).
+ */
+function straddling(into: Into, s: Structure): void {
+  const at = placed(s);
+  const L = s.length ?? 20;
+  const W = s.radius;
+  const under = 5.4;
+  const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  // Legs either side, braced across the top and diagonally along each side.
+  const n = Math.max(2, Math.round(L / 6) + 1);
+  for (let i = 0; i < n; i++) {
+    const x = -L / 2 + (L * i) / (n - 1);
+    for (const z of [-W, W]) put(into, STEEL, bar(v(x, 0, z), v(x, under, z), 0.35), at);
+    put(into, STEEL, bar(v(x, under, -W), v(x, under, W), 0.4), at);
+    if (i > 0) for (const z of [-W, W]) put(into, STEEL, bar(v(x - L / (n - 1), 0.4, z), v(x, under - 0.4, z), 0.14), at);
+  }
+  const top = s.height;
+  if (s.kind === 'screens') {
+    // The screening floor and picking belts, under a pitched roof.
+    block(into, CLADDING, at, [0, (under + top) / 2, 0], [L, top - under, 2 * W + 1]);
+    const roof = new THREE.CylinderGeometry(0.01, (2 * W + 2) / Math.SQRT2, 2.4, 4, 1, false, Math.PI / 4);
+    roof.scale(L / (2 * W + 2), 1, 1);
+    put(into, IRON, roof, new THREE.Matrix4().makeTranslation(0, top + 1.2, 0).premultiply(at));
+    // Chutes down over each road's wagons.
+    for (const z of [-W / 2, W / 2]) for (let x = -L / 2 + 4; x < L / 2 - 2; x += 8) put(into, IRON, bar(v(x, under + 0.2, z * 0.6), v(x + 1.2, under - 0.8, z), 0.6), at);
+  } else {
+    // The bin: straight-sided over its legs, then tapering to the doors.
+    block(into, CLADDING, at, [0, top - 1.6, 0], [L, 3.2, 2 * W]);
+    const big = Math.max(L, 2 * W);
+    const hop = new THREE.CylinderGeometry(big / Math.SQRT2, 1.2, top - 3.2 - under + 0.6, 4, 1, false, Math.PI / 4);
+    hop.scale(L / big, 1, (2 * W) / big);
+    put(into, RUSTY, hop, new THREE.Matrix4().makeTranslation(0, (top - 3.2 + under - 0.6) / 2, 0).premultiply(at));
+  }
+}
+
+/** A conveyor in a covered gantry, rising from near the ground along `angle` for `radius`, on trestles. */
+function conveyor(into: Into, s: Structure): void {
+  const at = placed(s);
+  const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  const from = v(0, 1.2, 0);
+  const to = v(s.radius, s.height, 0);
+  const box = new THREE.BoxGeometry(from.distanceTo(to), 1.8, 1.6);
+  box.rotateZ(Math.atan2(to.y - from.y, to.x - from.x));
+  box.translate((from.x + to.x) / 2, (from.y + to.y) / 2 + 0.6, 0);
+  put(into, CLADDING, box, at);
+  for (let x = 8; x < s.radius - 2; x += 9) {
+    const y = from.y + ((to.y - from.y) * x) / s.radius;
+    for (const z of [-0.9, 0.9]) put(into, STEEL, bar(v(x, 0, z * 1.4), v(x, y, z), 0.22), at);
+    put(into, STEEL, bar(v(x, y * 0.5, -1.1), v(x, y * 0.5, 1.1), 0.14), at);
+  }
+}
+
+/** A heap: round, or long and round-ended along `angle`; a tip a lumpy cone, a stack flatter-topped. */
+function stockpile(into: Into, s: Structure): void {
+  const r = s.radius;
+  const g = new THREE.SphereGeometry(r, 26, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+  const p = g.getAttribute('position');
+  let seed = Math.floor(Math.abs(s.x * 13 + s.z * 7)) + 1;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) & 0xffff) / 0xffff;
+  const stretch = Math.max(0, (s.length ?? 0) / 2 - r);
+  const cone = s.tone === 'spoil' && !s.length;
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i);
+    const y = p.getY(i) / r;
+    let z = p.getZ(i);
+    if (cone) {
+      const a = Math.atan2(z, x);
+      x = Math.cos(a) * r * (1 - y);
+      z = Math.sin(a) * r * (1 - y);
+    }
+    x += Math.sign(x) * stretch;
+    const lump = y > 0.02 && y < 0.98 ? 1 + (rnd() - 0.5) * 0.18 : 1;
+    p.setXYZ(i, x * lump, y * s.height, z * lump);
+  }
+  g.computeVertexNormals();
+  put(into, HEAP[s.tone ?? 'spoil'], g, new THREE.Matrix4().makeTranslation(0, -0.3, 0).premultiply(placed(s)));
+}
+
+/** New bricks stacked in hacks along `angle`, waiting to be loaded. */
+function bricks(into: Into, s: Structure): void {
+  const at = placed(s);
+  const L = s.length ?? 30;
+  let seed = Math.floor(Math.abs(s.x * 3 + s.z * 11)) + 1;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) & 0xffff) / 0xffff;
+  for (let x = -L / 2 + 1.5; x < L / 2 - 1; x += 3.2) {
+    for (let z = -s.radius + 1; z <= s.radius - 1; z += 2.6) {
+      if (rnd() < 0.15) continue;
+      const h = s.height * (0.7 + rnd() * 0.5);
+      block(into, BRICKS, at, [x, h / 2, z], [2.4, h, 1.6]);
+    }
+  }
+}
+
 export function createIndustry(city: City, ground: (x: number, z: number) => number = () => 0): THREE.Group {
   const group = new THREE.Group();
   group.name = 'industry';
@@ -247,6 +359,10 @@ export function createIndustry(city: City, ground: (x: number, z: number) => num
     else if (s.kind === 'blastFurnace') blastFurnace(into, s);
     else if (s.kind === 'stove') stove(into, s);
     else if (s.kind === 'headframe') headframe(into, s);
+    else if (s.kind === 'screens' || s.kind === 'hopper') straddling(into, s);
+    else if (s.kind === 'conveyor') conveyor(into, s);
+    else if (s.kind === 'stockpile') stockpile(into, s);
+    else if (s.kind === 'bricks') bricks(into, s);
     else spoilHeap(into, s);
   }
   for (const line of city.powerLines) {

@@ -442,6 +442,11 @@ world.scene.add(freeze(terrainMesh.group));
 // Dark inside the tunnels: the lining and the track through them.
 shadeTunnels([terrainMesh.lining, ...trackMesh.materials]);
 city.buildings.push(...network.buildings);
+// The mineral branches' works, drawn with the town's own industry.
+city.structures.push(...network.industry.structures);
+city.chimneys.push(...network.industry.chimneys);
+city.vents.push(...network.industry.vents);
+city.powerLines.push(...network.industry.powerLines);
 await stage(0.6, 'Building the mills…');
 // The town is drawn round the camera, a tile at a time as it moves; only
 // the tiles round the engine are built before the first frame.

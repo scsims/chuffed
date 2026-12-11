@@ -1,0 +1,170 @@
+import type { Building, BuildingKind, Chimney, Material, PowerLine, Roof, Structure, StructureKind, Vent } from './city';
+import type { Pose } from '../sim';
+import type { Cut, Knoll } from './terrain';
+import { range, type Rng } from './random';
+
+/** What a mineral branch serves. */
+export type WorksKind = 'colliery' | 'powerStation' | 'brickworks' | 'quarry';
+
+/** A works at the end of its branch: what the city draws for it, and the ground it stands on. */
+export interface WorksSite {
+  buildings: Building[];
+  structures: Structure[];
+  chimneys: Chimney[];
+  vents: Vent[];
+  powerLines: PowerLine[];
+  /** Ground cut level or dug out: the yard, a clay pit, a quarry's floor and face. */
+  cuts: Cut[];
+  /** A hill raised for a quarry to be cut into. */
+  knolls: Knoll[];
+}
+
+/**
+ * Where a works's track lies in its own frame (x on along the branch from
+ * the end of the single line, z to the right, so negative z is away from the
+ * main): the run-round loop and Road 3 out to `loop`, Road 3 the farthest
+ * left; the works sidings from `sidings[0]` to `sidings[1]`, siding 1 on the
+ * branch's line and siding 2 to its right. `at` turns a point in that frame
+ * into the world.
+ */
+export interface WorksFrame {
+  at(x: number, z: number): Pose;
+  heading: number;
+  loop: number;
+  sidings: [number, number];
+  spacing: number;
+}
+
+/** How a works's buildings and structures are kept off its track: beyond this from a road's centre, m. */
+export const WORKS_CLEAR = 3.2;
+/** A structure that straddles the sidings (the colliery's screens, the quarry's loading hopper): clear underneath, m. */
+export const STRADDLE_CLEARANCE = 5.4;
+
+/** The works's buildings and ground, laid out by kind about its sidings. */
+export function planWorks(kind: WorksKind, f: WorksFrame, rng: Rng): WorksSite {
+  const site: WorksSite = { buildings: [], structures: [], chimneys: [], vents: [], powerLines: [], cuts: [], knolls: [] };
+  const h = f.heading;
+  const across = h + Math.PI / 2;
+  const put = (x: number, z: number, kind: BuildingKind, length: number, depth: number, height: number, roof: Roof, material: Material, storeys = 1, turn = 0) => {
+    const p = f.at(x, z);
+    site.buildings.push({ kind, x: p.x, z: p.z, length, depth, angle: h + turn, height, storeys, roof, material, tint: rng() });
+  };
+  const structure = (x: number, z: number, kind: StructureKind, height: number, radius: number, extra: Partial<Structure> = {}, angle = h) => {
+    const p = f.at(x, z);
+    site.structures.push({ kind, x: p.x, z: p.z, angle, height, radius, ...extra });
+  };
+  const chimney = (x: number, z: number, height: number, smoking = true) => {
+    const p = f.at(x, z);
+    site.chimneys.push({ x: p.x, z: p.z, height, baseRadius: height * 0.055, topRadius: height * 0.03, smoking });
+  };
+  /** Level ground over a rectangle of the works's frame. */
+  const level = (x0: number, x1: number, z0: number, z1: number, floor?: number, slope?: number) => {
+    for (let x = x0; x <= x1; x += 10) for (let z = z0; z <= z1; z += 10) site.cuts.push({ ...xz(f.at(x, z)), w: 10, ...(floor !== undefined ? { floor } : {}), ...(slope !== undefined ? { slope } : {}) });
+  };
+  const [s0, s1] = f.sidings;
+  /** Midway between the two works sidings: where a structure straddling them stands. */
+  const between = f.spacing / 2;
+  const straddle = f.spacing / 2 + WORKS_CLEAR;
+
+  switch (kind) {
+    case 'colliery': {
+      // The screens over both sidings, where coal from the pit is sorted and
+      // dropped into the wagons beneath; the pit bank behind, with the two
+      // headframes over the shafts, each with its winding engine house
+      // back along its ropes; the boiler house and its chimney; and the tip.
+      const sx = s0 + (s1 - s0) * 0.55;
+      structure(sx, between, 'screens', STRADDLE_CLEARANCE + 7, straddle, { length: 30 });
+      const shafts = [sx - 18, sx + 16];
+      for (const x of shafts) {
+        // The ropes run back from the wheels, away from the line.
+        structure(x, -44, 'headframe', range(rng, 20, 25), 2.2, {}, across);
+        put(x, -66, 'engineHouse', 12, 10, 10, 'pitched', 'redBrick', 2, Math.PI / 2);
+      }
+      // Tubs run from the pit bank to the top of the screens.
+      structure(sx, -38, 'conveyor', STRADDLE_CLEARANCE + 6, 38 - straddle - 1, {}, across);
+      put((shafts[0]! + shafts[1]!) / 2, -48, 'works', 20, 12, 7, 'pitched', 'sootyBrick');
+      put(shafts[1]! + 26, -60, 'works', 24, 14, 8, 'pitched', 'sootyBrick');
+      chimney(shafts[1]! + 44, -62, range(rng, 34, 42));
+      // The lamp room and offices by the gate, and the pithead baths of the Miners' Welfare.
+      put(s0 + 4, -24, 'office', 22, 8, 6, 'pitched', 'redBrick', 2);
+      put(s0 - 30, -56, 'baths', 34, 14, 7, 'flat', 'redBrick');
+      // The tip, out beyond the pit bank, and the older one grassing over.
+      const tip = { x: shafts[1]! - 40, z: -140, r: range(rng, 42, 52) };
+      structure(tip.x, tip.z, 'stockpile', tip.r * range(rng, 0.55, 0.7), tip.r, { tone: 'spoil' });
+      structure(tip.x - 110, tip.z + 10, 'stockpile', tip.r * 0.35, tip.r * 0.75, { tone: 'spoil' });
+      level(s0 - 60, s1 + 50, -90, 30);
+      level(tip.x - 170, tip.x + 60, tip.z - 60, tip.z + 50);
+      break;
+    }
+    case 'powerStation': {
+      // Coal comes in on the sidings to the stack beside them, and goes up a
+      // conveyor into the boiler house; the turbine hall beyond, the two
+      // chimneys over the boiler house, the cooling towers out to one side
+      // and the grid line away over the hills.
+      const cx = s0 + (s1 - s0) * 0.5;
+      structure(cx, -22, 'stockpile', 6, 11, { length: s1 - s0 - 20, tone: 'coal' });
+      const boiler = { x: cx + 6, z: -66, length: 64, depth: 26 };
+      put(boiler.x, boiler.z, 'works', boiler.length, boiler.depth, 26, 'flat', 'redBrick');
+      put(boiler.x, boiler.z - boiler.depth / 2 - 11, 'engineHouse', boiler.length, 22, 18, 'pitched', 'redBrick', 3);
+      for (const dx of [-0.32, 0.32]) chimney(boiler.x + dx * boiler.length, boiler.z, range(rng, 72, 80));
+      structure(cx - 24, -34, 'conveyor', 24, 28, {}, across + Math.PI);
+      put(boiler.x - boiler.length / 2 - 12, boiler.z + 4, 'works', 14, 18, 9, 'pitched', 'sootyBrick');
+      const r = 14;
+      const towers = [s0 - 30, s0 - 30 - 2 * r - 6];
+      for (const x of towers) {
+        const height = r * 3.1;
+        structure(x, -86, 'coolingTower', height, r);
+        const p = f.at(x, -86);
+        site.vents.push({ x: p.x, z: p.z, y: height, radius: r * 0.65, plume: 'steam' });
+      }
+      // The grid line north, a pylon every 240 m or so.
+      const pylons: PowerLine['pylons'] = [];
+      for (let k = 0; k < 4; k++) pylons.push({ ...xz(f.at(boiler.x + boiler.length / 2 + 20, -150 - k * 240)), angle: h - Math.PI / 2 });
+      site.powerLines.push({ pylons, height: 30 });
+      put(s0 - 16, -20, 'office', 18, 8, 6, 'pitched', 'redBrick', 2);
+      level(towers[1]! - r - 20, s1 + 50, -130, 30);
+      break;
+    }
+    case 'brickworks': {
+      // The clay is dug in the pit and burnt in the Hoffmann kiln, its
+      // chimney rising from the middle of it; the green bricks dry in the
+      // long sheds first; the finished bricks wait by the sidings in stacks.
+      const kx = s0 + (s1 - s0) * 0.5;
+      put(kx, -36, 'kiln', 66, 18, 4.5, 'pitched', 'sootyBrick');
+      chimney(kx, -36, range(rng, 36, 44));
+      for (let i = 0; i < 3; i++) put(kx - 8, -62 - i * 14, 'shed', 56, 9, 3.2, 'pitched', 'redBrick');
+      structure(kx, -15, 'bricks', 1.4, 5, { length: s1 - s0 - 40 });
+      put(s0 - 24, -26, 'works', 26, 14, 8, 'pitched', 'redBrick');
+      put(s0 + 4, -16, 'office', 14, 7, 5.5, 'pitched', 'redBrick', 2);
+      level(s0 - 60, s1 + 40, -110, 30);
+      // The clay pit, back from the works, flooded in the bottom.
+      const pit = { x: kx - 140, z: -150 };
+      for (let x = -70; x <= 70; x += 10) for (let z = -30; z <= 30; z += 10) site.cuts.push({ ...xz(f.at(pit.x + x, pit.z + z)), w: 14, floor: -range(rng, 6, 9), slope: 0.9 });
+      break;
+    }
+    case 'quarry': {
+      // The face cut into a hill behind the works, the crusher house below it
+      // and a conveyor up to the loading hopper over the sidings; stone heaps
+      // waiting their turn.
+      const qx = s0 + (s1 - s0) * 0.45;
+      const hill = { x: qx - 20, z: -230 };
+      const k = f.at(hill.x, hill.z);
+      site.knolls.push({ x: k.x, z: k.z, radius: 210, height: range(rng, 38, 50) });
+      for (let x = -110; x <= 110; x += 10) for (let z = -70; z <= -40; z += 10) site.cuts.push({ ...xz(f.at(qx + x, z - 50)), w: 18, slope: 0.3 });
+      level(s0 - 60, s1 + 40, -70, 30);
+      const hx = s0 + (s1 - s0) * 0.6;
+      structure(hx, between, 'hopper', STRADDLE_CLEARANCE + 6, straddle, { length: 10 });
+      put(hx, -40, 'works', 20, 14, 13, 'pitched', 'stone');
+      // Its steam engine's boiler stack.
+      chimney(hx + 15, -44, range(rng, 20, 26));
+      structure(hx, -33, 'conveyor', STRADDLE_CLEARANCE + 7, 33 - straddle, {}, across);
+      for (const [x, z, r] of [[hx - 46, -46, 13], [hx + 34, -48, 10], [hx - 74, -56, 9]] as const) structure(x, z, 'stockpile', r * 0.6, r, { tone: 'stone' });
+      put(s0 + 4, -18, 'office', 12, 7, 5, 'pitched', 'stone');
+      put(hx - 26, -74, 'shed', 30, 10, 4, 'pitched', 'stone');
+      break;
+    }
+  }
+  return site;
+}
+
+const xz = (p: { x: number; z: number }) => ({ x: p.x, z: p.z });

@@ -546,6 +546,25 @@ see a few trains a day, and each works has its own small engine.
     its works (`Terrain.addCuts`), and the fields keep off them.
   - Each junction and works is a place (the works a new kind, `works`).
     Nothing runs on the branches yet.
+- *10b done:* `planWorks` (`works.ts`) lays out each kind about its
+  sidings, away from the main:
+  - a colliery: the screens on steel legs over both works sidings, fed by
+    a gantry from the pit bank, two headframes each with its winding
+    engine house, boiler house and chimney, the lamp room, the pithead
+    baths and the tip;
+  - a power station: the coal stack along the sidings and a conveyor up
+    into the boiler house, the turbine hall, two tall chimneys, two
+    cooling towers steaming, and the grid line away north on pylons;
+  - a brickworks: the Hoffmann kiln with its chimney rising from it, the
+    drying sheds, stacks of new bricks by the siding, and a clay pit dug
+    out behind;
+  - a quarry: a hill raised behind the works with the face cut into it
+    (pale stone, its floor dusty), the crusher house with its boiler stack,
+    a conveyor up to the loading hopper over the sidings, and stone heaps.
+  The structures are drawn with the town's industry (`industryMesh.ts`);
+  the terrain takes pits (a cut's `floor`) and faces (its `slope`), and
+  the ground about each works is drawn on a 5 m grid so they come out
+  true.
 - **Tests:**
   - every branch can be run out and back, meeting the junction's points
     only as the locking allows;
