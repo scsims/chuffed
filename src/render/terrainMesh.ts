@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { CUTTING_HALF_WIDTH, CUTTING_SLOPE, type Country, type Terrain } from '../world';
+import { CUTTING_HALF_WIDTH, CUTTING_SLOPE, FIELD_LIFT, type Country, type Countryside, type FieldKind, type Terrain } from '../world';
 
 /**
  * The hills: a height-field mesh over each, coloured by its slope (rough
@@ -19,6 +19,14 @@ const CLAY = new THREE.Color(0x6a5642);
 const ROCK = new THREE.Color(0x58524a);
 /** The valley floor's trodden earth (see ground.ts), a little darkened as its blotches darken it: low ground fades into it. */
 const EARTH = new THREE.Color(0x544b3c);
+/** The fields: grazed grass, hay meadow, plough, rough grazing, and the floor of a wood. */
+const FIELDS: Record<FieldKind, THREE.Color[]> = {
+  pasture: [new THREE.Color(0x4f6236), new THREE.Color(0x56683a), new THREE.Color(0x4a5c33)],
+  meadow: [new THREE.Color(0x6b7040), new THREE.Color(0x747446), new THREE.Color(0x65693d)],
+  ploughed: [new THREE.Color(0x5a4532), new THREE.Color(0x634c36), new THREE.Color(0x4f3e2e)],
+  rough: MOOR,
+  wood: [new THREE.Color(0x353d27), new THREE.Color(0x3a4229)],
+};
 
 /** Within this of a tunnel mouth, the hill's triangles are checked against the bore, m. */
 const MOUTH_REACH = 25;
@@ -63,17 +71,23 @@ function groundMesh(
   nz: number,
   at: (i: number, j: number) => { x: number; z: number },
   skip: (k: number) => boolean = () => false,
+  fields?: Countryside,
 ): THREE.BufferGeometry {
   const portals = terrain.tunnels.flatMap((t) => [terrain.at(t.c0), terrain.at(t.c1)]);
   const pos = new Float32Array(nx * nz * 3);
   const heights = new Float32Array(nx * nz);
+  const farmed: Array<ReturnType<Countryside['fieldAt']>> = new Array(nx * nz).fill(null);
   for (let j = 0; j < nz; j++) {
     for (let i = 0; i < nx; i++) {
       const { x, z } = at(i, j);
       const h = terrain.heightAt(x, z);
-      heights[j * nx + i] = h;
+      const k = j * nx + i;
+      const field = fields?.fieldAt(x, z) ?? null;
+      farmed[k] = field;
+      // Fields are drawn even on the valley floor, a little above it.
+      heights[k] = field ? Math.max(h, FIELD_LIFT) : h;
       // Ground that's on the valley floor tucks just under it, out of the way.
-      pos.set([x, h > 0.02 ? h : -0.25, z], (j * nx + i) * 3);
+      pos.set([x, heights[k]! > 0.02 ? heights[k]! : -0.25, z], k * 3);
     }
   }
   const index: number[] = [];
@@ -104,7 +118,14 @@ function groundMesh(
     const x = pos[k * 3]!;
     const z = pos[k * 3 + 2]!;
     const patch = Math.abs(Math.sin(x * 0.031 + Math.sin(z * 0.017) * 3) * Math.cos(z * 0.027 + Math.sin(x * 0.013) * 2));
-    c.copy(MOOR[Math.floor(patch * 3.99)]!);
+    const field = farmed[k];
+    if (field) {
+      const shades = FIELDS[field.kind];
+      c.copy(shades[Math.floor(field.shade * shades.length)]!);
+      if (field.kind === 'rough') c.copy(MOOR[Math.floor(patch * 3.99)]!);
+      // Grass grazed unevenly, plough in furrows.
+      c.multiplyScalar(field.kind === 'ploughed' ? 0.92 + 0.16 * Math.abs(Math.sin((x * 0.7 + z * 0.3) * 1.3)) : 0.94 + patch * 0.12);
+    } else c.copy(MOOR[Math.floor(patch * 3.99)]!);
     // Steep ground is bare: clay in the cutting's sides, rock in the steepest.
     const steep = 1 - n.getY(k);
     if (steep > 0.18) c.lerp(CLAY, Math.min(1, (steep - 0.18) * 4));
@@ -112,7 +133,7 @@ function groundMesh(
     c.multiplyScalar(0.9 + ((k * 2654435761) % 997) / 997 * 0.2);
     // Where it leaves the valley floor, the same earth.
     const h = heights[k]!;
-    c.lerp(EARTH, 1 - Math.min(1, Math.max(0, (h - 0.3) / 5.7)));
+    if (!field) c.lerp(EARTH, 1 - Math.min(1, Math.max(0, (h - 0.3) / 5.7)));
     colours.set([c.r, c.g, c.b], k * 3);
   }
   g.setAttribute('color', new THREE.BufferAttribute(colours, 3));
@@ -141,7 +162,7 @@ const STRIP = { reach: 85, along: 5, across: 2.5, inside: 70 };
  * the line laid in the line's own frame. The grid leaves out what lies
  * wholly within the strip, and is drawn a little behind it where they meet.
  */
-function countryMeshes(terrain: Terrain, k: Country): THREE.Mesh[] {
+function countryMeshes(terrain: Terrain, k: Country, fields?: Countryside): THREE.Mesh[] {
   const box = terrain.countryBox(k);
   const nx = Math.ceil((box.maxX - box.minX) / COUNTRY_STEP) + 1;
   const nz = Math.ceil((box.maxZ - box.minZ) / COUNTRY_STEP) + 1;
@@ -151,7 +172,7 @@ function countryMeshes(terrain: Terrain, k: Country): THREE.Mesh[] {
     const f = terrain.line.locate(p.x, p.z);
     return !!f && Math.abs(f.t) < STRIP.inside;
   };
-  const far = new THREE.Mesh(groundMesh(terrain, nx, nz, at, inside), groundMaterial(true));
+  const far = new THREE.Mesh(groundMesh(terrain, nx, nz, at, inside, fields), groundMaterial(true));
   far.name = 'terrain:country';
   const [c0, c1] = [k.c0 + 300, k.c1 - 300];
   const na = Math.ceil((c1 - c0) / STRIP.along) + 1;
@@ -161,7 +182,7 @@ function countryMeshes(terrain: Terrain, k: Country): THREE.Mesh[] {
       const p = terrain.at(Math.min(c1, c0 + j * STRIP.along));
       const t = -STRIP.reach + i * STRIP.across;
       return { x: p.x + Math.sin(p.heading) * t, z: p.z - Math.cos(p.heading) * t };
-    }),
+    }, undefined, fields),
     groundMaterial(),
   );
   strip.name = 'terrain:cutting';
@@ -248,11 +269,11 @@ function portal(terrain: Terrain, c: number, inward: number): THREE.BufferGeomet
 }
 
 /** The hills and tunnels; `lining` is the tunnels' material, for shading their insides dark. */
-export function createTerrain(terrain: Terrain): { group: THREE.Group; lining: THREE.Material } {
+export function createTerrain(terrain: Terrain, fields?: Countryside): { group: THREE.Group; lining: THREE.Material } {
   const group = new THREE.Group();
   group.name = 'terrain';
   for (const hill of terrain.hills) group.add(hillMesh(terrain, terrain.box(hill)));
-  for (const k of terrain.country) group.add(...countryMeshes(terrain, k));
+  for (const k of terrain.country) group.add(...countryMeshes(terrain, k, fields));
   const soot = new THREE.MeshStandardNodeMaterial({ color: 0x2a2521, roughness: 0.95, side: THREE.DoubleSide });
   const stone = new THREE.MeshStandardMaterial({ color: 0x5f574b, roughness: 0.92 });
   for (const t of terrain.tunnels) {

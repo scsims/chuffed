@@ -65,7 +65,7 @@ function clump(seed: number, lumps: number): THREE.BufferGeometry {
   return mergeGeometries(parts, false)!;
 }
 
-function instances(geometry: THREE.BufferGeometry, material: THREE.Material, plants: Plant[], size: (p: Plant) => THREE.Vector3, colour: (p: Plant, c: THREE.Color) => void, name: string): THREE.InstancedMesh | null {
+export function instances(geometry: THREE.BufferGeometry, material: THREE.Material, plants: Plant[], size: (p: Plant) => THREE.Vector3, colour: (p: Plant, c: THREE.Color) => void, name: string): THREE.InstancedMesh | null {
   if (plants.length === 0) return null;
   const mesh = new THREE.InstancedMesh(geometry, material, plants.length);
   mesh.name = name;
@@ -82,6 +82,17 @@ function instances(geometry: THREE.BufferGeometry, material: THREE.Material, pla
   });
   mesh.computeBoundingSphere();
   return mesh;
+}
+
+/** Bark and leaves, and a trunk, crown and bush to dress them on: shared by the town's trees and the country's. */
+export function treeKit(): { bark: THREE.Material; leaves: THREE.Material; trunk: THREE.BufferGeometry; crown: THREE.BufferGeometry; bush: THREE.BufferGeometry } {
+  return {
+    bark: new THREE.MeshStandardMaterial({ color: 0x3a332c, roughness: 0.95 }),
+    leaves: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }),
+    trunk: new THREE.CylinderGeometry(0.1, 0.16, 4, 6).translate(0, 2, 0),
+    crown: clump(9, 8).scale(3.2, 3.4, 3.2).translate(0, 3.6, 0),
+    bush: clump(5, 6),
+  };
 }
 
 export function createVegetation(v: Vegetation): Chunked[] {

@@ -60,10 +60,11 @@ import { Soundscape, type AmbientPlace } from './audio/Soundscape';
 import { RailJoints } from './audio/RailJoints';
 import { Rain } from './render/rain';
 import { CityStreamer, createStreetLamps } from './render/cityMesh';
+import { CountryStreamer } from './render/countryMesh';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardVehicles } from './world';
+import { Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -423,7 +424,8 @@ await stage(0.42, 'Raising the towns…');
 const city = generateTowns(network, seed, [...sampleTrack(track), ...network.reserved]);
 network.terrain.setCanals(city.canals.map((c) => c.path));
 const groundAt = (x: number, z: number) => network.terrain.heightAt(x, z);
-const terrainMesh = createTerrain(network.terrain);
+const countryside = new Countryside(network.terrain, seed ^ 0xf1e1d);
+const terrainMesh = createTerrain(network.terrain, countryside);
 world.scene.add(freeze(terrainMesh.group));
 // Dark inside the tunnels: the lining and the track through them.
 shadeTunnels([terrainMesh.lining, ...trackMesh.materials]);
@@ -433,9 +435,13 @@ await stage(0.6, 'Building the mills…');
 // the tiles round the engine are built before the first frame.
 const cityMesh = new CityStreamer(city);
 world.scene.add(cityMesh.group);
+// The fields, walls, hedges, woods and farms between the towns, likewise.
+const countryMesh = new CountryStreamer(countryside);
+world.scene.add(countryMesh.group);
 {
   const p = track.poseAt(loco.position);
   cityMesh.prime(p.x, p.z);
+  countryMesh.prime(p.x, p.z);
 }
 const streetLamps = createStreetLamps(city);
 world.scene.add(freeze(streetLamps.group));
@@ -959,6 +965,8 @@ if (import.meta.env.DEV)
       signalViews,
       city,
       cityMesh,
+      countryMesh,
+      countryside,
       traffic,
       cab,
       cabCamera,
@@ -1070,6 +1078,7 @@ world.renderer.setAnimationLoop(() => {
   trackMesh.update(world.camera.position);
   fogCull.update(world.camera.position, (world.scene.fog as THREE.Fog).far);
   cityMesh.update(world.camera.position, (world.scene.fog as THREE.Fog).far);
+  countryMesh.update(world.camera.position, (world.scene.fog as THREE.Fog).far, 3);
   updateNearLamps(world.camera.position);
   particles.update(dt);
   const right = new THREE.Vector3().setFromMatrixColumn(world.camera.matrixWorld, 0);

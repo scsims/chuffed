@@ -301,6 +301,24 @@ where neither depends on the other.
   - Not done: embankments. The line would have to leave the valley floor,
     and viaducts are drawn wherever the formation is above y = 0, so the
     line would need drawing on banks first.
+- *8c done* (`country.ts`, `countryMesh.ts`):
+  - Fields are the cells of a jittered 165 m lattice over the world, so a
+    tile is laid out from hashes of where things stand, and comes out the
+    same alone or in any order (tested).
+  - Each field is pasture, meadow, plough, rough grazing or wood, by its
+    height and steepness. Hedges divide the valley bottom and dry-stone
+    walls the valley sides, each with a gateway. Woods cover the steep
+    ground, and there are hedgerow trees and a farmstead in some fields
+    (house, barn, sometimes a shippon).
+  - Field colours are painted into the country's ground mesh, which is now
+    drawn on the valley floor too, 0.25 m up.
+  - Everything keeps 26 m off the line, out of the river and its banks,
+    and 520 m clear of the towns.
+  - Streamed in 320 m tiles within 1 km of the camera (`CountryStreamer`).
+    Seed 1930 has 389 tiles, about 200 km of wall, 150 km of hedge,
+    35,000 trees and 27 farms. A tile takes 3 ms to lay out on average,
+    10 ms at worst.
+  - Not done: lanes, so the farms stand alone in their fields.
 
 ## Step 9 (W): Scale safeguards
 

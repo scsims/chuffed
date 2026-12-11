@@ -14,6 +14,7 @@ export * from './roadVehicles';
 export * from './vegetation';
 export * from './bridges';
 export * from './terrain';
+export * from './country';
 export * from './blocks';
 export * from './boundaries';
 
