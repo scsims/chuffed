@@ -123,29 +123,46 @@ function dialFace(max: number, step: number, red: number | null, label: string):
       ctx.fillText(String(Math.round(v)), tx, ty);
     }
   }
-  ctx.font = `${n * 0.075}px Georgia, serif`;
-  ctx.fillText(label, c, c * 1.45);
+  // The name under the hub, clear of the figures at the foot of the scale.
+  let size = n * 0.075;
+  ctx.font = `${size}px Georgia, serif`;
+  const width = ctx.measureText(label).width;
+  if (width > c * 0.8) ctx.font = `${(size *= (c * 0.8) / width)}px Georgia, serif`;
+  ctx.fillText(label, c, c * 1.24);
   const t = new THREE.CanvasTexture(canvas);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
 
-/** A pressure gauge facing the crew, with a needle that `set` moves. */
+/**
+ * A pressure gauge facing the crew, with a needle that `set` moves: the
+ * dial sunk in a brass case, behind a rim. Out along the line, far from
+ * the world's origin, positions are good to about a millimetre: the dial
+ * stands a centimetre clear of the case's back, the needle clear of the
+ * dial, or they flicker through each other as she moves.
+ */
 function gauge(max: number, step: number, red: number | null, label: string, radius = 0.1) {
   const g = new THREE.Group();
-  const bezel = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.12, radius * 1.12, 0.05, 28), M.brass);
-  bezel.rotation.z = Math.PI / 2;
-  g.add(bezel);
+  // The case (x from −0.025 to +0.025, the crew towards −x), closed at the back.
+  const R = radius * 1.08;
+  const turn = (m: THREE.Mesh) => ((m.rotation.z = Math.PI / 2), m);
+  g.add(turn(new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.05, 28, 1, true), M.brass)));
+  const back = new THREE.Mesh(new THREE.CircleGeometry(R, 28).rotateY(Math.PI / 2), M.brass);
+  back.position.x = 0.025;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(R, radius * 0.07, 8, 28).rotateY(Math.PI / 2), M.brass);
+  rim.position.x = -0.025;
+  g.add(back, rim);
   const face = new THREE.Mesh(
-    new THREE.CircleGeometry(radius, 32).rotateY(-Math.PI / 2),
+    new THREE.CircleGeometry(radius * 1.04, 32).rotateY(-Math.PI / 2),
     new THREE.MeshStandardMaterial({ map: dialFace(max, step, red, label), roughness: 0.4 }),
   );
-  face.position.x = -0.026;
+  face.position.x = 0.012;
   g.add(face);
   const needle = new THREE.Group();
   const blade = box(0.004, radius * 0.85, 0.008, M.iron, 0, radius * 0.35, 0);
-  needle.add(blade);
-  needle.position.x = -0.03;
+  const hub = turn(new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.08, radius * 0.08, 0.006, 12), M.iron));
+  needle.add(blade, hub);
+  needle.position.x = 0.004;
   g.add(needle);
   return {
     group: g,
