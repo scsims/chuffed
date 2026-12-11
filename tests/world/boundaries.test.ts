@@ -40,14 +40,16 @@ describe('railway boundary', () => {
     for (const r of plan.runs) expect(BOUNDARY_HEIGHT[r.style]).toBeGreaterThan(1);
   });
 
-  it('stands on the ground, and nowhere over a tunnel or along a viaduct', () => {
+  it('stands on the ground, and nowhere over a tunnel or along a viaduct (at the foot of an embankment)', () => {
     const { terrain } = network;
     for (const p of points) {
       expect(Math.abs(p.y - terrain.heightAt(p.x, p.z))).toBeLessThan(0.5);
       const f = terrain.line.locate(p.x, p.z)!;
       expect(terrain.inTunnel(f.c)).toBe(false);
       const near = network.centreline.reduce((m, q) => (Math.abs(q.chainage - f.c) < Math.abs(m.chainage - f.c) ? q : m));
-      expect(near.y).toBeLessThan(0.5);
+      // Along an embankment, down at its foot, not up beside the track.
+      if (terrain.embanked(f.c)) expect(p.y).toBeLessThan(Math.max(0.3, near.y / 2));
+      else expect(near.y).toBeLessThan(0.5);
     }
   });
 

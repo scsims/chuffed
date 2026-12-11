@@ -425,6 +425,14 @@ where neither depends on the other.
     still off ahead of it, is held, unless that train itself asks for
     another road. Before, a following train's approach could put a starter
     back in front of an express, or swing the crossover under a goods.
+  - Leaving a town on a viaduct, the line now comes down to the valley
+    floor straight away, at its ruling 1 in 72, instead of halfway across
+    the country: on two of three seeds it had run 5 km across the fields on
+    brick arches. Where it's still up in the country it's on an earth
+    embankment (`Terrain.embankments`): the ground rises to the formation,
+    6.5 m either side of the centre, with sides of 1 in 1.5. The viaduct
+    walls stop where it begins, the railway's boundary runs along its foot,
+    and a fine strip of ground meshes it.
 
 ## Step 9 (W): Scale safeguards
 

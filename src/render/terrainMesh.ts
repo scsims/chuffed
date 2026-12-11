@@ -190,6 +190,38 @@ function countryMeshes(terrain: Terrain, k: Country, fields?: Countryside): THRE
   return [far, strip];
 }
 
+/** Either side of the line, how far an embankment's strip reaches: past the foot of the highest, m. */
+const EMBANKMENT_STRIP = 24;
+
+/**
+ * An embankment where the line comes down off a town's viaduct into the
+ * country: a fine strip along it, up to where the country's own strip
+ * begins. Drawn a little in front of the town's level ground it rises from.
+ */
+function embankmentMesh(terrain: Terrain, [e0, e1]: [number, number], fields?: Countryside): THREE.Mesh | null {
+  const k = terrain.country.find((x) => e0 >= x.c0 && e0 <= x.c1);
+  const c0 = e0 - 5;
+  const c1 = Math.min(e1 + 5, k ? k.c0 + 300 : e1 + 5);
+  if (c1 <= c0) return null;
+  const na = Math.ceil((c1 - c0) / STRIP.along) + 1;
+  const nt = Math.round((2 * EMBANKMENT_STRIP) / STRIP.across) + 1;
+  const material = groundMaterial();
+  material.polygonOffset = true;
+  material.polygonOffsetFactor = -1;
+  material.polygonOffsetUnits = -1;
+  const m = new THREE.Mesh(
+    groundMesh(terrain, nt, na, (i, j) => {
+      const p = terrain.at(Math.min(c1, c0 + j * STRIP.along));
+      const t = -EMBANKMENT_STRIP + i * STRIP.across;
+      return { x: p.x + Math.sin(p.heading) * t, z: p.z - Math.cos(p.heading) * t };
+    }, undefined, fields),
+    material,
+  );
+  m.name = 'terrain:embankment';
+  m.receiveShadow = true;
+  return m;
+}
+
 /** The bore's outline across the line: t (north) and height above the rails, from one foot round to the other. */
 function bore(): Array<[number, number]> {
   const out: Array<[number, number]> = [[BORE_HALF, -0.3]];
@@ -274,6 +306,10 @@ export function createTerrain(terrain: Terrain, fields?: Countryside): { group: 
   group.name = 'terrain';
   for (const hill of terrain.hills) group.add(hillMesh(terrain, terrain.box(hill)));
   for (const k of terrain.country) group.add(...countryMeshes(terrain, k, fields));
+  for (const e of terrain.embankments) {
+    const m = embankmentMesh(terrain, e, fields);
+    if (m) group.add(m);
+  }
   const soot = new THREE.MeshStandardNodeMaterial({ color: 0x2a2521, roughness: 0.95, side: THREE.DoubleSide });
   const stone = new THREE.MeshStandardMaterial({ color: 0x5f574b, roughness: 0.92 });
   for (const t of terrain.tunnels) {

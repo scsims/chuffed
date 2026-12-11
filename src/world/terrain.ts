@@ -67,6 +67,13 @@ export const TUNNEL_COVER = 14;
 /** Half the width of the cutting's floor, from the centre line, m; and its sides' slope, across per up. */
 export const CUTTING_HALF_WIDTH = 7.5;
 export const CUTTING_SLOPE = 1.2;
+/** An embankment's top, either side of the line's centre, and the fall of its sides (across per up), m. */
+export const EMBANKMENT_HALF_WIDTH = 6.5;
+export const EMBANKMENT_SLOPE = 1.5;
+/** How far an embankment's sides reach, at its highest, m off the line. */
+const EMBANKMENT_REACH = 30;
+/** Above this formation height the line is on an embankment, in the country, m. */
+const EMBANKED_FROM = 0.3;
 /** South of the line the hill falls away to nothing by this offset, m (the river's bank is further). */
 const BLUFF = -110;
 /** The country's ground is level with the valley floor within the first of these of a town, and fully risen by the second, m along the line. */
@@ -227,16 +234,31 @@ export class Terrain {
   private canal: Map<string, Vec2[]> | null = null;
   /** Each hill's and stretch of country's reach on the ground: beyond it, the valley floor. */
   private readonly reach: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
+  /** Where the line is raised in open country, on an earth embankment rather than a viaduct: chainage spans. */
+  readonly embankments: Array<[number, number]> = [];
 
   constructor(
     readonly hills: Hill[],
     readonly line: LineFrame,
     readonly country: Country[] = [],
   ) {
+    // Out of the towns the line is raised on earth: wherever it's up off the valley floor in the country.
+    for (const k of country) {
+      let start: number | null = null;
+      for (let c = k.c0; c <= k.c1 + 5; c += 5) {
+        const up = c <= k.c1 && this.at(c).y > EMBANKED_FROM;
+        if (up && start === null) start = c;
+        if (!up && start !== null) {
+          this.embankments.push([start, c - 5]);
+          start = null;
+        }
+      }
+    }
     // Three breadths out, the hill's height is a ten-thousandth of its top:
     // below the 0.15 m it's let down by, so nothing.
     this.reach = [
       ...hills.map((h) => this.extent(h, h.peak + h.breadth * 3)),
+      ...this.embankments.map(([c0, c1]) => this.span(c0, c1, -EMBANKMENT_REACH, EMBANKMENT_REACH)),
       ...country.map((k) => this.span(k.c0 + COUNTRY_FADE[0], k.c1 - COUNTRY_FADE[0], -COUNTRY_REACH, COUNTRY_REACH)),
     ].map((b) => ({ minX: b.minX - 30, maxX: b.maxX + 30, minZ: b.minZ - 30, maxZ: b.maxZ + 30 }));
     // Tunnels wherever the cover over the rails is too deep to cut.
@@ -279,8 +301,10 @@ export class Terrain {
     const f = this.line.locate(x, z);
     if (!f) return 0;
     let h = this.natural(f.c, f.t, x, z);
-    if (h <= 0) return 0;
-    if (this.canal) h *= smoothstep(14, 70, this.nearestCanal(x, z));
+    const bank = this.embankment(f.c, f.t);
+    if (h <= 0 && bank <= 0) return 0;
+    if (this.canal && h > 0) h *= smoothstep(14, 70, this.nearestCanal(x, z));
+    h = Math.max(h, bank);
     // The cutting, except over the tunnels.
     if (!this.inTunnel(f.c)) {
       const rails = this.at(f.c).y - 0.3;
@@ -345,6 +369,18 @@ export class Terrain {
   /** A stretch of country's extent on the ground, for meshing it. */
   countryBox(k: Country): { minX: number; maxX: number; minZ: number; maxZ: number } {
     return this.span(k.c0 + COUNTRY_FADE[0], k.c1 - COUNTRY_FADE[0], -COUNTRY_REACH, COUNTRY_REACH);
+  }
+
+  /** Whether the line is on an embankment at a chainage. */
+  embanked(c: number): boolean {
+    return this.embankments.some(([c0, c1]) => c >= c0 && c <= c1);
+  }
+
+  /** An embankment's height at c along the line and t off it, or 0. */
+  private embankment(c: number, t: number): number {
+    if (!this.embanked(c)) return 0;
+    const top = this.at(c).y - 0.3;
+    return Math.max(0, top - Math.max(0, Math.abs(t) - EMBANKMENT_HALF_WIDTH) / EMBANKMENT_SLOPE);
   }
 
   inTunnel(c: number): boolean {

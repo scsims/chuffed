@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CUTTING_HALF_WIDTH, generateNetwork, mulberry32, TUNNEL_COVER } from '../../src/world';
+import { CUTTING_HALF_WIDTH, EMBANKMENT_HALF_WIDTH, EMBANKMENT_SLOPE, generateNetwork, mulberry32, TUNNEL_COVER } from '../../src/world';
 
 describe('terrain', () => {
   it.each([1930, 42, 7, 1234])('raises hills north of the line, which it tunnels or cuts through on the level (seed %i)', (seed) => {
@@ -68,10 +68,9 @@ describe('terrain', () => {
         if (!terrain.inTunnel(c)) expect(terrain.heightAt(p.x, p.z)).toBeLessThanOrEqual(p.y);
         for (const t of [-160, -200, -250]) expect(across(c, t)).toBe(0);
       }
-      // Level where it meets the towns.
+      // Level where it meets the towns, but for an embankment carrying the line down off a viaduct.
       for (const t of [-600, 0, 600]) {
-        expect(across(k.c0 + 100, t)).toBe(0);
-        expect(across(k.c1 - 100, t)).toBe(0);
+        for (const c of [k.c0 + 100, k.c1 - 100]) if (t !== 0 || !terrain.embanked(c)) expect(across(c, t)).toBe(0);
       }
     }
     // Some of the country's spurs are deep enough for a tunnel.
@@ -94,6 +93,25 @@ describe('terrain', () => {
       const fx = Math.cos(best.heading);
       const fz = Math.sin(best.heading);
       expect(f!.c).toBeCloseTo(best.chainage + (x - best.x) * fx + (z - best.z) * fz, 6);
+    }
+  });
+
+  it.each([1930, 7])('carries the line down off a town viaduct on an embankment, soon after the town (seed %i)', (seed) => {
+    const { terrain } = generateNetwork(seed);
+    expect(terrain.embankments.length).toBeGreaterThan(0);
+    for (const [c0, c1] of terrain.embankments) {
+      const k = terrain.country.find((x) => c0 >= x.c0 && c1 <= x.c1)!;
+      expect(k).toBeDefined();
+      // Down within a ramp's length of the town, not halfway across the country.
+      expect(c1 - k.c0).toBeLessThan(600);
+      for (let c = c0; c <= c1; c += 20) {
+        const p = terrain.at(c);
+        const ground = (t: number) => terrain.heightAt(p.x - Math.sin(p.heading) * t, p.z + Math.cos(p.heading) * t);
+        // The formation just under the rails, both sides; falling away to the valley floor at its foot.
+        for (const t of [-4, 4]) expect(ground(t)).toBeCloseTo(p.y - 0.3, 1);
+        const foot = EMBANKMENT_HALF_WIDTH + p.y * EMBANKMENT_SLOPE + 2;
+        for (const t of [-foot, foot]) expect(ground(t)).toBeLessThan(0.3);
+      }
     }
   });
 });

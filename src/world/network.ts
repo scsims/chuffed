@@ -934,7 +934,11 @@ export function planRoute(rng: Rng, spec: RouteSpec): Plan {
         add(range(rng, 600, 1800), 0);
       }
       add(Math.max(0, spec.country - (c - from)), 0);
-      ramp(from, 0);
+      // Down to the valley floor as soon as it's out of the town, on an embankment: not halfway across the country.
+      if (lastHeight !== 0) {
+        profile.push({ c: from, h: lastHeight }, { c: from + Math.abs(lastHeight) * RAMP, h: 0 });
+        lastHeight = 0;
+      }
       profile.push({ c, h: 0 });
       country.push([from, c]);
       const n = name();

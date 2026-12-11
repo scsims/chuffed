@@ -232,13 +232,16 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
       const line = frame.at(c);
       let offset = out[side][b]!;
       // Not over the tunnels, along the viaducts and platforms (walled already), or across an estate.
-      const raised = Math.max(formation[b]!, formation[Math.max(0, b - 1)]!, formation[Math.min(bins - 1, b + 1)]!) > ON_GROUND;
+      // (An embankment isn't walled: the fence runs along its foot.)
+      const raised = Math.max(formation[b]!, formation[Math.max(0, b - 1)]!, formation[Math.min(bins - 1, b + 1)]!) > ON_GROUND && !terrain.embanked(c);
       if (Number.isNaN(offset) || terrain.inTunnel(c) || raised || stationAt(c) || c < 2 || c > network.length - 2) {
         end();
         continue;
       }
       // In a cutting, out to its top: where the ground stops climbing so steeply.
       const ground = (t: number) => terrain.heightAt(line.x + Math.sin(line.heading) * t * side, line.z - Math.cos(line.heading) * t * side);
+      // Along an embankment, out to its foot.
+      if (terrain.embanked(c)) for (let k = 0; k < 30 && ground(offset) > 0.2; k++) offset += 1;
       // The floor runs level a little way past the track before the bank rises.
       if (ground(offset + 14) - ground(offset) > 1.5) {
         for (let k = 0; k < 14 && ground(offset + 1) - ground(offset) < 0.15; k++) offset += 1;

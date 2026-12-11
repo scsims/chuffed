@@ -36,7 +36,8 @@ export function createRailwayMesh(network: Network): THREE.Group {
     return m;
   };
 
-  addViaducts(b, network.centreline);
+  // Brick viaducts in the towns; in the country the line's raised on earth, which the terrain makes.
+  addViaducts(b, network.centreline, (c) => network.terrain.embanked(c));
   const group = new THREE.Group();
   group.name = 'railway';
   for (const s of [...network.stations, ...network.branches.map((x) => x.terminus)]) {
@@ -92,11 +93,12 @@ function surface(m: MeshBuilder, a: Pose, b: Pose, l0: number, l1: number, ya: n
   m.quad(across(a, l0, ya), across(b, l0, yb), across(b, l1, yb), across(a, l1, ya), [0, 0, 1, 1], 1);
 }
 
-function addViaducts(b: (k: Key) => MeshBuilder, line: Network['centreline']): void {
+function addViaducts(b: (k: Key) => MeshBuilder, line: Network['centreline'], embanked: (c: number) => boolean): void {
   for (let i = 0; i < line.length - 1; i++) {
     const p = line[i]!;
     const q = line[i + 1]!;
     if (Math.max(p.y, q.y) <= MIN_WALL) continue;
+    if (embanked((p.chainage + q.chainage) / 2)) continue;
     const arched = Math.min(p.y, q.y) >= ARCHED_FROM;
     const u: [number, number] = [p.chainage, q.chainage];
     const top: [number, number] = [p.y + PARAPET.height, q.y + PARAPET.height];
