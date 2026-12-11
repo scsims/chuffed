@@ -47,9 +47,17 @@ export const JUNCTION_SIGNAL_OFFSETS = {
 export const BRANCH_HOME = 110;
 export const BRANCH_DISTANT = 900;
 
-/** The junction as laid and signalled: what its box needs to work it. */
+/**
+ * The junction as laid and signalled: what its box needs to work it.
+ *
+ * A single lead is the same, but for a third set of points, `lead`, out
+ * beyond the curves where the branch's two lines come together into one:
+ * normal for the line from P1 (trains going on to the branch), reverse for
+ * the line to P2 (trains coming off it). The branch's home then stands on
+ * the single line, outside the lead.
+ */
 export interface DoubleJunction {
-  points: { facing: PointsId; trailing: PointsId };
+  points: { facing: PointsId; trailing: PointsId; lead?: PointsId };
   sites: {
     downDistant: TrackPosition;
     /** Where the bracket stands, with an arm for each way. */

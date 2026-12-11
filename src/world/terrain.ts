@@ -67,6 +67,15 @@ export const TUNNEL_COVER = 14;
 /** Half the width of the cutting's floor, from the centre line, m; and its sides' slope, across per up. */
 export const CUTTING_HALF_WIDTH = 7.5;
 export const CUTTING_SLOPE = 1.2;
+/** Ground kept level about a point off the main: out to `w` from it, m. */
+export interface Cut {
+  x: number;
+  z: number;
+  w: number;
+}
+/** The cuts' cells, m, and how many cells round a point are looked in: far enough for the highest ground to be cut down. */
+const CUT_CELL = 40;
+const CUT_LOOK = 3;
 /** An embankment's top, either side of the line's centre, and the fall of its sides (across per up), m. */
 export const EMBANKMENT_HALF_WIDTH = 6.5;
 export const EMBANKMENT_SLOPE = 1.5;
@@ -232,6 +241,8 @@ export class LineFrame {
 export class Terrain {
   readonly tunnels: Tunnel[] = [];
   private canal: Map<string, Vec2[]> | null = null;
+  /** The ground kept down to the valley floor besides the main line's: the branches' lines and their works, by cell. */
+  private cuts: Map<string, Cut[]> | null = null;
   /** Each hill's and stretch of country's reach on the ground: beyond it, the valley floor. */
   private readonly reach: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
   /** Where the line is raised in open country, on an earth embankment rather than a viaduct: chainage spans. */
@@ -294,6 +305,38 @@ export class Terrain {
     }
   }
 
+  /**
+   * Keep the ground down to the valley floor along lines off the main (a
+   * branch, every few metres) and over ground they need level (a works's
+   * sidings): out to `w` from each point, and rising beyond it at a cutting's
+   * slope.
+   */
+  addCuts(points: Cut[]): void {
+    this.cuts ??= new Map();
+    for (const p of points) {
+      const key = this.key(p.x, p.z, CUT_CELL);
+      const list = this.cuts.get(key);
+      if (list) list.push(p);
+      else this.cuts.set(key, [p]);
+    }
+  }
+
+  /** How far a point is outside the nearest cut's level ground, m (negative: inside it); Infinity with none near. */
+  clearOfCuts(x: number, z: number): number {
+    if (!this.cuts) return Infinity;
+    const i = Math.floor(x / CUT_CELL);
+    const j = Math.floor(z / CUT_CELL);
+    let best = Infinity;
+    for (let di = -CUT_LOOK; di <= CUT_LOOK; di++) {
+      for (let dj = -CUT_LOOK; dj <= CUT_LOOK; dj++) {
+        const list = this.cuts.get(`${i + di},${j + dj}`);
+        if (!list) continue;
+        for (const p of list) best = Math.min(best, Math.hypot(p.x - x, p.z - z) - p.w);
+      }
+    }
+    return best;
+  }
+
   /** The ground's height above the valley floor. */
   heightAt(x: number, z: number): number {
     // Most of the ground is the valley floor: don't look for the line there.
@@ -309,6 +352,11 @@ export class Terrain {
     if (!this.inTunnel(f.c)) {
       const rails = this.at(f.c).y - 0.3;
       h = Math.min(h, rails + Math.max(0, Math.abs(f.t) - CUTTING_HALF_WIDTH) / CUTTING_SLOPE);
+    }
+    // And the branches' cuttings.
+    if (h > 0 && this.cuts) {
+      const d = this.clearOfCuts(x, z);
+      if (d < Infinity) h = Math.min(h, -0.3 + Math.max(0, d) / CUTTING_SLOPE);
     }
     return h;
   }

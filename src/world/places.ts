@@ -7,7 +7,7 @@ import type { SegmentId, Track, TrackPosition } from '../sim';
  * track positions are worked out here, once, from what was laid.
  */
 
-export type PlaceKind = 'terminus' | 'station' | 'yard' | 'docks' | 'shed' | 'junction';
+export type PlaceKind = 'terminus' | 'station' | 'yard' | 'docks' | 'shed' | 'junction' | 'works';
 
 export interface PlaceRoad {
   /** 'Down platform', 'Road 2', 'North quay'... */

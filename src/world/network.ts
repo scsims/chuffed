@@ -1,4 +1,5 @@
 import {
+  BRANCH_ANGLE,
   BRANCH_DISTANT,
   BRANCH_HOME,
   curveOntoBranch,
@@ -29,9 +30,9 @@ import {
 } from '../sim';
 import type { Building, Vec2 } from './city';
 import { DOCK, planDocks, type Docks } from './docks';
-import { deadEnd, place, roadOf, toBuffers, type Place } from './places';
+import { deadEnd, place, placeId, roadOf, toBuffers, type Place } from './places';
 import { bridgeClearance, type Bridge } from './bridges';
-import { LineFrame, planCountry, planHills, Terrain } from './terrain';
+import { CUTTING_HALF_WIDTH, LineFrame, planCountry, planHills, Terrain, type Cut } from './terrain';
 import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
 
 /**
@@ -140,6 +141,31 @@ export interface NetworkBranch {
   start: TrackPosition;
 }
 
+/** What a mineral branch serves. */
+export type WorksKind = 'colliery' | 'powerStation' | 'brickworks' | 'quarry';
+const WORKS_SUFFIX: Record<WorksKind, string> = { colliery: 'Colliery', powerStation: 'Power Station', brickworks: 'Brickworks', quarry: 'Quarry' };
+
+/**
+ * A mineral branch: a single line from a single lead off the main, out
+ * across the country to a works, worked as one engine in steam.
+ */
+export interface NetworkMineral {
+  /** The works: 'Hollinwood Colliery'. */
+  name: string;
+  kind: WorksKind;
+  /** The junction's box: 'Hollinwood Junction'. */
+  junction: string;
+  /** Chainage of P1's toe. */
+  chainage: number;
+  layout: DoubleJunction;
+  /** How a train for the works is described to the junction's signalman: on the main till its own junction. */
+  description: string;
+  /** The branch's centre line from the lead out to the works's far end, every 5 m, with distance along it. */
+  centreline: Array<Pose & { chainage: number }>;
+  /** The works's frame: where the single line reaches it, heading on out; x along, z to the right. */
+  works: Pose;
+}
+
 export interface Station {
   name: string;
   /** Chainage of the platform ends. */
@@ -195,6 +221,8 @@ export interface Network {
   /** Where branches leave the main, each with its box. */
   junctions: NetworkJunction[];
   branches: NetworkBranch[];
+  /** The mineral branches, west to east, each with its junction's box. */
+  minerals: NetworkMineral[];
   stations: Station[];
   terminus: Terminus;
   docks: Docks;
@@ -338,6 +366,12 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
   const sections = splitAtGrades(plan);
   const track = new Track();
   const heightAt = profileFunction(plan.profile);
+  const centreline: Network['centreline'] = [];
+  for (let c = 0; c <= plan.length; c += 5) centreline.push({ ...centreAt(plan.pieces, c), y: heightAt(c), chainage: c });
+  const frame = new LineFrame(centreline);
+  // The open country's lie, known before the line's laid: the mineral branches are sited where they'll cut least into it.
+  const country = planCountry(plan.country, mulberry32(seed ^ 0xc0a7));
+  const mineralSites = planMinerals(plan, new Terrain([], frame, country), mulberry32((seed ^ 0x6d1e7a) >>> 0), used);
 
   // The Down line, laid from the east, with each yard's junction on the way.
   const laid: Array<{ name: string; yard: ReturnType<typeof layYard>['yard'] }> = [];
@@ -500,11 +534,32 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
       },
     });
   }
+  // Each mineral branch's single lead: P1 and P2 as at a double junction, the branch's two lines brought together beyond.
+  const mineralLegs = mineralSites.map(() => ({}) as { down?: TrackCursor; up?: TrackCursor });
+  mineralSites.forEach((m, i) => {
+    const pre = `${initials(m.base)} `;
+    const legName = `${m.name} branch`;
+    hooks.push({
+      c: m.toe + JUNCTION_TURNOUT.length,
+      consumed: FACING_POINTS_LENGTH,
+      lay: (cursor) => {
+        const r = layFacingPoints(cursor, `${pre}P1`, { hand: 'left', ...JUNCTION_TURNOUT }, 'Down main');
+        mineralLegs[i]!.down = curveOntoBranch(r.leg, 'left', legName);
+        return r.line;
+      },
+    });
+    shedHooks.push({
+      c: m.toe + trailingToeAhead(TRACK_SPACING),
+      consumed: JUNCTION_TURNOUT.length,
+      lay: (cursor) => {
+        const p = cursor.points(`${pre}P2`, { hand: 'left', ...JUNCTION_TURNOUT });
+        mineralLegs[i]!.up = curveOntoBranch(p.reverse, 'left', legName);
+        return p.normal;
+      },
+    });
+  });
   const down = layLine(track, sections, -HALF, 'Down main', 'backward', hooks).at;
   const up = layLine(track, sections, HALF, 'Up main', 'forward', shedHooks).at;
-
-  const centreline: Network['centreline'] = [];
-  for (let c = 0; c <= plan.length; c += 5) centreline.push({ ...centreAt(plan.pieces, c), y: heightAt(c), chainage: c });
 
   // The branch and its junction's signals.
   const junctions: NetworkJunction[] = [];
@@ -570,6 +625,20 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     branchWater.push(branch.water);
   }
 
+  // The mineral branches: laid after the passenger branch, so that its names are as they were.
+  const minerals: NetworkMineral[] = [];
+  const mineralPlaces: Place[] = [];
+  const mineralBuildings: Building[] = [];
+  const cuts: Cut[] = [];
+  const routeRng = mulberry32((seed ^ 0x3c79ab) >>> 0);
+  mineralSites.forEach((m, i) => {
+    const r = layMineral(track, routeRng, used, m, mineralLegs[i]!, plan, frame, down, up);
+    minerals.push(r.mineral);
+    mineralPlaces.push(...r.places);
+    mineralBuildings.push(...r.buildings);
+    cuts.push(...r.cuts);
+  });
+
   const stations: Station[] = [];
   const buildings: Building[] = [];
   for (const f of plan.features) {
@@ -627,7 +696,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
   const dockPlan = planDocks({ name: dockFeature.name, origin: dockOrigin, chainage: dockFeature.c0, basinX0, quays, centreline, rng });
   const docks: Docks = dockPlan.docks;
   const reserved: Network['reserved'] = [...dockPlan.reserved, ...branchReserved];
-  buildings.push(...dockPlan.buildings, ...branchBuildings);
+  buildings.push(...dockPlan.buildings, ...branchBuildings, ...mineralBuildings);
   const f = { x: Math.cos(origin.heading), z: Math.sin(origin.heading) };
   const r = rightOf(origin.heading);
   for (let x = t.headhouse.x0 - 6; x <= t.shed.x1; x += 8) {
@@ -716,7 +785,6 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     else busy.push([f.c0 - 200, f.c0 + DOCK.straight + 200]);
   }
   // No hill where a branch runs out across its ground.
-  const frame = new LineFrame(centreline);
   for (const b of branches) {
     for (let i = 0; i < b.centreline.length; i += 4) {
       const p = b.centreline[i]!;
@@ -728,7 +796,8 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     const near = centreline.reduce((a, q) => ((q.x - b.x) ** 2 + (q.z - b.z) ** 2 < (a.x - b.x) ** 2 + (a.z - b.z) ** 2 ? q : a));
     busy.push([near.chainage - 90, near.chainage + 90]);
   }
-  const terrain = new Terrain(planHills(busy, plan.length, mulberry32(seed ^ 0x51ab)), frame, planCountry(plan.country, mulberry32(seed ^ 0xc0a7)));
+  const terrain = new Terrain(planHills(busy, plan.length, mulberry32(seed ^ 0x51ab)), frame, country);
+  terrain.addCuts(cuts);
 
   // West to east: the Down line was laid from the east, so reverse.
   const networkYards: NetworkYard[] = laid.reverse().map((l) => {
@@ -783,6 +852,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
       { name: 'Headshunt', at: toBuffers(track, deadEnd(track, 'Dock headshunt')) },
     ]),
     ...branchPlaces,
+    ...mineralPlaces,
   ].sort((a, b) => a.chainage - b.chainage);
 
   return {
@@ -798,6 +868,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     yards: networkYards,
     junctions,
     branches,
+    minerals,
     stations,
     // Trains come on near the start of each line, the rear a little way in from the buffers.
     starts: { down: down(START_IN, 1), up: up(plan.length - START_IN, -1) },
@@ -807,6 +878,269 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     places,
     towns: plan.towns,
     country: plan.country,
+  };
+}
+
+// ---- Mineral branches ---------------------------------------------------------
+
+/** A mineral branch as planned, before it's laid. */
+interface MineralSite {
+  /** P1's toe on the main, chainage. */
+  toe: number;
+  kind: WorksKind;
+  /** The place name, and the works's: 'Hollinwood', 'Hollinwood Colliery'. */
+  base: string;
+  name: string;
+  /** Along the main from the toe to where the single line reaches the works, and how far north of the main it is there, m. */
+  along: number;
+  offset: number;
+}
+
+const MINERAL = {
+  /** Plain straight wanted on the main before the toe (the Down home) and after it (the legs, P2 and the Up home), m. */
+  straightBefore: 80,
+  straightAfter: 260,
+  /** From a stretch of country's ends to the toe, and from the works to them: where the country's fully risen, m. */
+  fromEnds: 1100,
+  along: [1300, 2000],
+  offset: [150, 230],
+  /** Between one branch's works and the next one's junction, and between one junction's Down distant and the last's Up home, m. */
+  apart: 300,
+  /** Candidate toes are tried this far apart, m. */
+  step: 25,
+  /** The branch's home, and its distant, out along the single line from the lead, m. */
+  home: 15,
+  distant: 400,
+  /** The works's track, along from where the single line reaches it: the far end of the run-round loop (P6's toe), the works sidings' length. */
+  loopTo: 380,
+  siding: 160,
+} as const;
+/** The works's track's whole length, along from the end of the single line, m. */
+const WORKS_LENGTH = MINERAL.loopTo + 27 + MINERAL.siding + 30;
+
+/**
+ * Where the mineral branches leave the main: two or three, each on a
+ * level straight in the open country, at the spot where its course out to
+ * the north (the valley side, the river being south) cuts least into the
+ * hills, and clear of the others. Each serves a different kind of works.
+ */
+function planMinerals(plan: Plan, probe: Terrain, rng: Rng, used: Set<string>): MineralSite[] {
+  const count = chance(rng, 0.5) ? 3 : 2;
+  const candidates: Array<{ toe: number; along: number; offset: number; cost: number }> = [];
+  const lean = Math.tan(BRANCH_ANGLE);
+  for (const [k0, k1] of plan.country) {
+    const along = range(rng, MINERAL.along[0], MINERAL.along[1]);
+    const offset = range(rng, MINERAL.offset[0], MINERAL.offset[1]);
+    for (let toe = k0 + MINERAL.fromEnds; toe + along + WORKS_LENGTH < k1 - MINERAL.fromEnds; toe += MINERAL.step) {
+      const straight = plan.pieces.some((p) => p.curvature === 0 && p.c0 <= toe - MINERAL.straightBefore && p.c0 + p.length >= toe + MINERAL.straightAfter);
+      if (!straight) continue;
+      // None of the junction's points in a tunnel (its signals may be).
+      let tunnel = false;
+      for (let c = toe - 150; c <= toe + 350 && !tunnel; c += 25) tunnel = probe.inTunnel(c);
+      if (tunnel) continue;
+      // The highest ground on its way out and over the works.
+      let cost = 0;
+      for (let d = 0; d <= along + WORKS_LENGTH; d += 40) {
+        const p = centreAt(plan.pieces, toe + d);
+        for (const extra of d > along ? [-25, 0, 25] : [0]) {
+          const t = Math.min(offset, d * lean) + extra;
+          cost = Math.max(cost, probe.heightAt(p.x + Math.sin(p.heading) * t, p.z - Math.cos(p.heading) * t));
+        }
+      }
+      candidates.push({ toe, along, offset, cost });
+    }
+  }
+  candidates.sort((a, b) => a.cost - b.cost || a.toe - b.toe);
+  const chosen: typeof candidates = [];
+  // One leaves beyond the last's works, so their courses can't cross; and its signals beyond the last's junction.
+  const after = (a: (typeof candidates)[number], b: (typeof candidates)[number]) =>
+    a.toe > b.toe + b.along + WORKS_LENGTH + MINERAL.apart && a.toe + JUNCTION_SIGNAL_OFFSETS.downDistant > b.toe + JUNCTION_SIGNAL_OFFSETS.upHome + MINERAL.apart;
+  for (const c of candidates) {
+    if (chosen.length === count) break;
+    if (chosen.every((o) => after(c, o) || after(o, c))) chosen.push(c);
+  }
+  // Each a different kind.
+  const kinds: WorksKind[] = ['colliery', 'powerStation', 'brickworks', 'quarry'];
+  for (let i = kinds.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [kinds[i], kinds[j]] = [kinds[j]!, kinds[i]!];
+  }
+  return chosen
+    .sort((a, b) => a.toe - b.toe)
+    .map((c, i) => {
+      const base = placeName(rng, used);
+      const kind = kinds[i]!;
+      return { toe: c.toe, kind, base, name: `${base} ${WORKS_SUFFIX[kind]}`, along: c.along, offset: c.offset };
+    });
+}
+
+/**
+ * Lay a mineral branch from its junction's legs: the lead where the two
+ * come together, the single line out across the country, and the works's
+ * track. At the works, looking on out along the line:
+ *
+ *                 ═══════════════════ Road 3 (dead end, loads waiting)
+ *               P8
+ *              ⟋ ═══════════════════════════⟍  Road 2 (the run-round loop)
+ *     single ═P5═══════════════════════════════P6══ works line ═P7══ Works siding 1
+ *     line                  Road 1                               ⟍══ Works siding 2
+ *
+ * Its points are worked by hand: the line's worked by one engine in steam.
+ */
+function layMineral(
+  track: Track,
+  rng: Rng,
+  used: Set<string>,
+  m: MineralSite,
+  legs: { down?: TrackCursor; up?: TrackCursor },
+  plan: Plan,
+  frame: LineFrame,
+  down: LaidLine['at'],
+  up: LaidLine['at'],
+): { mineral: NetworkMineral; places: Place[]; buildings: Building[]; cuts: Cut[] } {
+  const firstSeg = track.segments.length;
+  const pre = `${initials(m.base)} `;
+  const lineName = `${m.name} branch`;
+  const junction = `${m.base} Junction`;
+  const { length: L, radius: R } = YARD_TURNOUT;
+  const crossing = radToDeg(L / R);
+  /** From a yard turnout's diverging leg, over to a line TRACK_SPACING across and on parallel. */
+  const crossTo = (c: TrackCursor, hand: 'left' | 'right', name: string) =>
+    c.straight(CROSSOVER.diagonal, { name }).curve(R, hand === 'right' ? -crossing : crossing, { name });
+  const meet = (a: TrackCursor, b: TrackCursor, what: string) => {
+    const gap = Math.hypot(a.pose.x - b.pose.x, a.pose.z - b.pose.z);
+    if (gap > 0.01) throw new Error(`${m.name}: ${what} misses by ${gap.toFixed(3)} m`);
+    track.connect(a.openEnd!, b.openEnd!);
+  };
+
+  // The two lines out of the junction, abreast; then the lead, laid from the
+  // Down's line with its toe out along the branch, its diverging leg
+  // crossing over to meet the Up's.
+  let d = legs.down!;
+  let u = legs.up!;
+  const h = d.pose.heading;
+  const lag = (u.pose.x - d.pose.x) * Math.cos(h) + (u.pose.z - d.pose.z) * Math.sin(h);
+  if (lag < 0) u = u.straight(-lag, { name: lineName });
+  else if (lag > 0) d = d.straight(lag, { name: lineName });
+  const lead = layFacingPoints(d.straight(CROSSOVER.span - L, { name: lineName }), `${pre}P3`, { hand: 'left', ...YARD_TURNOUT }, lineName);
+  meet(crossTo(lead.leg, 'left', lineName), u, 'the lead');
+
+  // The single line: out across the country to the works, well north of the main.
+  const start: Pose = { ...lead.line.pose, y: 0 };
+  const endAt = centreAt(plan.pieces, m.toe + m.along);
+  const end: Pose = { x: endAt.x + Math.sin(endAt.heading) * m.offset, y: 0, z: endAt.z - Math.cos(endAt.heading) * m.offset, heading: endAt.heading };
+  // By the shortest way there of an arc, a straight and an arc: the easiest curves that keep it clear of the main.
+  let route: Plan | null = null;
+  let worst = Infinity;
+  for (const radius of [900, 700, 550, 450, 350]) {
+    const pieces: Piece[] = [];
+    let pose = start;
+    let c = 0;
+    for (const q of finish(start, end, radius).pieces) {
+      pieces.push({ c0: c, length: q.length, curvature: q.curvature, start: pose });
+      pose = poseAlong(geometry(pose, q.length, q.curvature), q.length);
+      c += q.length;
+    }
+    const tried: Plan = { pieces, length: c, profile: [{ c: 0, h: 0 }, { c, h: 0 }], features: [], towns: [], country: [] };
+    let off = c > m.along * 1.4 ? 1000 : 0;
+    for (let d = 200; d <= c; d += 20) {
+      const p = centreAt(pieces, d);
+      const f = frame.locate(p.x, p.z);
+      if (!f || f.t < 35 || f.t > m.offset + 120) off++;
+    }
+    if (off < worst) [route, worst] = [tried, off];
+    if (worst === 0) break;
+  }
+  const line = layLine(track, splitAtGrades(route!), 0, lineName, 'forward', []);
+  track.connect(lead.line.openEnd!, line.first);
+
+  // The works, in its own frame: x on along the line, z to the right.
+  const E = line.last.pose;
+  const fw = { x: Math.cos(E.heading), z: Math.sin(E.heading) };
+  const rt = rightOf(E.heading);
+  const at = (x: number, z: number): Pose => ({ x: E.x + fw.x * x + rt.x * z, y: 0, z: E.z + fw.z * x + rt.z * z, heading: E.heading });
+  const X = CROSSOVER.span;
+  const p5 = line.last.points(`${pre}P5`, { hand: 'left', ...YARD_TURNOUT });
+  const p8 = crossTo(p5.reverse, 'left', 'Road 2').points(`${pre}P8`, { hand: 'left', ...YARD_TURNOUT });
+  const road3 = crossTo(p8.reverse, 'left', 'Road 3').straight(MINERAL.loopTo - 3 * X - 15, { name: 'Road 3' });
+  const road2 = p8.normal.straight(MINERAL.loopTo - 2 * X - L, { name: 'Road 2' });
+  const road1 = p5.normal.straight(MINERAL.loopTo - 2 * L, { name: 'Road 1' });
+  const p6 = layFacingPoints(road1, `${pre}P6`, { hand: 'right', ...YARD_TURNOUT }, 'Works line');
+  meet(road2, crossTo(p6.leg, 'right', 'Road 2'), 'the run-round loop');
+  const p7 = p6.line.straight(25, { name: 'Works line' }).points(`${pre}P7`, { hand: 'right', ...YARD_TURNOUT });
+  const siding1 = p7.normal.straight(MINERAL.siding, { name: 'Works siding 1' });
+  const siding2 = crossTo(p7.reverse, 'right', 'Works siding 2').straight(MINERAL.siding - X, { name: 'Works siding 2' });
+
+  // The signals: the main's as at a double junction, the branch's home and distant on the single line.
+  const t = m.toe;
+  const plain = (lineAt: LaidLine['at'], c: number, facing: Direction) => {
+    for (const dd of [0, 20, -20, 40, -40, 60, -60, 80, -80, 100, -100]) {
+      try {
+        return lineAt(c + dd, facing);
+      } catch {
+        // Points there: try a little further.
+      }
+    }
+    throw new Error(`${junction}: no plain line near ${c.toFixed(0)}`);
+  };
+  const o = JUNCTION_SIGNAL_OFFSETS;
+  const mid = centreAt(plan.pieces, t + 40);
+  const side = rightOf(mid.heading);
+  const layout: DoubleJunction = {
+    points: { facing: `${pre}P1`, trailing: `${pre}P2`, lead: `${pre}P3` },
+    sites: {
+      downDistant: plain(down, t + o.downDistant, 1),
+      downHome: down(t + o.downHome, 1),
+      upHome: up(t + o.upHome, -1),
+      upDistant: plain(up, t + o.upDistant, -1),
+      branchHome: line.at(MINERAL.home, -1),
+      branchDistant: line.at(Math.min(MINERAL.distant, route!.length - 60), -1),
+    },
+    // Beside the Up main, across from where the branch leaves.
+    box: { x: mid.x + side.x * (HALF + 7), z: mid.z + side.z * (HALF + 7), heading: mid.heading },
+  };
+
+  const centreline: NetworkMineral['centreline'] = [];
+  for (let c = 0; c <= route!.length; c += 5) centreline.push({ ...centreAt(route!.pieces, c), y: 0, chainage: c });
+  for (let x = 5; x <= WORKS_LENGTH; x += 5) centreline.push({ ...at(x, 0), chainage: route!.length + x });
+
+  // The ground cut down along all of it, and level over the works.
+  const cuts: Cut[] = [];
+  for (const seg of track.segments) {
+    if (seg.id < firstSeg && seg.name !== lineName) continue;
+    for (let s = 0; s <= seg.length; s += 5) {
+      const p = poseAlong(seg.geometry, Math.min(s, seg.length));
+      cuts.push({ x: p.x, z: p.z, w: CUTTING_HALF_WIDTH });
+    }
+  }
+  for (let x = -20; x <= WORKS_LENGTH + 20; x += 10) for (let z = -40; z <= 30; z += 10) cuts.push({ ...at(x, z), w: 10 });
+
+  // A placeholder for the works till it's built: a brick shed and its chimney beyond the sidings, to the north.
+  const tall = m.kind === 'powerStation' ? 45 : m.kind === 'colliery' ? 30 : 24;
+  const shed = at(MINERAL.loopTo + 110, -28);
+  const buildings: Building[] = [
+    { kind: 'works', x: shed.x, z: shed.z, length: 46, depth: 20, angle: E.heading, height: m.kind === 'powerStation' ? 16 : 10, storeys: 2, roof: 'pitched', material: 'sootyBrick', tint: rng(), stack: { offset: 14, height: tall } },
+  ];
+
+  const along = (s: TrackCursor) => ({ seg: s.openEnd!.seg, s: Math.max(0, track.segment(s.openEnd!.seg).length - 6), dir: 1 as Direction });
+  const places: Place[] = [
+    place(junction, 'junction', t, [
+      { name: 'Down main', at: down(t - 20, 1) },
+      { name: 'Branch', at: layout.sites.branchHome },
+    ]),
+    place(m.name, 'works', t + m.along, [
+      { name: 'Road 1', at: along(road1) },
+      { name: 'Road 2', at: along(road2) },
+      { name: 'Road 3', at: toBuffers(track, road3.openEnd!.seg) },
+      { name: 'Works siding 1', at: toBuffers(track, siding1.openEnd!.seg) },
+      { name: 'Works siding 2', at: toBuffers(track, siding2.openEnd!.seg) },
+    ], m.name),
+  ];
+  return {
+    mineral: { name: m.name, kind: m.kind, junction, chainage: t, layout, description: `main:${placeId(m.name)}`, centreline, works: E },
+    places,
+    buildings,
+    cuts,
   };
 }
 

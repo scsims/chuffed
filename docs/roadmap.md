@@ -479,6 +479,80 @@ These are needed once the world is big enough:
   the player comes near.
 - **Signalmen look only at vehicles on their own segments.**
 
+## Step 10 (W + T): Mineral branches
+
+Single lines that leave the main in the open country between towns and run
+off a few kilometres to a works: a colliery, a power station, a brickworks
+or a quarry. Each seed has two or three, of kinds chosen by the seed. They
+see a few trains a day, and each works has its own small engine.
+
+- **The line.** Single track, worked as *one engine in steam*: the driver
+  carries the branch's train staff, and no other train may be on the branch
+  without it, so there are no signals out on the branch.
+- **The junction**, a single lead: a turnout facing for Down trains off the
+  Down main, and a crossover beyond it to the Up main. A train for the
+  branch from either direction can get in, and one off it can go either way.
+  A small box works it: home signals on both mains and on the branch, and the
+  staff, which the signalman hands over with the road on to the branch and
+  takes back when the train comes off.
+- **The works** at the far end:
+  - exchange sidings, where main-line trips leave empties and pick up loads
+    (or, for a power station, leave loads and pick up empties), with a loop
+    for the trip engine to run round its train;
+  - the works's own sidings beyond, to the screens, the coal stage, the kilns
+    or the crusher;
+  - its buildings and ground, by kind: headgear, winding house, chimney and
+    spoil tip; a power house with tall chimneys and coal stacks; a Hoffmann
+    kiln, its chimney and the clay pit; a quarry face and its crusher.
+- **The works's engine**: a small industrial tank in the works's own colours
+  (the loco session would build it). It moves wagons between the exchange
+  sidings and the works, much as a yard pilot does, with the same "finish it
+  at a stroke" fallback if a move goes wrong.
+- **Traffic.** Trips come on from an end of the line (as the through goods
+  do, so none has to get into a yard against the traffic), run along the
+  main, go up the branch with the staff, swap wagons at the exchange
+  sidings, and go back the way they came. Each carries labelled wagons:
+  private-owner coal wagons, stone hoppers or opens for bricks.
+- **Turns of duty**: working a trip, staff and all; and perhaps the works's
+  engine as a turn of its own.
+- *Split:*
+  - **10a. Lay the branches**: route planning off the country stretches,
+    the single-lead junction and its box, the single line and the works's
+    track, with plain placeholder buildings.
+  - **10b. The works**: buildings and ground for each kind.
+  - **10c. The trips**: in the day's timetable, with the staff kept by the
+    junction box and the swap at the exchange sidings.
+  - **10d. The works's engine**: shunting between exchange and works.
+  - **10e. Turns of duty** on the branches.
+- *10a done:*
+  - `planMinerals` sites two or three junctions on level straights in the
+    open country, each where its course out to the north (the river's to
+    the south) cuts least into the valley side, and each beyond the last's
+    works so their courses can't cross. Each serves a different kind of
+    works. The country's terrain is now planned before the line is laid,
+    to site them.
+  - Each junction is a single lead: P1 and P2 as at the passenger
+    junction, and P3 out beyond the curves bringing the branch's two lines
+    into one. The junction box (`buildJunctionBox` with a `lead`) works P3
+    on lever 10, locked with the branch's routes. Only a train described
+    `main:` and the works's id goes in; at every other junction it's on
+    the main.
+  - `layMineral` lays the single line by the shortest arc, straight and
+    arc out to the works (the easiest curves that keep clear of the main),
+    and the works's track: a run-round loop (Roads 1 and 2) with a dead-end
+    Road 3 beside it, and a works line fanning into two works sidings, all
+    on hand points. A brick shed and chimney stand in for the works.
+  - The terrain cuts the ground down along each branch and levels it over
+    its works (`Terrain.addCuts`), and the fields keep off them.
+  - Each junction and works is a place (the works a new kind, `works`).
+    Nothing runs on the branches yet.
+- **Tests:**
+  - every branch can be run out and back, meeting the junction's points
+    only as the locking allows;
+  - no train is let on to a branch while another holds the staff;
+  - a day's trips swap their wagons and come off on time, with no signal
+    passed at danger.
+
 ## Where to begin
 
 Step 1. It's small, it changes nothing the player relies on, and time

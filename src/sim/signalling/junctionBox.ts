@@ -26,10 +26,15 @@ import { Signalman, type RouteSpec, type SignalmanOptions } from './Signalman';
  *
  * The signalman sets each Down train's route from its description: main or
  * branch.
+ *
+ * At a single lead lever 10 works the lead, where the branch's two lines
+ * become one: the branch Down home needs it normal, the branch Up home
+ * reversed.
  */
 export function junctionBoxSpec(j: DoubleJunction, name: string): SignalBoxSpec {
-  const { facing, trailing } = j.points;
+  const { facing, trailing, lead } = j.points;
   const { sites } = j;
+  const leadFor = (state: 'normal' | 'reverse') => (lead ? [{ lever: 10, state }] : []);
   return {
     name,
     levers: [
@@ -43,7 +48,7 @@ export function junctionBoxSpec(j: DoubleJunction, name: string): SignalBoxSpec 
           { lever: 6, state: 'normal' },
         ],
       },
-      { number: 3, kind: 'stop', name: 'Down branch home', requires: [{ lever: 4, state: 'reverse' }] },
+      { number: 3, kind: 'stop', name: 'Down branch home', requires: [{ lever: 4, state: 'reverse' }, ...leadFor('normal')] },
       { number: 4, kind: 'points', name: `${facing}, facing points`, points: facing },
       { number: 5, kind: 'points', name: `${trailing}, trailing points`, points: trailing },
       {
@@ -53,12 +58,13 @@ export function junctionBoxSpec(j: DoubleJunction, name: string): SignalBoxSpec 
         requires: [
           { lever: 5, state: 'reverse' },
           { lever: 2, state: 'normal' },
+          ...leadFor('reverse'),
         ],
       },
       { number: 7, kind: 'distant', name: 'Branch Up distant', requires: [{ lever: 6, state: 'reverse' }] },
       { number: 8, kind: 'stop', name: 'Up main home', requires: [{ lever: 5, state: 'normal' }] },
       { number: 9, kind: 'distant', name: 'Up main distant', requires: [{ lever: 8, state: 'reverse' }] },
-      { number: 10, kind: 'spare', name: 'Spare' },
+      lead ? { number: 10, kind: 'points', name: `${lead}, lead points`, points: lead } : { number: 10, kind: 'spare', name: 'Spare' },
     ],
     signals: [
       { lever: 1, kind: 'distant', name: 'Down distant', at: sites.downDistant },
@@ -72,8 +78,16 @@ export function junctionBoxSpec(j: DoubleJunction, name: string): SignalBoxSpec 
   };
 }
 
-/** The routes the signalman sets, each when a train for it approaches. */
-export function junctionBoxRoutes(): RouteSpec[] {
+/**
+ * The routes the signalman sets, each when a train for it approaches. At a
+ * passenger junction a train described 'branch' goes to the branch, any
+ * other the main. At a single lead to a works (`branch` its description,
+ * `lead` true) only a train for the works goes in, and the lead's set for
+ * each way.
+ */
+export function junctionBoxRoutes(options: { branch?: string; lead?: boolean } = {}): RouteSpec[] {
+  const lead = (state: 'normal' | 'reverse') => (options.lead ? [{ lever: 10, state }] : []);
+  const works = options.branch !== undefined;
   return [
     {
       name: 'Down main',
@@ -86,25 +100,28 @@ export function junctionBoxRoutes(): RouteSpec[] {
       call: { approach: 1100 },
       clearAhead: 400,
       releaseAfter: 120,
-      via: 'main',
+      // A trip for a works is on the main till its own junction.
+      ...(works ? {} : { via: 'main' }),
     },
     {
       name: 'Down main to the branch',
       entrance: 3,
       levers: [
         { lever: 4, state: 'reverse' },
+        ...lead('normal'),
         { lever: 3, state: 'reverse' },
       ],
       call: { approach: 1100 },
       clearAhead: 400,
       releaseAfter: 120,
-      via: 'branch',
+      via: options.branch ?? 'branch',
     },
     {
       name: 'Branch to the Up main',
       entrance: 6,
       levers: [
         { lever: 5, state: 'reverse' },
+        ...lead('reverse'),
         { lever: 6, state: 'reverse' },
         { lever: 7, state: 'reverse' },
       ],
@@ -127,7 +144,13 @@ export function junctionBoxRoutes(): RouteSpec[] {
   ];
 }
 
-export function buildJunctionBox(railway: Railway, j: DoubleJunction, name: string, options: SignalmanOptions = {}): { box: SignalBox; signalman: Signalman } {
+/**
+ * The box and its signalman. For a single lead to a works, `branch` is the
+ * description of a train for it: 'main:' and the works's id, so that it's
+ * on the main at every other junction.
+ */
+export function buildJunctionBox(railway: Railway, j: DoubleJunction, name: string, options: SignalmanOptions & { branch?: string } = {}): { box: SignalBox; signalman: Signalman } {
   const box = new SignalBox(railway, junctionBoxSpec(j, name));
-  return { box, signalman: new Signalman(box, junctionBoxRoutes(), options) };
+  const { branch, ...rest } = options;
+  return { box, signalman: new Signalman(box, junctionBoxRoutes({ ...(branch !== undefined ? { branch } : {}), lead: j.points.lead !== undefined }), rest) };
 }

@@ -4,7 +4,7 @@ import { generateNetwork, roadOf, SHORT_OF_BUFFERS } from '../../src/world';
 const SEEDS = [1930, 1, 42, 1066];
 
 describe('places on the network', () => {
-  it.each(SEEDS)('lists the terminus, shed, stations, yards, junction and docks, west to east, each once (seed %i)', (seed) => {
+  it.each(SEEDS)('lists the terminus, shed, stations, yards, junctions and docks, west to east, each once (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const kinds = n.places.filter((p) => !p.branch).map((p) => p.kind);
     expect(kinds.filter((k) => k === 'terminus')).toHaveLength(1);
@@ -12,9 +12,10 @@ describe('places on the network', () => {
     expect(kinds.filter((k) => k === 'station')).toHaveLength(n.stations.length);
     expect(kinds.filter((k) => k === 'yard')).toHaveLength(n.yards.length);
     expect(kinds.filter((k) => k === 'docks')).toHaveLength(1);
-    expect(kinds.filter((k) => k === 'junction')).toHaveLength(n.junctions.length);
-    // Each branch has its terminus.
-    expect(n.places.filter((p) => p.branch).map((p) => p.kind)).toEqual(n.branches.map(() => 'terminus'));
+    expect(kinds.filter((k) => k === 'junction')).toHaveLength(n.junctions.length + n.minerals.length);
+    // Each branch has its terminus, each mineral branch its works.
+    expect(n.places.filter((p) => p.branch && p.kind === 'terminus').map((p) => p.branch)).toEqual(n.branches.map((b) => b.name));
+    expect(n.places.filter((p) => p.branch && p.kind === 'works').map((p) => p.branch)).toEqual(n.minerals.map((m) => m.name));
     expect(new Set(n.places.map((p) => p.id)).size).toBe(n.places.length);
     const chainages = n.places.map((p) => p.chainage);
     expect(chainages).toEqual([...chainages].sort((a, b) => a - b));
@@ -38,7 +39,9 @@ describe('places on the network', () => {
 
   it.each(SEEDS)('stands trains on dead-end roads just short of the buffer stops, facing them (seed %i)', (seed) => {
     const n = generateNetwork(seed);
-    const deadEnds = n.places.filter((p) => p.kind !== 'junction').flatMap((p) => p.roads.filter((r) => !/(platform|main)$/.test(r.name)).map((r) => ({ p, r })));
+    // (A works's Roads 1 and 2 are its run-round loop.)
+    const loop = (p: (typeof n.places)[number], name: string) => p.kind === 'works' && /^Road [12]$/.test(name);
+    const deadEnds = n.places.filter((p) => p.kind !== 'junction').flatMap((p) => p.roads.filter((r) => !/(platform|main)$/.test(r.name) && !loop(p, r.name)).map((r) => ({ p, r })));
     expect(deadEnds.length).toBeGreaterThan(10);
     for (const { p, r } of deadEnds) {
       const run = n.track.move(r.at, 100);

@@ -112,10 +112,17 @@ const yards = network.yards.map((y) => ({ name: y.name, layout: y.layout, ...bui
  * description: the timetable's, or for the player's own, the duty's.
  */
 const junctions = network.junctions.map((j) => ({ name: j.name, layout: j.layout, ...buildJunctionBox(railway, j.layout, j.name, { describe: (v) => describeTrain(v) }) }));
+/** Each mineral branch's junction and its box: only a train described for its works goes in. */
+const mineralJunctions = network.minerals.map((m) => ({
+  name: m.junction,
+  layout: m.layout,
+  ...buildJunctionBox(railway, m.layout, m.junction, { describe: (v) => describeTrain(v), branch: m.description }),
+}));
 /** Every box on the line, its signalman, and where it stands. */
 const signalling = [
   ...yards.map((y) => ({ box: y.box, signalman: y.signalman, at: y.layout.box })),
   ...junctions.map((j) => ({ box: j.box, signalman: j.signalman, at: j.layout.box })),
+  ...mineralJunctions.map((j) => ({ box: j.box, signalman: j.signalman, at: j.layout.box })),
 ];
 /** Every box on the line, for working points by their levers. */
 const boxes = signalling.map((s) => s.box);
