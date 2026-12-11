@@ -165,6 +165,23 @@ where neither depends on the other.
 - **Test:** generating the whole town, and generating it tile by tile, give
   identical buildings.
 - The town's look will change on every seed, once. That's expected.
+- *Done:*
+  - `planTown` lays the town out (canal, bridges, districts, every block's
+    frame, the landmarks, and the power line's course) without building
+    anything. `generateCityTile(plan, tx, tz)` builds the blocks whose
+    centres fall in one 320 m tile, and `generateCity` is the plan plus
+    every tile.
+  - District centres are jittered from fixed 370 × 400 m cells, each from
+    its own stream, so a district stays put when the town grows. Each
+    district chooses its landmarks from its own stream, and each block is
+    filled from a stream named for it (its district's cell, its place on
+    that district's grid, and how it was cut to fit).
+  - The gasworks are chosen district by district (more likely the further
+    east), with the easternmost taking one if none does. The power line is
+    planned from the power station's block and each tile clears its own
+    stretch of the wayleave.
+  - The canal, the centre and the heavy works are still chosen across the
+    whole town: the plan is cheap, and it's the filling that will stream.
 
 ## Step 7 (W): Stream the town
 

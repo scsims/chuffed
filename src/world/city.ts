@@ -168,6 +168,8 @@ export interface Gasholder {
 }
 
 export interface District extends Vec2 {
+  /** Its cell on the grid the district centres are jittered from: its name for its random streams. */
+  id: string;
   kind: DistrictKind;
   angle: number;
   /** Stone for tenements and grand buildings in this district. */
@@ -279,9 +281,46 @@ interface Frame {
   length: number;
   depth: number;
   district: number;
+  /** Which district's grid it came from and where on it, and how it was cut to fit: its random stream's name. */
+  id: string;
 }
 
-export function generateCity(options: CityOptions): City {
+/** The town is filled in square tiles this size, m: what's in one depends only on the plan and the blocks within it. */
+export const CITY_TILE = 320;
+
+/**
+ * The town laid out, before anything is built: its canal and bridges, its
+ * districts, every block's frame, and the blocks set aside for landmarks
+ * and the works the whole town has one of. Quick to make; the filling of
+ * the blocks, the slow part, is done a tile at a time from it.
+ */
+export interface TownPlan {
+  seed: number;
+  bounds: Bounds;
+  districts: District[];
+  canal: Canal;
+  bridges: Bridge[];
+  /** What a block is given over to, by its frame's id, where it isn't its district's usual. */
+  special: Map<string, Special>;
+  frames: Frame[];
+  rail: PointField;
+  canalField: PointField;
+  centre: District;
+  /** The power line from the power station, if the town has one. */
+  powerLine: PowerLine | null;
+}
+
+/** Every part of the town contents a tile holds. */
+export type CityTile = Pick<City, 'blocks' | 'buildings' | 'chimneys' | 'gasholders' | 'tanks' | 'allotments' | 'parks' | 'structures' | 'vents'>;
+
+/** A random stream of its own for anything named, from the town's seed: the same wherever and whenever it's asked for. */
+function streamFor(seed: number, name: string): Rng {
+  let h = 2166136261 ^ seed;
+  for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 16777619);
+  return mulberry32(h >>> 0);
+}
+
+export function planTown(options: CityOptions): TownPlan {
   const rng = mulberry32(options.seed);
   const bounds = options.bounds ?? DEFAULT_BOUNDS;
 
@@ -315,9 +354,7 @@ export function generateCity(options: CityOptions): City {
     for (const q of bridgeClearance(bridge, 6, 6)) bridgeField.add(q.x, q.z);
   }
 
-  const districts = placeDistricts(rng, bounds, rail, canalField, line, canal);
-  character = characterField(options.seed);
-  const city: City = { seed: options.seed, bounds, districts, blocks: [], buildings: [], chimneys: [], gasholders: [], tanks: [], allotments: [], parks: [], canal, bridges, structures: [], powerLines: [], vents: [] };
+  const districts = placeDistricts(options.seed, rng, bounds, rail, canalField, line, canal);
 
   const nearestDistrict = (x: number, z: number) => {
     let best = 0;
@@ -343,7 +380,7 @@ export function generateCity(options: CityOptions): City {
     for (let i = -Math.ceil(reach / pitchL); i <= Math.ceil(reach / pitchL); i++) {
       for (let j = -Math.ceil(reach / pitchD); j <= Math.ceil(reach / pitchD); j++) {
         const c = toWorld(d, d.angle, i * pitchL, j * pitchD);
-        const frame: Frame = { x: c.x, z: c.z, angle: d.angle, length: style.blockLength, depth: style.blockDepth, district: di };
+        const frame: Frame = { x: c.x, z: c.z, angle: d.angle, length: style.blockLength, depth: style.blockDepth, district: di, id: `${d.id} ${i},${j}` };
         fitBlock(frame, 0, (f) => {
           const pts = samplePoints(f);
           if (!pts.every((p) => inBounds(p, bounds) && nearestDistrict(p.x, p.z) === di)) return 'outside';
@@ -368,7 +405,7 @@ export function generateCity(options: CityOptions): City {
       for (let j = -Math.ceil(reach / pitchD); j <= Math.ceil(reach / pitchD); j++) {
         const c = toWorld(d, d.angle, i * pitchL, j * pitchD);
         if (!inBounds(c, bounds) || nearestDistrict(c.x, c.z) !== di) continue;
-        const frame: Frame = { x: c.x, z: c.z, angle: d.angle, length: style.blockLength, depth: style.blockDepth, district: di };
+        const frame: Frame = { x: c.x, z: c.z, angle: d.angle, length: style.blockLength, depth: style.blockDepth, district: di, id: `${d.id} ${i},${j} infill` };
         if (placed.has(frame)) continue;
         fitBlock(frame, 0, (f) => {
           const pts = samplePoints(f);
@@ -385,145 +422,211 @@ export function generateCity(options: CityOptions): City {
   });
 
   // Landmarks: one church per residential district, a town hall in the
-  // centre, and a gasworks or two among the industry.
-  const special = new Map<Frame, Special>();
+  // centre. Each district chooses from its own stream.
+  const special = new Map<string, Special>();
   districts.forEach((d, di) => {
     const own = frames.filter((f) => f.district === di);
     if (own.length === 0) return;
+    const drng = streamFor(options.seed, `district ${d.id}`);
     const nearest = own.reduce((a, b) => ((a.x - d.x) ** 2 + (a.z - d.z) ** 2 < (b.x - d.x) ** 2 + (b.z - d.z) ** 2 ? a : b));
-    if (d.kind === 'terraces' || d.kind === 'tenements' || d.kind === 'villas') special.set(nearest, 'church');
-    if (d.kind === 'centre') special.set(nearest, 'townHall');
+    if (d.kind === 'terraces' || d.kind === 'tenements' || d.kind === 'villas') special.set(nearest.id, 'church');
+    if (d.kind === 'centre') special.set(nearest.id, 'townHall');
     if (d.kind !== 'terraces' && d.kind !== 'tenements') return;
     // Where people lived: allotments (by the railway, on land nobody else
     // wanted), a recreation ground, and the baths, picture house, chapel and
     // club the neighbourhood spent its evenings in.
-    const free = own.filter((f) => !special.has(f) && f.length >= 50 && f.depth >= 30);
+    const free = own.filter((f) => !special.has(f.id) && f.length >= 50 && f.depth >= 30);
     const take = (f: Frame | undefined, what: Special) => {
       if (!f) return;
-      special.set(f, what);
+      special.set(f.id, what);
       free.splice(free.indexOf(f), 1);
     };
-    if (free.length > 0 && chance(rng, d.kind === 'terraces' ? 0.9 : 0.5)) {
+    if (free.length > 0 && chance(drng, d.kind === 'terraces' ? 0.9 : 0.5)) {
       take(free.reduce((a, b) => (rail.distance(a.x, a.z, 400) < rail.distance(b.x, b.z, 400) ? a : b)), 'allotments');
     }
-    if (free.length > 3 && chance(rng, 0.75)) take(free[Math.floor(rng() * free.length)], 'park');
+    if (free.length > 3 && chance(drng, 0.75)) take(free[Math.floor(drng() * free.length)], 'park');
     const leisure: Special[] = ['baths', 'cinema', 'chapel', 'club'];
-    for (let n = Math.min(free.length - 2, intRange(rng, 2, 3)); n > 0; n--) {
-      const what = leisure.splice(Math.floor(rng() * leisure.length), 1)[0];
-      if (what) take(free[Math.floor(rng() * free.length)], what);
+    for (let n = Math.min(free.length - 2, intRange(drng, 2, 3)); n > 0; n--) {
+      const what = leisure.splice(Math.floor(drng() * leisure.length), 1)[0];
+      if (what) take(free[Math.floor(drng() * free.length)], what);
     }
   });
   // Gasworks downwind, in the eastern half: nobody wanted to live by one.
-  const bigIndustrial = frames
-    .filter((f) => districts[f.district]!.kind === 'industrial' && f.length >= 100 && f.depth >= 70 && f.x > (bounds.minX + bounds.maxX) / 2)
-    .sort((a, b) => b.x - a.x)
-    .slice(0, 12);
-  for (let n = 0; n < 2 && bigIndustrial.length > 0; n++) {
-    const f = bigIndustrial.splice(Math.floor(rng() * bigIndustrial.length), 1)[0]!;
-    special.set(f, 'gasworks');
+  // Each industrial district there may have one, on a big block of its own,
+  // chosen from its own stream; if none does, the easternmost has one.
+  const middle = (bounds.minX + bounds.maxX) / 2;
+  const big = (f: Frame) => districts[f.district]!.kind === 'industrial' && f.length >= 100 && f.depth >= 70 && f.x > middle && !special.has(f.id);
+  const gasDistricts = districts.map((d, di) => ({ d, own: frames.filter((f) => f.district === di && big(f)) })).filter((g) => g.own.length > 0);
+  let gas = 0;
+  for (const { d, own } of gasDistricts) {
+    const drng = streamFor(options.seed, `gasworks ${d.id}`);
+    if (!chance(drng, 0.1 + 0.25 * ((d.x - middle) / (bounds.maxX - middle)))) continue;
+    special.set(own[Math.floor(drng() * own.length)]!.id, 'gasworks');
+    gas++;
+  }
+  if (gas === 0 && gasDistricts.length > 0) {
+    const { d, own } = gasDistricts.reduce((a, g) => (g.d.x > a.d.x ? g : a));
+    special.set(own[Math.floor(streamFor(options.seed, `gasworks ${d.id}`)() * own.length)]!.id, 'gasworks');
   }
   // Heavy industry, one of each: a power station on the canal for its
   // cooling water, an ironworks on the railway, a colliery out at the edge
   // of the town, and a waterworks pumping station by the canal.
   const centreDistrict = districts.find((d) => d.kind === 'centre') ?? districts[0]!;
-  const heavy = frames.filter((f) => districts[f.district]!.kind === 'industrial' && !special.has(f) && f.length >= 100 && f.depth >= 66);
+  const heavy = frames.filter((f) => districts[f.district]!.kind === 'industrial' && !special.has(f.id) && f.length >= 100 && f.depth >= 66);
   const takeBest = (list: Frame[], score: (f: Frame) => number, what: Special) => {
     if (list.length === 0) return;
     const best = list.reduce((a, f) => (score(f) < score(a) ? f : a));
     list.splice(list.indexOf(best), 1);
-    special.set(best, what);
+    special.set(best.id, what);
   };
   takeBest(heavy, (f) => canalField.distance(f.x, f.z, 600), 'powerStation');
   takeBest(heavy, (f) => rail.distance(f.x, f.z, 600), 'ironworks');
   // The colliery as far out as can be, but not under the power line, which
   // runs from the power station out the way it faces from the centre.
-  const power = [...special].find(([, w]) => w === 'powerStation')?.[0];
+  const powerId = [...special].find(([, w]) => w === 'powerStation')?.[0];
+  const power = frames.find((f) => f.id === powerId);
   const underLine = (f: Frame) =>
     power !== undefined && Math.sign(f.z - centreDistrict.z) === Math.sign(power.z - centreDistrict.z) && Math.abs(f.x - power.x) < 160 + Math.abs(f.z - power.z) * 0.4;
   // Collieries sank their shafts where the coal measures came up under the hills: at the foot of one, if there are any.
   const hillFoot = (f: Frame) => (options.open?.length ? open.distance(f.x, f.z, 3000) : -Math.hypot(f.x - centreDistrict.x, f.z - centreDistrict.z));
   takeBest(heavy, (f) => hillFoot(f) + (underLine(f) ? 1e5 : 0), 'colliery');
   takeBest(
-    frames.filter((f) => !special.has(f) && districts[f.district]!.kind !== 'centre' && f.length >= 50 && f.depth >= 34),
+    frames.filter((f) => !special.has(f.id) && districts[f.district]!.kind !== 'centre' && f.length >= 50 && f.depth >= 34),
     (f) => canalField.distance(f.x, f.z, 600) + (f.x < 0 ? 0 : 200),
     'pumpingStation',
   );
 
-  for (const f of frames) {
+  // The grid carried out from the power station, the way it faces from the
+  // centre: planned now, so each tile can keep its own stretch clear.
+  const powerLine = power
+    ? planPowerLine({ x: power.x, z: power.z, radius: Math.hypot(power.length, power.depth) / 2 - 10 }, centreDistrict, bounds, rail, canalField)
+    : null;
+
+  return { seed: options.seed, bounds, districts, canal, bridges, special, frames, rail, canalField, centre: centreDistrict, powerLine };
+}
+
+/**
+ * Build one tile of the town: the blocks whose centres fall in it, and
+ * everything on them. Each block is filled from its own random stream, so
+ * a tile comes out the same whatever else has been built.
+ */
+export function generateCityTile(plan: TownPlan, tx: number, tz: number): CityTile {
+  character = characterField(plan.seed);
+  const x0 = tx * CITY_TILE;
+  const z0 = tz * CITY_TILE;
+  const tile: CityTile = { blocks: [], buildings: [], chimneys: [], gasholders: [], tanks: [], allotments: [], parks: [], structures: [], vents: [] };
+  // The fill functions add to a city; this one holds just the tile.
+  const city = { ...tile, seed: plan.seed, bounds: plan.bounds, districts: plan.districts, canal: plan.canal, bridges: plan.bridges, powerLines: [] } as City;
+  const { districts, rail, canalField } = plan;
+  for (const f of plan.frames) {
+    if (f.x < x0 || f.x >= x0 + CITY_TILE || f.z < z0 || f.z >= z0 + CITY_TILE) continue;
+    const rng = streamFor(plan.seed, f.id);
     const pts = samplePoints(f);
     const clear = Math.min(...pts.map((p) => Math.min(rail.distance(p.x, p.z, 60) - 4.5, canalField.distance(p.x, p.z, 60) - CANAL_WIDTH / 2 - 1.5)));
     const street = STYLES[districts[f.district]!.kind].street;
     city.blocks.push({ corners: blockCorners(f), district: f.district, road: Math.max(0, Math.min(street / 2 + 0.5, clear)) });
     const d = districts[f.district]!;
     const near = canalField.distance(f.x, f.z, 200) < 160;
-    switch (special.get(f) ?? d.kind) {
-      case 'church':
-        church(rng, f, d, city);
-        break;
-      case 'townHall':
-        townHall(rng, f, d, city);
-        break;
-      case 'allotments':
-        allotments(rng, f, city);
-        break;
-      case 'park':
-        park(f, city);
-        break;
-      case 'baths':
-      case 'cinema':
-      case 'chapel':
-      case 'club': {
-        const from = counts(city);
-        leisure(rng, f, special.get(f) as 'baths' | 'cinema' | 'chapel' | 'club', d, city);
-        // Beside it, shops' back premises and stores, as anywhere in town.
-        fillYards(rng, f, city, from, 'centre');
-        break;
-      }
-      case 'gasworks':
-        gasworks(rng, f, city);
-        break;
-      case 'powerStation':
-        powerStation(rng, f, city);
-        break;
-      case 'ironworks':
-        ironworks(rng, f, city);
-        break;
-      case 'colliery':
-        colliery(rng, f, city);
-        break;
-      case 'pumpingStation':
-        pumpingStation(rng, f, d, city);
-        break;
-      case 'terraces':
-      case 'tenements':
-        if (!mixedIn(rng, f, d, city)) {
-          if (d.kind === 'terraces') terraces(rng, f, city);
-          else tenements(rng, f, d, city);
-        }
-        break;
-      case 'industrial': {
-        const from = counts(city);
-        industrial(rng, f, near, city);
-        fillYards(rng, f, city, from, 'works');
-        break;
-      }
-      case 'centre': {
-        const from = counts(city);
-        centre(rng, f, d, city);
-        fillYards(rng, f, city, from, 'centre');
-        break;
-      }
-      case 'villas':
-        villas(rng, f, d, city);
-        break;
+  switch (plan.special.get(f.id) ?? d.kind) {
+    case 'church':
+      church(rng, f, d, city);
+      break;
+    case 'townHall':
+      townHall(rng, f, d, city);
+      break;
+    case 'allotments':
+      allotments(rng, f, city);
+      break;
+    case 'park':
+      park(f, city);
+      break;
+    case 'baths':
+    case 'cinema':
+    case 'chapel':
+    case 'club': {
+      const from = counts(city);
+      leisure(rng, f, plan.special.get(f.id) as 'baths' | 'cinema' | 'chapel' | 'club', d, city);
+      // Beside it, shops' back premises and stores, as anywhere in town.
+      fillYards(rng, f, city, from, 'centre');
+      break;
     }
+    case 'gasworks':
+      gasworks(rng, f, city);
+      break;
+    case 'powerStation':
+      powerStation(rng, f, city);
+      break;
+    case 'ironworks':
+      ironworks(rng, f, city);
+      break;
+    case 'colliery':
+      colliery(rng, f, city);
+      break;
+    case 'pumpingStation':
+      pumpingStation(rng, f, d, city);
+      break;
+    case 'terraces':
+    case 'tenements':
+      if (!mixedIn(rng, f, d, city)) {
+        if (d.kind === 'terraces') terraces(rng, f, city);
+        else tenements(rng, f, d, city);
+      }
+      break;
+    case 'industrial': {
+      const from = counts(city);
+      industrial(rng, f, near, city);
+      fillYards(rng, f, city, from, 'works');
+      break;
+    }
+    case 'centre': {
+      const from = counts(city);
+      centre(rng, f, d, city);
+      fillYards(rng, f, city, from, 'centre');
+      break;
+    }
+    case 'villas':
+      villas(rng, f, d, city);
+      break;
   }
-  const towers = city.structures.filter((s) => s.kind === 'coolingTower');
-  if (towers.length > 0) {
-    // From the tower on the side away from the centre, so the wires clear its neighbour.
-    const away = towers[0]!.z - centreDistrict.z >= 0 ? 1 : -1;
-    runPowerLine(city, towers.reduce((a, t) => (t.z * away > a.z * away ? t : a)), centreDistrict, rail, canalField);
   }
+  if (plan.powerLine) clearWayleave(city, plan.powerLine);
+  return { blocks: city.blocks, buildings: city.buildings, chimneys: city.chimneys, gasholders: city.gasholders, tanks: city.tanks, allotments: city.allotments, parks: city.parks, structures: city.structures, vents: city.vents };
+}
+
+/** The tiles a town covers, west to east within each row, north row first. */
+export function cityTiles(b: Bounds): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (let tz = Math.floor(b.minZ / CITY_TILE); tz <= Math.floor(b.maxZ / CITY_TILE); tz++) {
+    for (let tx = Math.floor(b.minX / CITY_TILE); tx <= Math.floor(b.maxX / CITY_TILE); tx++) out.push([tx, tz]);
+  }
+  return out;
+}
+
+/** The whole town: its plan, and every tile of it. */
+export function generateCity(options: CityOptions): City {
+  const plan = planTown(options);
+  const city: City = {
+    seed: plan.seed,
+    bounds: plan.bounds,
+    districts: plan.districts,
+    blocks: [],
+    buildings: [],
+    chimneys: [],
+    gasholders: [],
+    tanks: [],
+    allotments: [],
+    parks: [],
+    canal: plan.canal,
+    bridges: plan.bridges,
+    structures: [],
+    powerLines: [],
+    vents: [],
+  };
+  for (const [tx, tz] of cityTiles(plan.bounds)) {
+    const t = generateCityTile(plan, tx, tz);
+    for (const k of Object.keys(t) as Array<keyof CityTile>) (city[k] as unknown[]).push(...(t[k] as unknown[]));
+  }
+  if (plan.powerLine) city.powerLines.push(plan.powerLine);
   return city;
 }
 
@@ -560,15 +663,18 @@ function clearOfRail(canal: Canal, rail: PointField): Canal {
   return longest.length === canal.path.length ? canal : { ...canal, path: longest };
 }
 
-function placeDistricts(rng: Rng, b: Bounds, rail: PointField, canal: PointField, line: Vec2[] | null, canalLine: Canal): District[] {
-  const cols = Math.max(3, Math.round((b.maxX - b.minX) / 370));
-  const rows = 5;
-  const w = (b.maxX - b.minX) / cols;
-  const h = (b.maxZ - b.minZ) / rows;
-  const seeds: Vec2[] = [];
-  for (let i = 0; i < cols; i++) {
-    for (let j = 0; j < rows; j++) {
-      seeds.push({ x: b.minX + (i + 0.5 + range(rng, -0.3, 0.3)) * w, z: b.minZ + (j + 0.5 + range(rng, -0.3, 0.3)) * h });
+/** The size of a cell of the grid the district centres are jittered from, m: fixed in the world, not fitted to the town. */
+const DISTRICT_CELL = { x: 370, z: 400 };
+
+function placeDistricts(seed: number, rng: Rng, b: Bounds, rail: PointField, canal: PointField, line: Vec2[] | null, canalLine: Canal): District[] {
+  // One centre in each cell the town touches, jittered from its own stream,
+  // so a district's place doesn't hang on how big the town is.
+  const seeds: Array<Vec2 & { id: string; rng: Rng }> = [];
+  for (let i = Math.floor(b.minX / DISTRICT_CELL.x); i <= Math.floor((b.maxX - 1) / DISTRICT_CELL.x); i++) {
+    for (let j = Math.floor(b.minZ / DISTRICT_CELL.z); j <= Math.floor((b.maxZ - 1) / DISTRICT_CELL.z); j++) {
+      const id = `${i},${j}`;
+      const crng = streamFor(seed, `cell ${id}`);
+      seeds.push({ id, rng: crng, x: (i + 0.5 + range(crng, -0.3, 0.3)) * DISTRICT_CELL.x, z: (j + 0.5 + range(crng, -0.3, 0.3)) * DISTRICT_CELL.z });
     }
   }
   // The centre: west of the yard, by the canal.
@@ -584,6 +690,7 @@ function placeDistricts(rng: Rng, b: Bounds, rail: PointField, canal: PointField
   const centres = new Set([centre, ...(Math.hypot(second.x - centre.x, second.z - centre.z) < 480 ? [second] : [])]);
 
   return seeds.map((s) => {
+    const rng = s.rng;
     const byLine = Math.min(rail.distance(s.x, s.z, 600), canal.distance(s.x, s.z, 600));
     const fromCentre = Math.hypot(s.x - centre.x, s.z - centre.z);
     // 0 at the west edge, 1 at the east: the prevailing wind is westerly, so
@@ -603,7 +710,7 @@ function placeDistricts(rng: Rng, b: Bounds, rail: PointField, canal: PointField
     const along = line ? headingAlong(line, s.x) : 0;
     const angle = byLine < 260 ? along + range(rng, -0.06, 0.06) : range(rng, -0.4, 0.4);
     const stone: Material = kind === 'tenements' ? pick(rng, ['redSandstone', 'blondSandstone'] as const) : pick(rng, ['stone', 'redSandstone'] as const);
-    return { ...s, kind, angle, stone };
+    return { id: s.id, x: s.x, z: s.z, kind, angle, stone };
   });
 }
 
@@ -730,7 +837,7 @@ function fitBlock(f: Frame, depth: number, test: (f: Frame) => 'ok' | 'outside' 
   const shift = (half + gap) / 2;
   return [-1, 1].flatMap((sign) => {
     const c = alongLength ? toWorld(f, f.angle, sign * shift, 0) : toWorld(f, f.angle, 0, sign * shift);
-    const child: Frame = { ...f, x: c.x, z: c.z, length: alongLength ? half : f.length, depth: alongLength ? f.depth : half };
+    const child: Frame = { ...f, id: `${f.id}/${sign < 0 ? 'a' : 'b'}`, x: c.x, z: c.z, length: alongLength ? half : f.length, depth: alongLength ? f.depth : half };
     return fitBlock(child, depth + 1, test);
   });
 }
@@ -1371,8 +1478,8 @@ function pumpingStation(rng: Rng, f: Frame, d: District, city: City): void {
  * out to the nearer edge of the town and on beyond it. The wayleave is kept
  * clear: whatever stood under the wires was never built.
  */
-function runPowerLine(city: City, from: Structure, centre: Vec2, rail: PointField, canal: PointField): void {
-  const b = city.bounds;
+/** The power line's course, from the power station out across the town's edge, clear of the railway and canal. */
+function planPowerLine(from: Vec2 & { radius: number }, centre: Vec2, b: Bounds, rail: PointField, canal: PointField): PowerLine | null {
   // Away from the centre, towards the nearer of north or south.
   const dz = from.z - centre.z >= 0 ? 1 : -1;
   const edge = dz > 0 ? b.maxZ + 400 : b.minZ - 400;
@@ -1386,10 +1493,13 @@ function runPowerLine(city: City, from: Structure, centre: Vec2, rail: PointFiel
     for (let k = 0; k < 10 && (rail.near(p.x, p.z, 14) || canal.near(p.x, p.z, 14)); k++) p = { x: p.x + Math.cos(heading) * 12, z: p.z + Math.sin(heading) * 12 };
     pylons.push({ ...p, angle: heading });
   }
-  if (pylons.length < 2) return;
-  const line: PowerLine = { pylons, height: 30 };
-  city.powerLines.push(line);
-  // Clear the wayleave: nothing tall within the swing of the wires, nothing at all at the pylons' feet.
+  if (pylons.length < 2) return null;
+  return { pylons, height: 30 };
+}
+
+/** Clear the power line's wayleave in what's built:: nothing tall within the swing of the wires, nothing at all at the pylons' feet. */
+function clearWayleave(city: CityTile, line: PowerLine): void {
+  const { pylons } = line;
   const near = (p: Vec2, reach: number) => {
     for (let i = 0; i < pylons.length - 1; i++) {
       const a = pylons[i]!;

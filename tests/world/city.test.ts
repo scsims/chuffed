@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildSmallYard } from '../../src/sim';
-import { CANAL_CLEARANCE, generateCity, generateNetwork, PointField, RAIL_CLEARANCE, sampleTrack, type Building, type City, type Vec2 } from '../../src/world';
+import { CANAL_CLEARANCE, cityTiles, generateCity, generateCityTile, planTown, generateNetwork, PointField, RAIL_CLEARANCE, sampleTrack, type Building, type City, type Vec2 } from '../../src/world';
 
 const rail = sampleTrack(buildSmallYard().track);
 const cache = new Map<number, City>();
@@ -203,6 +203,24 @@ describe('city generator', () => {
     const bounds = (city.bounds.maxX - city.bounds.minX) * (city.bounds.maxZ - city.bounds.minZ);
     expect(area / bounds).toBeGreaterThan(0.45);
   });
+
+  it('builds each tile the same on its own as in the whole town, in any order', () => {
+    const whole = cityFor(1930);
+    const plan = planTown({ seed: 1930, rail });
+    const tiles = cityTiles(plan.bounds);
+    const reversed = [...tiles].reverse().map(([tx, tz]) => ({ key: `${tx},${tz}`, tile: generateCityTile(plan, tx, tz) }));
+    const byKey = new Map(reversed.map((t) => [t.key, t.tile]));
+    const buildings = tiles.flatMap(([tx, tz]) => byKey.get(`${tx},${tz}`)!.buildings);
+    expect(JSON.stringify(buildings)).toBe(JSON.stringify(whole.buildings));
+    const blocks = tiles.flatMap(([tx, tz]) => byKey.get(`${tx},${tz}`)!.blocks);
+    expect(JSON.stringify(blocks)).toBe(JSON.stringify(whole.blocks));
+    // A tile's district centres don't move when the town is drawn bigger.
+    const bigger = planTown({ seed: 1930, rail, bounds: { minX: -1300, maxX: 1300 + 370 * 2, minZ: -1000, maxZ: 1000 } });
+    for (const d of plan.districts.filter((d) => d.x < 900)) {
+      const same = bigger.districts.find((e) => e.id === d.id)!;
+      expect([same.x, same.z]).toEqual([d.x, d.z]);
+    }
+  }, 20_000);
 
   it('is quick enough to build at load', () => {
     const t0 = performance.now();
