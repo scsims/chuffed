@@ -1,12 +1,17 @@
 import { PSI } from '../units';
 import { SHOVELFUL, type SteamLocomotive } from './SteamLocomotive';
 
+/** The least fire he lets her have, kg per unit of grate (`grateScale`): about two-thirds of the thinnest he'd fire to. */
+const BED = 75;
+
 /**
  * A steady, competent fireman, as an assist for players who only want to
  * drive and as a reliable crew for tests. He fires little and often to a
  * fire thickness that follows the work being done, keeps the water between
  * half and three-quarters of a glass, and tries not to blow off or make
- * smoke in the yard.
+ * smoke in the yard. Near blowing off he holds back, but never lets the
+ * fire burn down below a bed it can come back from: on a long easy run a
+ * fire left alone burns away, and the steam goes with it.
  */
 export class AutoFireman {
   /** Steam demand smoothed over the last half minute or so, kg/s. */
@@ -28,8 +33,11 @@ export class AutoFireman {
     // Fire to the work, but hold off just short of blowing off.
     const target = (110 + 150 * Math.min(1, this.demand / engine.grateScale)) * engine.grateScale;
     const holdOff = gauge > set - 4 * PSI || (nearBlowingOff && !working);
-    if (this.shovelfulsToGo === 0 && engine.fireMass < target - SHOVELFUL && engine.green < 15 && !holdOff) {
-      this.shovelfulsToGo = Math.min(4, Math.ceil((target - engine.fireMass) / SHOVELFUL));
+    const bed = BED * engine.grateScale;
+    if (this.shovelfulsToGo === 0 && engine.green < 15) {
+      if (engine.fireMass < target - SHOVELFUL && !holdOff) this.shovelfulsToGo = Math.min(4, Math.ceil((target - engine.fireMass) / SHOVELFUL));
+      // Holding off or not, the bed's kept up: a shovelful or two at a time.
+      else if (engine.fireMass < bed) this.shovelfulsToGo = Math.min(2, Math.ceil((bed - engine.fireMass) / SHOVELFUL));
     }
     if (this.shovelfulsToGo > 0) {
       f.fireholeDoor = true;

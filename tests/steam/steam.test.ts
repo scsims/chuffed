@@ -3,6 +3,7 @@ import {
   admissionFactor,
   AutoFireman,
   BRAKE_VAN_20T,
+  FOWLER_4F,
   hf,
   JINTY,
   LBF,
@@ -197,4 +198,33 @@ describe('a day’s work', () => {
     expect(e.plugMelted).toBe(false);
     expect(events.filter((x) => x.type === 'coupling-broken')).toEqual([]);
   });
+  it('with the auto-fireman, keeps a fire on her through a long easy run on the level, and her steam with it', () => {
+    // A light trip behind a 4F at 25 mph, the regulator barely open: the fire mustn't burn away while she's near blowing off.
+    const track = new Track();
+    startAt(track, 0, 0).straight(30000);
+    const railway = new Railway(track);
+    const rake = railway.placeRake({ seg: 0, s: 20, dir: 1 }, [BRAKE_VAN_20T, ...Array.from({ length: 12 }, () => OPEN_WAGON_12T), FOWLER_4F.tender!, FOWLER_4F]);
+    const loco = rake.at(-1)!;
+    const e = loco.engine!;
+    loco.autoFireman = new AutoFireman();
+    const c = loco.controls!;
+    c.reverser = 0.5;
+    let integral = 0;
+    let lowest = Infinity;
+    let thinnest = Infinity;
+    const dt = 1 / 30;
+    for (let t = 0; t < 25 * 60; t += dt) {
+      const error = 11 - loco.velocity;
+      integral = Math.min(Math.max(integral + error * dt * 0.05, 0), 1);
+      c.regulator = Math.min(1, Math.max(0, 0.3 * error + integral));
+      railway.step(dt);
+      if (t > 120) {
+        lowest = Math.min(lowest, e.pressureGauge);
+        thinnest = Math.min(thinnest, e.fireMass);
+      }
+    }
+    expect(thinnest).toBeGreaterThan(60 * e.grateScale);
+    expect(lowest).toBeGreaterThan(140 * PSI);
+    expect(loco.velocity).toBeGreaterThan(10);
+  }, 120_000);
 });
