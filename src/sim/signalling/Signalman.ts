@@ -132,7 +132,8 @@ export class Signalman {
   }
 
   /** Ask for a route, as a whistle or an approaching train would. Returns false if refused. */
-  request(route: RouteSpec): boolean {
+  /** Set a route, if he can. `by`: the train asking for it, if one whistled. */
+  request(route: RouteSpec, by?: Set<Vehicle>): boolean {
     if (this.active.some((a) => a.spec === route)) {
       const off = this.box.lever(route.entrance).state === 'reverse';
       this.say(off ? `You've got the road for ${route.name}.` : `Hold on, I'm setting ${route.name}.`);
@@ -140,7 +141,13 @@ export class Signalman {
     }
     for (const other of [...this.active]) {
       if (!this.conflicts(route, other)) continue;
-      if (this.pathVehicles(other.spec.entrance, other.spec.releaseAfter).length > 0) {
+      // Held while a train's on it: cleared for one standing at its signal, about to start; past its first signal
+      // with others still off ahead of it; or anywhere near the start of it.
+      const waiting = !other.used && this.nearestInRear(other.spec.entrance, STANDING_REACH, () => true, false) !== null;
+      // (A train stopped part-way to work, asking for another road, gives up its own.)
+      const ownTrain = by !== undefined && this.pathVehicles(other.spec.entrance, other.spec.clearAhead).some((v) => by.has(v));
+      const running = !ownTrain && other.used && other.spec.levers.some((l) => this.box.lever(l.lever).kind !== 'points' && this.box.lever(l.lever).state === 'reverse');
+      if (waiting || running || this.pathVehicles(other.spec.entrance, other.spec.releaseAfter).length > 0) {
         this.say(`You'll have to wait for ${route.name}: ${other.spec.name} is occupied.`);
         return false;
       }
@@ -229,7 +236,7 @@ export class Signalman {
       const better = !best || d! < best.distance - 0.01 || (Math.abs(d! - best.distance) <= 0.01 && route.via !== undefined && best.route.via === undefined);
       if (d !== null && better) best = { route, distance: d };
     }
-    if (best) this.request(best.route);
+    if (best) this.request(best.route, train);
   }
 
   private watchApproaches(): void {

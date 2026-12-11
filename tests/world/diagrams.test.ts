@@ -36,9 +36,10 @@ describe('the generated day', () => {
       const wagons = g.formation.filter((v) => v.for);
       expect(wagons.at(-1)!.for).toBe(calls[0]!.place);
       expect(wagons[0]!.for).toBe(calls.at(-1)!.place);
-      // Only a Down goods refuges, after putting off wagons at the same yard, and comes out later.
+      // A refuge follows the call at the same yard, and the goods comes out later: never at a Down goods's last yard.
       for (const r of g.calls.filter(refuge)) {
-        expect(g.id[0]).toBe('D');
+        const w = r.work[0]!;
+        expect(w.type === 'refuge' && w.over !== undefined).toBe(g.id[0] === 'U');
         const at = g.calls.indexOf(r);
         expect(g.calls[at - 1]!.place).toBe(r.place);
         expect(r.depart! - r.arrive!).toBeGreaterThan(0);

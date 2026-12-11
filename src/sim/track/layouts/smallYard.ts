@@ -76,7 +76,16 @@ export interface SignalSites {
    * Where there's a crossover from the Down main to the Up: the ground disc
    * on the Down beyond it, for setting back over it on to the Up.
    */
-  crossover?: { disc: TrackPosition };
+  crossover?: {
+    disc: TrackPosition;
+    /**
+     * Where there's room on the Down main beyond the crossover for a whole
+     * goods: the disc on the Up main for setting back over it, short of its
+     * Up end, and the length of the way from that disc to the toe of the
+     * Down end, m.
+     */
+    up?: { disc: TrackPosition; over: number };
+  };
 }
 
 export interface SmallYard {

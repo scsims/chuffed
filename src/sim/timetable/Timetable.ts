@@ -81,7 +81,10 @@ export class Timetable {
   /** The description of the train a vehicle is part of, for the signalmen; none if it isn't a timetabled train's, or runs on the main. */
   routeOf(v: Vehicle): string | undefined {
     const r = this.running.find((x) => x.vehicles.includes(v));
-    return r && describeRunning(r.train.route, this.railway.coupledSet(v).includes(r.vehicles.at(-1)!));
+    if (!r) return undefined;
+    // Coming out of a refuge to cross back over: shunting, not away yet.
+    if (r.refuge?.shunting) return 'main:cross';
+    return describeRunning(r.train.route, this.railway.coupledSet(v).includes(r.vehicles.at(-1)!));
   }
 
   /** The next trains due on, soonest first. */

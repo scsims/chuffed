@@ -83,8 +83,10 @@ const CROSSOVER = (() => {
   const { radius, length } = YARD_TURNOUT;
   const alpha = length / radius;
   const diagonal = (TRACK_SPACING - 2 * radius * (1 - Math.cos(alpha))) / Math.sin(alpha);
-  return { down: 45, diagonal, span: 2 * radius * Math.sin(alpha) + diagonal * Math.cos(alpha), discBeyond: 8 };
+  return { down: 45, diagonal, span: 2 * radius * Math.sin(alpha) + diagonal * Math.cos(alpha), discBeyond: 8, upDiscShort: 4, path: 2 * length + diagonal };
 })();
+/** The Down starter on the line's yards, m beyond the junction's toe: room for the longest goods between it and the crossover. */
+const DOWN_STARTER_OUT = 260;
 /** The level straight a yard stands on: up to its junction, and on past the crossover. */
 const YARD_STRAIGHT = YARD_LENGTH_BEFORE_TOE + 70;
 const STATION_STRAIGHT = 260;
@@ -736,7 +738,15 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     const pre = initials(l.name);
     layout.junction.crossover = { down: `${pre} P7`, up: `${pre} P8` };
     // The disc stands on the Down a little beyond the crossover, facing an engine setting back.
-    layout.sites.crossover = { disc: down(toe + CROSSOVER.down + CROSSOVER.discBeyond, -1) };
+    // And one on the Up, short of the crossover's Up end, for an Up goods setting back over it on
+    // to the Down main, to go into the yard out of the way of faster trains.
+    const upEnd = toe + CROSSOVER.down - CROSSOVER.span;
+    layout.sites.crossover = {
+      disc: down(toe + CROSSOVER.down + CROSSOVER.discBeyond, -1),
+      up: { disc: up(upEnd - CROSSOVER.upDiscShort, 1), over: CROSSOVER.upDiscShort + CROSSOVER.path },
+    };
+    // The Down starter well out, so a whole goods can stand on the Down main beyond the crossover.
+    layout.sites.downStarter = down(toe + DOWN_STARTER_OUT, 1);
     layout.sites.up = {
       distant: up(toe + UP_SIGNAL_OFFSETS.distant, -1),
       home: up(toe + UP_SIGNAL_OFFSETS.home, -1),

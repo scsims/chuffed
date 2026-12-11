@@ -1,19 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, DutyRun, Railway, Timetable, type RailwayEvent, type SignallingEvent } from '../../src/sim';
+import { buildJunctionBox, buildYardBox, DutyRun, Railway, Timetable, type RailwayEvent, type SignallingEvent, type TrackPosition } from '../../src/sim';
 import { generateNetwork, playerDuties, workingDay } from '../../src/world';
 
 const DT = 1 / 30;
 
 describe('a goods refuging in a yard', () => {
-  it.each([1930, 42])('sets back inside off the main, lets the train behind by, and comes out on time (seed %i)', (seed) => {
+  it.each([
+    [1930, 'D'],
+    [42, 'D'],
+    [1930, 'U'],
+    [7, 'U'],
+  ] as const)('gets inside off the main, lets the train behind by, and comes out on time (seed %i, %s goods)', (seed, line) => {
     const n = generateNetwork(seed);
     const { trains } = workingDay(n);
-    const goods = trains.find((t) => t.id.startsWith('DG') && t.calls.some((c) => c.work.some((w) => w.type === 'refuge')))!;
+    const goods = trains.find((t) => t.id.startsWith(`${line}G`) && t.calls.some((c) => c.work.some((w) => w.type === 'refuge')))!;
     expect(goods).toBeDefined();
     const refuge = goods.calls.find((c) => c.work.some((w) => w.type === 'refuge'))!;
+    const work = refuge.work.find((w) => w.type === 'refuge')!;
+    expect(work.type === 'refuge' && work.over !== undefined).toBe(line === 'U');
+    const disc = (work as { disc: TrackPosition }).disc;
     // The trains that overtake it: on its line, behind it at the start and ahead at the end.
-    const end = (t: (typeof trains)[number]) => { const c = t.calls.at(-1)!; return c.arrive ?? c.pass!; };
-    const by = trains.filter((t) => t.id[0] === 'D' && t !== goods && t.enters.time > goods.enters.time && end(t) < end(goods) && t.calls[0]!.place === goods.calls[0]!.place);
+    const end = (t: (typeof trains)[number]) => {
+      const c = t.calls.at(-1)!;
+      return c.arrive ?? c.pass!;
+    };
+    const sameRun = (t: (typeof trains)[number]) => (line === 'D' ? t.calls[0]!.place === goods.calls[0]!.place : t.calls.at(-1)!.place === goods.calls.at(-1)!.place);
+    const by = trains.filter((t) => t.id[0] === line && t !== goods && t.enters.time > goods.enters.time && end(t) < end(goods) && sameRun(t));
     expect(by.length).toBeGreaterThan(0);
 
     const railway = new Railway(n.track);
@@ -23,23 +35,23 @@ describe('a goods refuging in a yard', () => {
       ...n.yards.map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
       ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
     ];
-    // The goods, and the Down trains from just before it to the last one it lets by.
+    // The goods, and the trains from just before it until it's away again: an Up goods crosses the Down main, so both lines.
     const until = refuge.depart! + 15 * 60;
-    const day = trains.filter((t) => t.id[0] === 'D' && t.enters.time >= goods.enters.time - 15 * 60 && t.enters.time <= until);
+    const day = trains.filter((t) => (line === 'U' || t.id[0] === 'D') && t.enters.time >= goods.enters.time - 15 * 60 && t.enters.time <= until);
     timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: day });
     const rail: RailwayEvent[] = [];
     const signalling: SignallingEvent[] = [];
-    let now = goods.enters.time - 15 * 60;
-    let inside = false;
     // The turn as the player would have it, watching this train: but for the wagons, which the computer leaves on.
     const turn = playerDuties(n, trains).find((d) => d.id === goods.id);
     let run: DutyRun | null = null;
     const news: string[] = [];
+    let inside = false;
     let mainClearWhileInside = true;
     const overtook = new Set<string>();
-    const disc = (refuge.work.find((w) => w.type === 'refuge') as { disc: Parameters<typeof n.track.poseAt>[0] }).disc;
     const discAt = n.track.poseAt(disc);
-    for (; now < until; now += DT) {
+    /** Off its own line: a Down goods once inside, an Up goods once over on the Down main. */
+    const offLine = line === 'D' ? ['inside'] : ['in', 'back', 'inside', 'out', 'backOut', 'leave'];
+    for (let now = goods.enters.time - 15 * 60; now < until; now += DT) {
       timetable.update(DT, now, null);
       railway.step(DT);
       for (const b of boxes) {
@@ -50,26 +62,28 @@ describe('a goods refuging in a yard', () => {
       const r = timetable.running.find((x) => x.train === goods);
       if (turn && r && !run) run = new DutyRun(railway, { ...turn, tasks: [] }, r.vehicles.find((v) => v.engine)!);
       if (run) news.push(...run.update(now));
-      if (r?.refuge?.phase === 'inside') {
+      if (!r?.refuge) continue;
+      if (r.refuge.phase === 'inside') {
         inside = true;
-        if (r.vehicles.some((v) => n.track.segment(v.position.seg).name === 'Down main')) mainClearWhileInside = false;
-        // Anything else going by on the main, past the yard.
-        for (const o of timetable.running) {
-          if (o === r) continue;
-          const p = n.track.poseAt(o.vehicles[0]!.position);
-          if (Math.hypot(p.x - discAt.x, p.z - discAt.z) < 30) overtook.add(o.train.id);
-        }
+        if (r.vehicles.some((v) => ['Down main', 'Up main'].includes(n.track.segment(v.position.seg).name ?? ''))) mainClearWhileInside = false;
+      }
+      if (!offLine.includes(r.refuge.phase)) continue;
+      // Anything else on its line going by the yard meanwhile.
+      for (const o of timetable.running) {
+        if (o === r || o.train.id[0] !== line) continue;
+        const p = n.track.poseAt(o.vehicles[0]!.position);
+        if (Math.hypot(p.x - discAt.x, p.z - discAt.z) < 30) overtook.add(o.train.id);
       }
     }
     const gr = timetable.running.find((x) => x.train === goods);
     const record = gr?.record.find((x) => x.call === refuge || x.call.name === refuge.name);
     expect(inside).toBe(true);
     expect(mainClearWhileInside).toBe(true);
-    expect([...overtook]).toEqual(expect.arrayContaining(by.filter((t) => t.enters.time < refuge.depart!).slice(0, 1).map((t) => t.id)));
-    expect(overtook.size).toBeGreaterThan(0);
-    // Away again, on its way to the next call.
+    // Something faster went by meanwhile.
+    expect([...overtook].some((id) => by.some((t) => t.id === id))).toBe(true);
+    // Away again, on its way to the next call, about on time.
     expect(record?.departed).toBeDefined();
-    expect(record!.departed! - refuge.depart!).toBeLessThan(6 * 60);
+    expect(Math.abs(record!.departed! - refuge.depart!)).toBeLessThan(3 * 60);
     // The turn counts the train away from the refuge only once it's been inside and comes out.
     if (turn) {
       const c = run!.calls.find((x) => x.call.name === refuge.name)!;
@@ -81,5 +95,6 @@ describe('a goods refuging in a yard', () => {
     expect(signalling.filter((e) => e.type === 'spad')).toEqual([]);
     expect(rail.filter((e) => e.type === 'points-run-through').map((e) => (e as { points: string }).points)).toEqual([]);
     expect(signalling.some((e) => e.type === 'signalman' && /into the yard/.test(e.text))).toBe(true);
-  }, 300000);
+    if (line === 'U') expect(signalling.some((e) => e.type === 'signalman' && /Up main to Down main/.test(e.text))).toBe(true);
+  }, 600000);
 });

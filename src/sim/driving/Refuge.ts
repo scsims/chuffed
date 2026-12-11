@@ -6,31 +6,54 @@ import type { TrackPosition } from '../track/Track';
 
 /**
  * A computer goods driver's moves into a yard and out again, to let faster
- * trains by: standing on the main beyond the yard's points, he whistles at
+ * trains by. Then the train's ordinary driver takes it on.
+ *
+ * A Down goods stands on the main beyond the yard's points: he whistles at
  * the disc for the road in, sets back into the headshunt until his engine
  * is past the exit signal, waits there for his time, then whistles at the
- * exit signal for the road out. Then the train's ordinary driver takes it
- * on.
+ * exit signal for the road out.
+ *
+ * An Up goods stands on the Up main beyond the crossover: he whistles at
+ * the Up disc and sets back over it on to the Down main, whistles at the
+ * yard's disc and runs into the headshunt engine first. At his time he
+ * sets back out on to the Down main beyond the crossover's disc, and
+ * whistles there to go over on to the Up and away.
  */
 
 type RefugeWork = Extract<Work, { type: 'refuge' }>;
+type Phase = 'over' | 'crossing' | 'in' | 'back' | 'inside' | 'out' | 'backOut' | 'leave' | 'done';
+interface Placed {
+  box: SignalBox;
+  signal: SignalSpec;
+}
 
-/** Speed setting back, m/s, and how often he whistles again for a signal that stays on, s. */
-const SET_BACK = 1.8;
+/** Speed setting back or shunting, m/s, and how often he whistles again for a signal that stays on, s. */
+const SHUNT = 1.8;
 const WHISTLE_AGAIN = 20;
-/** He stops with the engine this far past the exit signal, m. */
+/** The last vehicle in stops this far past the exit signal, m. */
 const PAST_EXIT = 12;
 /** And this short of anything the leading vehicle comes up to, m. */
 const SHORT_OF = 6;
-/** How long before his time he asks for the road out, s. */
-const ASK_BEFORE = 2 * 60;
+/** How long before his time he asks for the road out, s: an Up goods has further to go, back over the crossover. */
+const ASK_BEFORE = { down: 2 * 60, up: 6 * 60 };
+/**
+ * Over the crossover, the engine stops this far past the crossover's disc,
+ * standing across it, but clear of the crossover's toe 8 m on (m); coming
+ * out, this far short of it.
+ */
+const ACROSS_DISC = 5;
+const SHORT_OF_DISC = 5;
 
 export class Refuge {
-  phase: 'in' | 'back' | 'inside' | 'out' | 'done' = 'in';
+  phase: Phase;
   private readonly engine: Vehicle;
-  private readonly disc: { box: SignalBox; signal: SignalSpec } | null;
-  private readonly exit: { box: SignalBox; signal: SignalSpec } | null;
+  private readonly disc: Placed | null;
+  private readonly exit: Placed | null;
+  private readonly overDisc: Placed | null;
+  private readonly back: Placed | null;
   private whistleAt = 0;
+  /** How long she's stood with steam on, s: he opens up more till she moves. */
+  private stalled = 0;
   private time = 0;
 
   constructor(
@@ -42,7 +65,8 @@ export class Refuge {
     boxes: SignalBox[],
   ) {
     this.engine = train.find((v) => v.engine)!;
-    const find = (at: TrackPosition) => {
+    const find = (at: TrackPosition | undefined) => {
+      if (!at) return null;
       for (const box of boxes) {
         const signal = box.signals.find((s) => s.at.seg === at.seg && Math.abs(s.at.s - at.s) < 0.01);
         if (signal) return { box, signal };
@@ -51,6 +75,9 @@ export class Refuge {
     };
     this.disc = find(work.disc);
     this.exit = find(work.exit);
+    this.overDisc = find(work.over?.disc);
+    this.back = find(work.over?.back);
+    this.phase = work.over ? 'over' : 'in';
     // The hand points by the headshunt: he sets them himself, as a goods guard would.
     railway.track.setPoints(work.points, 'reverse');
   }
@@ -59,36 +86,67 @@ export class Refuge {
     return this.phase === 'done';
   }
 
+  /** Whether he's to be described to the signalmen as coming out to cross over: an Up goods out of the yard to the crossover. */
+  get shunting(): boolean {
+    return this.phase === 'out' || this.phase === 'backOut' ? this.work.over !== undefined : false;
+  }
+
   update(dt: number, now: GameTime): void {
     this.time += dt;
-    const c = this.engine.controls!;
-    c.whistle = false;
+    this.engine.controls!.whistle = false;
+    const up = this.work.over !== undefined;
     switch (this.phase) {
+      case 'over':
+        this.stand();
+        if (this.off(this.overDisc)) this.phase = 'crossing';
+        else this.ask();
+        return;
+      case 'crossing': {
+        // Back over on to the Down main, till the engine stands just past the crossover's disc.
+        const left = Math.min(this.frontPast(this.back) - ACROSS_DISC, this.roomBehind());
+        if (left <= 0) this.stopThen('in');
+        else this.drive(-this.easing(left));
+        return;
+      }
       case 'in':
         this.stand();
         if (this.off(this.disc)) this.phase = 'back';
         else this.ask();
         return;
       case 'back': {
-        const left = this.pastExit();
-        const lead = this.train.at(-1)!;
-        const room = this.railway.neighbourAt(lead, 'rear', 40)?.gap ?? Infinity;
-        if (left <= 0 || room < SHORT_OF) {
-          this.stand();
-          if (Math.abs(this.engine.velocity) < 0.05) this.phase = 'inside';
-          return;
-        }
-        this.drive(-Math.min(SET_BACK, Math.max(0.5, 0.25 * Math.min(left, room - SHORT_OF))));
+        // Into the headshunt: a Down goods setting back, an Up goods engine first, till the last vehicle in is well past the exit signal.
+        const last = up ? this.train.at(-1)! : this.engine;
+        const left = this.inPast(last);
+        const lead = up ? this.engine : this.train.at(-1)!;
+        const room = this.railway.neighbourAt(lead, up ? 'front' : 'rear', 40)?.gap ?? Infinity;
+        if (left <= 0 || room < SHORT_OF) this.stopThen('inside');
+        else this.drive((up ? 1 : -1) * this.easing(Math.min(left, room - SHORT_OF)));
         return;
       }
       case 'inside':
         this.stand();
-        if (now >= this.depart - ASK_BEFORE) this.phase = 'out';
+        if (now >= this.depart - (up ? ASK_BEFORE.up : ASK_BEFORE.down)) this.phase = 'out';
         return;
       case 'out':
         this.stand();
-        // Asked in good time, but away at his time and not before.
         if (!this.off(this.exit)) this.ask();
+        else if (up) this.phase = 'backOut';
+        // Asked in good time, but away at his time and not before.
+        else if (now >= this.depart) this.phase = 'done';
+        return;
+      case 'backOut': {
+        // Out on to the Down main, till the engine's clear beyond the crossover's disc.
+        const left = this.frontPast(this.back) + SHORT_OF_DISC;
+        const room = this.roomBehind();
+        if (left <= 0) this.stopThen('leave');
+        // Something in the way: wait for it to go.
+        else if (room <= 0) this.stand();
+        else this.drive(-this.easing(Math.min(left, room)));
+        return;
+      }
+      case 'leave':
+        this.stand();
+        if (!this.off(this.back)) this.ask();
         else if (now >= this.depart) this.phase = 'done';
         return;
       case 'done':
@@ -96,17 +154,42 @@ export class Refuge {
     }
   }
 
-  /** How much further back the engine has to go to be past the exit signal by enough, m. */
-  private pastExit(): number {
-    if (!this.exit) return 0;
-    const e = this.railway.track.poseAt(this.exit.signal.at);
-    const p = this.railway.track.poseAt(this.engine.position);
-    // Along the way the exit signal faces (out of the yard): the engine is to be behind it.
-    const along = (p.x - e.x) * Math.cos(e.heading) + (p.z - e.z) * Math.sin(e.heading);
-    return along + PAST_EXIT + this.engine.halfLength;
+  /** Room behind the train setting back, short of anything there, m. */
+  private roomBehind(): number {
+    return (this.railway.neighbourAt(this.train.at(-1)!, 'rear', 60)?.gap ?? Infinity) - SHORT_OF;
   }
 
-  private off(s: { box: SignalBox; signal: SignalSpec } | null): boolean {
+  /** Slow for the last few metres, creeping the last two. */
+  private easing(left: number): number {
+    return Math.min(SHUNT, Math.max(left < 2 ? 0.3 : 0.5, 0.2 * left));
+  }
+
+  private stopThen(next: Phase): void {
+    this.stand();
+    if (Math.abs(this.engine.velocity) < 0.05) this.phase = next;
+  }
+
+  /** How far a signal's along-line coordinate of a point is: positive beyond it (the way it faces), m. */
+  private along(s: Placed, at: TrackPosition): number {
+    const e = this.railway.track.poseAt(s.signal.at);
+    const p = this.railway.track.poseAt(at);
+    return (p.x - e.x) * Math.cos(e.heading) + (p.z - e.z) * Math.sin(e.heading);
+  }
+
+  /** How far the engine's leading end is beyond a signal, m. */
+  private frontPast(s: Placed | null): number {
+    if (!s) return 0;
+    return this.along(s, this.engine.position) + this.engine.halfLength;
+  }
+
+  /** How much further a vehicle has to go to be past the exit signal by enough, inwards, m. */
+  private inPast(v: Vehicle): number {
+    if (!this.exit) return 0;
+    // The exit signal faces out of the yard: inside is behind it.
+    return this.along(this.exit, v.position) + PAST_EXIT + v.halfLength;
+  }
+
+  private off(s: Placed | null): boolean {
     return s === null || s.box.isOff(s.signal);
   }
 
@@ -128,9 +211,11 @@ export class Refuge {
   private drive(speed: number): void {
     const c = this.engine.controls!;
     const v = this.engine.velocity;
-    c.reverser = Math.sign(speed) * 0.75;
     const short = Math.sign(speed) * (speed - v);
-    c.regulator = short > 0.3 ? Math.min(0.5, 0.15 + short * 0.2) : 0;
+    this.stalled = Math.abs(v) < 0.1 && short > 0.3 ? this.stalled + 1 / 30 : 0;
+    // Full gear and more regulator to get a heavy train on the move.
+    c.reverser = Math.sign(speed) * (this.stalled > 0 || Math.abs(v) < 0.5 ? 1 : 0.75);
+    c.regulator = short > 0.3 ? Math.min(1, Math.min(0.5, 0.15 + short * 0.2) + this.stalled * 0.05) : 0;
     c.brake = short < -0.4 ? Math.min(1, 0.3 + Math.abs(v) * 0.3) : 0;
   }
 }

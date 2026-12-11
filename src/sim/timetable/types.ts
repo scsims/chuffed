@@ -27,8 +27,20 @@ export type Work =
    * hand points `points`, segment `headshunt`) until the engine is past the
    * exit signal (`exit`), and at the departure time whistle there to come
    * out.
+   *
+   * An Up goods (`over`) first sets back over the crossover on to the Down
+   * main by the Up disc (`over.disc`), then runs forward into the yard by
+   * the disc, engine first; and at its time sets back out on to the Down
+   * main beyond the crossover's disc (`over.back`), and over on to the Up.
    */
-  | { type: 'refuge'; disc: TrackPosition; exit: TrackPosition; headshunt: SegmentId; points: string };
+  | {
+      type: 'refuge';
+      disc: TrackPosition;
+      exit: TrackPosition;
+      headshunt: SegmentId;
+      points: string;
+      over?: { disc: TrackPosition; back: TrackPosition };
+    };
 
 export interface Call {
   /** The place's id and name. */

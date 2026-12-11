@@ -402,6 +402,29 @@ where neither depends on the other.
       run through, no signal passed at danger.
     - A train is described `main:pick-up` only while its engine is off it.
       Made up, it goes by the main, so a refuging train gets the starter.
+  - Up goods refuge too, so they run by day where the timetable has room
+    (not on every seed: where Up stoppers run half-hourly, a long stretch
+    between yards may never fit, and the Up goods run late in the evening).
+    The yards lie on the Down side, so an Up goods:
+    - stands on the Up main beyond the Up starter, its van short of a new
+      disc (lever 14, "Up main to Down main"), and sets back over the
+      crossover on to the Down main, the engine stopping just past the
+      crossover's disc, standing across it;
+    - whistles at the yard's disc and runs into the headshunt engine first;
+    - at its time sets back out on to the Down main (a new exit route for a
+      train described `main:cross`, given only with the Down main clear to
+      the starter), and whistles at the crossover's disc to go over on to
+      the Up and away.
+    - The Down starter on the line's yards now stands 260 m out, so a whole
+      goods can stand between it and the crossover. The yard box's exit
+      route is held till the train's past the starter.
+    - The pathing keeps a yard to one goods at a time, and has an Up goods
+      cross the Down main only between Down trains.
+  - The signalman no longer cancels a route under a train: one cleared for
+    a train standing at its signal, or one a train has entered with signals
+    still off ahead of it, is held, unless that train itself asks for
+    another road. Before, a following train's approach could put a starter
+    back in front of an express, or swing the crossover under a goods.
 
 ## Step 9 (W): Scale safeguards
 

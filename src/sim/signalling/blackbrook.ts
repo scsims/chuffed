@@ -121,7 +121,19 @@ export function yardBoxSpec(yard: SmallYard, name = 'Blackbrook Sidings'): Signa
                       { lever: 3, state: 'normal' },
                     ],
                   },
-                  { number: 14, kind: 'spare', name: 'Spare' },
+                  sites.crossover?.up
+                    ? {
+                        number: 14,
+                        kind: 'shunt',
+                        name: 'Up main to Down main disc',
+                        requires: [
+                          { lever: 11, state: 'reverse' },
+                          { lever: 12, state: 'reverse' },
+                          { lever: 2, state: 'normal' },
+                          { lever: 3, state: 'normal' },
+                        ],
+                      }
+                    : { number: 14, kind: 'spare', name: 'Spare' },
                 ] satisfies LeverSpec[])
               : ([{ number: 11, kind: 'spare', name: 'Spare' }] satisfies LeverSpec[])),
           ] satisfies LeverSpec[])
@@ -155,14 +167,49 @@ export function yardBoxSpec(yard: SmallYard, name = 'Blackbrook Sidings'): Signa
               at: sites.crossover.disc,
               appliesWhen: { points: cross.down, setting: 'reverse' },
             },
+            ...(sites.crossover.up
+              ? [
+                  {
+                    lever: 14,
+                    kind: 'shunt' as const,
+                    name: 'Up main to Down main disc',
+                    at: sites.crossover.up.disc,
+                    appliesWhen: { points: cross.up, setting: 'reverse' as const },
+                  },
+                ]
+              : []),
           ] satisfies SignalSpec[])
         : []),
     ],
   };
 }
 
-export function yardBoxRoutes(withUp = false, withCrossover = false): RouteSpec[] {
+/**
+ * The yard box's routes. `upOver`: where an Up goods can set back over the
+ * crossover on to the Down main, the way from the Up disc to the toe of the
+ * crossover's Down end, m. `toStarter`: from the yard exit signal to the
+ * Down starter, m.
+ */
+export function yardBoxRoutes(withUp = false, withCrossover = false, upOver?: number, toStarter = 310): RouteSpec[] {
   return [
+    ...(withUp && withCrossover && upOver !== undefined
+      ? [
+          {
+            // An Up goods, standing on the Up main beyond the crossover, sets back over it on to the Down main, to go
+            // into the yard. The points back once it's clear of the Down end.
+            name: 'Up main to Down main',
+            entrance: 14,
+            levers: [
+              { lever: 11, state: 'reverse' as const },
+              { lever: 12, state: 'reverse' as const },
+              { lever: 14, state: 'reverse' as const },
+            ],
+            call: 'whistle' as const,
+            clearAhead: upOver + 220,
+            releaseAfter: upOver + 2,
+          },
+        ]
+      : []),
     ...(withUp && withCrossover
       ? [
           {
@@ -214,6 +261,25 @@ export function yardBoxRoutes(withUp = false, withCrossover = false): RouteSpec[
       releaseAfter: PICK_UP_CLEAR,
       via: 'main:pick-up',
     },
+    ...(upOver !== undefined
+      ? [
+          {
+            // An Up goods out of a refuge, setting back on to the Down main to cross back over on to the Up: the
+            // exit signal only once the Down main's clear up to the starter, and the points back once it's clear.
+            name: 'Yard to Down main, to cross over',
+            entrance: 7,
+            levers: [
+              { lever: 5, state: 'reverse' as const },
+              { lever: 6, state: 'reverse' as const },
+              { lever: 7, state: 'reverse' as const },
+            ],
+            call: 'whistle' as const,
+            clearAhead: toStarter - 10,
+            releaseAfter: PICK_UP_CLEAR,
+            via: 'main:cross',
+          },
+        ]
+      : []),
     {
       name: 'Yard to Down main',
       entrance: 7,
@@ -224,8 +290,9 @@ export function yardBoxRoutes(withUp = false, withCrossover = false): RouteSpec[
         { lever: 7, state: 'reverse' },
       ],
       call: 'whistle',
-      clearAhead: 450,
-      releaseAfter: 200,
+      // Clear well beyond the starter; held till the train's past it.
+      clearAhead: toStarter + 140,
+      releaseAfter: Math.max(200, toStarter + 15),
     },
     {
       name: 'Down main into the yard',
@@ -260,7 +327,10 @@ export function yardBoxRoutes(withUp = false, withCrossover = false): RouteSpec[
 export function buildYardBox(railway: Railway, yard: SmallYard, name?: string, options: SignalmanOptions = {}): { box: SignalBox; signalman: Signalman } {
   const box = new SignalBox(railway, yardBoxSpec(yard, name));
   const crossover = yard.sites.up !== undefined && yard.sites.crossover !== undefined && yard.junction.crossover !== undefined;
-  return { box, signalman: new Signalman(box, yardBoxRoutes(yard.sites.up !== undefined, crossover), options) };
+  const exit = railway.track.poseAt(yard.sites.yardExit);
+  const starter = railway.track.poseAt(yard.sites.downStarter);
+  const toStarter = Math.hypot(starter.x - exit.x, starter.z - exit.z);
+  return { box, signalman: new Signalman(box, yardBoxRoutes(yard.sites.up !== undefined, crossover, yard.sites.crossover?.up?.over, toStarter), options) };
 }
 
 /** The box for the stand-alone yard in the tests. */
