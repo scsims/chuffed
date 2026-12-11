@@ -1,0 +1,82 @@
+import { engineAtFront, engineLabel, type ConsistItem, type GameTime, type TimetabledTrain, type VehicleSpec } from '../sim';
+import type { Network } from './network';
+
+/**
+ * Engine diagrams: the day's work for each engine, as the shed planned it.
+ * An engine that brings a train in to a terminus runs round its coaches and
+ * takes them out again on the next train of its kind after a turnround; one
+ * that runs off the east end of the line, to the rest of the railway, comes
+ * back on a later train from there. Engines start the day off shed as
+ * they're first wanted.
+ *
+ * Each train's formation is then its diagram's: the same engine, and for a
+ * passenger train the same set of coaches, turned end for end each trip
+ * (the engine having run round them), so the engine that brings the 13.15 in
+ * is the one seen taking the 14.00 out.
+ */
+
+export interface Diagram {
+  /** 'Turn 3'. */
+  id: string;
+  engine: string;
+  spec: VehicleSpec;
+  /** The trains it works, in order, by id. */
+  trains: string[];
+}
+
+/** Time at a terminus between arriving and leaving again: run round, water, clean the fire, s. */
+const TURNROUND = 30 * 60;
+/** Beyond the east end, the run on to wherever it's going, turnround, and back, s. */
+const AWAY = 50 * 60;
+
+/** The engine and its tender, at the front of a formation. */
+const engineEnd = (c: ConsistItem) => !!c.spec.traction || c.label.startsWith('LMS tender');
+
+/** Trains whose engines can be swapped between: the classes the shed puts on each kind. */
+const group = (t: TimetabledTrain) => (t.kind === 'stopping' ? 'stopping' : t.kind);
+
+export function planDiagrams(trains: TimetabledTrain[], network: Network): Diagram[] {
+  const termini = new Set(network.places.filter((p) => p.kind === 'terminus').map((p) => p.id));
+  /** Where a train starts and ends: a terminus, or the east end. */
+  const startOf = (t: TimetabledTrain) => t.enters.place ?? 'east';
+  const endOf = (t: TimetabledTrain) => {
+    const last = t.calls.at(-1)!;
+    return termini.has(last.place) && last.arrive !== undefined ? last.place : 'east';
+  };
+  const lastTime = (t: TimetabledTrain): GameTime => {
+    const c = t.calls.at(-1)!;
+    return c.arrive ?? c.pass ?? c.depart ?? t.enters.time;
+  };
+
+  const diagrams: Array<Diagram & { set: ConsistItem[]; free: { at: string; from: GameTime } }> = [];
+  const used = new Set<string>();
+  for (const t of [...trains].sort((a, b) => a.enters.time - b.enters.time)) {
+    const at = startOf(t);
+    // The engine that's waited longest there, of the right kind.
+    const ready = diagrams
+      .filter((d) => d.free.at === at && d.free.from <= t.enters.time && group(trains.find((x) => x.id === d.trains[0])!) === group(t))
+      .sort((a, b) => a.free.from - b.free.from)[0];
+    let d = ready;
+    if (!d) {
+      // A fresh engine off shed: the class the train was made up with, numbered so no two share a number.
+      const engine = t.formation.find((c) => c.spec.traction)!;
+      let label = engine.label;
+      for (let n = 0; used.has(label); n++) label = engineLabel(engine.spec, n);
+      used.add(label);
+      // The set, front first (the engine's end first).
+      const set = t.formation.filter((c) => !engineEnd(c)).reverse();
+      d = { id: `Turn ${diagrams.length + 1}`, engine: label, spec: engine.spec, trains: [], set, free: { at, from: 0 } };
+      diagrams.push(d);
+    } else if (t.kind !== 'goods') {
+      // Run round: the set turned end for end.
+      d.set = [...d.set].reverse();
+    }
+    d.trains.push(t.id);
+    // A goods's wagons are its own: only the engine is the diagram's.
+    const set = t.kind === 'goods' ? t.formation.filter((c) => !engineEnd(c)) : [...d.set].reverse();
+    t.formation = [...set, ...engineAtFront(d.spec, d.engine)];
+    const end = endOf(t);
+    d.free = { at: end, from: lastTime(t) + (end === 'east' ? AWAY : TURNROUND) };
+  }
+  return diagrams.map(({ id, engine, spec, trains: ids }) => ({ id, engine, spec, trains: ids }));
+}

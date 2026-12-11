@@ -98,7 +98,7 @@ export class Timetable {
         this.events.push({ type: 'cancelled', train: t });
         continue;
       }
-      if (unseen(this.railway.track.poseAt(t.enters.at)) && this.clear(t.enters.at)) {
+      if (unseen(this.railway.track.poseAt(t.enters.at)) && this.clear(t.enters.at) && !this.engineBusy(t)) {
         this.waiting.splice(this.waiting.indexOf(t), 1);
         this.start(t);
       }
@@ -148,6 +148,15 @@ export class Timetable {
     };
     this.running.push(r);
     this.events.push({ type: 'appeared', train: r });
+  }
+
+  /**
+   * The train's engine is still on the railway, on the train it worked in
+   * before (by its diagram) and not yet gone: it can't be in two places.
+   */
+  private engineBusy(t: TimetabledTrain): boolean {
+    const labels = new Set(t.formation.filter((c) => c.spec.traction).map((c) => c.label));
+    return this.railway.vehicles.some((v) => labels.has(v.label));
   }
 
   /** No vehicle near where a train would come on. */

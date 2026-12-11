@@ -521,7 +521,8 @@ const gameClock = new GameClock(duty.bookOn);
 /** The day's working timetable, from the time play starts: the stopping trains, expresses and parcels. */
 const traffic = new Timetable(railway, {
   boxes,
-  trains: day.filter((t) => t.enters.time >= gameClock.time - 5 * 60 && t.id !== duty.train?.id),
+  // The player's engine's other trains in its diagram are left out: she's the player's for the day.
+  trains: day.filter((t) => t.enters.time >= gameClock.time - 5 * 60 && t.id !== duty.train?.id && !t.formation.some((c) => c.label === duty.engine)),
 });
 
 // ---- The map of the line ------------------------------------------------------

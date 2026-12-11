@@ -10,8 +10,12 @@ describe('turns of duty', () => {
     const duties = playerDuties(n, dayTimetable(n));
     // A Down and an Up stopper, the Down express, and the branch train, from the early afternoon.
     expect(duties.map((d) => d.id.replace(/\d+$/, ''))).toEqual(['pilot', 'DS', 'US', 'DE', 'DB']);
-    expect(duties.slice(1).map((d) => d.id.slice(2))).toEqual(['1330', '1315', duties[3]!.id.slice(2), '1435']);
-    expect(Number(duties[3]!.id.slice(2))).toBeGreaterThanOrEqual(1315);
+    // Each the first of its kind from its time: within the hour, as every pattern runs stoppers and branch trains at least
+    // hourly; the express within two, as some run every other hour between the peaks.
+    for (const [d, after, within] of [[duties[1]!, 1315, 100], [duties[2]!, 1315, 100], [duties[3]!, 1315, 200], [duties[4]!, 1400, 100]] as const) {
+      expect(Number(d.id.slice(2))).toBeGreaterThanOrEqual(after);
+      expect(Number(d.id.slice(2))).toBeLessThan(after + within);
+    }
     const branch = duties.at(-1)!;
     expect(branch.train!.route).toBe('branch');
     expect(branch.summary).toContain(n.junctions[0]!.name);

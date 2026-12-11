@@ -319,6 +319,31 @@ where neither depends on the other.
     35,000 trees and 27 farms. A tile takes 3 ms to lay out on average,
     10 ms at worst.
   - Not done: lanes, so the farms stand alone in their fields.
+- *8d done* (`dayTimetable.ts`, `diagrams.ts`):
+  - `planPattern(seed)` picks the day's shape: stoppers every 30 or 60
+    minutes (half-hourly in the peaks), at minutes past the hour from the
+    seed; expresses hourly, or hourly only in the peaks and every other hour
+    between; two or three goods each way. Branch trains and parcels keep
+    their places relative to the stoppers.
+  - Pick-up goods (`goodsTrain`) leave from the terminus or come on from the
+    east and call at every yard, standing on the main alongside it (new
+    'Down main' and 'Up main' roads on each yard place). Wagons are labelled
+    `for` their yard, those for the first call next to the engine, and each
+    call books a `detach` of that many. Each goods takes the first path
+    from the time it wants that keeps 4 minutes clear of every train on its
+    line at every place and never passes one, with goods 40 minutes apart.
+    There are no loops to put a goods inside, so in practice they all run at
+    night (about 03.00–04.20 and after 23.30).
+  - `planDiagrams` chains the trains into engine turns. An engine bringing
+    a train in to a terminus runs round and takes the next train of its kind
+    out after 30 minutes. One running off the east end comes back on a later
+    train from there after 50 minutes. A passenger set stays with its
+    engine, turned each trip. Seed 1930 has 17 engines for about 130 trains.
+  - The runner won't bring a train on while its engine is still on the
+    railway, and the player's engine's other trains are left out of the day.
+  - Not done: computer goods don't put their wagons off (the detach is
+    booked only), and goods can't be put inside a yard to let a passenger
+    train by.
 
 ## Step 9 (W): Scale safeguards
 

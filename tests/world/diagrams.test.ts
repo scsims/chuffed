@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+import { generateNetwork, workingDay } from '../../src/world';
+
+describe('the generated day', () => {
+  it.each([1930, 42, 7])('is the same each time from the same seed, in one of the patterns (seed %i)', (seed) => {
+    const n = generateNetwork(seed);
+    const a = workingDay(n);
+    const b = workingDay(n);
+    expect(a.pattern).toEqual(b.pattern);
+    expect(a.trains.map((t) => [t.id, t.formation.map((c) => c.label)])).toEqual(b.trains.map((t) => [t.id, t.formation.map((c) => c.label)]));
+    expect([30, 60]).toContain(a.pattern.stoppers);
+  });
+
+  it('differs between seeds', () => {
+    const days = [1930, 42, 7, 1].map((s) => workingDay(generateNetwork(s)).pattern);
+    expect(new Set(days.map((p) => JSON.stringify(p))).size).toBeGreaterThan(1);
+  });
+
+  it.each([1930, 42])('paths each goods clear of every other train, calling at the yards with wagons labelled for each (seed %i)', (seed) => {
+    const n = generateNetwork(seed);
+    const { trains } = workingDay(n);
+    const goods = trains.filter((t) => t.kind === 'goods');
+    expect(goods.length).toBeGreaterThanOrEqual(4);
+    const yards = n.places.filter((p) => p.kind === 'yard').map((p) => p.id);
+    for (const g of goods) {
+      const calls = g.calls.filter((c) => c.arrive !== undefined && yards.includes(c.place));
+      expect(calls.length).toBe(yards.length);
+      for (const c of calls) {
+        const count = g.formation.filter((v) => v.for === c.place).length;
+        expect(count).toBeGreaterThanOrEqual(2);
+        expect(c.work).toEqual([{ type: 'detach', vehicles: 'front', count, road: 'Road 1' }]);
+      }
+      // Those for the first call next to the engine (the formation is listed rear first).
+      const wagons = g.formation.filter((v) => v.for);
+      expect(wagons.at(-1)!.for).toBe(calls[0]!.place);
+      expect(wagons[0]!.for).toBe(calls.at(-1)!.place);
+      // Never within four minutes of another train on its line at any place they share, nor passing one.
+      const line = g.id[0];
+      for (const o of trains.filter((t) => t !== g && t.id[0] === line)) {
+        let order = 0;
+        for (const c of g.calls) {
+          const oc = o.calls.find((x) => x.place === c.place);
+          if (!oc) continue;
+          for (const [mine, theirs] of [
+            [c.arrive ?? c.pass, oc.arrive ?? oc.pass],
+            [c.depart ?? c.pass, oc.depart ?? oc.pass],
+          ]) {
+            if (mine === undefined || theirs === undefined) continue;
+            expect(Math.abs(mine - theirs)).toBeGreaterThanOrEqual(4 * 60);
+            const s = Math.sign(mine - theirs);
+            if (order) expect(s).toBe(order);
+            order = s;
+          }
+        }
+      }
+    }
+  });
+
+  it.each([1930, 42])('works every train by a diagram: one engine to a train, never in two places, turning round in time (seed %i)', (seed) => {
+    const n = generateNetwork(seed);
+    const { trains, diagrams } = workingDay(n);
+    const byId = new Map(trains.map((t) => [t.id, t]));
+    expect(diagrams.flatMap((d) => d.trains).sort()).toEqual(trains.map((t) => t.id).sort());
+    expect(new Set(diagrams.map((d) => d.engine)).size).toBe(diagrams.length);
+    // Far fewer engines than trains: they come back for more.
+    expect(diagrams.length).toBeLessThan(trains.length / 4);
+    for (const d of diagrams) {
+      let free = -Infinity;
+      let where: string | null = null;
+      for (const id of d.trains) {
+        const t = byId.get(id)!;
+        expect(t.formation.filter((c) => c.spec.traction).map((c) => c.label)).toEqual([d.engine]);
+        expect(t.enters.time).toBeGreaterThanOrEqual(free);
+        // It starts where the last one left it.
+        if (where) expect(t.enters.place ?? 'east').toBe(where);
+        const last = t.calls.at(-1)!;
+        const terminus = n.places.find((p) => p.id === last.place)?.kind === 'terminus' && last.arrive !== undefined;
+        where = terminus ? last.place : 'east';
+        free = (last.arrive ?? last.pass ?? 0) + 20 * 60;
+      }
+    }
+    // A passenger set stays with its engine, turned each trip.
+    const busy = diagrams.find((d) => byId.get(d.trains[0]!)!.kind === 'stopping' && d.trains.length >= 3)!;
+    const [a, b] = busy.trains.map((id) => byId.get(id)!.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender')).map((c) => c.label));
+    expect(b).toEqual([...a!].reverse());
+  });
+});

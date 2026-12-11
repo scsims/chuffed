@@ -761,6 +761,9 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     ...networkYards.map((y) => place(`${y.name} Sidings`, 'yard', yards.find((f) => f.name === y.name)!.toe, [
       ...y.layout.roadSegments.map((seg, i) => ({ name: `Road ${i + 1}`, at: toBuffers(track, seg) })),
       { name: 'Headshunt', at: toBuffers(track, y.layout.headshunt) },
+      // Where a goods calling on its way stands on the main, its front just past the yard's points.
+      { name: 'Down main', at: down(yards.find((f) => f.name === y.name)!.toe + 140, 1) },
+      { name: 'Up main', at: up(yards.find((f) => f.name === y.name)!.toe - 40, -1) },
     ])),
     place(`${docks.name} Docks`, 'docks', dockFeature.c0, [
       { name: 'North quay', at: toBuffers(track, docks.quays.north) },

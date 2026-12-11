@@ -30,11 +30,15 @@ describe('places on the network', () => {
         expect(n.track.segment(at.seg).name).toBe(p.branch ? `Platform ${line === 'Down' ? 1 : 2}` : `${line} main`);
       }
     }
+    // A goods calls at a yard on the main, alongside it.
+    for (const p of n.places.filter((x) => x.kind === 'yard')) {
+      for (const line of ['Down', 'Up'] as const) expect(n.track.segment(roadOf(p, `${line} main`).at.seg).name).toBe(`${line} main`);
+    }
   });
 
   it.each(SEEDS)('stands trains on dead-end roads just short of the buffer stops, facing them (seed %i)', (seed) => {
     const n = generateNetwork(seed);
-    const deadEnds = n.places.filter((p) => p.kind !== 'junction').flatMap((p) => p.roads.filter((r) => !/platform$/.test(r.name)).map((r) => ({ p, r })));
+    const deadEnds = n.places.filter((p) => p.kind !== 'junction').flatMap((p) => p.roads.filter((r) => !/(platform|main)$/.test(r.name)).map((r) => ({ p, r })));
     expect(deadEnds.length).toBeGreaterThan(10);
     for (const { p, r } of deadEnds) {
       const run = n.track.move(r.at, 100);
