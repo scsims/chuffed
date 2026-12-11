@@ -21,15 +21,29 @@ import { Signalman, type RouteSpec } from './Signalman';
  * far end of the frame:
  *
  *     8    red     Up starter                   –
- *     9    red     Up home                      –
+ *     9    red     Up home                      12 normal
  *    10    yellow  Up distant                   8, 9 reversed
- *    11    white   Spare
+ *
+ * and where there's a crossover from the Down main to the Up beyond the
+ * junction (so an engine leaving the yard can go back west), its two ends
+ * and the disc for setting back over it:
+ *
+ *    11    black   Crossover, Down end          –
+ *    12    black   Crossover, Up end            11 reversed
+ *    13    red     Disc: Down main to Up main   11, 12 reversed; 2, 3 normal
+ *    14    white   Spare
+ *
+ * The Down home and starter need the crossover's Down end normal, the Up
+ * home its Up end, so no train on the main can run through it set over.
  *
  * T6 lies open (to the trap siding) with lever 6 normal, so nothing can run
  * out of the yard on to the main unless the connection is set for it.
  */
 export function yardBoxSpec(yard: SmallYard, name = 'Blackbrook Sidings'): SignalBoxSpec {
   const { sites, junction } = yard;
+  const cross = sites.up && sites.crossover ? junction.crossover : undefined;
+  /** A main-line signal locked at danger while the crossover end on its lever is set over. */
+  const crossed = (lever: number) => (cross ? [{ lever, state: 'normal' as const }] : []);
   return {
     name,
     levers: [
@@ -42,8 +56,8 @@ export function yardBoxSpec(yard: SmallYard, name = 'Blackbrook Sidings'): Signa
           { lever: 3, state: 'reverse' },
         ],
       },
-      { number: 2, kind: 'stop', name: 'Down home', requires: [{ lever: 5, state: 'normal' }] },
-      { number: 3, kind: 'stop', name: 'Down starter', requires: [{ lever: 4, state: 'normal' }] },
+      { number: 2, kind: 'stop', name: 'Down home', requires: [{ lever: 5, state: 'normal' }, ...crossed(11)] },
+      { number: 3, kind: 'stop', name: 'Down starter', requires: [{ lever: 4, state: 'normal' }, ...crossed(11)] },
       {
         number: 4,
         kind: 'shunt',
@@ -77,7 +91,7 @@ export function yardBoxSpec(yard: SmallYard, name = 'Blackbrook Sidings'): Signa
       ...(sites.up
         ? ([
             { number: 8, kind: 'stop', name: 'Up starter' },
-            { number: 9, kind: 'stop', name: 'Up home' },
+            { number: 9, kind: 'stop', name: 'Up home', requires: crossed(12) },
             {
               number: 10,
               kind: 'distant',
@@ -87,7 +101,24 @@ export function yardBoxSpec(yard: SmallYard, name = 'Blackbrook Sidings'): Signa
                 { lever: 9, state: 'reverse' },
               ],
             },
-            { number: 11, kind: 'spare', name: 'Spare' },
+            ...(cross
+              ? ([
+                  { number: 11, kind: 'points', name: 'Crossover, Down end', points: cross.down },
+                  { number: 12, kind: 'points', name: 'Crossover, Up end', points: cross.up, requires: [{ lever: 11, state: 'reverse' }] },
+                  {
+                    number: 13,
+                    kind: 'shunt',
+                    name: 'Down main to Up main disc',
+                    requires: [
+                      { lever: 11, state: 'reverse' },
+                      { lever: 12, state: 'reverse' },
+                      { lever: 2, state: 'normal' },
+                      { lever: 3, state: 'normal' },
+                    ],
+                  },
+                  { number: 14, kind: 'spare', name: 'Spare' },
+                ] satisfies LeverSpec[])
+              : ([{ number: 11, kind: 'spare', name: 'Spare' }] satisfies LeverSpec[])),
           ] satisfies LeverSpec[])
         : ([{ number: 8, kind: 'spare', name: 'Spare' }] satisfies LeverSpec[])),
     ],
@@ -110,18 +141,49 @@ export function yardBoxSpec(yard: SmallYard, name = 'Blackbrook Sidings'): Signa
             { lever: 8, kind: 'stop', name: 'Up starter', at: sites.up.starter },
           ] satisfies SignalSpec[])
         : []),
+      ...(cross && sites.crossover
+        ? ([
+            {
+              lever: 13,
+              kind: 'shunt',
+              name: 'Down main to Up main disc',
+              at: sites.crossover.disc,
+              appliesWhen: { points: cross.down, setting: 'reverse' },
+            },
+          ] satisfies SignalSpec[])
+        : []),
     ],
   };
 }
 
-export function yardBoxRoutes(withUp = false): RouteSpec[] {
+export function yardBoxRoutes(withUp = false, withCrossover = false): RouteSpec[] {
   return [
+    ...(withUp && withCrossover
+      ? [
+          {
+            // An engine out of the yard, standing on the Down main beyond the
+            // crossover, sets back over it on to the Up and away west.
+            name: 'Down main to Up main',
+            entrance: 13,
+            levers: [
+              { lever: 11, state: 'reverse' as const },
+              { lever: 12, state: 'reverse' as const },
+              { lever: 8, state: 'reverse' as const },
+              { lever: 13, state: 'reverse' as const },
+            ],
+            call: 'whistle' as const,
+            clearAhead: 450,
+            releaseAfter: 120,
+          },
+        ]
+      : []),
     ...(withUp
       ? [
           {
             name: 'Up main through',
             entrance: 9,
             levers: [
+              ...(withCrossover ? [{ lever: 12, state: 'normal' as const }] : []),
               { lever: 8, state: 'reverse' as const },
               { lever: 9, state: 'reverse' as const },
               { lever: 10, state: 'reverse' as const },
@@ -162,6 +224,7 @@ export function yardBoxRoutes(withUp = false): RouteSpec[] {
       entrance: 2,
       levers: [
         { lever: 5, state: 'normal' },
+        ...(withCrossover ? [{ lever: 11, state: 'normal' as const }] : []),
         { lever: 3, state: 'reverse' },
         { lever: 2, state: 'reverse' },
         { lever: 1, state: 'reverse' },
@@ -175,7 +238,8 @@ export function yardBoxRoutes(withUp = false): RouteSpec[] {
 
 export function buildYardBox(railway: Railway, yard: SmallYard, name?: string): { box: SignalBox; signalman: Signalman } {
   const box = new SignalBox(railway, yardBoxSpec(yard, name));
-  return { box, signalman: new Signalman(box, yardBoxRoutes(yard.sites.up !== undefined)) };
+  const crossover = yard.sites.up !== undefined && yard.sites.crossover !== undefined && yard.junction.crossover !== undefined;
+  return { box, signalman: new Signalman(box, yardBoxRoutes(yard.sites.up !== undefined, crossover)) };
 }
 
 /** The box for the stand-alone yard in the tests. */

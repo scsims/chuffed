@@ -10,6 +10,7 @@ import {
   yardSignals,
   yardToWorld,
   type Direction,
+  type EndRef,
   type Pose,
   type SegmentId,
   type ServiceRoute,
@@ -57,7 +58,21 @@ export const VIADUCT_HEIGHT = 6.5;
  */
 const RAMP = 72;
 /** A yard's straight: the yard alongside, then P5's toe, then room for its leg. */
-const YARD_STRAIGHT = YARD_LENGTH_BEFORE_TOE + 40;
+/**
+ * The crossover beyond each yard's junction: the toe of its Down end, metres
+ * east of the yard connection's toe (clear of it, and with the Up end clear
+ * of the Up starter); its diagonal; and the chainage from one toe to the
+ * other. A turnout's leg runs `radius·sin α` along and `radius·(1 − cos α)`
+ * across, α = length / radius.
+ */
+const CROSSOVER = (() => {
+  const { radius, length } = YARD_TURNOUT;
+  const alpha = length / radius;
+  const diagonal = (TRACK_SPACING - 2 * radius * (1 - Math.cos(alpha))) / Math.sin(alpha);
+  return { down: 45, diagonal, span: 2 * radius * Math.sin(alpha) + diagonal * Math.cos(alpha), discBeyond: 8 };
+})();
+/** The level straight a yard stands on: up to its junction, and on past the crossover. */
+const YARD_STRAIGHT = YARD_LENGTH_BEFORE_TOE + 70;
 const STATION_STRAIGHT = 260;
 export const PLATFORM_LENGTH = 180;
 /** From a running line's centre to its platform's edge, and the platform's width, m. */
@@ -226,6 +241,23 @@ export function generateNetwork(seed: number): Network {
       return r.main;
     },
   }));
+  // Beyond each yard's junction, a trailing crossover from the Down main to
+  // the Up: an engine out of the yard draws forward past it and sets back on
+  // to the Up, to go west. The Down end is laid here, its diagonal left open
+  // for the Up end to join when the Up main is laid.
+  const crossovers = new Map<string, EndRef>();
+  for (const y of yards) {
+    hooks.push({
+      c: y.toe + CROSSOVER.down,
+      consumed: YARD_TURNOUT.length,
+      // Laid westwards: the crossover turns off to the left (south), towards the Up.
+      lay: (cursor) => {
+        const p = cursor.points(`${initials(y.name)} P7`, { hand: 'left', ...YARD_TURNOUT });
+        crossovers.set(y.name, p.reverse.straight(CROSSOVER.diagonal, { name: 'Crossover' }).openEnd!);
+        return p.normal;
+      },
+    });
+  }
   // The terminus's frame: the centre line at the buffers, heading east.
   const origin: Pose = { ...centreAt(plan.pieces, 0), y: 0 };
   const along = (p: Pose) => (p.x - origin.x) * Math.cos(origin.heading) + (p.z - origin.z) * Math.sin(origin.heading);
@@ -254,7 +286,18 @@ export function generateNetwork(seed: number): Network {
       return p.normal;
     },
   });
+  // The crossovers' Up ends, laid eastwards: turning off left (north), to meet the Down end's diagonal.
+  const upEnds: Hook[] = yards.map((y) => ({
+    c: y.toe + CROSSOVER.down - CROSSOVER.span,
+    consumed: YARD_TURNOUT.length,
+    lay: (cursor) => {
+      const p = cursor.points(`${initials(y.name)} P8`, { hand: 'left', ...YARD_TURNOUT });
+      p.reverse.joinTo(crossovers.get(y.name)!);
+      return p.normal;
+    },
+  }));
   const shedHooks: Hook[] = [
+    ...upEnds,
     {
       c: TERMINUS.shedToe,
       consumed: legLength,
@@ -485,6 +528,10 @@ export function generateNetwork(seed: number): Network {
       // The Up main's signals, worked from the same box.
       const toe = yards.find((y) => y.name === l.name)!.toe;
       const layout = yardSignals(l.yard);
+      const pre = initials(l.name);
+      layout.junction.crossover = { down: `${pre} P7`, up: `${pre} P8` };
+      // The disc stands on the Down a little beyond the crossover, facing an engine setting back.
+      layout.sites.crossover = { disc: down(toe + CROSSOVER.down + CROSSOVER.discBeyond, -1) };
       layout.sites.up = {
         distant: up(toe + UP_SIGNAL_OFFSETS.distant, -1),
         home: up(toe + UP_SIGNAL_OFFSETS.home, -1),

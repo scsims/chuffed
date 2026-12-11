@@ -58,10 +58,10 @@ describe('the railway network', () => {
     }
     expect(down.endX).toBeGreaterThan(1500);
     expect(up.endX).toBeLessThan(-1500);
-    // Out of the terminus, then past each yard's junction.
-    expect(down.events.filter((e: TrackEvent) => e.type === 'points-trailing')).toHaveLength(3);
-    // The Up line passes the dock branch's and the engine shed's points on its way in.
-    expect(up.events.filter((e: TrackEvent) => e.type === 'points-trailing')).toHaveLength(2);
+    // Out of the terminus, then past each yard's junction and the crossover beyond it.
+    expect(down.events.filter((e: TrackEvent) => e.type === 'points-trailing')).toHaveLength(5);
+    // The Up line passes each yard's crossover, and the dock branch's and the engine shed's points on its way in.
+    expect(up.events.filter((e: TrackEvent) => e.type === 'points-trailing')).toHaveLength(4);
     expect(track.segment(down.position.seg).name).toBe('Down main');
   });
 
@@ -81,7 +81,9 @@ describe('the railway network', () => {
 
   it.each(SEEDS)('lays the Down line to the left of the centre line and the Up to the right, one spacing apart (seed %i)', (seed) => {
     const n = generateNetwork(seed);
-    const samples = n.track.segments.flatMap((s) => {
+    // The crossovers between the lines aside.
+    const crossing = (name: string) => name === 'Crossover' || / P[78] reverse$/.test(name);
+    const samples = n.track.segments.filter((s) => !crossing(s.name ?? '')).flatMap((s) => {
       const k = Math.ceil(s.length);
       return Array.from({ length: k + 1 }, (_, i) => ({ ...n.track.poseAt({ seg: s.id, s: (s.length * i) / k, dir: 1 }), name: s.name ?? '' }));
     });
@@ -95,7 +97,8 @@ describe('the railway network', () => {
       expect(rightSide.length).toBeGreaterThan(0);
       expect(Math.min(...left.map((q) => -side(q)))).toBeCloseTo(TRACK_SPACING / 2, 1);
       expect(Math.min(...rightSide.map((q) => side(q)))).toBeCloseTo(TRACK_SPACING / 2, 1);
-      expect(rightSide.every((q) => q.name === 'Up main')).toBe(true);
+      // The Up main, or the legs of points in it (a crossover's, the dock branch's).
+      expect(rightSide.every((q) => q.name === 'Up main' || / P\d+ (normal|reverse)$/.test(q.name))).toBe(true);
       // Running lines at formation height.
       for (const q of near) expect(q.y).toBeCloseTo(p.y, 1);
     }
@@ -108,6 +111,56 @@ describe('the railway network', () => {
 });
 
 describe('the yard boxes on the network', () => {
+  it.each(SEEDS)('lays a crossover beyond each yard whose two ends meet (seed %i)', (seed) => {
+    const n = generateNetwork(seed);
+    for (const y of n.yards) {
+      const cross = y.layout.junction.crossover!;
+      const down = n.track.points(cross.down);
+      n.track.setPoints(cross.up, 'reverse');
+      // Along the Down end's reverse leg and the diagonal, through the Up end on to the Up main.
+      const leg = n.track.move({ seg: down.reverse.seg, s: 0, dir: 1 }, 1000);
+      expect(n.track.segment(leg.position.seg).name).toBe('Up main');
+      expect(leg.events.filter((e) => e.type === 'points-run-through')).toEqual([]);
+      // The diagonal meets the Up end's leg end to end: same place, opposite headings.
+      const diagonal = n.track.segment(n.track.next({ seg: down.reverse.seg, end: 'B' })!.seg);
+      expect(diagonal.name).toBe('Crossover');
+      const end = n.track.poseAt({ seg: diagonal.id, s: diagonal.length, dir: 1 });
+      const upLeg = n.track.points(cross.up).reverse.seg;
+      const legEnd = n.track.poseAt({ seg: upLeg, s: n.track.segment(upLeg).length, dir: 1 });
+      expect(Math.hypot(end.x - legEnd.x, end.z - legEnd.z)).toBeLessThan(1e-6);
+      expect(Math.cos(end.heading - legEnd.heading)).toBeCloseTo(-1, 9);
+    }
+  });
+
+  it.each([1930, 42])('lets an engine out of a yard set back over the crossover and go west on the Up (seed %i)', (seed) => {
+    const n = generateNetwork(seed);
+    const railway = new Railway(n.track);
+    const boxes = n.yards.map((y) => ({ y, ...buildYardBox(railway, y.layout, `${y.name} Sidings`) }));
+    // Each engine stands on the Down main east of the disc, facing west, as if just out of the yard.
+    const locos = boxes.map(({ y }) => railway.addVehicle(JINTY, n.track.move(y.layout.sites.crossover!.disc, -25).position));
+    const step = (seconds: number, speed?: number) => {
+      for (let t = 0; t < seconds; t += 1 / 30) {
+        if (speed !== undefined) for (const l of locos) l.velocity = speed;
+        railway.step(1 / 30);
+        for (const b of boxes) b.signalman.update(1 / 30);
+      }
+    };
+    for (const l of locos) l.controls!.whistle = true;
+    step(0.5);
+    for (const l of locos) l.controls!.whistle = false;
+    step(30);
+    for (const b of boxes) {
+      for (const lever of [11, 12, 13, 8]) expect(b.box.lever(lever).state).toBe('reverse');
+      // With the crossover set over, nothing can be cleared along either main through it.
+      expect(b.box.pull(2, 'reverse').ok).toBe(false);
+      expect(b.box.pull(9, 'reverse').ok).toBe(false);
+    }
+    step(40, 4);
+    expect(railway.drainEvents().filter((e) => e.type === 'points-run-through')).toEqual([]);
+    for (const l of locos) expect(n.track.segment(l.position.seg).name).toBe('Up main');
+    for (const b of boxes) expect(b.signalman.drainEvents().filter((e) => e.type === 'spad')).toEqual([]);
+  });
+
   it.each([1930, 42])('gives a train in each yard the road out on to the Down main (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const railway = new Railway(n.track);
@@ -180,7 +233,8 @@ describe('the docks', () => {
       // From the quay's buffer stop back towards the junction.
       const s = track.segment(seg);
       const r = track.move({ seg, s: s.length - 1, dir: -1 }, 1500);
-      expect(track.segment(r.position.seg).name).toBe('Up main');
+      // On the Up main (or a crossover's points, which are part of it).
+      expect(track.segment(r.position.seg).name).toMatch(/^Up main$| P8 normal$/);
     }
   });
 

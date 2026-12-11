@@ -72,6 +72,11 @@ export interface SignalSites {
    * stand east of the box and the starter west.
    */
   up?: { distant: TrackPosition; home: TrackPosition; starter: TrackPosition };
+  /**
+   * Where there's a crossover from the Down main to the Up: the ground disc
+   * on the Down beyond it, for setting back over it on to the Up.
+   */
+  crossover?: { disc: TrackPosition };
 }
 
 export interface SmallYard {
@@ -79,8 +84,11 @@ export interface SmallYard {
   /** Hand points worked by the shunter. */
   ladder: string[];
   roads: string[];
-  /** Points worked from the signal box. */
-  junction: { points: string; trap: string };
+  /**
+   * Points worked from the signal box: the yard connection, its trap, and
+   * where there's an Up main, the crossover's two ends.
+   */
+  junction: { points: string; trap: string; crossover?: { down: string; up: string } };
   sites: SignalSites;
   headshunt: SegmentId;
   /** Road 1 to Road 4. */
