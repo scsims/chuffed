@@ -13,7 +13,6 @@ import {
   type EndRef,
   type Pose,
   type SegmentId,
-  type ServiceRoute,
   type SmallYard,
   type TrackPosition,
   type WaterColumn,
@@ -577,35 +576,6 @@ export function generateNetwork(seed: number): Network {
     buildings,
     places,
   };
-}
-
-/**
- * The stopping service on each line: Down trains east, calling at every
- * station; Up trains west. One each way every `interval` seconds, the Up
- * half an interval behind the Down.
- */
-export function passengerRoutes(network: Network, interval = 360, first = 30): ServiceRoute[] {
-  const dwell = 30;
-  const stations = network.places.filter((p) => p.kind === 'station');
-  const terminus = network.places.find((p) => p.kind === 'terminus')!;
-  const stop = (p: Place, road: string) => ({ name: p.name, at: roadOf(p, road).at, dwell });
-  return [
-    {
-      name: 'Down',
-      start: network.starts.down,
-      stops: stations.map((s) => stop(s, 'Down platform')),
-      first,
-      interval,
-    },
-    {
-      name: 'Up',
-      start: network.starts.up,
-      // West at the end of the run: into the terminus.
-      stops: [...[...stations].reverse(), terminus].map((s) => stop(s, 'Up platform')),
-      first: first + interval / 2,
-      interval,
-    },
-  ];
 }
 
 // ---- Planning the line -------------------------------------------------------

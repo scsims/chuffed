@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateNetwork, passengerRoutes, roadOf, SHORT_OF_BUFFERS } from '../../src/world';
+import { generateNetwork, roadOf, SHORT_OF_BUFFERS } from '../../src/world';
 
 const SEEDS = [1930, 1, 42, 1066];
 
@@ -37,13 +37,5 @@ describe('places on the network', () => {
       expect(run.blocked, `${p.name} ${r.name}`).toBe(true);
       expect(run.moved).toBeCloseTo(SHORT_OF_BUFFERS, 6);
     }
-  });
-
-  it('builds the stopping service on the places', () => {
-    const n = generateNetwork(1930);
-    const [down, up] = passengerRoutes(n);
-    expect(down!.stops.map((s) => s.name)).toEqual(n.places.filter((p) => p.kind === 'station').map((p) => p.name));
-    expect(up!.stops.at(-1)!.name).toBe(n.terminus.name);
-    expect(up!.stops.at(-1)!.at).toEqual(n.terminus.stop);
   });
 });

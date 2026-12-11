@@ -34,7 +34,7 @@ import {
   Railway,
   RAIL_CONDITION_NAMES,
   RAIL_CONDITIONS,
-  Traffic,
+  Timetable,
   type RailCondition,
   type RailwayEvent,
   type Vehicle,
@@ -58,7 +58,7 @@ import { createCityMesh, createStreetLamps } from './render/cityMesh';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { dockVehicles, generateCity, generateNetwork, mulberry32, parkInStreets, passengerRoutes, planBoundaries, planVegetation, sampleTrack, yardVehicles } from './world';
+import { dockVehicles, generateCity, generateNetwork, mulberry32, dayTimetable, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -465,9 +465,19 @@ const locoEffects = new LocoEffects(particles, railway, loco);
 const exhaustBeats = new ExhaustBeats();
 const citySmoke = new CitySmoke(particles, city.chimneys, city.vents);
 
-// ---- Passenger trains -------------------------------------------------------
+// ---- The timetabled trains ----------------------------------------------------
 
-const traffic = new Traffic(railway, { boxes: yards.map((y) => y.box), routes: passengerRoutes(network) });
+/**
+ * Game time: it runs at the real rate unless the player runs it faster
+ * ([ and ]), and T and Shift+T move it on or back an hour.
+ */
+const gameClock = new GameClock(13 * 3600);
+
+/** The day's working timetable, from the time play starts: the stopping trains, expresses and parcels. */
+const traffic = new Timetable(railway, {
+  boxes: yards.map((y) => y.box),
+  trains: dayTimetable(network).filter((t) => t.enters.time >= gameClock.time - 5 * 60),
+});
 
 // ---- The map of the line ------------------------------------------------------
 const networkMap = new NetworkMap(
@@ -496,7 +506,7 @@ function trafficArrivals() {
         addView(v);
         if (v.engine) serviceEngines.set(v, { effects: new LocoEffects(particles, railway, v), beats: new ExhaustBeats() });
       }
-    } else {
+    } else if (e.type === 'gone') {
       for (const v of e.train.vehicles) {
         serviceVehicles.delete(v);
         serviceEngines.delete(v);
@@ -515,11 +525,6 @@ const rain = new Rain();
 world.scene.add(rain.lines);
 /** How the sky looks for each rail condition: 0 dry, 1 pouring. */
 const WETNESS: Record<RailCondition, number> = { dry: 0, damp: 0.45, wet: 1 };
-/**
- * Game time: it runs at the real rate unless the player runs it faster
- * ([ and ]), and T and Shift+T move it on or back an hour.
- */
-const gameClock = new GameClock(13 * 3600);
 /** The time of day, hours, as last shown. */
 let clock = gameClock.hours;
 function setClock(hours: number) {
@@ -856,6 +861,7 @@ function drawHud() {
   hud.innerHTML = `
     <h1>Chuffed · ${yard.name} goods yard · ${clockText(clock)}${gameClock.rate > 1 ? ` <span class="reverse">×${gameClock.rate}</span>` : ''}</h1>
     <div><b>${loco.label}</b> ${(Math.abs(loco.velocity) / MPH).toFixed(1)} mph</div>
+    <div>Next trains: ${traffic.upcoming(2).map((t) => t.name).join(' · ') || 'none till morning'}</div>
     <div>Regulator ${(c.regulator * 100).toFixed(0)}% · ${gear} · brake ${(c.brake * 100).toFixed(0)}%</div>
     <div class="points">${points}</div>
     <div><b>${s.label}</b>${s.load > 0 ? ' (loaded)' : ''}${s.handBrakeOn ? ' · <span class="reverse">hand brake on</span>' : ''}</div>
@@ -943,13 +949,14 @@ world.renderer.setAnimationLoop(() => {
   mapRedraw -= dt;
   if (networkMap.shown && mapRedraw <= 0) {
     mapRedraw = 0.25;
-    networkMap.draw(loco, traffic.trains.map((t) => ({ vehicles: t.vehicles, name: t.name.replace(' stopping train', '') })));
+    networkMap.draw(loco, traffic.trains.map((t) => ({ vehicles: t.vehicles, name: t.name })));
   }
+  let stepTime = gameClock.time - gameDt;
   for (const h of steps) {
-    // Passenger trains come and go out of sight of the camera.
-    traffic.update(h, world.camera.position);
+    // Timetabled trains come and go out of sight of the camera.
+    stepTime += h;
+    traffic.update(h, stepTime, world.camera.position);
     trafficArrivals();
-    for (const t of traffic.trains) t.driver.drainEvents();
 
     railway.step(h);
     updateWatering(h);

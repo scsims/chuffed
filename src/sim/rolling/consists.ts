@@ -105,3 +105,31 @@ export function stoppingTrain(n: number): ConsistItem[] {
   const tail: ConsistItem[] = van ? [{ spec: van, label: `LMS ${van === FISH_VAN ? 40000 + n : 30000 + n * 3}`, load: 0.35 }] : [];
   return [...tail, ...coaches, ...engineAtFront(engine, engineLabel(engine, n))];
 }
+
+/** Which engine works the `n`th express: the Royal Scots and the Jubilees. */
+const EXPRESS_TURNS: VehicleSpec[] = [ROYAL_SCOT, JUBILEE, ROYAL_SCOT, JUBILEE, BLACK_FIVE];
+
+/**
+ * The `n`th express, rear first: six coaches, a van, and a big engine.
+ * Short enough to stand at the terminus platform.
+ */
+export function expressTrain(n: number): ConsistItem[] {
+  const engine = EXPRESS_TURNS[n % EXPRESS_TURNS.length]!;
+  const coaches: ConsistItem[] = [
+    { spec: LMS_BRAKE_THIRD, label: `LMS ${26100 + n * 6}`, load: 0.6 },
+    ...[1, 2, 3, 4].map((i) => ({ spec: LMS_THIRD, label: `LMS ${22100 + n * 6 + i}`, load: 0.6 })),
+    { spec: LMS_BRAKE_THIRD, label: `LMS ${26101 + n * 6}`, load: 0.6 },
+  ];
+  return [...coaches, { spec: BOGIE_VAN, label: `LMS ${31000 + n}`, load: 0.5 }, ...engineAtFront(engine, engineLabel(engine, n + 3))];
+}
+
+/** The `n`th parcels train, rear first: vans of every kind, behind a mixed-traffic engine. */
+export function parcelsTrain(n: number): ConsistItem[] {
+  const engine = n % 2 === 0 ? BLACK_FIVE : CRAB;
+  const vans = [SIX_WHEEL_VAN, BOGIE_VAN, FISH_VAN, FISH_VAN, BOGIE_VAN].map((spec, i) => ({
+    spec,
+    label: `LMS ${spec === FISH_VAN ? 40500 + n * 5 + i : 32000 + n * 5 + i}`,
+    load: 0.7,
+  }));
+  return [...vans, ...engineAtFront(engine, engineLabel(engine, n + 11))];
+}

@@ -1,0 +1,57 @@
+import type { ConsistItem } from '../rolling/consists';
+import type { TrackPosition } from '../track/Track';
+
+/**
+ * The working timetable: every train of the day, with its times at each
+ * place it calls at or passes. Places are named here and already resolved
+ * to track positions, so the simulation needn't know about the network
+ * that made them.
+ */
+
+/** Seconds since midnight. */
+export type GameTime = number;
+
+export type TrainKind = 'express' | 'stopping' | 'parcels' | 'goods' | 'mineral' | 'light-engine' | 'ecs';
+
+/** What happens at a call, beyond stopping. */
+export type Work =
+  | { type: 'passengers' }
+  | { type: 'parcels'; minutes: number }
+  | { type: 'detach'; vehicles: 'rear' | 'front'; count: number; road: string }
+  | { type: 'attach'; road: string; at: 'rear' | 'front' }
+  | { type: 'water' }
+  | { type: 'run-round' };
+
+export interface Call {
+  /** The place's id and name. */
+  place: string;
+  name: string;
+  /** Where the front of the train stands, facing the way it runs; absent where it only passes. */
+  at?: TrackPosition;
+  arrive?: GameTime;
+  depart?: GameTime;
+  /** A timing point it runs through. */
+  pass?: GameTime;
+  work: Work[];
+}
+
+export interface TimetabledTrain {
+  /** Unique in the day: 'D1320', 'UX1415'. */
+  id: string;
+  /** For the player: '13.20 Polfield Central to Bradley'. */
+  name: string;
+  kind: TrainKind;
+  /** Where the rear of the train comes on to the railway, facing the way it runs, and when. */
+  enters: { at: TrackPosition; time: GameTime; /** The place it starts from, if it starts at a call rather than off the edge of the world. */ place?: string };
+  /** Rear first, as `Railway.placeRake` takes them. */
+  formation: ConsistItem[];
+  /** In order, including where it starts and ends. */
+  calls: Call[];
+  /** m/s. */
+  lineSpeed: number;
+  /** Who works it. Only 'ai' trains are run by the timetable runner for now. */
+  crew: 'ai' | 'player' | 'either';
+}
+
+/** Where a train stops: its calls with a stand position, and arrival or departure times. */
+export const stoppingCalls = (t: TimetabledTrain): Call[] => t.calls.filter((c) => c.at && (c.arrive !== undefined || c.depart !== undefined));

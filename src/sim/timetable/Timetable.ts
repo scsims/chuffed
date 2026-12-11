@@ -1,0 +1,160 @@
+import { AutoFireman } from '../steam/AutoFireman';
+import type { Railway } from '../rolling/Railway';
+import type { Vehicle } from '../rolling/Vehicle';
+import type { SignalBox } from '../signalling/SignalBox';
+import type { Direction, TrackPosition } from '../track/Track';
+import { Driver, type Stop } from '../driving/Driver';
+import { stoppingCalls, type Call, type GameTime, type TimetabledTrain } from './types';
+
+/**
+ * Runs the working timetable: brings each train on at its booked time (as
+ * if from the rest of the railway beyond the city, or out of the sidings
+ * at its starting place), has a driver keep to its calls and departure
+ * times, and takes it off again at the end of its run. Trains only appear
+ * and vanish out of the observer's sight, and only on a clear line.
+ */
+
+export interface RunningTrain {
+  train: TimetabledTrain;
+  name: string;
+  /** Front first. */
+  vehicles: Vehicle[];
+  driver: Driver;
+  /** What actually happened at each call, in order. */
+  record: Array<{ call: Call; arrived?: GameTime; departed?: GameTime }>;
+}
+
+export type TimetableEvent =
+  | { type: 'appeared'; train: RunningTrain }
+  | { type: 'gone'; train: RunningTrain }
+  | { type: 'arrived' | 'departed'; train: RunningTrain; call: Call; time: GameTime; /** Seconds late against the booked time; negative when early. */ late: number }
+  | { type: 'cancelled'; train: TimetabledTrain };
+
+export interface TimetableOptions {
+  boxes: SignalBox[];
+  trains: TimetabledTrain[];
+  /** A train that can't come on within this many seconds of its time is cancelled. */
+  giveUpAfter?: number;
+}
+
+/** Trains appear and vanish only this far from the observer, m: beyond the smog. */
+const OUT_OF_SIGHT = 470;
+/** Clear line wanted ahead of a train coming on, m. */
+const CLEAR_TO_START = 400;
+/** A train this near the buffers at the end of its run is taken off once out of sight, m. */
+const END_OF_RUN = 650;
+
+export class Timetable {
+  readonly running: RunningTrain[] = [];
+  /** Trains not yet on, in order of their time. */
+  private waiting: TimetabledTrain[];
+  private events: TimetableEvent[] = [];
+  private readonly giveUpAfter: number;
+  /** Game time at the last update, for the drivers' booked departures. */
+  private now: GameTime = 0;
+
+  constructor(
+    readonly railway: Railway,
+    readonly options: TimetableOptions,
+  ) {
+    this.waiting = options.trains.filter((t) => t.crew !== 'player').sort((a, b) => a.enters.time - b.enters.time);
+    this.giveUpAfter = options.giveUpAfter ?? 20 * 60;
+  }
+
+  /** The trains on the railway now, for anything that wants their names and vehicles. */
+  get trains(): RunningTrain[] {
+    return this.running;
+  }
+
+  drainEvents(): TimetableEvent[] {
+    const e = this.events;
+    this.events = [];
+    return e;
+  }
+
+  /** The next trains due on, soonest first. */
+  upcoming(count = 5): TimetabledTrain[] {
+    return this.waiting.slice(0, count);
+  }
+
+  /**
+   * Call each step, before the railway steps, with the game time after the
+   * step. `observer` is where the player is looking from (null: nobody's watching).
+   */
+  update(dt: number, now: GameTime, observer: { x: number; z: number } | null): void {
+    this.now = now;
+    const unseen = (p: { x: number; z: number }) => !observer || Math.hypot(p.x - observer.x, p.z - observer.z) > OUT_OF_SIGHT;
+
+    // Bring on whatever's due, if it can come on unseen and on a clear line.
+    for (const t of [...this.waiting]) {
+      if (t.enters.time > now) break;
+      if (now - t.enters.time > this.giveUpAfter) {
+        this.waiting.splice(this.waiting.indexOf(t), 1);
+        this.events.push({ type: 'cancelled', train: t });
+        continue;
+      }
+      if (unseen(this.railway.track.poseAt(t.enters.at)) && this.clear(t.enters.at)) {
+        this.waiting.splice(this.waiting.indexOf(t), 1);
+        this.start(t);
+      }
+    }
+
+    for (const r of [...this.running]) {
+      r.driver.update(dt);
+      for (const e of r.driver.drainEvents()) {
+        const entry = r.record.find((x) => x.call.at === e.stop.at)!;
+        const booked = e.type === 'arrived' ? entry.call.arrive ?? entry.call.depart : entry.call.depart ?? entry.call.arrive;
+        if (e.type === 'arrived') entry.arrived = now;
+        else entry.departed = now;
+        this.events.push({ type: e.type, train: r, call: entry.call, time: now, late: booked === undefined ? 0 : now - booked });
+      }
+      const link = this.railway.neighbourAt(r.vehicles[0]!, 'front', END_OF_RUN);
+      const atEnd = link !== undefined && link.b === null && link.gap < END_OF_RUN;
+      if (atEnd && r.driver.nextStop === null && r.vehicles.every((v) => unseen(this.railway.bodyPose(v)))) {
+        this.railway.removeVehicles(r.vehicles);
+        this.running.splice(this.running.indexOf(r), 1);
+        this.events.push({ type: 'gone', train: r });
+      }
+    }
+  }
+
+  private start(t: TimetabledTrain): void {
+    const placed = this.railway.placeRake(t.enters.at, t.formation.map((c) => [c.spec, c.label]));
+    placed.forEach((v, i) => (v.load = v.spec.capacity * t.formation[i]!.load));
+    const vehicles = placed.reverse();
+    const engine = vehicles.find((v) => v.engine)!;
+    engine.autoFireman = new AutoFireman();
+    const front = vehicles[0]!;
+    const frontAt = this.railway.track.move(front.position, front.halfLength).position;
+    const calls = stoppingCalls(t);
+    const stops: Stop[] = calls.map((c, i) => ({
+      name: c.name,
+      // Starting from a platform: the train stands where it was put.
+      at: i === 0 && t.enters.place === c.place ? frontAt : c.at!,
+      dwell: c.depart === undefined ? 30 : i === 0 && t.enters.place === c.place ? 5 : 30,
+      ...(c.depart !== undefined ? { depart: c.depart } : {}),
+    }));
+    const r: RunningTrain = {
+      train: t,
+      name: t.name,
+      vehicles,
+      driver: new Driver(this.railway, vehicles, { lineSpeed: t.lineSpeed, boxes: this.options.boxes, stops, clock: () => this.now }),
+      record: calls.map((call, i) => ({ call: { ...call, at: stops[i]!.at } })),
+    };
+    this.running.push(r);
+    this.events.push({ type: 'appeared', train: r });
+  }
+
+  /** No vehicle near where a train would come on. */
+  private clear(start: TrackPosition): boolean {
+    const { track } = this.railway;
+    const spans: Array<{ seg: number; lo: number; hi: number }> = [];
+    const collect = (dir: Direction, max: number) =>
+      track.walk(start.seg, start.s, dir, max, (s) => void spans.push({ seg: s.seg, lo: Math.min(s.from, s.to), hi: Math.max(s.from, s.to) }));
+    collect(start.dir, CLEAR_TO_START);
+    collect((-start.dir) as Direction, 50);
+    return !this.railway.vehicles.some((v) =>
+      spans.some((s) => s.seg === v.position.seg && v.position.s + v.halfLength >= s.lo && v.position.s - v.halfLength <= s.hi),
+    );
+  }
+}

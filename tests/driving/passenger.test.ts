@@ -9,10 +9,10 @@ import {
   Railway,
   startAt,
   Track,
-  Traffic,
+  Timetable,
   type RailwayEvent,
 } from '../../src/sim';
-import { generateNetwork, passengerRoutes } from '../../src/world';
+import { dayTimetable, generateNetwork } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -62,52 +62,23 @@ describe('automatic driver', () => {
   });
 });
 
-describe('passenger traffic', () => {
-  it('runs trains both ways, calling at every station, with no SPADs, run-throughs or collisions', () => {
+describe('timetabled trains coming on', () => {
+  it('does not bring a train on in sight of the observer, and gives up on one held off too long', () => {
     const network = generateNetwork(1930);
     const railway = new Railway(network.track);
-    const boxes = network.yards.map((y) => buildYardBox(railway, y.layout, y.name));
-    const traffic = new Traffic(railway, { boxes: boxes.map((b) => b.box), routes: passengerRoutes(network, 240, 0) });
-    const calls = new Map<string, number>();
-    let appeared = 0;
-    let gone = 0;
-    const trouble: string[] = [];
-    for (let t = 0; t < 900; t += DT) {
-      traffic.update(DT, null);
-      railway.step(DT);
-      for (const b of boxes) {
-        b.signalman.update(DT);
-        for (const e of b.signalman.drainEvents()) if (e.type === 'spad') trouble.push(`SPAD ${e.signal.name}`);
-      }
-      for (const e of railway.drainEvents() as RailwayEvent[]) {
-        if (e.type === 'points-run-through') trouble.push(e.type);
-        if (e.type === 'buffer-impact' && e.speed > 1.5) trouble.push('hard buffer impact');
-      }
-      for (const e of traffic.drainEvents()) e.type === 'appeared' ? appeared++ : gone++;
-      for (const train of traffic.trains)
-        for (const e of train.driver.drainEvents())
-          if (e.type === 'arrived') calls.set(`${train.route.name} ${e.stop.name}`, (calls.get(`${train.route.name} ${e.stop.name}`) ?? 0) + 1);
-    }
-    expect(trouble).toEqual([]);
-    expect(appeared).toBeGreaterThanOrEqual(4);
-    expect(gone).toBeGreaterThanOrEqual(2);
-    for (const s of network.stations) {
-      expect(calls.get(`Down ${s.name}`) ?? 0).toBeGreaterThan(0);
-      expect(calls.get(`Up ${s.name}`) ?? 0).toBeGreaterThan(0);
-    }
-    // Nothing left behind: every vehicle on the railway belongs to a running train.
-    expect(railway.vehicles.length).toBe(traffic.trains.reduce((n, t) => n + t.vehicles.length, 0));
-  }, 60000);
-
-  it('does not bring a train on in sight of the observer', () => {
-    const network = generateNetwork(1930);
-    const railway = new Railway(network.track);
-    const traffic = new Traffic(railway, { boxes: [], routes: passengerRoutes(network, 240, 0).slice(0, 1) });
-    const at = railway.track.poseAt(network.starts.down);
-    for (let t = 0; t < 20; t += DT) traffic.update(DT, at);
-    expect(traffic.trains.length).toBe(0);
-    // Once nobody's watching, it comes on at the next try.
-    for (let t = 0; t < 6; t += DT) traffic.update(DT, null);
-    expect(traffic.trains.length).toBe(1);
+    const [first, second] = dayTimetable(network).filter((t) => t.id.startsWith('U'));
+    const timetable = new Timetable(railway, { boxes: [], trains: [first!, second!], giveUpAfter: 600 });
+    const at = railway.track.poseAt(first!.enters.at);
+    let now = first!.enters.time;
+    for (let t = 0; t < 20; t += DT) timetable.update(DT, (now += DT), at);
+    expect(timetable.running.length).toBe(0);
+    // Once nobody's watching, it comes on.
+    timetable.update(DT, (now += DT), null);
+    expect(timetable.running.map((r) => r.train.id)).toEqual([first!.id]);
+    // The next is held off in sight until it's too late, and cancelled.
+    now = second!.enters.time + 601;
+    railway.removeVehicles(timetable.running[0]!.vehicles);
+    timetable.update(DT, now, at);
+    expect(timetable.drainEvents().some((e) => e.type === 'cancelled' && e.train.id === second!.id)).toBe(true);
   });
 });

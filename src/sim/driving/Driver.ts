@@ -21,8 +21,10 @@ export interface Stop {
   name: string;
   /** Where the front of the train should come to rest, facing the way it runs. */
   at: TrackPosition;
-  /** Seconds standing at the platform. */
+  /** Seconds standing at the platform, at least. */
   dwell: number;
+  /** Booked departure, game seconds: he won't leave before it (needs a clock). */
+  depart?: number;
 }
 
 export interface DriverOptions {
@@ -32,6 +34,8 @@ export interface DriverOptions {
   boxes: SignalBox[];
   /** Stations to call at, in order. */
   stops: Stop[];
+  /** Game time, seconds, for keeping to booked departures. */
+  clock?: () => number;
 }
 
 export type DriverEvent = { type: 'arrived'; stop: Stop } | { type: 'departed'; stop: Stop };
@@ -127,8 +131,12 @@ export class Driver {
     const limits = this.limits();
     const nearest = limits.reduce<Limit | null>((a, l) => (!a || l.distance < a.distance ? l : a), null);
     const stop = this.nextStop;
-    if (nearest?.why === 'stop' && stop && nearest.distance < STOP_TOLERANCE && Math.abs(speed) < 0.1) {
-      this.dwell = stop.dwell;
+    // At the mark, or stood as near it as the buffers or a train ahead allow.
+    const toStop = limits.find((l) => l.why === 'stop');
+    const blocked = nearest !== null && nearest.why !== 'stop' && nearest.distance < 2;
+    if (stop && toStop && (toStop.distance < STOP_TOLERANCE || (blocked && toStop.distance < 30)) && Math.abs(speed) < 0.1) {
+      const clock = this.options.clock;
+      this.dwell = stop.depart !== undefined && clock ? Math.max(stop.dwell, stop.depart - clock()) : stop.dwell;
       this.status = `Calling at ${stop.name}`;
       this.events.push({ type: 'arrived', stop });
       c.regulator = 0;

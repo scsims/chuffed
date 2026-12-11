@@ -20,4 +20,5 @@ export * from './driving/Driver';
 export * from './driving/lookahead';
 export * from './driving/Lookout';
 export * from './clock';
-export * from './driving/Traffic';
+export * from './timetable/types';
+export * from './timetable/Timetable';
