@@ -19,9 +19,14 @@ const RIPPLE_TILE = 7;
 
 /** The ground: a great square with the water cut out of it. */
 export function groundWithHole(water: Vec2[]): THREE.BufferGeometry {
+  // Out a good way past the water, which runs the length of the line.
   const H = GROUND_HALF;
+  const x0 = Math.min(-H, ...water.map((p) => p.x - H / 2));
+  const x1 = Math.max(H, ...water.map((p) => p.x + H / 2));
+  const z0 = Math.min(-H, ...water.map((p) => p.z - H / 2));
+  const z1 = Math.max(H, ...water.map((p) => p.z + H / 2));
   // Shape coordinates are (x, -z), so turning the shape flat puts it the right way round.
-  const shape = new THREE.Shape([new THREE.Vector2(-H, H), new THREE.Vector2(H, H), new THREE.Vector2(H, -H), new THREE.Vector2(-H, -H)]);
+  const shape = new THREE.Shape([new THREE.Vector2(x0, -z0), new THREE.Vector2(x1, -z0), new THREE.Vector2(x1, -z1), new THREE.Vector2(x0, -z1)]);
   shape.holes.push(new THREE.Path(water.map((p) => new THREE.Vector2(p.x, -p.z))));
   return new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
 }

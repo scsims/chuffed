@@ -520,18 +520,15 @@ function buildTile(t: TileContents, city: City, materials: CityMaterials, name: 
   return meshesOf(builders, materials, name);
 }
 
-/** The canal, all of it: one long ribbon, built at once. */
+/** The canals, all of them: long ribbons, built at once. */
 function buildCanal(city: City, materials: CityMaterials): THREE.Group {
   const builders = new Map<Key, MeshBuilder>();
-  addCanal(
-    (k: Key) => {
-      let m = builders.get(k);
-      if (!m) builders.set(k, (m = new MeshBuilder()));
-      return m;
-    },
-    city.canal.path,
-    city.canal.width,
-  );
+  const b = (k: Key) => {
+    let m = builders.get(k);
+    if (!m) builders.set(k, (m = new MeshBuilder()));
+    return m;
+  };
+  for (const canal of city.canals) addCanal(b, canal.path, canal.width);
   return meshesOf(builders, materials, 'city:canal');
 }
 

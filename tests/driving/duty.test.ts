@@ -8,7 +8,10 @@ describe('turns of duty', () => {
   it.each([1930, 42])('offers the yard pilot and four trains from the day, one of them for the branch (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const duties = playerDuties(n, dayTimetable(n));
-    expect(duties.map((d) => d.id)).toEqual(['pilot', 'DS1320', 'US1330', 'DE1350', 'DB1415']);
+    // A Down and an Up stopper, the Down express, and the branch train, from the early afternoon.
+    expect(duties.map((d) => d.id.replace(/\d+$/, ''))).toEqual(['pilot', 'DS', 'US', 'DE', 'DB']);
+    expect(duties.slice(1).map((d) => d.id.slice(2))).toEqual(['1330', '1315', duties[3]!.id.slice(2), '1435']);
+    expect(Number(duties[3]!.id.slice(2))).toBeGreaterThanOrEqual(1315);
     const branch = duties.at(-1)!;
     expect(branch.train!.route).toBe('branch');
     expect(branch.summary).toContain(n.junctions[0]!.name);
@@ -62,13 +65,13 @@ describe('turns of duty', () => {
     const n = generateNetwork(1930);
     const railway = new Railway(n.track);
     const boxes = n.yards.map((y) => buildYardBox(railway, y.layout, y.name));
-    const duty = playerDuties(n, dayTimetable(n)).find((d) => d.id === 'DS1320')!;
+    const duty = playerDuties(n, dayTimetable(n)).find((d) => d.id.startsWith('DS'))!;
     // Let a steady driver work it, standing in for the player.
     const timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: [{ ...duty.train!, crew: 'ai' }] });
     let now = duty.bookOn;
     let run: DutyRun | null = null;
     const news: string[] = [];
-    for (let t = 0; t < 30 * 60 && !run?.finished; t += DT) {
+    for (let t = 0; t < 60 * 60 && !run?.finished; t += DT) {
       now += DT;
       timetable.update(DT, now, null);
       railway.step(DT);

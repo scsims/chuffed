@@ -149,11 +149,19 @@ export class LineFrame {
 export class Terrain {
   readonly tunnels: Tunnel[] = [];
   private canal: Map<string, Vec2[]> | null = null;
+  /** Each hill's reach on the ground: beyond it the hill has fallen to nothing. */
+  private readonly reach: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
 
   constructor(
     readonly hills: Hill[],
     readonly line: LineFrame,
   ) {
+    // Three breadths out, the hill's height is a ten-thousandth of its top:
+    // below the 0.15 m it's let down by, so nothing.
+    this.reach = hills.map((h) => {
+      const b = this.extent(h, h.peak + h.breadth * 3);
+      return { minX: b.minX - 30, maxX: b.maxX + 30, minZ: b.minZ - 30, maxZ: b.maxZ + 30 };
+    });
     // Tunnels wherever the cover over the rails is too deep to cut.
     for (const hill of hills) {
       let start: number | null = null;
@@ -170,9 +178,9 @@ export class Terrain {
   }
 
   /** Keep the canal's valley open: the hills fall to its towpaths. */
-  setCanal(path: Vec2[]): void {
+  setCanals(paths: Vec2[][]): void {
     this.canal = new Map();
-    for (let i = 0; i < path.length - 1; i++) {
+    for (const path of paths) for (let i = 0; i < path.length - 1; i++) {
       const a = path[i]!;
       const b = path[i + 1]!;
       const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 5);
@@ -188,6 +196,8 @@ export class Terrain {
 
   /** The ground's height above the valley floor. */
   heightAt(x: number, z: number): number {
+    // Most of the ground is the valley floor: don't look for the line there.
+    if (!this.reach.some((r) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ)) return 0;
     const f = this.line.locate(x, z);
     if (!f) return 0;
     let h = 0;
@@ -232,6 +242,11 @@ export class Terrain {
 
   /** A hill's extent on the ground, for meshing it. */
   box(hill: Hill): { minX: number; maxX: number; minZ: number; maxZ: number } {
+    return this.extent(hill, hill.peak + hill.breadth * 1.8);
+  }
+
+  /** The ground beside a hill's stretch of line, from the bluff south of it out to `north` metres north. */
+  private extent(hill: Hill, north: number): { minX: number; maxX: number; minZ: number; maxZ: number } {
     let minX = Infinity;
     let maxX = -Infinity;
     let minZ = Infinity;
@@ -239,7 +254,7 @@ export class Terrain {
     for (let c = hill.c0; c <= hill.c1; c += 20) {
       const p = this.at(c);
       // North is the left of the direction of travel: (sin h, −cos h).
-      for (const t of [BLUFF, hill.peak + hill.breadth * 1.8]) {
+      for (const t of [BLUFF, north]) {
         const x = p.x + Math.sin(p.heading) * t;
         const z = p.z - Math.cos(p.heading) * t;
         minX = Math.min(minX, x);

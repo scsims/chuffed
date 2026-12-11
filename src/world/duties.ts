@@ -10,8 +10,17 @@ import type { Network } from './network';
 /** How long before the booked time a turn starts when the player prepares the engine, s. */
 export const PREPARATION_TIME = 40 * 60;
 
-/** The trains offered, by timetable id: a Down stopper, an Up stopper, a Down express, and the branch train. */
-const TRAIN_TURNS = ['DS1320', 'US1330', 'DE1350', 'DB1415'];
+/**
+ * The trains offered: the first after each time of a Down stopper, an Up
+ * stopper, a Down express and a Down branch train (by the start of their
+ * timetable ids).
+ */
+const TRAIN_TURNS: Array<[string, number]> = [
+  ['DS', 13 * 3600 + 15 * 60],
+  ['US', 13 * 3600 + 15 * 60],
+  ['DE', 13 * 3600 + 15 * 60],
+  ['DB', 14 * 3600],
+];
 
 export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   const home = network.yards[0]!;
@@ -32,8 +41,8 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     destinations: Object.fromEntries([...road3.map((l) => [l, `${yardName}, Road 2`]), ...cattle.map((l) => [l, `${yardName}, Road 3`])]),
   };
 
-  const trains = TRAIN_TURNS.flatMap((id) => {
-    const t = day.find((x) => x.id === id);
+  const trains = TRAIN_TURNS.flatMap(([kind, after]) => {
+    const t = day.find((x) => x.id.startsWith(kind) && (x.calls[0]?.depart ?? x.enters.time) >= after);
     if (!t) return [];
     const engine = t.formation.find((c) => c.spec.traction)!;
     const first = t.calls.find((c) => c.depart !== undefined);

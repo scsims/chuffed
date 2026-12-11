@@ -219,6 +219,8 @@ export interface Bounds {
 export interface City {
   seed: number;
   bounds: Bounds;
+  /** Each town's own bounds: the city is these, with open country between. */
+  areas: Bounds[];
   districts: District[];
   blocks: Block[];
   buildings: Building[];
@@ -227,7 +229,8 @@ export interface City {
   tanks: Tank[];
   allotments: Allotments[];
   parks: Park[];
-  canal: Canal;
+  /** The canals: one to each town, if it has one. */
+  canals: Canal[];
   /** Hump-backed bridges carrying streets over the canal. */
   bridges: Bridge[];
   structures: Structure[];
@@ -544,7 +547,7 @@ export function generateCityTile(plan: TownPlan, tx: number, tz: number): CityTi
   const z0 = tz * CITY_TILE;
   const tile: CityTile = { blocks: [], buildings: [], chimneys: [], gasholders: [], tanks: [], allotments: [], parks: [], structures: [], vents: [] };
   // The fill functions add to a city; this one holds just the tile.
-  const city = { ...tile, seed: plan.seed, bounds: plan.bounds, districts: plan.districts, canal: plan.canal, bridges: plan.bridges, powerLines: [] } as City;
+  const city = { ...tile, seed: plan.seed, bounds: plan.bounds, areas: [plan.bounds], districts: plan.districts, canals: [plan.canal], bridges: plan.bridges, powerLines: [] } as City;
   const { districts, rail, canalField } = plan;
   for (const f of plan.frames) {
     if (f.x < x0 || f.x >= x0 + CITY_TILE || f.z < z0 || f.z >= z0 + CITY_TILE) continue;
@@ -636,6 +639,7 @@ export function generateCity(options: CityOptions): City {
   const city: City = {
     seed: plan.seed,
     bounds: plan.bounds,
+    areas: [plan.bounds],
     districts: plan.districts,
     blocks: [],
     buildings: [],
@@ -644,7 +648,7 @@ export function generateCity(options: CityOptions): City {
     tanks: [],
     allotments: [],
     parks: [],
-    canal: plan.canal,
+    canals: plan.canal.path.length > 1 ? [plan.canal] : [],
     bridges: plan.bridges,
     structures: [],
     powerLines: [],
@@ -705,8 +709,8 @@ function placeDistricts(seed: number, rng: Rng, b: Bounds, rail: PointField, can
       seeds.push({ id, rng: crng, x: (i + 0.5 + range(crng, -0.3, 0.3)) * DISTRICT_CELL.x, z: (j + 0.5 + range(crng, -0.3, 0.3)) * DISTRICT_CELL.z });
     }
   }
-  // The centre: west of the yard, by the canal.
-  const tx = range(rng, -800, -450);
+  // The centre: a little west of the middle of the town, by the canal.
+  const tx = (b.minX + b.maxX) / 2 + range(rng, -800, -450);
   const target = { x: tx, z: zAlong(canalLine.path, tx) - range(rng, 140, 300) };
   const centre = seeds.reduce((a, s) => ((s.x - target.x) ** 2 + (s.z - target.z) ** 2 < (a.x - target.x) ** 2 + (a.z - target.z) ** 2 ? s : a));
 
@@ -1640,6 +1644,54 @@ export function sampleLines(lines: Vec2[][], step = 5): Vec2[] {
     }
     const last = line[line.length - 1];
     if (last) out.push(last);
+  }
+  return out;
+}
+
+/**
+ * Several towns as one: their contents together, each block's district
+ * numbered among all the towns' districts.
+ */
+export function mergeCities(cities: City[]): City {
+  if (cities.length === 1) return cities[0]!;
+  const out: City = {
+    seed: cities[0]!.seed,
+    bounds: {
+      minX: Math.min(...cities.map((c) => c.bounds.minX)),
+      maxX: Math.max(...cities.map((c) => c.bounds.maxX)),
+      minZ: Math.min(...cities.map((c) => c.bounds.minZ)),
+      maxZ: Math.max(...cities.map((c) => c.bounds.maxZ)),
+    },
+    areas: cities.flatMap((c) => c.areas),
+    districts: [],
+    blocks: [],
+    buildings: [],
+    chimneys: [],
+    gasholders: [],
+    tanks: [],
+    allotments: [],
+    parks: [],
+    canals: [],
+    bridges: [],
+    structures: [],
+    powerLines: [],
+    vents: [],
+  };
+  for (const c of cities) {
+    const offset = out.districts.length;
+    out.districts.push(...c.districts);
+    out.blocks.push(...c.blocks.map((b) => ({ ...b, district: b.district + offset })));
+    out.buildings.push(...c.buildings);
+    out.chimneys.push(...c.chimneys);
+    out.gasholders.push(...c.gasholders);
+    out.tanks.push(...c.tanks);
+    out.allotments.push(...c.allotments);
+    out.parks.push(...c.parks);
+    out.canals.push(...c.canals);
+    out.bridges.push(...c.bridges);
+    out.structures.push(...c.structures);
+    out.powerLines.push(...c.powerLines);
+    out.vents.push(...c.vents);
   }
   return out;
 }

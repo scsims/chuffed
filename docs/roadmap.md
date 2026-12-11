@@ -241,6 +241,47 @@ where neither depends on the other.
   - formations with labelled wagons.
 - Turns of duty now include long runs: an express the length of the main
   line, and a goods calling at several yards.
+- *Split, as it's several steps' work:*
+  - **8a. Three towns on a longer line.** The main line runs on from the
+    city through open country to a small town and then a second large one,
+    some 30 km in all. Each town has its own districts, canal and works
+    (step 6 lets any stretch be planned on its own), and the timetable's
+    trains run the whole way. The country is plain valley floor for now.
+  - **8b. Regional terrain:** one height field, with the line cut and
+    embanked into it.
+  - **8c. Country between towns:** fields, walls or hedges, farms and woods,
+    streamed in the town's tiles.
+  - **8d. A generated timetable:** a pattern of services per route, engine
+    diagrams and formations.
+  - **8e. Long turns of duty:** the express the length of the line, a goods
+    calling at several yards.
+  - Step 9's rebasing isn't needed at 30 km: float32 still places things to
+    a few millimetres there.
+- *8a done:*
+  - `planRoute` takes open country in its features (`{ country, town }`),
+    laid as long straights and easy curves, and records the towns and
+    country stretches on the plan and the network. The main line runs
+    through the city, about 8 km of country, a small town (a station named
+    for it and a yard), about 9 km more, and a second large town (two
+    yards, two stations): 32–35 km in all, still laid in under 100 ms.
+  - Hills stay in the towns, and each town gets road bridges over the river.
+    The country is plain valley floor until 8b.
+  - `townOptions` and `generateTowns` (in `towns.ts`) plan a city round
+    each town's stretch of line, with its own seed, canal and works, and
+    `mergeCities` puts them together. A city now has `canals` (one per
+    town) and `areas` (each town's bounds). Vegetation is sown only over
+    the towns.
+  - Load time: `Terrain.heightAt` now checks first whether a point is near
+    any hill before looking for the line. Vegetation was spending 10 s of
+    the old one-town load there, and now takes 1–2 s for all three towns.
+  - The timetable: stopping trains every half hour each way; each express
+    follows a stopper by as much as it needs not to catch it before the far
+    end (worked out from the running times), as there are no loops to pass
+    in; parcels at night; the Down branch train at :35. The turns of duty
+    are chosen by kind and time, as an express's minute now depends on the
+    line.
+  - The map of the line draws each stretch of country short, with its
+    length written on it.
 
 ## Step 9 (W): Scale safeguards
 

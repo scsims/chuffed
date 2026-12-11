@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildSmallYard } from '../../src/sim';
-import { CANAL_CLEARANCE, cityTiles, generateCity, generateCityTile, planTown, generateNetwork, PointField, RAIL_CLEARANCE, sampleTrack, type Building, type City, type Vec2 } from '../../src/world';
+import { CANAL_CLEARANCE, townOptions, cityTiles, generateCity, generateCityTile, planTown, generateNetwork, PointField, RAIL_CLEARANCE, sampleTrack, type Building, type City, type Vec2 } from '../../src/world';
 
 const rail = sampleTrack(buildSmallYard().track);
 const cache = new Map<number, City>();
@@ -76,7 +76,7 @@ describe('city generator', () => {
     const railField = new PointField(20);
     for (const p of rail) railField.add(p.x, p.z);
     const canal = new PointField(20);
-    for (const p of city.canal.path) canal.add(p.x, p.z);
+    for (const p of city.canals[0]!.path) canal.add(p.x, p.z);
     // Blocks are checked every few metres; allow a little for the spaces between samples.
     const railMin = RAIL_CLEARANCE - 5;
     const canalMin = CANAL_CLEARANCE - 6;
@@ -90,7 +90,7 @@ describe('city generator', () => {
       expect(railField.distance(c.x, c.z, 80)).toBeGreaterThan(railMin + ('radius' in c ? c.radius : 0));
     }
     // The canal never runs under the rails: it ends short of the branch where the branch crosses its course.
-    for (const p of city.canal.path) expect(railField.distance(p.x, p.z, 60)).toBeGreaterThan(RAIL_CLEARANCE);
+    for (const p of city.canals[0]!.path) expect(railField.distance(p.x, p.z, 60)).toBeGreaterThan(RAIL_CLEARANCE);
   });
 
   it.each([1930, 42])('never builds one building into another (seed %i)', (seed) => {
@@ -140,7 +140,8 @@ describe('city generator', () => {
 
   it.each([1930, 42, 7])('zones the city: works by the line, villas upwind, gas downwind (seed %i)', (seed) => {
     const network = generateNetwork(seed);
-    const city = generateCity({ seed, rail: [...sampleTrack(network.track), ...network.reserved], line: network.centreline });
+    // The city at the west end of the line.
+    const city = generateCity(townOptions(network, seed, [...sampleTrack(network.track), ...network.reserved])[0]!);
     const railField = new PointField(20);
     for (const p of sampleTrack(network.track)) railField.add(p.x, p.z);
     const mean = (kinds: string[], f: (b: Building) => number) => {
@@ -160,7 +161,7 @@ describe('city generator', () => {
   it.each([1930, 42, 7])('has a power station, ironworks, colliery and pumping station, with the grid carried out clear (seed %i)', (seed) => {
     const network = generateNetwork(seed);
     const rail = sampleTrack(network.track);
-    const city = generateCity({ seed, rail: [...rail, ...network.reserved], line: network.centreline });
+    const city = generateCity(townOptions(network, seed, [...rail, ...network.reserved])[0]!);
     const kinds = new Set(city.structures.map((s) => s.kind));
     for (const k of ['coolingTower', 'blastFurnace', 'stove', 'headframe', 'spoilHeap'] as const) expect(kinds).toContain(k);
     expect(city.vents.some((v) => v.plume === 'steam')).toBe(true);

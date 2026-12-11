@@ -35,10 +35,12 @@ import { LineFrame, planHills, Terrain } from './terrain';
 import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
 
 /**
- * The railway through the city, laid out from a seed.
+ * The railway, laid out from a seed.
  *
- * A double-track main line crosses the city from west to east in long
- * straights and easy curves. Trains keep left: the Down line carries
+ * A double-track main line runs from west to east in long straights and
+ * easy curves: across the city from its terminus, out through open country
+ * to a small town, and on across more country to a second large town,
+ * some 30 km in all. Trains keep left: the Down line carries
  * eastbound trains on the north side, the Up line westbound trains on the
  * south. Along it stand:
  *
@@ -211,6 +213,9 @@ export interface Network {
   buildings: Building[];
   /** Everywhere a train can be booked to, west to east: see `places.ts`. */
   places: Place[];
+  /** The towns the line runs through, west to east, and the open country between them, chainage. */
+  towns: Town[];
+  country: Array<[number, number]>;
 }
 
 interface Piece {
@@ -232,16 +237,32 @@ type Feature =
   | { kind: 'docks'; c0: number; name: string }
   | { kind: 'junction'; c0: number; toe: number; name: string };
 
+/** A town along the line: the stretch of it between open country, chainage. */
+export interface Town {
+  name: string;
+  size: 'large' | 'small';
+  c0: number;
+  c1: number;
+}
+
 export interface Plan {
   pieces: Piece[];
   length: number;
   profile: Array<{ c: number; h: number }>;
   features: Feature[];
+  /** The towns along the route, in order, and the open country between them (from, to). */
+  towns: Town[];
+  country: Array<[number, number]>;
   /** The terminus at the start of the route, if it has one. */
   terminus?: string;
 }
 
 export type FeatureKind = Feature['kind'];
+/** Open country, this many metres of it, and then a town of this size. */
+export interface CountrySpec {
+  country: number;
+  town: Town['size'];
+}
 
 /** What a route is to be: where it starts and (perhaps) ends, and what lies along it. */
 export interface RouteSpec {
@@ -255,8 +276,8 @@ export interface RouteSpec {
   end?: Pose;
   /** A terminus and its engine shed at the start. */
   terminus: boolean;
-  /** Along the route, in order. */
-  features: FeatureKind[];
+  /** Along the route, in order; open country between towns. */
+  features: Array<FeatureKind | CountrySpec>;
   /** Place names already taken (and their initials), shared between routes so all differ. */
   used?: Set<string>;
 }
@@ -648,16 +669,22 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
   const waterTower = { ...towerAt, length: 9, width: 6, height: 9 };
   for (let x = -6; x <= 6; x += 3) for (let z = -5; z <= 5; z += 3) reserved.push({ x: towerAt.x + Math.cos(origin.heading) * x - Math.sin(origin.heading) * z, z: towerAt.z + Math.sin(origin.heading) * x + Math.cos(origin.heading) * z });
 
-  // Two road bridges over the river, clear of the dock estate and the line's ends.
+  // Road bridges over the river, in the towns: two in the first, clear of
+  // the dock estate, and one in each of the others.
   const bridges: Bridge[] = [];
   const dockFrom = dockFeature.c0 - 150;
   const dockTo = dockFeature.c0 + DOCK.straight + 150;
   const river = DOCK.river;
-  for (const [fraction, kind] of [
-    [0.3, 'stoneArches'],
-    [0.72, 'girder'],
-  ] as const) {
-    let c = plan.length * fraction;
+  const crossings = plan.towns.flatMap((t, i): Array<[number, 'stoneArches' | 'girder']> =>
+    i === 0
+      ? [
+          [t.c0 + (t.c1 - t.c0) * 0.3, 'stoneArches'],
+          [t.c0 + (t.c1 - t.c0) * 0.72, 'girder'],
+        ]
+      : [[(t.c0 + t.c1) / 2, i % 2 ? 'girder' : 'stoneArches']],
+  );
+  for (const [at, kind] of crossings) {
+    let c = at;
     if (c > dockFrom && c < dockTo) c = c - dockFrom < dockTo - c ? dockFrom : dockTo;
     const p = centreline.reduce((a, q) => (Math.abs(q.chainage - c) < Math.abs(a.chainage - c) ? q : a));
     const r = rightOf(p.heading);
@@ -678,7 +705,8 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
 
   // Hills in the longest open stretches, where nothing of the railway's or
   // the river's needs the ground level.
-  const busy: Array<[number, number]> = [[0, TERMINUS.straight + 150], [plan.length - 120, plan.length]];
+  // The country stays plain valley floor for now: the hills are the towns'.
+  const busy: Array<[number, number]> = [[0, TERMINUS.straight + 150], [plan.length - 120, plan.length], ...plan.country];
   for (const f of plan.features) {
     if (f.kind === 'yard') busy.push([f.c0 - 350, f.c0 + YARD_STRAIGHT + 150]);
     else if (f.kind === 'station') busy.push([f.c0 - 200, f.c0 + STATION_STRAIGHT + 200]);
@@ -763,17 +791,39 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     length: plan.length,
     buildings,
     places,
+    towns: plan.towns,
+    country: plan.country,
   };
 }
 
 // ---- Planning the line -------------------------------------------------------
 
-/** The line across the city: from the terminus out east, past two yards, two stations, the junction and the docks. */
+/**
+ * The main line: from the terminus out east across the city, past two
+ * yards, two stations, the junction and the docks; then through open
+ * country to a small town with a station and a yard, and on to a second
+ * large town with two of each.
+ */
 function planLine(rng: Rng, used: Set<string>): Plan {
   return planRoute(rng, {
     start: { x: 0, y: 0, z: range(rng, -120, 120), heading: range(rng, -0.12, 0.12) },
     terminus: true,
-    features: ['yard', 'station', 'yard', 'junction', 'docks', 'station'],
+    features: [
+      'yard',
+      'station',
+      'yard',
+      'junction',
+      'docks',
+      'station',
+      { country: range(rng, 7000, 9000), town: 'small' },
+      'station',
+      'yard',
+      { country: range(rng, 8000, 11000), town: 'large' },
+      'yard',
+      'station',
+      'yard',
+      'station',
+    ],
     used,
   });
 }
@@ -840,21 +890,55 @@ export function planRoute(rng: Rng, spec: RouteSpec): Plan {
   // The terminus and its engine shed on a long straight, then room before the
   // first feature for its distant signal and the approach to it.
   let terminus: string | undefined;
+  const towns: Town[] = [];
+  const country: Array<[number, number]> = [];
+  let town: Town;
   if (spec.terminus) {
-    terminus = `${name()} ${pick(rng, TERMINUS_SUFFIX)}`;
+    const n = name();
+    terminus = `${n} ${pick(rng, TERMINUS_SUFFIX)}`;
+    town = { name: n, size: 'large', c0: 0, c1: 0 };
     add(TERMINUS.straight, 0);
     link(800);
   } else {
+    town = { name: name(), size: 'large', c0: 0, c1: 0 };
     link(600);
   }
-  spec.features.forEach((kind, i) => {
+  /** The next station's name: a new town's first is named for the town. */
+  let townStation: string | null = null;
+  // After open country, the next feature needs no link of its own.
+  let afterCountry = false;
+  spec.features.forEach((spec, i) => {
+    if (typeof spec !== 'string') {
+      // Open country: the town ends, the line wanders across the valley floor
+      // in long straights and easy curves, and the next town begins.
+      town.c1 = c;
+      towns.push(town);
+      const from = c;
+      add(range(rng, 200, 500), 0);
+      while (c - from < spec.country - 1500) {
+        curve();
+        add(range(rng, 600, 1800), 0);
+      }
+      add(Math.max(0, spec.country - (c - from)), 0);
+      ramp(from, 0);
+      profile.push({ c, h: 0 });
+      country.push([from, c]);
+      const n = name();
+      town = { name: n, size: spec.town, c0: c, c1: 0 };
+      townStation = n;
+      afterCountry = true;
+      return;
+    }
+    const kind = spec;
     const height = kind === 'station' && chance(rng, 0.65) ? VIADUCT_HEIGHT : 0;
     const linkLength = Math.max(kind === 'station' ? 200 : kind === 'junction' ? JUNCTION_LINK : 320, rampRoom(height));
     if (i > 0) {
       const from = c;
-      link(linkLength);
+      // Out of the country, room enough for the first feature's signals and the climb to it.
+      link(afterCountry ? Math.max(linkLength, 600) : linkLength);
       ramp(from, height);
     }
+    afterCountry = false;
     const c0 = c;
     profile.push({ c: c0, h: height });
     if (kind === 'yard') {
@@ -869,7 +953,8 @@ export function planRoute(rng: Rng, spec: RouteSpec): Plan {
       features.push({ kind, c0, name: name() });
     } else {
       add(STATION_STRAIGHT, 0);
-      const n = name();
+      const n = townStation ?? name();
+      townStation = null;
       features.push({ kind, c0, height, name: `${n}${pick(rng, STATION_SUFFIX)}` });
     }
     profile.push({ c, h: height });
@@ -886,16 +971,18 @@ export function planRoute(rng: Rng, spec: RouteSpec): Plan {
     for (const p of path.pieces) add(p.length, p.curvature);
     ramp(from, 0);
     profile.push({ c, h: 0 });
-    return { pieces, length: c, profile, features, ...(terminus ? { terminus } : {}) };
+    towns.push({ ...town, c1: c });
+    return { pieces, length: c, profile, features, towns, country, ...(terminus ? { terminus } : {}) };
   }
   link(Math.max(250, rampRoom(0)));
   ramp(from, 0);
   add(300, 0);
   profile.push({ c, h: 0 });
-  // Centre the line on the city.
+  towns.push({ ...town, c1: c });
+  // Centre the line on the origin.
   const shift = -pose.x / 2;
   for (const p of pieces) p.start = { ...p.start, x: p.start.x + shift };
-  return { pieces, length: c, profile, features, ...(terminus ? { terminus } : {}) };
+  return { pieces, length: c, profile, features, towns, country, ...(terminus ? { terminus } : {}) };
 }
 
 /**

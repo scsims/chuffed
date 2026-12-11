@@ -2,6 +2,7 @@ import { poseAlong, type Track } from '../sim';
 import type { Vec2 } from './city';
 
 export * from './city';
+export * from './towns';
 export * from './random';
 export * from './PointField';
 export * from './network';

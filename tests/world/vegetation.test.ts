@@ -37,11 +37,11 @@ describe('vegetation and water', () => {
     const city = generateCity({ seed: 77, rail: [...sampleTrack(network.track), ...network.reserved], line: network.centreline });
     const v = planVegetation({ city, rail: sampleTrack(network.track, 3), reserved: network.reserved, yards: network.yards.map((y) => y.layout.frame), rng: mulberry32(5) });
     const canal = new PointField(20);
-    for (let i = 0; i < city.canal.path.length - 1; i++) {
-      const a = city.canal.path[i]!;
-      const b = city.canal.path[i + 1]!;
+    for (let i = 0; i < city.canals[0]!.path.length - 1; i++) {
+      const a = city.canals[0]!.path[i]!;
+      const b = city.canals[0]!.path[i + 1]!;
       for (let k = 0; k < 10; k++) canal.add(a.x + ((b.x - a.x) * k) / 10, a.z + ((b.z - a.z) * k) / 10);
     }
-    for (const p of [...v.grass, ...v.bushes, ...v.trees]) expect(canal.near(p.x, p.z, city.canal.width / 2)).toBe(false);
+    for (const p of [...v.grass, ...v.bushes, ...v.trees]) expect(canal.near(p.x, p.z, city.canals[0]!.width / 2)).toBe(false);
   });
 });

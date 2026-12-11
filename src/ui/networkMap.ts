@@ -176,7 +176,11 @@ export class NetworkMap {
     const { network, railway } = this;
     const left = 70;
     const right = w - 30;
-    const X = (c: number) => left + ((right - left) * c) / network.length;
+    // The open country between towns drawn short, so the towns have the room.
+    const COUNTRY_DRAWN = 1500;
+    const drawn = (c: number) =>
+      network.country.reduce((d, [c0, c1]) => d - Math.max(0, Math.min(c, c1) - c0) * (1 - COUNTRY_DRAWN / (c1 - c0)), c);
+    const X = (c: number) => left + ((right - left) * drawn(c)) / drawn(network.length);
     const Y = { down: 78, up: 108, north: 52, south: 136 };
     ctx.font = '11px system-ui, sans-serif';
     ctx.textBaseline = 'middle';
@@ -200,6 +204,13 @@ export class NetworkMap {
       ctx.fillStyle = COLOURS.dim;
       ctx.textAlign = 'center';
       ctx.fillText('tunnel', (X(t.c0) + X(t.c1)) / 2, Y.up + 20);
+      ctx.textAlign = 'left';
+    }
+    // The country, and how far across it the line really runs.
+    for (const [c0, c1] of network.country) {
+      ctx.fillStyle = COLOURS.dim;
+      ctx.textAlign = 'center';
+      ctx.fillText(`· ${((c1 - c0) / 1000).toFixed(1)} km ·`, (X(c0) + X(c1)) / 2, (Y.down + Y.up) / 2);
       ctx.textAlign = 'left';
     }
     // Stations: platforms either side, the name above.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildYardBox, JINTY, Railway, type Direction, type Track, type TrackEvent } from '../../src/sim';
-import { dockToWorld, generateCity, generateNetwork, RAIL_CLEARANCE, sampleTrack, TRACK_SPACING, VIADUCT_HEIGHT, type Vec2 } from '../../src/world';
+import { dockToWorld, generateNetwork, generateTowns, RAIL_CLEARANCE, sampleTrack, TRACK_SPACING, VIADUCT_HEIGHT, type Vec2 } from '../../src/world';
 
 const SEEDS = [1930, 1, 2, 3, 42, 77, 1066, 2024];
 
@@ -36,14 +36,28 @@ describe('the railway network', () => {
     expect(generateNetwork(seed).track.checkConnections()).toEqual([]);
   });
 
-  it.each(SEEDS)('has two yards and two stations, in order along the line (seed %i)', (seed) => {
+  it.each(SEEDS)('runs through three towns, with open country between, their yards and stations in order (seed %i)', (seed) => {
     const n = generateNetwork(seed);
-    expect(n.yards).toHaveLength(2);
-    expect(n.stations).toHaveLength(2);
+    expect(n.towns.map((t) => t.size)).toEqual(['large', 'small', 'large']);
+    expect(n.country).toHaveLength(2);
+    // Each stretch of country lies between two towns, and is a good few kilometres.
+    n.country.forEach(([c0, c1], i) => {
+      expect(c0).toBe(n.towns[i]!.c1);
+      expect(c1).toBe(n.towns[i + 1]!.c0);
+      expect(c1 - c0).toBeGreaterThan(6500);
+    });
+    expect(n.length).toBeGreaterThan(25_000);
+    // Two yards and two stations in the city, one of each in the small town, and two of each in the far town.
+    expect(n.yards).toHaveLength(5);
+    expect(n.stations).toHaveLength(5);
+    const inTown = (c: number) => n.towns.findIndex((t) => c >= t.c0 && c <= t.c1);
+    expect(n.stations.map((s) => inTown(s.from))).toEqual([0, 0, 1, 2, 2]);
+    // The small town's station is named for the town.
+    expect(n.stations[2]!.name.startsWith(n.towns[1]!.name)).toBe(true);
     const names = [...n.yards.map((y) => y.name), ...n.stations.map((s) => s.name)];
     expect(new Set(names).size).toBe(names.length);
     const homeX = n.yards.map((y) => n.track.poseAt(y.layout.sites.downHome).x);
-    expect(homeX[0]).toBeLessThan(homeX[1]!);
+    expect(homeX).toEqual([...homeX].sort((a, b) => a - b));
   });
 
   it.each(SEEDS)('runs end to end on each line, meeting only trailing points the right way, but for the junction (seed %i)', (seed) => {
@@ -61,10 +75,11 @@ describe('the railway network', () => {
     }
     expect(down.endX).toBeGreaterThan(1500);
     expect(up.endX).toBeLessThan(-1500);
+    const yards = generateNetwork(seed).yards.length;
     // Out of the terminus, then past each yard's junction and the crossover beyond it.
-    expect(down.events.filter((e: TrackEvent) => e.type === 'points-trailing')).toHaveLength(5);
-    // The Up line passes the branch's junction, each yard's crossover, and the dock branch's and the engine shed's points on its way in.
-    expect(up.events.filter((e: TrackEvent) => e.type === 'points-trailing')).toHaveLength(5);
+    expect(down.events.filter((e: TrackEvent) => e.type === 'points-trailing')).toHaveLength(1 + 2 * yards);
+    // The Up line passes each yard's crossover, the branch's junction, and the dock branch's and the engine shed's points on its way in.
+    expect(up.events.filter((e: TrackEvent) => e.type === 'points-trailing')).toHaveLength(yards + 3);
     expect(track.segment(down.position.seg).name).toBe('Down main');
   });
 
@@ -131,7 +146,8 @@ describe('the railway network', () => {
   it('builds in a few milliseconds', () => {
     const t0 = performance.now();
     for (const seed of SEEDS) generateNetwork(seed);
-    expect((performance.now() - t0) / SEEDS.length).toBeLessThan(50);
+    // Some 30 km of line through three towns.
+    expect((performance.now() - t0) / SEEDS.length).toBeLessThan(150);
   });
 });
 
@@ -222,8 +238,7 @@ describe('the yard boxes on the network', () => {
   it('keeps the city off the railway, viaducts and platforms included', () => {
     const n = generateNetwork(1930);
     const rail = sampleTrack(n.track);
-    const xs = n.centreline.map((p) => p.x);
-    const city = generateCity({ seed: 1930, rail, line: n.centreline, bounds: { minX: Math.min(...xs) + 100, maxX: Math.max(...xs) - 100, minZ: -1000, maxZ: 1000 } });
+    const city = generateTowns(n, 1930, rail);
     expect(city.buildings.length).toBeGreaterThan(3000);
     // Rail points bucketed by position, so each building checks only those nearby.
     const cell = (x: number) => Math.floor(x / RAIL_CLEARANCE);
@@ -237,7 +252,8 @@ describe('the yard boxes on the network', () => {
       return false;
     });
     expect(near).toEqual([]);
-  });
+    // Three towns' worth of city.
+  }, 30_000);
 });
 
 /** Is p inside the polygon? (Even-odd rule.) */
@@ -278,13 +294,7 @@ describe('the docks', () => {
 
   it('keeps the city out of the water and off the quays', () => {
     const n = generateNetwork(1930);
-    const xs = n.centreline.map((p) => p.x);
-    const city = generateCity({
-      seed: 1930,
-      rail: [...sampleTrack(n.track), ...n.reserved],
-      line: n.centreline,
-      bounds: { minX: Math.min(...xs) - 250, maxX: Math.max(...xs) - 100, minZ: -1000, maxZ: 1000 },
-    });
+    const city = generateTowns(n, 1930, [...sampleTrack(n.track), ...n.reserved]);
     const ours = new Set(n.buildings);
     const wet = city.buildings.filter((b) => !ours.has(b) && inside(n.docks.water, b));
     expect(wet).toEqual([]);
@@ -298,7 +308,7 @@ describe('the docks', () => {
       return x > basin.x0 && x < basin.x1 && z > 6 && z < basin.z1 + 40;
     });
     expect(onQuay).toEqual([]);
-  });
+  }, 30_000);
 });
 
 describe('water', () => {
@@ -311,7 +321,7 @@ describe('water', () => {
     const rail = sampleTrack(network.track, 0.5);
     for (const c of network.waterColumns) {
       // A vehicle is under 1.4 m either side of its track; the column's plinth is 0.35 m.
-      const nearest = Math.min(...rail.map((p) => Math.hypot(p.x - c.x, p.z - c.z)));
+      const nearest = rail.reduce((m, p) => Math.min(m, Math.hypot(p.x - c.x, p.z - c.z)), Infinity);
       expect(nearest).toBeGreaterThan(1.9);
       expect(nearest).toBeLessThan(3);
     }
@@ -320,8 +330,8 @@ describe('water', () => {
 
 describe('bridges', () => {
   const network = generateNetwork(1234);
-  it('crosses the river twice, clear of the docks, from bank to bank', () => {
-    expect(network.bridges.length).toBe(2);
+  it('crosses the river twice in the city and once in each other town, clear of the docks, from bank to bank', () => {
+    expect(network.bridges.length).toBe(network.towns.length + 1);
     for (const b of network.bridges) {
       expect(b.length).toBeGreaterThan(b.span);
       // Both ends on dry land: outside the water's outline.

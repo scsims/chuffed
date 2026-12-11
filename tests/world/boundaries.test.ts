@@ -11,7 +11,7 @@ describe('railway boundary', () => {
     bounds: { minX: Math.min(...xs) - 250, maxX: Math.max(...xs) - 100, minZ: -1000, maxZ: 1000 },
     open: network.terrain.ground(),
   });
-  network.terrain.setCanal(city.canal.path);
+  network.terrain.setCanals(city.canals.map((c) => c.path));
   const plan = planBoundaries(network, city);
   const rail = sampleTrack(network.track, 4);
   const points = plan.runs.flatMap((r) => r.points);

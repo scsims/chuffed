@@ -4,8 +4,10 @@ import { roadOf, type Place } from './places';
 
 /**
  * The day's working timetable for the line: stopping trains each way every
- * twenty minutes, an express each way every hour, and a few parcels trains,
- * from early morning to late evening. Times are worked out from the
+ * half hour, an express each way every hour through the day, and parcels
+ * trains early and late, from early morning to late evening. There are no
+ * loops to pass in, so each express is put in behind a stopping train far
+ * enough that it doesn't catch it before the end of the line. Times are worked out from the
  * distances between places and how fast each kind of train runs, with a
  * little recovery time, and rounded to the minute as the railway did.
  *
@@ -59,7 +61,7 @@ export function dayTimetable(network: Network, options: DayOptions = {}): Timeta
    * One train. `stops` are the stations it calls at (the rest it passes).
    * Down trains leave the terminus at `time`; Up trains come on at the east end then.
    */
-  const add = (kind: 'stopping' | 'express' | 'parcels', line: 'Down' | 'Up', time: GameTime, formation: ConsistItem[], stops: (p: Place) => boolean) => {
+  const add = (kind: 'stopping' | 'express' | 'parcels', line: 'Down' | 'Up', time: GameTime, formation: ConsistItem[], stops: (p: Place) => boolean, keep = true): TimetabledTrain => {
     const v = SPEED[kind];
     const dwell = kind === 'parcels' ? DWELL.parcels : DWELL.stopping;
     const calls: Call[] = [];
@@ -99,7 +101,7 @@ export function dayTimetable(network: Network, options: DayOptions = {}): Timeta
     const end = line === 'Down' ? [...calls].reverse().find((x) => x.arrive !== undefined)?.name ?? 'the east' : terminus.name;
     const origin = line === 'Down' ? terminus.name : 'the east';
     const what = kind === 'stopping' ? '' : ` ${kind}`;
-    trains.push({
+    const train: TimetabledTrain = {
       id: `${line[0]}${kind[0]!.toUpperCase()}${railwayTime(time).replace('.', '')}`,
       name: `${railwayTime(time)} ${origin} to ${end}${what}`,
       kind,
@@ -108,21 +110,40 @@ export function dayTimetable(network: Network, options: DayOptions = {}): Timeta
       calls,
       lineSpeed: v,
       crew: 'ai',
-    });
+    };
+    if (keep) trains.push(train);
+    return train;
   };
 
   const all = () => true;
+  const none = () => false;
   const parcelsAt = new Set(stations.filter((_, i) => i % 2 === 0).map((p) => p.id));
+  /** Where a train is at each place it calls at or passes, s from its start. */
+  const times = (t: TimetabledTrain) => new Map(t.calls.map((c) => [c.place, (c.arrive ?? c.pass ?? c.depart ?? 0) - (c.depart !== undefined && c === t.calls[0] ? c.depart : t.enters.time)]));
+  /**
+   * How long after a stopping train the express can follow it on a line,
+   * minutes: far enough behind at every station that it doesn't catch it,
+   * with a few minutes' margin; but no later than the next stopper allows.
+   */
+  const behind = (line: 'Down' | 'Up') => {
+    const s = times(add('stopping', line, 0, [], all, false));
+    const e = times(add('express', line, 0, [], none, false));
+    let gap = 0;
+    for (const [place, at] of s) gap = Math.max(gap, at - (e.get(place) ?? at));
+    return Math.min(26, Math.max(4, Math.ceil(gap / 60) + 3));
+  };
+  const downExpress = behind('Down');
+  const upExpress = behind('Up');
   for (let h = from; h <= to; h++) {
-    for (const m of [0, 20, 40]) add('stopping', 'Down', h * 3600 + m * 60, stoppingTrain(nth('stopping')), all);
-    for (const m of [10, 30, 50]) add('stopping', 'Up', h * 3600 + m * 60, stoppingTrain(nth('stopping')), all);
+    for (const m of [0, 30]) add('stopping', 'Down', h * 3600 + m * 60, stoppingTrain(nth('stopping')), all);
+    for (const m of [15, 45]) add('stopping', 'Up', h * 3600 + m * 60, stoppingTrain(nth('stopping')), all);
     if (h >= 7 && h <= 21) {
-      add('express', 'Down', h * 3600 + 50 * 60, expressTrain(nth('express')), () => false);
-      add('express', 'Up', h * 3600 + 20 * 60, expressTrain(nth('express')), () => false);
-    }
-    if (h % 4 === 2) {
-      add('parcels', 'Down', h * 3600 + 5 * 60, parcelsTrain(nth('parcels')), (p) => parcelsAt.has(p.id));
-      add('parcels', 'Up', h * 3600 + 35 * 60, parcelsTrain(nth('parcels')), (p) => parcelsAt.has(p.id));
+      add('express', 'Down', h * 3600 + downExpress * 60, expressTrain(nth('express')), none);
+      add('express', 'Up', h * 3600 + (15 + upExpress) * 60, expressTrain(nth('express')), none);
+    } else if (h % 2 === 0) {
+      // The parcels at night, out of the expresses' way.
+      add('parcels', 'Down', h * 3600 + 10 * 60, parcelsTrain(nth('parcels')), (p) => parcelsAt.has(p.id));
+      add('parcels', 'Up', h * 3600 + 25 * 60, parcelsTrain(nth('parcels')), (p) => parcelsAt.has(p.id));
     }
   }
   // The branch trains.
@@ -157,7 +178,8 @@ export function dayTimetable(network: Network, options: DayOptions = {}): Timeta
       return calls;
     };
     for (let h = Math.max(from, 6); h <= Math.min(to, 21); h++) {
-      const down = h * 3600 + 15 * 60;
+      // Behind the half-past stopper, and clear of the hour's express.
+      const down = h * 3600 + 35 * 60;
       const up = h * 3600 + 45 * 60;
       trains.push(
         {

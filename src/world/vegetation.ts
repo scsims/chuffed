@@ -90,14 +90,15 @@ export function planVegetation({ city, rail, reserved, yards, rng, ground }: Veg
   for (const p of reserved) keep.add(p.x, p.z);
   const canal = new PointField(20);
   // The canal's line, every couple of metres: its path's points are 20 m apart.
-  for (let i = 0; i < city.canal.path.length - 1; i++) {
-    const a = city.canal.path[i]!;
-    const e = city.canal.path[i + 1]!;
+  for (const { path } of city.canals) for (let i = 0; i < path.length - 1; i++) {
+    const a = path[i]!;
+    const e = path[i + 1]!;
     const n = Math.ceil(Math.hypot(e.x - a.x, e.z - a.z) / 2);
     for (let k = 0; k < n; k++) canal.add(a.x + ((e.x - a.x) * k) / n, a.z + ((e.z - a.z) * k) / n);
   }
   const built = new Built(city);
-  const b = city.bounds;
+  // Over each town's ground; the country between is left for now.
+  for (const b of city.areas) {
 
   const STEP = 10;
   for (let x = b.minX; x <= b.maxX; x += STEP) {
@@ -106,7 +107,7 @@ export function planVegetation({ city, rail, reserved, yards, rng, ground }: Veg
       const toRail = railField.distance(p.x, p.z, 20);
       // Not on the ballast and cess, the railway's or docks' ground, the canal and its towpaths, or a block.
       const clear = (q: Vec2) =>
-        railField.distance(q.x, q.z, 6) >= 5.5 && !keep.near(q.x, q.z, 9) && !canal.near(q.x, q.z, city.canal.width / 2 + 4.5) && !built.covers(q);
+        railField.distance(q.x, q.z, 6) >= 5.5 && !keep.near(q.x, q.z, 9) && !canal.near(q.x, q.z, (city.canals[0]?.width ?? 0) / 2 + 4.5) && !built.covers(q);
       if (!clear(p)) continue;
       // Ground nobody's built on: the railway's banks, or waste land.
       const bank = toRail < 16;
@@ -121,6 +122,7 @@ export function planVegetation({ city, rail, reserved, yards, rng, ground }: Veg
       if (hill && chance(rng, 0.35)) add(out.bushes, jitter(rng, p, 3), range(rng, 0.8, 1.6));
       if (!bank && toRail > 12 && chance(rng, hill ? 0.16 : 0.06)) add(out.trees, jitter(rng, p, 2), range(rng, 0.7, 1.3));
     }
+  }
   }
 
   // Buildings by where they are, to keep the gardens' trees out of them.

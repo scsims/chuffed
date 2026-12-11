@@ -63,7 +63,7 @@ import { CityStreamer, createStreetLamps } from './render/cityMesh';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { dockVehicles, generateCity, generateNetwork, mulberry32, dayTimetable, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardVehicles } from './world';
+import { dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -418,19 +418,10 @@ viewBar.addEventListener('click', (e) => {
 drawViewButtons();
 const couplingViews = new CouplingViews();
 world.scene.add(couplingViews.group);
-// The city round the railway, out to near the line's ends.
-await stage(0.42, 'Raising the town…');
-const lineXs = network.centreline.map((p) => p.x);
-const city = generateCity({
-  seed,
-  rail: [...sampleTrack(track), ...network.reserved],
-  line: network.centreline,
-  // Out past the terminus at the west end, so it stands in the streets.
-  bounds: { minX: Math.min(...lineXs) - 250, maxX: Math.max(...lineXs) - 100, minZ: -1000, maxZ: 1000 },
-  // Nobody builds on the hills.
-  open: network.terrain.ground(),
-});
-network.terrain.setCanal(city.canal.path);
+// The towns along the line, each round its own stretch of it.
+await stage(0.42, 'Raising the towns…');
+const city = generateTowns(network, seed, [...sampleTrack(track), ...network.reserved]);
+network.terrain.setCanals(city.canals.map((c) => c.path));
 const groundAt = (x: number, z: number) => network.terrain.heightAt(x, z);
 const terrainMesh = createTerrain(network.terrain);
 world.scene.add(freeze(terrainMesh.group));
