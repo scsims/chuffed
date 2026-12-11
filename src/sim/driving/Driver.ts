@@ -48,6 +48,9 @@ export type DriverEvent = { type: 'arrived'; stop: Stop } | { type: 'departed'; 
 
 /** Deceleration he plans his stops on, m/s²: a firm service application, well within what the brakes can do. */
 const PLAN_DECEL = 0.45;
+const GRAVITY = 9.81;
+/** Going past his mark slower than this, m/s, he pulls up and stands there; any faster and he's missed it. */
+const OVERRUN_SPEED = 4;
 /** How far ahead he looks for signals and trains, m. */
 const LOOKAHEAD = 1500;
 /** How far ahead he looks for his next station, m. */
@@ -78,6 +81,8 @@ export class Driver {
   /** Seconds left standing at a station, or null while running. */
   private dwell: number | null = null;
   private lastStopDistance: number | null = null;
+  /** A stop he's drawn just past, to stand at where he pulls up. */
+  private overran: Stop | null = null;
   private events: DriverEvent[] = [];
   private readonly engine: Vehicle;
   /** Signals by the segment they stand on. */
@@ -117,6 +122,14 @@ export class Driver {
   /** Time passes at a stop while the train's being worked on: his wait runs on, leaving him time to whistle and go. */
   passTime(dt: number): void {
     if (this.dwell !== null) this.dwell = Math.max(WHISTLE_TIME + 1, this.dwell - dt);
+  }
+
+  /** How far the line falls from the front of the train to a point `distance` ahead, m (negative: it rises). */
+  private fallTo(distance: number): number {
+    const { track } = this.railway;
+    const front = track.move(this.front.position, this.front.halfLength).position;
+    const at = track.move(front, distance).position;
+    return track.poseAt(front).y - track.poseAt(at).y;
   }
 
   get nextStop(): Stop | null {
@@ -171,7 +184,9 @@ export class Driver {
     }
 
     const room = nearest ? Math.max(0, nearest.distance - 1) : Infinity;
-    const target = Math.min(this.options.lineSpeed, Math.sqrt(2 * this.planDecel * room));
+    // Falling towards it, gravity's against the brakes (a loose-coupled goods down a 1 in 72 has little left); rising, with them.
+    const fall = nearest && nearest.distance < LOOKAHEAD ? this.fallTo(nearest.distance) : 0;
+    const target = Math.min(this.options.lineSpeed, Math.sqrt(Math.max(0, 2 * (this.planDecel * room - GRAVITY * fall))));
     if (nearest && nearest.distance < 2 && Math.abs(speed) < 0.2) {
       // Stood at a signal, behind a train or at the buffers: wait.
       c.regulator = 0;
@@ -189,7 +204,7 @@ export class Driver {
     // ---- Driving to the target speed ----------------------------------------
     if (speed > target + 0.3) {
       c.regulator = 0;
-      const needed = nearest ? (speed * speed) / (2 * Math.max(room, 0.3)) : 0;
+      const needed = nearest ? (speed * speed / 2 + GRAVITY * fall) / Math.max(room, 0.3) : 0;
       const over = (speed - target) * 0.25;
       c.brake = Math.min(1, Math.max(needed / this.brakeDecel, over, 0));
       this.status = nearest ? `Braking for ${describe(nearest, stop)}` : 'Braking';
@@ -216,11 +231,16 @@ export class Driver {
     if (stop) {
       const d = this.distanceTo(front, stop.at);
       if (d !== null) out.push({ distance: d, why: 'stop' });
-      // Lost sight of it just after being close: overrun the platform, so it's missed.
+      // Lost sight of it just after being close: drawn a little past the mark at a crawl, he stops and calls it his
+      // stand; overrun any faster, it's missed.
       if (d === null && this.lastStopDistance !== null && this.lastStopDistance < 200) {
-        this.events.push({ type: 'departed', stop });
-        this.stopIndex++;
+        if (Math.abs(this.front.velocity) < OVERRUN_SPEED) this.overran = stop;
+        else {
+          this.events.push({ type: 'departed', stop });
+          this.stopIndex++;
+        }
       }
+      if (this.overran === stop && this.nextStop === stop) out.push({ distance: 0, why: 'stop' });
       // (Its distance stands for whichever stop is next now.)
       this.lastStopDistance = this.nextStop === stop ? d : null;
     }

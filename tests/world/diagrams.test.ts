@@ -16,34 +16,43 @@ describe('the generated day', () => {
     expect(new Set(days.map((p) => JSON.stringify(p))).size).toBeGreaterThan(1);
   });
 
-  it.each([1930, 42])('paths each goods clear of every other train between refuges, calling at the yards with wagons labelled for each (seed %i)', (seed) => {
+  it.each([1930, 42, 7])('paths each goods clear of every other train between refuges: a Down goods calling at the yards with wagons labelled for each, an Up goods with traffic for the terminus (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const { trains } = workingDay(n);
     const goods = trains.filter((t) => t.kind === 'goods');
     expect(goods.length).toBeGreaterThanOrEqual(4);
     const yards = n.places.filter((p) => p.kind === 'yard').map((p) => p.id);
+    const terminus = n.places.find((p) => p.kind === 'terminus' && !p.branch)!;
     for (const g of goods) {
       const refuge = (c: (typeof g.calls)[number]) => c.work.some((w) => w.type === 'refuge');
       const calls = g.calls.filter((c) => c.arrive !== undefined && yards.includes(c.place) && !refuge(c));
-      // A Down goods starts beyond the home yard by the terminus.
-      expect(calls.length).toBe(yards.length - (g.id[0] === 'D' ? 1 : 0));
-      for (const c of calls) {
-        const count = g.formation.filter((v) => v.for === c.place).length;
-        expect(count).toBeGreaterThanOrEqual(2);
-        expect(c.work).toMatchObject([{ type: 'detach', vehicles: 'front', count, road: 'Road 1' }]);
-        // A Down goods puts its own wagons off, into the yard off the Down main; an Up goods's are left to the yard.
-        expect(c.work[0]!.type === 'detach' && c.work[0]!.yard !== undefined).toBe(g.id[0] === 'D');
+      if (g.id[0] === 'U') {
+        // The yards all lie off the Down main: an Up goods stops at one only to refuge, and brings traffic for the terminus.
+        expect(calls).toEqual([]);
+        expect(g.formation.filter((v) => v.for).every((v) => v.for === terminus.id)).toBe(true);
+        expect(g.formation.filter((v) => v.for).length).toBeGreaterThanOrEqual(2 * yards.length);
+      } else {
+        // A Down goods starts beyond the home yard by the terminus.
+        expect(calls.length).toBe(yards.length - 1);
+        for (const c of calls) {
+          const count = g.formation.filter((v) => v.for === c.place).length;
+          expect(count).toBeGreaterThanOrEqual(2);
+          // It puts its own wagons off, into the yard off the Down main.
+          expect(c.work).toMatchObject([{ type: 'detach', vehicles: 'front', count, road: 'Road 1' }]);
+          expect(c.work[0]!.type === 'detach' && c.work[0]!.yard !== undefined).toBe(true);
+        }
+        // Those for the first call next to the engine (the formation is listed rear first).
+        const wagons = g.formation.filter((v) => v.for);
+        expect(wagons.at(-1)!.for).toBe(calls[0]!.place);
+        expect(wagons[0]!.for).toBe(calls.at(-1)!.place);
       }
-      // Those for the first call next to the engine (the formation is listed rear first).
-      const wagons = g.formation.filter((v) => v.for);
-      expect(wagons.at(-1)!.for).toBe(calls[0]!.place);
-      expect(wagons[0]!.for).toBe(calls.at(-1)!.place);
-      // A refuge follows the call at the same yard, and the goods comes out later: never at a Down goods's last yard.
+      // A refuge comes out later than it goes in: never at a Down goods's last yard.
       for (const r of g.calls.filter(refuge)) {
         const w = r.work[0]!;
         expect(w.type === 'refuge' && w.over !== undefined).toBe(g.id[0] === 'U');
+        // A Down goods's follows its call at the yard; an Up goods runs straight in.
         const at = g.calls.indexOf(r);
-        expect(g.calls[at - 1]!.place).toBe(r.place);
+        if (g.id[0] === 'D') expect(g.calls[at - 1]!.place).toBe(r.place);
         expect(r.depart! - r.arrive!).toBeGreaterThan(0);
       }
       // Never within four minutes of another train on its line at any place they share, nor passing one but in a refuge.

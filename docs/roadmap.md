@@ -438,9 +438,14 @@ where neither depends on the other.
     (`YardPilot`, a 3F tank) at the buffer end of its headshunt that pushes
     them into the road with most room, then comes home. A goods asks the
     pilot first: home at the buffers to put wagons off, out on a road to
-    refuge. Refuge stands allow for the wagons already put off. The Up
-    goods's wagons are still notional: putting off from the Up main means
-    crossing over twice. Along the way the signalmen got stricter: a goods
+    refuge. Refuge stands allow for the wagons already put off. The yards
+    all lie off the Down main by a connection trailing for Down trains, so
+    an Up goods could only go in engine first and be shut in behind its
+    wagons: as a real railway would, the Down goods carries all the yards'
+    traffic, and the Up goods brings traffic for the terminus, stopping at
+    a yard only to refuge. A driver who draws a little past his mark at a
+    crawl now stands there instead of missing the stop, and he allows for
+    the line falling or rising to where he must stop. Along the way the signalmen got stricter: a goods
     stood at the starter whistles for it (its own route); they look before
     pulling a route whose points already lie; and a train counts as waiting
     at a signal only if what's nearest it has an engine and the way ahead's

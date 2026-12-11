@@ -295,10 +295,15 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
   pattern.goods.forEach((hour, i) => {
     for (const line of ['Down', 'Up'] as const) {
       const n = nth('goods');
-      // A Down goods starts beyond the first yard, beside the terminus (it's the home yard, where its train was made up).
-      const calls = line === 'Down' ? yards.slice(1) : [...yards].reverse();
-      // Two to four wagons for each yard; the drops in the order it calls.
-      const drops = calls.map((p, k) => ({ place: p.id, count: 2 + ((n * 5 + k * 3 + i) % 3) }));
+      // A Down goods starts beyond the first yard, beside the terminus (it's the home yard, where its train was made up),
+      // and calls at the rest with two to four wagons for each, in the order it calls. The yards all lie off the Down
+      // main, where an Up goods can't put wagons in without running round: it brings traffic for the terminus, and
+      // only stops at a yard to go inside out of the way.
+      const calls = line === 'Down' ? yards.slice(1) : [];
+      const drops =
+        line === 'Down'
+          ? calls.map((p, k) => ({ place: p.id, count: 2 + ((n * 5 + k * 3 + i) % 3) }))
+          : [{ place: terminus.id, count: yards.reduce((sum, _, k) => sum + 2 + ((n * 5 + k * 3 + i) % 3), 0) }];
       const formation = goodsTrain(n, drops);
       const preferred = hour * 3600 + (line === 'Down' ? down : up) * 60;
       const others = trains.filter((t) => lineOf(t) === line).map(passing);
@@ -386,9 +391,11 @@ function pathGoods(network: Network, base: TimetabledTrain, ctx: PathingContext)
   const canLeave: boolean[] = [];
   let yards = 0;
   if (!base.enters.place) points.push({ key: 'east', t: base.enters.time, after: 0, place: 'east', pass: true });
+  const yardPlaces = new Set(network.places.filter((x) => x.kind === 'yard').map((x) => x.id));
   base.calls.forEach((c, i) => {
-    const atYard = c.work.some((w) => w.type === 'detach');
-    if (c.pass !== undefined) {
+    // A yard it calls at, or an Up goods runs by: either may be where it waits out of the way.
+    const atYard = c.work.some((w) => w.type === 'detach') || (line === 'Up' && c.pass !== undefined && yardPlaces.has(c.place));
+    if (c.pass !== undefined && !atYard) {
       points.push({ key: c.place, t: c.pass, after: yards, place: c.place, pass: true });
     } else if (!atYard) {
       // Its start, or its end.
@@ -396,14 +403,13 @@ function pathGoods(network: Network, base: TimetabledTrain, ctx: PathingContext)
       if (c.arrive !== undefined) points.push({ key: `${c.place}>`, t: c.arrive, after: yards, place: c.place });
     } else {
       yardIds.push(c.place);
-      canLeave.push(c.depart !== undefined);
-      points.push({ key: `${c.place}>`, t: c.arrive!, after: yards, yard: yards, place: c.place });
-      points.push({ key: `${c.place}<`, t: c.depart ?? c.arrive! + DWELL.goods, after: yards + 1, yard: yards, place: c.place });
+      canLeave.push(c.depart !== undefined || c.pass !== undefined);
+      points.push({ key: `${c.place}>`, t: c.arrive ?? c.pass!, after: yards, yard: yards, place: c.place });
+      points.push({ key: `${c.place}<`, t: c.depart ?? c.pass ?? c.arrive! + DWELL.goods, after: yards + 1, yard: yards, place: c.place });
       yards++;
     }
   });
 
-  const yardPlaces = new Set(network.places.filter((x) => x.kind === 'yard').map((x) => x.id));
   /** The Down trains' times by each yard, s. */
   const downBy = new Map<string, number[]>();
   if (line === 'Up') {
@@ -540,10 +546,13 @@ function withRefuges(network: Network, base: TimetabledTrain, line: 'Down' | 'Up
   const calls: Call[] = [];
   const at = (x: number | undefined) => (x === undefined ? undefined : x + shift);
   for (const c of base.calls) {
-    const k = c.arrive !== undefined && c.depart !== undefined ? yardIds.indexOf(c.place) : -1;
+    // A yard it calls at; or for an Up goods, one it runs by unless it's to wait there.
+    const byYard = line === 'Up' && c.pass !== undefined;
+    const k = (c.arrive !== undefined && c.depart !== undefined) || byYard ? yardIds.indexOf(c.place) : -1;
     const moved: Call = { ...c };
     for (const f of ['arrive', 'depart', 'pass'] as const) if (c[f] !== undefined) moved[f] = at(c[f]);
-    calls.push(moved);
+    const away = moved.depart ?? moved.pass!;
+    if (!(byYard && k >= 0 && refuges[k] !== undefined)) calls.push(moved);
     if (line === 'Down' && c.work.some((w) => w.type === 'detach' && w.yard)) dropped.add(c.place);
     const d = k >= 0 ? refuges[k] : undefined;
     if (d === undefined) continue;
@@ -560,11 +569,11 @@ function withRefuges(network: Network, base: TimetabledTrain, line: 'Down' | 'Up
         line === 'Down'
           ? network.track.move({ ...disc, dir: (-disc.dir) as 1 | -1 }, REFUGE_CLEAR + lengthNow()).position
           : network.track.move({ ...up!.disc, dir: (-up!.disc.dir) as 1 | -1 }, UP_REFUGE_SHORT + lengthNow()).position,
-      arrive: moved.depart! + moves.move,
+      arrive: away + moves.move,
       depart: d,
       work: [work],
     });
-    shift = d - c.depart!;
+    shift = d - (c.depart ?? c.pass!);
   }
   const time = line === 'Down' ? calls[0]!.depart! : base.enters.time + t0;
   return {

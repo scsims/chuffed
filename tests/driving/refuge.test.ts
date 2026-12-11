@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, DutyRun, Railway, Timetable, type RailwayEvent, type SignallingEvent, type TrackPosition } from '../../src/sim';
+import { buildJunctionBox, buildYardBox, DutyRun, Railway, Timetable, yardPilots, type RailwayEvent, type SignallingEvent, type TrackPosition } from '../../src/sim';
 import { generateNetwork, playerDuties, workingDay } from '../../src/world';
 
 const DT = 1 / 30;
@@ -8,8 +8,9 @@ describe('a goods refuging in a yard', () => {
   it.each([
     [1930, 'D'],
     [42, 'D'],
-    [1930, 'U'],
+    // (An Up goods only stops at a yard to refuge, and on many seeds its path needs none.)
     [7, 'U'],
+    [5, 'U'],
   ] as const)('gets inside off the main, lets the train behind by, and comes out on time (seed %i, %s goods)', (seed, line) => {
     const n = generateNetwork(seed);
     const { trains } = workingDay(n);
@@ -38,7 +39,9 @@ describe('a goods refuging in a yard', () => {
     // The goods, and the trains from just before it until it's away again: an Up goods crosses the Down main, so both lines.
     const until = refuge.depart! + 15 * 60;
     const day = trains.filter((t) => (line === 'U' || t.id[0] === 'D') && t.enters.time >= goods.enters.time - 15 * 60 && t.enters.time <= until);
-    timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: day });
+    // With the yards' pilots, as in the game: a goods going inside asks its yard's to get out of the headshunt first.
+    const pilots = yardPilots(railway, n.yards.slice(1).map((y) => y.layout));
+    timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: day, pilots });
     const rail: RailwayEvent[] = [];
     const signalling: SignallingEvent[] = [];
     // The turn as the player would have it, watching this train: but for the wagons, which the computer leaves on.
