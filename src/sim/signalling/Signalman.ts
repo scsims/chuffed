@@ -30,9 +30,18 @@ export interface RouteSpec {
   /**
    * Only for trains of this description ('main', 'branch'), where the
    * routes from a signal part. He's told each train's description; one he
-   * knows nothing of goes by the main.
+   * knows nothing of goes by the main. A description can be narrowed after a
+   * colon ('main:pick-up', a goods on the main calling at the yards), and
+   * matches a route for the wider one.
    */
   via?: string;
+}
+
+/** Whether a train of this description (none: the main) is one a route is for. */
+export function describedFor(description: string | undefined, via: string | undefined): boolean {
+  if (via === undefined) return true;
+  const d = description ?? 'main';
+  return d === via || d.startsWith(`${via}:`);
 }
 
 export interface SignalmanOptions {
@@ -209,10 +218,16 @@ export class Signalman {
   private heardWhistle(engine: Vehicle): void {
     const train = new Set(this.box.railway.coupledSet(engine));
     let best: { route: RouteSpec; distance: number } | null = null;
+    const description = this.describe(engine);
     for (const route of this.routes) {
       if (route.call !== 'whistle') continue;
+      if (!describedFor(description, route.via)) continue;
       const d = this.nearestInRear(route.entrance, WHISTLE_REACH, (v) => train.has(v), false);
-      if (d !== null && (!best || d < best.distance)) best = { route, distance: d };
+      // A train standing across a signal, partly past it, isn't waiting at it.
+      if (d !== null && this.pathVehicles(route.entrance, 2).some((v) => train.has(v))) continue;
+      // Nearest; and at the same signal, the route made for trains like this one before one for any.
+      const better = !best || d! < best.distance - 0.01 || (Math.abs(d! - best.distance) <= 0.01 && route.via !== undefined && best.route.via === undefined);
+      if (d !== null && better) best = { route, distance: d };
     }
     if (best) this.request(best.route);
   }
@@ -223,7 +238,7 @@ export class Signalman {
       if (this.active.some((a) => a.spec === route)) continue;
       if ((this.retryAt.get(route) ?? 0) > this.time) continue;
       const via = route.via;
-      const forIt = (v: Vehicle) => !via || (this.describe(v) ?? 'main') === via;
+      const forIt = (v: Vehicle) => describedFor(this.describe(v), via);
       if (this.nearestInRear(route.entrance, route.call.approach, forIt, true) === null) continue;
       this.retryAt.set(route, this.time + APPROACH_RETRY);
       this.request(route);

@@ -1,7 +1,10 @@
 import type { Railway } from '../rolling/Railway';
 import type { SmallYard } from '../track/layouts/smallYard';
 import { SignalBox, type LeverSpec, type SignalBoxSpec, type SignalSpec } from './SignalBox';
-import { Signalman, type RouteSpec } from './Signalman';
+import { Signalman, type RouteSpec, type SignalmanOptions } from './Signalman';
+
+/** From the exit signal, out through the trap and the connection to clear of P5's toe (165 m), m: then he can put the points back. */
+const PICK_UP_CLEAR = 170;
 
 /**
  * A yard box, such as Blackbrook Sidings: a small LMS box working the
@@ -195,6 +198,21 @@ export function yardBoxRoutes(withUp = false, withCrossover = false): RouteSpec[
         ]
       : []),
     {
+      // A pick-up goods's engine, having put its wagons in the yard, out on to the main only to set back on to its
+      // train: the exit signal, not the starter, and the points back once she's clear of them.
+      name: 'Yard to Down main, back to the train',
+      entrance: 7,
+      levers: [
+        { lever: 5, state: 'reverse' },
+        { lever: 6, state: 'reverse' },
+        { lever: 7, state: 'reverse' },
+      ],
+      call: 'whistle',
+      clearAhead: 0,
+      releaseAfter: PICK_UP_CLEAR,
+      via: 'main:pick-up',
+    },
+    {
       name: 'Yard to Down main',
       entrance: 7,
       levers: [
@@ -236,10 +254,10 @@ export function yardBoxRoutes(withUp = false, withCrossover = false): RouteSpec[
   ];
 }
 
-export function buildYardBox(railway: Railway, yard: SmallYard, name?: string): { box: SignalBox; signalman: Signalman } {
+export function buildYardBox(railway: Railway, yard: SmallYard, name?: string, options: SignalmanOptions = {}): { box: SignalBox; signalman: Signalman } {
   const box = new SignalBox(railway, yardBoxSpec(yard, name));
   const crossover = yard.sites.up !== undefined && yard.sites.crossover !== undefined && yard.junction.crossover !== undefined;
-  return { box, signalman: new Signalman(box, yardBoxRoutes(yard.sites.up !== undefined, crossover)) };
+  return { box, signalman: new Signalman(box, yardBoxRoutes(yard.sites.up !== undefined, crossover), options) };
 }
 
 /** The box for the stand-alone yard in the tests. */

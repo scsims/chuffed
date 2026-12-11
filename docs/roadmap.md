@@ -360,7 +360,25 @@ where neither depends on the other.
   - The computer driver plans its stops within the train's own brakes: a
     loose-coupled goods, braked only by the engine, used to overrun its
     calls.
-  - Not tried by hand: working the goods turn's shunts in the game.
+  - The goods's shunt at a yard is worked through in a test
+    (`goodsShunt.test.ts`), as a driver would, under the signalman:
+    - uncouple behind the yard's wagons, draw forward past the disc and
+      whistle;
+    - set back into the headshunt (hand points 0) and uncouple there. A
+      train engine can't put wagons on a road: from the headshunt she'd lead
+      into it and be shut in. So the headshunt counts, and the yard pilot
+      sorts them;
+    - whistle at the exit signal. A new route for a train described
+      `main:pick-up` gives the exit signal without the starter, and puts the
+      points back once the engine is 170 m out, clear of them;
+    - set back along the main on to the train, couple, and away.
+  - Two things the test turned up, now fixed:
+    - A train standing across a signal no longer counts as waiting at it.
+      A cut drawn past the yard's disc also covered the crossover's disc,
+      28 m on, and the signalman set the crossover instead.
+    - Descriptions narrow after a colon and match a route for the wider
+      one, so the junctions still route `main:pick-up` by the main. Yard
+      boxes are now told trains' descriptions.
 
 ## Step 9 (W): Scale safeguards
 

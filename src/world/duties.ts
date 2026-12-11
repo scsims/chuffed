@@ -60,7 +60,9 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
         const wagons = t.formation.filter((v) => v.for === c.place).map((v) => v.label);
         const yard = network.yards.find((y) => `${y.name} Sidings` === c.name);
         if (!wagons.length || !yard) continue;
-        tasks.push({ text: `Put off the ${wagons.length} wagons for ${c.name} on a road there`, check: { type: 'stand', labels: wagons, segments: [...yard.layout.roadSegments], detached: true }, call: c.place });
+        // On its headshunt or any road: the yard pilot sorts them.
+        const segments = [...yard.layout.roadSegments, yard.layout.headshunt];
+        tasks.push({ text: `Put off the ${wagons.length} wagons for ${c.name} in the yard`, check: { type: 'stand', labels: wagons, segments, detached: true }, call: c.place });
         for (const w of wagons) destinations[w] = c.name;
       }
     }
@@ -70,7 +72,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     const via = junction ? ` Over ${junction.name} on to the branch.` : '';
     const what =
       t.kind === 'goods'
-        ? `Calls at ${stops.slice(0, -1).join(', ')} and ${stops.at(-1)}, standing on the main short of each yard's points: draw the wagons for the yard (next to the engine) forward, set them back on to a road, and come back for the train.`
+        ? `Calls at ${stops.slice(0, -1).join(', ')} and ${stops.at(-1)}, standing on the main short of each yard's points. Uncouple behind the wagons for the yard (next to the engine), draw them forward past the disc, whistle, and set them back into the yard's headshunt (hand points 0). Then whistle at the exit signal, come out on to the main, and set back on to your train.`
         : t.kind === 'express'
           ? `Non-stop the length of the line, ${length} km, through ${network.towns.slice(1).map((x) => x.name).join(' and ')}.`
           : stops.length > 1

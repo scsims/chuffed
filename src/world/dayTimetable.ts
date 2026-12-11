@@ -167,6 +167,8 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       calls,
       lineSpeed: v,
       crew: 'ai',
+      // A goods calling at the yards: the yard signalmen give its engine the road back to it.
+      ...(kind === 'goods' ? { route: 'main:pick-up' } : {}),
     };
     if (keep) trains.push(train);
     return train;

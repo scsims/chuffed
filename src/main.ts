@@ -103,7 +103,7 @@ const network = generateNetwork(seed);
 const { track } = network;
 const railway = new Railway(track);
 /** Each yard with its signal box and signalman, west to east. */
-const yards = network.yards.map((y) => ({ name: y.name, layout: y.layout, ...buildYardBox(railway, y.layout, `${y.name} Sidings`) }));
+const yards = network.yards.map((y) => ({ name: y.name, layout: y.layout, ...buildYardBox(railway, y.layout, `${y.name} Sidings`, { describe: (v) => describeTrain(v) }) }));
 /**
  * Each junction with its box. Its signalman routes each train by its
  * description: the timetable's, or for the player's own, the duty's.
