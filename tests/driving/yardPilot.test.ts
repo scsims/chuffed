@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, Railway, Timetable, yardPilots, type RailwayEvent, type SignallingEvent } from '../../src/sim';
+import { buildJunctionBox, buildYardBox, OPEN_WAGON_12T, PILOT_LIMIT, PUT_OFF_LIMIT, type PutOff, Railway, Timetable, yardPilots, type RailwayEvent, type SignallingEvent } from '../../src/sim';
 import { generateNetwork, workingDay } from '../../src/world';
 
 const DT = 1 / 30;
@@ -53,3 +53,72 @@ it('the computer goods puts off at every yard, and the pilots put the wagons awa
     expect(pilots.get(y.layout.headshunt)!.phase, y.name).toBe('home');
   }
 }, 600000);
+
+/**
+ * When it goes wrong, the line isn't held up: a goods whose put-off can't
+ * be finished (here, a signalman who never gives it the road into the yard) has its wagons put
+ * straight on a road and its engine straight back on its train, and goes.
+ */
+it('a put-off that gets stuck is finished at a stroke, and the goods goes on', () => {
+  const n = generateNetwork(42);
+  const { trains } = workingDay(n);
+  const goods = trains.find((t) => t.id.startsWith('DG'))!;
+  const first = goods.calls.find((c) => c.work.some((w) => w.type === 'detach'))!;
+  const yard = n.yards.find((y) => `${y.name} Sidings` === first.name)!;
+  const railway = new Railway(n.track);
+  let timetable: Timetable | null = null;
+  const describe = { describe: (v: Parameters<Timetable['routeOf']>[0]) => timetable?.routeOf(v) };
+  const boxes = n.yards.map((y) => ({ y, ...buildYardBox(railway, y.layout, `${y.name} Sidings`, describe) }));
+  const pilots = yardPilots(railway, n.yards.slice(1).map((y) => y.layout));
+  timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: [goods], pilots });
+  const signalling: SignallingEvent[] = [];
+  let putOff: PutOff | undefined;
+  let departed: number | undefined;
+  for (let now = goods.enters.time; now < first.depart! + 30 * 60 && departed === undefined; now += DT) {
+    timetable.update(DT, now, null);
+    railway.step(DT);
+    const r = timetable.running.find((x) => x.train === goods);
+    putOff = r?.putOff ?? putOff;
+    for (const b of boxes) {
+      // The yard's signalman never gives the goods the road into the yard: he puts the disc's route back at once.
+      if (b.y === yard && r?.putOff) b.box.giveUps.push(4);
+      b.signalman.update(DT);
+      signalling.push(...b.signalman.drainEvents());
+    }
+    for (const e of timetable.drainEvents()) if (e.type === 'departed' && e.train.train === goods && e.call.name === first.name) departed = now;
+  }
+  expect(departed).toBeDefined();
+  const r = timetable.running.find((x) => x.train === goods)!;
+  expect(putOff?.snapped).toBe(true);
+  // Given up after its time, and away within a few minutes of that.
+  expect(departed! - first.arrive!).toBeLessThan(PUT_OFF_LIMIT + 5 * 60);
+  // Made up again behind its engine, and without the yard's wagons.
+  const engine = r.vehicles.find((v) => v.engine)!;
+  expect(railway.coupledSet(engine)).toContain(r.vehicles.at(-1)!);
+  const labels = new Set(goods.formation.filter((c) => c.for === first.place).map((c) => c.label));
+  expect(r.vehicles.some((v) => labels.has(v.label))).toBe(false);
+  // The wagons on the yard's roads.
+  const wagons = railway.vehicles.filter((v) => labels.has(v.label));
+  expect(wagons.length).toBe(labels.size);
+  for (const w of wagons) expect(yard.layout.roadSegments).toContain(w.position.seg);
+  expect(signalling.filter((e) => e.type === 'spad')).toEqual([]);
+}, 600000);
+
+/** A pilot whose engine won't go is put straight home, with the wagons he had straight on a road. */
+it('a pilot that gets stuck is put straight home, and the wagons on a road', () => {
+  const n = generateNetwork(42);
+  const railway = new Railway(n.track);
+  const yard = n.yards[1]!.layout;
+  const pilot = yardPilots(railway, [yard]).get(yard.headshunt)!;
+  const wagons = railway.placeRake({ seg: yard.headshunt, s: 40, dir: 1 }, [OPEN_WAGON_12T, OPEN_WAGON_12T]);
+  // She won't steam: whatever he does with the regulator, it stays shut.
+  Object.defineProperty(pilot.engine.controls!, 'regulator', { get: () => 0, set: () => {} });
+  for (let t = 0; t < PILOT_LIMIT + 120; t += DT) {
+    pilot.update(DT);
+    railway.step(DT);
+  }
+  expect(pilot.snaps).toBe(1);
+  expect(pilot.phase).toBe('home');
+  expect(pilot.engine.position.seg).toBe(yard.headshunt);
+  for (const w of wagons) expect(yard.roadSegments).toContain(w.position.seg);
+}, 120000);

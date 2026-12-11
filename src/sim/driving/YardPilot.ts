@@ -31,10 +31,23 @@ const ROAD_SHORT = 2;
 const SETTLE = 10;
 /** Room wanted on a road beyond what goes in, m. */
 const SPARE = 4;
+/**
+ * A move of his not done in this long, s (each takes a few minutes), or
+ * wagons he can't find room for waiting this long: something's gone wrong,
+ * and the wagons go straight to a road (or away) and he straight home,
+ * rather than hold up the yard and the goods using it.
+ */
+export const PILOT_LIMIT = 8 * 60;
 
 export class YardPilot {
   phase: Phase = 'home';
+  /** How many times he's given up a move and been put straight where he should be. */
+  snaps = 0;
   readonly engine: Vehicle;
+  /** Where he stands at home: his rear towards the buffers, facing the yard. */
+  private readonly home: { seg: SegmentId; s: number; dir: 1 | -1 };
+  /** How long he's been at his present move, s. */
+  private moving = 0;
   private readonly hands: ShuntingHands;
   private cut: Vehicle[] = [];
   private still = 0;
@@ -54,6 +67,7 @@ export class YardPilot {
     const half = JINTY.lengthOverBuffers / 2;
     // Facing the yard, away from the buffers.
     const s = atA ? HOME_SHORT + half : seg.length - HOME_SHORT - half;
+    this.home = { seg: yard.headshunt, s: atA ? HOME_SHORT : seg.length - HOME_SHORT, dir: atA ? 1 : -1 };
     this.engine = railway.addVehicle(JINTY, { seg: yard.headshunt, s, dir: atA ? 1 : -1 }, label);
     this.engine.autoFireman = new AutoFireman();
     this.hands = new ShuntingHands(this.engine);
@@ -90,12 +104,23 @@ export class YardPilot {
       return;
     }
     const r = this.railway;
+    const busy = this.phase === 'approach' || this.phase === 'propel' || this.phase === 'vacate' || this.phase === 'returning';
+    this.moving = busy ? this.moving + dt : 0;
+    if (this.moving > PILOT_LIMIT) {
+      this.snap();
+      return;
+    }
     switch (this.phase) {
       case 'home': {
         this.hands.stand();
         const cut = this.waiting();
         this.still = cut ? this.still + dt : 0;
-        if (cut && this.still >= SETTLE && this.setFor(cut)) {
+        if (cut && this.still > PILOT_LIMIT) {
+          // Nowhere to put them: they go away, as if a trip working took them.
+          if (!this.stable(cut)) r.removeVehicles(cut);
+          this.snaps++;
+          this.still = 0;
+        } else if (cut && this.still >= SETTLE && this.setFor(cut)) {
           this.cut = cut;
           this.phase = 'approach';
         } else if (!cut && this.wantedOut && this.headshuntEmpty() && this.setFor([])) {
@@ -144,6 +169,62 @@ export class YardPilot {
         return;
       }
     }
+  }
+
+  /**
+   * Straight to the far end of the road with most room for them, if one has
+   * enough: for when working them there has gone wrong. True if they're there.
+   */
+  stable(vehicles: Vehicle[]): boolean {
+    const length = vehicles.reduce((s, v) => s + 2 * v.halfLength + v.spec.couplingSlack, 0) + ROAD_SHORT;
+    let best: SegmentId | null = null;
+    let room = length;
+    for (const seg of this.yard.roadSegments) {
+      const free = this.roomOn(seg, vehicles);
+      if (free >= room) [best, room] = [seg, free];
+    }
+    if (best === null) return false;
+    // Laid from the far end back towards the ladder, the vehicles in the order they're coupled.
+    this.railway.teleport(this.inOrder(vehicles), { seg: best, s: room - ROAD_SHORT, dir: -1 });
+    return true;
+  }
+
+  /** Gives up the present move: what he's got straight to a road, and him straight home (or to a road, if he's wanted out). */
+  private snap(): void {
+    const r = this.railway;
+    this.snaps++;
+    if (this.cut.length) {
+      r.uncouple(this.engine, 'front');
+      if (!this.stable(this.cut)) r.removeVehicles(this.cut);
+      this.cut = [];
+    }
+    for (const end of ['front', 'rear'] as const) r.uncouple(this.engine, end);
+    if (this.wantedOut && this.stable([this.engine])) {
+      // Laid facing the ladder: turned to face the buffers, the way he'd have run in.
+      this.engine.position = { ...this.engine.position, dir: (-this.engine.position.dir) as 1 | -1 };
+      this.phase = 'parked';
+    } else {
+      r.teleport([this.engine], this.home);
+      this.phase = 'home';
+    }
+    this.moving = 0;
+    this.hands.stand();
+  }
+
+  /** Coupled vehicles in their order along the line, from one end. */
+  private inOrder(vehicles: Vehicle[]): Vehicle[] {
+    if (vehicles.length < 2) return vehicles;
+    const set = new Set(vehicles);
+    const linked = (v: Vehicle) =>
+      (['front', 'rear'] as const).map((e) => this.railway.couplingAt(v, e)).flatMap((c) => (c ? [c.a === v ? c.b : c.a] : [])).filter((o) => set.has(o));
+    const end = vehicles.find((v) => linked(v).length < 2) ?? vehicles[0]!;
+    const out = [end];
+    while (out.length < vehicles.length) {
+      const next = linked(out.at(-1)!).find((o) => !out.includes(o));
+      if (!next) break;
+      out.push(next);
+    }
+    return out.length === vehicles.length ? out : vehicles;
   }
 
   /** Wagons left in the headshunt with no engine, stood still: what he's to put away. */
@@ -208,11 +289,11 @@ export class YardPilot {
     return true;
   }
 
-  /** Clear length on a road from its ladder end up to the first vehicle or the buffers, m. */
-  private roomOn(seg: SegmentId): number {
+  /** Clear length on a road from its ladder end up to the first vehicle or the buffers (other than `ignoring`), m. */
+  private roomOn(seg: SegmentId, ignoring: Vehicle[] = []): number {
     const s = this.railway.track.segment(seg);
     let free = s.length;
-    for (const v of this.railway.vehicles) if (v.position.seg === seg) free = Math.min(free, v.position.s - v.halfLength);
+    for (const v of this.railway.vehicles) if (v.position.seg === seg && !ignoring.includes(v)) free = Math.min(free, v.position.s - v.halfLength);
     return free;
   }
 }

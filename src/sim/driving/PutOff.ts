@@ -31,14 +31,24 @@ const SHORT_OF = 3;
 /** Out on the main, the engine's rear this far past the yard's points before he waits for them to go back, m. */
 const CLEAR_OF_POINTS = 8;
 const WHISTLE_AGAIN = 20;
+/**
+ * If it's not done in this long, s (it takes about six minutes), something's
+ * gone wrong: the wagons go straight to a road and the engine back on its
+ * train, rather than hold up the line.
+ */
+export const PUT_OFF_LIMIT = 15 * 60;
 /** Top speed for the longer moves, up the headshunt and out, m/s (about 7 mph). */
 const LONG_MOVE = 3;
 
 export class PutOff {
   phase: Phase = 'draw';
+  /** Given up and moved straight to how it should end. */
+  snapped = false;
   /** The engine (and tender) at the front, then the wagons for the yard, front first. */
   private readonly loco: Vehicle[];
   private readonly cut: Vehicle[];
+  /** The rest of the train, front first, standing on the main. */
+  private readonly rest: Vehicle[];
   private readonly hands: ShuntingHands;
   private readonly disc: Placed | null;
   private readonly exit: Placed | null;
@@ -60,6 +70,7 @@ export class PutOff {
     const first = train.findIndex((v) => labels.has(v.label));
     this.loco = train.slice(0, first);
     this.cut = train.filter((v) => labels.has(v.label));
+    this.rest = train.slice(first + this.cut.length);
     this.hands = new ShuntingHands(this.loco[0]!);
     const find = (at: TrackPosition) => {
       for (const box of boxes) {
@@ -83,11 +94,15 @@ export class PutOff {
 
   /** The vehicles left behind in the yard, once he's put them off. */
   get left(): Vehicle[] {
-    return this.phase === 'toExit' || this.phase === 'askOut' || this.phase === 'out' || this.phase === 'waitPoints' || this.phase === 'backOn' || this.phase === 'done' ? this.cut : [];
+    return this.snapped || this.phase === 'toExit' || this.phase === 'askOut' || this.phase === 'out' || this.phase === 'waitPoints' || this.phase === 'backOn' || this.phase === 'done' ? this.cut : [];
   }
 
   update(dt: number): void {
     this.time += dt;
+    if (this.phase !== 'done' && this.time > PUT_OFF_LIMIT) {
+      this.snap();
+      return;
+    }
     const engine = this.loco[0]!;
     engine.controls!.whistle = false;
     const track = this.railway.track;
@@ -169,6 +184,39 @@ export class PutOff {
         this.hands.stand();
         return;
     }
+  }
+
+  /**
+   * Gives up working it: the wagons straight to a road in the yard (or off
+   * the railway, if there's no room), the engine straight back on the front
+   * of its train, and the signalman told to put back the yard's routes.
+   */
+  snap(): void {
+    const r = this.railway;
+    const engine = this.loco[0]!;
+    // Free of each other, and of the train.
+    for (const v of [...this.loco, ...this.cut]) for (const end of ['front', 'rear'] as const) {
+      const c = r.couplingAt(v, end);
+      if (!c) continue;
+      const other = c.a === v ? c.b : c.a;
+      const sameGroup = (this.loco.includes(v) && this.loco.includes(other)) || (this.cut.includes(v) && this.cut.includes(other));
+      if (!sameGroup) r.uncouple(v, end);
+    }
+    if (!this.pilot?.stable(this.cut)) r.removeVehicles(this.cut);
+    // The engine on the front of the train, facing the way it runs.
+    const head = this.rest[0];
+    if (head) {
+      const rearOf = r.track.move(head.position, head.halfLength + 0.05).position;
+      r.teleport([...this.loco].reverse(), { ...rearOf, dir: head.position.dir });
+      r.couple(this.loco.at(-1)!, 'rear');
+    }
+    engine.controls!.regulator = 0;
+    engine.controls!.brake = 1;
+    engine.controls!.whistle = false;
+    for (const s of [this.disc, this.exit]) if (s) s.box.giveUps.push(s.signal.lever);
+    this.pilot?.release(this);
+    this.snapped = true;
+    this.phase = 'done';
   }
 
   private stopThen(next: Phase): void {

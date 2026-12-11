@@ -75,6 +75,8 @@ export interface SignalBoxSpec {
 const opposite = (s: PointsSetting): PointsSetting => (s === 'normal' ? 'reverse' : 'normal');
 
 export class SignalBox {
+  /** Routes to be put back, by entrance lever, whatever their state: work in the yard given up. The signalman sees to it. */
+  readonly giveUps: number[] = [];
   readonly name: string;
   readonly levers: Lever[];
   readonly signals: SignalSpec[];

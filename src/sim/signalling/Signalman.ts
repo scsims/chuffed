@@ -125,6 +125,7 @@ export class Signalman {
   /** Call after each railway step. */
   update(dt: number): void {
     this.time += dt;
+    for (const entrance of this.box.giveUps.splice(0)) for (const a of [...this.active]) if (a.spec.entrance === entrance) this.restore(a);
     this.watchTrains();
     this.listenForWhistles();
     this.watchApproaches();

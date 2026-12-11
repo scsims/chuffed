@@ -445,6 +445,13 @@ where neither depends on the other.
     pulling a route whose points already lie; and a train counts as waiting
     at a signal only if what's nearest it has an engine and the way ahead's
     clear.
+  - A fallback so a failed shunt can't stop the line: a put-off not done in
+    15 minutes (it takes about six) has its wagons moved straight to a yard
+    road and its engine straight back on its train (`Railway.teleport`), and
+    the signalman puts the yard's routes back (`SignalBox.giveUps`). A pilot
+    move not done in 8 minutes, or wagons it can't find room for, likewise:
+    wagons to a road (or away), pilot home. It's a jolt if the player sees
+    it, but the trains keep moving.
 
 ## Step 9 (W): Scale safeguards
 

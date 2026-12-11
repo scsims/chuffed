@@ -135,6 +135,31 @@ export class Railway {
     return placed;
   }
 
+  /**
+   * Move vehicles straight to a place, as `placeRake` lays new ones: rear
+   * first from `rearOf`, each facing the way it's laid, stood still. Their
+   * couplings stay as they are. A last resort, when working them there has
+   * gone wrong: nobody should see it.
+   */
+  teleport(rearFirst: Vehicle[], rearOf: TrackPosition): void {
+    let cursor = rearOf;
+    let prev: Vehicle | undefined;
+    for (const v of rearFirst) {
+      const spacing = prev ? Math.max(prev.spec.couplingSlack, v.spec.couplingSlack) / 2 : 0;
+      const centre = this.track.move(cursor, spacing + v.halfLength);
+      if (centre.blocked) throw new Error('Vehicles run off the end of the line');
+      v.position = { ...centre.position };
+      v.velocity = 0;
+      prev = v;
+      cursor = this.track.move(centre.position, v.halfLength).position;
+    }
+    const ids = rearFirst.map((v) => `${v.id}:`);
+    for (const key of [...this.previousGaps.keys()]) {
+      if (key.split('|').some((part) => ids.some((id) => part.startsWith(id)))) this.previousGaps.delete(key);
+    }
+    this.index();
+  }
+
   /** Take vehicles off the railway, uncoupling them from anything they're coupled to. */
   removeVehicles(gone: Vehicle[]): void {
     const set = new Set(gone);
