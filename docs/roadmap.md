@@ -282,6 +282,25 @@ where neither depends on the other.
     line.
   - The map of the line draws each stretch of country short, with its
     length written on it.
+- *8b done, as a valley rather than a free height field:*
+  - The line stays on the valley floor beside the river, so the river and
+    the towns (all built at y = 0) are untouched. In each stretch of
+    country (`Country`, `planCountry` in `terrain.ts`):
+    - the valley's sides rise north of the line and south beyond the river
+      to ridges, wandering in and out along it;
+    - spurs come down across the line, cut through, or tunnelled where the
+      cover is deep (a couple of tunnels to each stretch);
+    - and it all falls level within 350–1100 m of a town.
+  - Drawn as a 10 m grid over each stretch, and a strip along the line in
+    its own frame (5 m by 2.5 m) so the cuttings come out true. Low ground
+    fades into the valley floor's colour.
+  - `LineFrame.locate` finds the nearest of the line's points 50 m apart,
+    then refines among the 5 m points round it. That cut `heightAt` in the
+    country from 55 µs to 1.5 µs, and a test checks it against a search of
+    every point.
+  - Not done: embankments. The line would have to leave the valley floor,
+    and viaducts are drawn wherever the formation is above y = 0, so the
+    line would need drawing on banks first.
 
 ## Step 9 (W): Scale safeguards
 

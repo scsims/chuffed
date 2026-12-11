@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { CUTTING_HALF_WIDTH, CUTTING_SLOPE, type Terrain } from '../world';
+import { CUTTING_HALF_WIDTH, CUTTING_SLOPE, type Country, type Terrain } from '../world';
 
 /**
  * The hills: a height-field mesh over each, coloured by its slope (rough
@@ -17,6 +17,8 @@ const SPRINGING = 4.0;
 const MOOR = [new THREE.Color(0x5b6142), new THREE.Color(0x6b6a44), new THREE.Color(0x4f5a3c), new THREE.Color(0x6f5f3e)];
 const CLAY = new THREE.Color(0x6a5642);
 const ROCK = new THREE.Color(0x58524a);
+/** The valley floor's trodden earth (see ground.ts), a little darkened as its blotches darken it: low ground fades into it. */
+const EARTH = new THREE.Color(0x544b3c);
 
 /** Within this of a tunnel mouth, the hill's triangles are checked against the bore, m. */
 const MOUTH_REACH = 25;
@@ -50,16 +52,24 @@ function throughBore(terrain: Terrain, portals: Array<{ x: number; z: number }>,
   return false;
 }
 
-function hillMesh(terrain: Terrain, box: { minX: number; maxX: number; minZ: number; maxZ: number }): THREE.Mesh {
+/**
+ * A height-field mesh over a grid of points (`nx` by `nz`, placed by `at`),
+ * the ground's height at each, coloured by its slope. Cells all on the
+ * valley floor are left out, and so are any `skip` says to.
+ */
+function groundMesh(
+  terrain: Terrain,
+  nx: number,
+  nz: number,
+  at: (i: number, j: number) => { x: number; z: number },
+  skip: (k: number) => boolean = () => false,
+): THREE.BufferGeometry {
   const portals = terrain.tunnels.flatMap((t) => [terrain.at(t.c0), terrain.at(t.c1)]);
-  const nx = Math.ceil((box.maxX - box.minX) / STEP) + 1;
-  const nz = Math.ceil((box.maxZ - box.minZ) / STEP) + 1;
   const pos = new Float32Array(nx * nz * 3);
   const heights = new Float32Array(nx * nz);
   for (let j = 0; j < nz; j++) {
     for (let i = 0; i < nx; i++) {
-      const x = box.minX + i * STEP;
-      const z = box.minZ + j * STEP;
+      const { x, z } = at(i, j);
       const h = terrain.heightAt(x, z);
       heights[j * nx + i] = h;
       // Ground that's on the valley floor tucks just under it, out of the way.
@@ -74,6 +84,7 @@ function hillMesh(terrain: Terrain, box: { minX: number; maxX: number; minZ: num
       const c = a + nx;
       const d = c + 1;
       if (Math.max(heights[a]!, heights[b]!, heights[c]!, heights[d]!) <= 0.02) continue;
+      if (skip(a) && skip(b) && skip(c) && skip(d)) continue;
       for (const tri of [
         [a, c, b],
         [b, c, d],
@@ -99,14 +110,63 @@ function hillMesh(terrain: Terrain, box: { minX: number; maxX: number; minZ: num
     if (steep > 0.18) c.lerp(CLAY, Math.min(1, (steep - 0.18) * 4));
     if (steep > 0.45) c.lerp(ROCK, Math.min(1, (steep - 0.45) * 3));
     c.multiplyScalar(0.9 + ((k * 2654435761) % 997) / 997 * 0.2);
+    // Where it leaves the valley floor, the same earth.
+    const h = heights[k]!;
+    c.lerp(EARTH, 1 - Math.min(1, Math.max(0, (h - 0.3) / 5.7)));
     colours.set([c.r, c.g, c.b], k * 3);
   }
   g.setAttribute('color', new THREE.BufferAttribute(colours, 3));
   g.computeBoundingSphere();
-  const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
+  return g;
+}
+
+const groundMaterial = (pushBack = false) =>
+  new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, ...(pushBack ? { polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 } : {}) });
+
+function hillMesh(terrain: Terrain, box: { minX: number; maxX: number; minZ: number; maxZ: number }): THREE.Mesh {
+  const nx = Math.ceil((box.maxX - box.minX) / STEP) + 1;
+  const nz = Math.ceil((box.maxZ - box.minZ) / STEP) + 1;
+  const mesh = new THREE.Mesh(groundMesh(terrain, nx, nz, (i, j) => ({ x: box.minX + i * STEP, z: box.minZ + j * STEP })), groundMaterial());
   mesh.name = 'terrain:hill';
   mesh.receiveShadow = true;
   return mesh;
+}
+
+/** The country's grid, m, and the strip along the line drawn finer so the cuttings come out true: its reach either side, and its steps along and across. */
+const COUNTRY_STEP = 10;
+const STRIP = { reach: 85, along: 5, across: 2.5, inside: 70 };
+
+/**
+ * A stretch of country: a coarse grid over it all, and a fine strip along
+ * the line laid in the line's own frame. The grid leaves out what lies
+ * wholly within the strip, and is drawn a little behind it where they meet.
+ */
+function countryMeshes(terrain: Terrain, k: Country): THREE.Mesh[] {
+  const box = terrain.countryBox(k);
+  const nx = Math.ceil((box.maxX - box.minX) / COUNTRY_STEP) + 1;
+  const nz = Math.ceil((box.maxZ - box.minZ) / COUNTRY_STEP) + 1;
+  const at = (i: number, j: number) => ({ x: box.minX + i * COUNTRY_STEP, z: box.minZ + j * COUNTRY_STEP });
+  const inside = (idx: number) => {
+    const p = at(idx % nx, Math.floor(idx / nx));
+    const f = terrain.line.locate(p.x, p.z);
+    return !!f && Math.abs(f.t) < STRIP.inside;
+  };
+  const far = new THREE.Mesh(groundMesh(terrain, nx, nz, at, inside), groundMaterial(true));
+  far.name = 'terrain:country';
+  const [c0, c1] = [k.c0 + 300, k.c1 - 300];
+  const na = Math.ceil((c1 - c0) / STRIP.along) + 1;
+  const nt = Math.round((2 * STRIP.reach) / STRIP.across) + 1;
+  const strip = new THREE.Mesh(
+    groundMesh(terrain, nt, na, (i, j) => {
+      const p = terrain.at(Math.min(c1, c0 + j * STRIP.along));
+      const t = -STRIP.reach + i * STRIP.across;
+      return { x: p.x + Math.sin(p.heading) * t, z: p.z - Math.cos(p.heading) * t };
+    }),
+    groundMaterial(),
+  );
+  strip.name = 'terrain:cutting';
+  for (const m of [far, strip]) m.receiveShadow = true;
+  return [far, strip];
 }
 
 /** The bore's outline across the line: t (north) and height above the rails, from one foot round to the other. */
@@ -192,6 +252,7 @@ export function createTerrain(terrain: Terrain): { group: THREE.Group; lining: T
   const group = new THREE.Group();
   group.name = 'terrain';
   for (const hill of terrain.hills) group.add(hillMesh(terrain, terrain.box(hill)));
+  for (const k of terrain.country) group.add(...countryMeshes(terrain, k));
   const soot = new THREE.MeshStandardNodeMaterial({ color: 0x2a2521, roughness: 0.95, side: THREE.DoubleSide });
   const stone = new THREE.MeshStandardMaterial({ color: 0x5f574b, roughness: 0.92 });
   for (const t of terrain.tunnels) {

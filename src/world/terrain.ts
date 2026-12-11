@@ -9,6 +9,10 @@ import type { Vec2 } from './city';
  * winds through them along a valley of its own. Nobody builds on them: they
  * are rough grazing, trees and gorse, with a colliery at the foot.
  *
+ * Between the towns the line runs through open country along the valley:
+ * its sides rise to ridges either side, and spurs of high ground come down
+ * across the line, which cuts or tunnels through them.
+ *
  * Heights are measured from the valley floor, y = 0.
  */
 
@@ -32,6 +36,26 @@ export interface Hill {
   breadth: number;
 }
 
+/**
+ * A stretch of open country between towns. The line keeps to the valley
+ * floor beside the river, and the valley's sides rise either side of it, to
+ * a ridge some way off (north of the line, and south beyond the river);
+ * here and there a spur of high ground comes down across the line, which
+ * goes through it in a cutting, or a tunnel where it's deep.
+ */
+export interface Country {
+  /** Along the line, chainage. */
+  c0: number;
+  c1: number;
+  /** The valley's sides: where each starts to rise (offset from the line, m), and the ridge's height. */
+  north: { from: number; height: number };
+  south: { from: number; height: number };
+  /** Spurs across the line, as hills. */
+  spurs: Hill[];
+  /** A seed for the ridges' wandering. */
+  seed: number;
+}
+
 export interface Tunnel {
   /** Portal to portal, chainage. */
   c0: number;
@@ -45,6 +69,38 @@ export const CUTTING_HALF_WIDTH = 7.5;
 export const CUTTING_SLOPE = 1.2;
 /** South of the line the hill falls away to nothing by this offset, m (the river's bank is further). */
 const BLUFF = -110;
+/** The country's ground is level with the valley floor within the first of these of a town, and fully risen by the second, m along the line. */
+const COUNTRY_FADE = [350, 1100] as const;
+/** How far off the line the country's ground is shaped, m: within the line frame's search. */
+export const COUNTRY_REACH = 1150;
+
+/**
+ * The open country between towns, each stretch with its valley sides and
+ * spurs. The spurs keep clear of each other and of the stretch's ends.
+ */
+export function planCountry(stretches: Array<[number, number]>, rng: () => number): Country[] {
+  const r = (a: number, b: number) => a + rng() * (b - a);
+  return stretches.map(([c0, c1]) => {
+    const spurs: Hill[] = [];
+    let c = c0 + COUNTRY_FADE[1] + r(200, 900);
+    while (c < c1 - COUNTRY_FADE[1] - 600) {
+      const length = r(450, 900);
+      if (c + length > c1 - COUNTRY_FADE[1]) break;
+      // Some come right across the line, deep enough for a tunnel; others only shoulder up to it.
+      spurs.push({ c0: c, c1: c + length, height: r(12, 30), peak: r(0, 160), breadth: r(150, 240) });
+      c += length + r(700, 1800);
+    }
+    return {
+      c0,
+      c1,
+      north: { from: r(200, 340), height: r(30, 55) },
+      // Beyond the river's far bank.
+      south: { from: r(330, 420), height: r(25, 45) },
+      spurs,
+      seed: Math.floor(rng() * 1e6),
+    };
+  });
+}
 
 const smoothstep = (a: number, b: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -77,15 +133,25 @@ const fbm = (x: number, z: number) => noise(x / 180, z / 180) * 0.6 + noise(x / 
  * direction), and back.
  */
 export class LineFrame {
-  private readonly cells = new Map<string, number[]>();
+  /** Every tenth point (50 m apart), bucketed in coarse cells, to find roughly where a point is nearest. */
+  private readonly coarse = new Map<number, number[]>();
+  private static readonly CELL = 400;
+  private static readonly EVERY = 10;
+  /** Beyond this from the line, a point isn't in its frame, m. */
+  private static readonly REACH = 1230;
 
   constructor(private readonly line: LinePoint[]) {
-    line.forEach((p, i) => {
-      const k = `${Math.floor(p.x / 60)},${Math.floor(p.z / 60)}`;
-      const list = this.cells.get(k);
+    for (let i = 0; i < line.length; i += LineFrame.EVERY) {
+      const p = line[i]!;
+      const k = this.key(Math.floor(p.x / LineFrame.CELL), Math.floor(p.z / LineFrame.CELL));
+      const list = this.coarse.get(k);
       if (list) list.push(i);
-      else this.cells.set(k, [i]);
-    });
+      else this.coarse.set(k, [i]);
+    }
+  }
+
+  private key(i: number, j: number): number {
+    return (i + 50_000) * 100_000 + (j + 50_000);
   }
 
   /** The line's centre at a chainage. */
@@ -100,42 +166,52 @@ export class LineFrame {
 
   /** Where a point is in the line's frame: chainage, and offset north (left). */
   locate(x: number, z: number): { c: number; t: number } | null {
+    // Roughly: the nearest of the points 50 m apart, ring by ring of coarse
+    // cells until no further ring could hold a nearer one.
+    const C = LineFrame.CELL;
+    const cx = Math.floor(x / C);
+    const cz = Math.floor(z / C);
     let best = -1;
     let bestD = Infinity;
-    const cx = Math.floor(x / 60);
-    const cz = Math.floor(z / 60);
-    for (let r = 0; r <= 20 && best < 0; r++) {
-      for (let i = -r; i <= r; i++) {
-        for (let j = -r; j <= r; j++) {
-          if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue;
-          for (const k of this.cells.get(`${cx + i},${cz + j}`) ?? []) {
-            const p = this.line[k]!;
-            const d = (p.x - x) ** 2 + (p.z - z) ** 2;
-            if (d < bestD) {
-              bestD = d;
-              best = k;
-            }
-          }
+    const visit = (i: number, j: number) => {
+      for (const k of this.coarse.get(this.key(i, j)) ?? []) {
+        const p = this.line[k]!;
+        const d = (p.x - x) ** 2 + (p.z - z) ** 2;
+        if (d < bestD) {
+          bestD = d;
+          best = k;
         }
       }
-      // One more ring, in case a nearer point sits just across a cell edge.
-      if (best >= 0 && r < 20) {
-        for (let i = -r - 1; i <= r + 1; i++) {
-          for (let j = -r - 1; j <= r + 1; j++) {
-            if (Math.max(Math.abs(i), Math.abs(j)) !== r + 1) continue;
-            for (const k of this.cells.get(`${cx + i},${cz + j}`) ?? []) {
-              const p = this.line[k]!;
-              const d = (p.x - x) ** 2 + (p.z - z) ** 2;
-              if (d < bestD) {
-                bestD = d;
-                best = k;
-              }
-            }
-          }
+    };
+    const rings = Math.ceil(LineFrame.REACH / C) + 1;
+    for (let r = 0; r <= rings; r++) {
+      const gap = (r - 1) * C;
+      if (r > 1 && gap * gap >= bestD) break;
+      if (r === 0) visit(cx, cz);
+      else {
+        for (let i = cx - r; i <= cx + r; i++) {
+          visit(i, cz - r);
+          visit(i, cz + r);
+        }
+        for (let j = cz - r + 1; j <= cz + r - 1; j++) {
+          visit(cx - r, j);
+          visit(cx + r, j);
         }
       }
     }
     if (best < 0) return null;
+    // Then exactly: the nearest of the points on either side of it.
+    const from = Math.max(0, best - LineFrame.EVERY * 2);
+    const to = Math.min(this.line.length - 1, best + LineFrame.EVERY * 2);
+    for (let k = from; k <= to; k++) {
+      const p = this.line[k]!;
+      const d = (p.x - x) ** 2 + (p.z - z) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = k;
+      }
+    }
+    if (bestD > LineFrame.REACH * LineFrame.REACH) return null;
     const p = this.line[best]!;
     const fx = Math.cos(p.heading);
     const fz = Math.sin(p.heading);
@@ -149,25 +225,27 @@ export class LineFrame {
 export class Terrain {
   readonly tunnels: Tunnel[] = [];
   private canal: Map<string, Vec2[]> | null = null;
-  /** Each hill's reach on the ground: beyond it the hill has fallen to nothing. */
+  /** Each hill's and stretch of country's reach on the ground: beyond it, the valley floor. */
   private readonly reach: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
 
   constructor(
     readonly hills: Hill[],
     readonly line: LineFrame,
+    readonly country: Country[] = [],
   ) {
     // Three breadths out, the hill's height is a ten-thousandth of its top:
     // below the 0.15 m it's let down by, so nothing.
-    this.reach = hills.map((h) => {
-      const b = this.extent(h, h.peak + h.breadth * 3);
-      return { minX: b.minX - 30, maxX: b.maxX + 30, minZ: b.minZ - 30, maxZ: b.maxZ + 30 };
-    });
+    this.reach = [
+      ...hills.map((h) => this.extent(h, h.peak + h.breadth * 3)),
+      ...country.map((k) => this.span(k.c0 + COUNTRY_FADE[0], k.c1 - COUNTRY_FADE[0], -COUNTRY_REACH, COUNTRY_REACH)),
+    ].map((b) => ({ minX: b.minX - 30, maxX: b.maxX + 30, minZ: b.minZ - 30, maxZ: b.maxZ + 30 }));
     // Tunnels wherever the cover over the rails is too deep to cut.
-    for (const hill of hills) {
+    const ranges = [...hills, ...country.flatMap((k) => k.spurs)];
+    for (const hill of ranges) {
       let start: number | null = null;
       for (let c = hill.c0; c <= hill.c1 + 5; c += 5) {
         const p = this.at(Math.min(c, hill.c1));
-        const deep = c <= hill.c1 && this.hill(hill, c, 0, p.x, p.z) - p.y > TUNNEL_COVER;
+        const deep = c <= hill.c1 && this.natural(c, 0, p.x, p.z) - p.y > TUNNEL_COVER;
         if (deep && start === null) start = c;
         if (!deep && start !== null) {
           if (c - start >= 60) this.tunnels.push({ c0: start, c1: c - 5 });
@@ -200,11 +278,7 @@ export class Terrain {
     if (!this.reach.some((r) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ)) return 0;
     const f = this.line.locate(x, z);
     if (!f) return 0;
-    let h = 0;
-    for (const hill of this.hills) {
-      if (f.c < hill.c0 || f.c > hill.c1) continue;
-      h = Math.max(h, this.hill(hill, f.c, f.t, x, z));
-    }
+    let h = this.natural(f.c, f.t, x, z);
     if (h <= 0) return 0;
     if (this.canal) h *= smoothstep(14, 70, this.nearestCanal(x, z));
     // The cutting, except over the tunnels.
@@ -213,6 +287,64 @@ export class Terrain {
       h = Math.min(h, rails + Math.max(0, Math.abs(f.t) - CUTTING_HALF_WIDTH) / CUTTING_SLOPE);
     }
     return h;
+  }
+
+  /** The ground before the railway and canal cut it: the town's hills and the country's. c along the line, t north of it. */
+  private natural(c: number, t: number, x: number, z: number): number {
+    let h = 0;
+    for (const hill of this.hills) {
+      if (c < hill.c0 || c > hill.c1) continue;
+      h = Math.max(h, this.hill(hill, c, t, x, z));
+    }
+    for (const k of this.country) {
+      if (c < k.c0 || c > k.c1) continue;
+      h = Math.max(h, this.countryAt(k, c, t, x, z));
+    }
+    return h;
+  }
+
+  /** The country's ground: its valley sides and spurs, falling to the valley floor towards the towns. */
+  private countryAt(k: Country, c: number, t: number, x: number, z: number): number {
+    const [near, far] = COUNTRY_FADE;
+    const w = smoothstep(k.c0 + near, k.c0 + far, c) * (1 - smoothstep(k.c1 - far, k.c1 - near, c));
+    if (w <= 0) return 0;
+    // The sides wander in and out along the valley, and their ridges rise and fall.
+    const wander = (i: number) => noise(c / 1400 + i * 17.3, k.seed * 0.001 + i);
+    const side = (from: number, height: number, d: number, i: number) => {
+      const start = from + 120 * wander(i);
+      const rise = smoothstep(start, start + 320, d);
+      // Over the ridge and down a little: past the reach of the line's frame it's not looked for.
+      const fall = 1 - 0.6 * smoothstep(COUNTRY_REACH - 350, COUNTRY_REACH, d);
+      return height * (1 + 0.35 * wander(i + 2)) * rise * fall;
+    };
+    let h = Math.max(side(k.north.from, k.north.height, t, 0), side(k.south.from, k.south.height, -t, 1));
+    for (const spur of k.spurs) if (c >= spur.c0 && c <= spur.c1) h = Math.max(h, this.hill(spur, c, t, x, z));
+    return w * h * (1 + 0.15 * fbm(x, z)) - (h > 0 ? 0.15 : 0);
+  }
+
+  /** The ground beside the line from c0 to c1, from t0 to t1 off it (north positive). */
+  private span(c0: number, c1: number, t0: number, t1: number): { minX: number; maxX: number; minZ: number; maxZ: number } {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let c = c0; c <= c1 + 19.99; c += 20) {
+      const p = this.at(Math.min(c, c1));
+      for (const t of [t0, t1]) {
+        const x = p.x + Math.sin(p.heading) * t;
+        const z = p.z - Math.cos(p.heading) * t;
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minZ = Math.min(minZ, z);
+        maxZ = Math.max(maxZ, z);
+      }
+    }
+    return { minX: Math.floor(minX), maxX: Math.ceil(maxX), minZ: Math.floor(minZ), maxZ: Math.ceil(maxZ) };
+  }
+
+  /** A stretch of country's extent on the ground, for meshing it. */
+  countryBox(k: Country): { minX: number; maxX: number; minZ: number; maxZ: number } {
+    return this.span(k.c0 + COUNTRY_FADE[0], k.c1 - COUNTRY_FADE[0], -COUNTRY_REACH, COUNTRY_REACH);
   }
 
   inTunnel(c: number): boolean {
@@ -247,23 +379,7 @@ export class Terrain {
 
   /** The ground beside a hill's stretch of line, from the bluff south of it out to `north` metres north. */
   private extent(hill: Hill, north: number): { minX: number; maxX: number; minZ: number; maxZ: number } {
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minZ = Infinity;
-    let maxZ = -Infinity;
-    for (let c = hill.c0; c <= hill.c1; c += 20) {
-      const p = this.at(c);
-      // North is the left of the direction of travel: (sin h, −cos h).
-      for (const t of [BLUFF, north]) {
-        const x = p.x + Math.sin(p.heading) * t;
-        const z = p.z - Math.cos(p.heading) * t;
-        minX = Math.min(minX, x);
-        maxX = Math.max(maxX, x);
-        minZ = Math.min(minZ, z);
-        maxZ = Math.max(maxZ, z);
-      }
-    }
-    return { minX: Math.floor(minX), maxX: Math.ceil(maxX), minZ: Math.floor(minZ), maxZ: Math.ceil(maxZ) };
+    return this.span(hill.c0, hill.c1, BLUFF, north);
   }
 
   /** The hill's own ground, before the railway and canal cut it: c along the line, t north of it. */

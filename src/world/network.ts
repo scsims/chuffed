@@ -31,7 +31,7 @@ import type { Building, Vec2 } from './city';
 import { DOCK, planDocks, type Docks } from './docks';
 import { deadEnd, place, roadOf, toBuffers, type Place } from './places';
 import { bridgeClearance, type Bridge } from './bridges';
-import { LineFrame, planHills, Terrain } from './terrain';
+import { LineFrame, planCountry, planHills, Terrain } from './terrain';
 import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
 
 /**
@@ -726,7 +726,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     const near = centreline.reduce((a, q) => ((q.x - b.x) ** 2 + (q.z - b.z) ** 2 < (a.x - b.x) ** 2 + (a.z - b.z) ** 2 ? q : a));
     busy.push([near.chainage - 90, near.chainage + 90]);
   }
-  const terrain = new Terrain(planHills(busy, plan.length, mulberry32(seed ^ 0x51ab)), frame);
+  const terrain = new Terrain(planHills(busy, plan.length, mulberry32(seed ^ 0x51ab)), frame, planCountry(plan.country, mulberry32(seed ^ 0xc0a7)));
 
   // West to east: the Down line was laid from the east, so reverse.
   const networkYards: NetworkYard[] = laid.reverse().map((l) => {
