@@ -92,6 +92,31 @@ export class YardPilot {
     return false;
   }
 
+  /**
+   * A goods must have the headshunt now, its refuge given up being worked:
+   * he's put straight on a road out of the way, with anything he had, and
+   * the yard's theirs. False if there's no road with room for him.
+   */
+  forceOut(by: object): boolean {
+    if (this.holder === by && this.phase === 'parked') return true;
+    const r = this.railway;
+    if (this.cut.length) {
+      r.uncouple(this.engine, 'front');
+      if (!this.stable(this.cut)) r.removeVehicles(this.cut);
+      this.cut = [];
+    }
+    for (const end of ['front', 'rear'] as const) r.uncouple(this.engine, end);
+    if (!this.stable([this.engine])) return false;
+    this.engine.position = { ...this.engine.position, dir: (-this.engine.position.dir) as 1 | -1 };
+    this.snaps++;
+    this.phase = 'parked';
+    this.moving = 0;
+    this.wantedOut = false;
+    this.holder = by;
+    this.hands.stand();
+    return true;
+  }
+
   release(by: object): void {
     if (this.holder === by) this.holder = null;
   }

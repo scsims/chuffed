@@ -44,6 +44,15 @@ const ASK_BEFORE = { down: 2 * 60, up: 6 * 60 };
  */
 const ACROSS_DISC = 5;
 const SHORT_OF_DISC = 5;
+/**
+ * Not inside this long after he stood to go in (it takes five to nine
+ * minutes), or not away this long after his time, s: something's gone
+ * wrong, and the train's put straight inside, or straight back on the main
+ * where it stood, rather than hold up the line.
+ */
+export const REFUGE_LIMIT = 15 * 60;
+/** Put straight inside, the leading end stands this far in from the exit signal, m. */
+const SNAP_INSIDE = 15;
 
 export class Refuge {
   phase: Phase;
@@ -57,6 +66,10 @@ export class Refuge {
   private stalled = 0;
   private time = 0;
   private pointsSet = false;
+  /** Given up and put straight where it should be, going in or coming out. */
+  snapped: 'in' | 'out' | 'abandoned' | null = null;
+  /** The train's leading end where it stood on the main to go in, facing the way it runs. */
+  private readonly standAt: TrackPosition;
 
   constructor(
     readonly railway: Railway,
@@ -69,6 +82,7 @@ export class Refuge {
     readonly pilot?: YardPilot,
   ) {
     this.engine = train.find((v) => v.engine)!;
+    this.standAt = railway.track.move(train[0]!.position, train[0]!.halfLength).position;
     const find = (at: TrackPosition | undefined) => {
       if (!at) return null;
       for (const box of boxes) {
@@ -109,6 +123,15 @@ export class Refuge {
     this.time += dt;
     this.engine.controls!.whistle = false;
     const up = this.work.over !== undefined;
+    const goingIn = this.phase === 'over' || this.phase === 'crossing' || this.phase === 'in' || this.phase === 'back';
+    if (goingIn && this.time > REFUGE_LIMIT) {
+      this.snapIn();
+      return;
+    }
+    if (this.phase !== 'done' && !goingIn && now > this.depart + REFUGE_LIMIT) {
+      this.snapOut();
+      return;
+    }
     switch (this.phase) {
       case 'over':
         this.stand();
@@ -167,6 +190,68 @@ export class Refuge {
       case 'done':
         return;
     }
+  }
+
+  /**
+   * Gives up getting in: the pilot straight out of the way, the train
+   * straight into the headshunt (a Down goods engine outwards just inside
+   * the exit signal, an Up goods engine first towards the buffers), the
+   * signalman told to put back the routes in. If it won't go, the refuge is
+   * given up and it goes on from where it stands.
+   */
+  private snapIn(): void {
+    const r = this.railway;
+    const track = r.track;
+    const up = this.work.over !== undefined;
+    this.giveUpRoutes();
+    if (!this.exit || (this.pilot && !this.pilot.forceOut(this))) return this.abandon();
+    if (!r.pointsOccupied(this.work.points)) track.setPoints(this.work.points, 'reverse');
+    const exit = this.exit.signal.at;
+    const inward = { ...exit, dir: (-exit.dir) as 1 | -1 };
+    const length = r.layLength(this.train);
+    const lead = track.move(inward, SNAP_INSIDE).position;
+    // Down: laid from the far end outwards; Up: from the exit end inwards. Either way the van first.
+    const rearOf = up ? { ...lead, dir: inward.dir } : { ...track.move(inward, SNAP_INSIDE + length).position, dir: exit.dir };
+    if (!r.clearFor(rearOf, length, new Set(this.train))) return this.abandon();
+    r.teleport([...this.train].reverse(), rearOf);
+    this.stand0();
+    this.snapped = 'in';
+    this.phase = 'inside';
+  }
+
+  /** Gives up getting out: the train straight back where it stood on the main to go in, and away from there. */
+  private snapOut(): void {
+    const r = this.railway;
+    const length = r.layLength(this.train);
+    const back = { ...this.standAt, dir: (-this.standAt.dir) as 1 | -1 };
+    const rearOf = { ...r.track.move(back, length).position, dir: this.standAt.dir };
+    // Somebody's there: try again in a moment.
+    if (!r.clearFor(rearOf, length, new Set(this.train))) return;
+    this.giveUpRoutes();
+    r.teleport([...this.train].reverse(), rearOf);
+    this.stand0();
+    this.pilot?.release(this);
+    this.snapped = 'out';
+    this.phase = 'done';
+  }
+
+  /** The refuge given up: on from the main, where it stands. */
+  private abandon(): void {
+    this.giveUpRoutes();
+    this.pilot?.release(this);
+    this.snapped = 'abandoned';
+    this.phase = 'done';
+  }
+
+  private giveUpRoutes(): void {
+    for (const s of [this.disc, this.exit, this.overDisc, this.back]) if (s) s.box.giveUps.push(s.signal.lever);
+  }
+
+  /** Stood still, brakes on. */
+  private stand0(): void {
+    const c = this.engine.controls!;
+    c.regulator = 0;
+    c.brake = 1;
   }
 
   /** Room behind the train setting back, short of anything there, m. */

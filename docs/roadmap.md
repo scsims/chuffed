@@ -457,6 +457,13 @@ where neither depends on the other.
     move not done in 8 minutes, or wagons it can't find room for, likewise:
     wagons to a road (or away), pilot home. It's a jolt if the player sees
     it, but the trains keep moving.
+  - The refuge has the same fallback. Not inside 15 minutes after standing
+    to go in (it takes five to nine), the pilot's put straight on a road and
+    the train straight into the headshunt; if it won't fit, the refuge is
+    given up and it goes on from the main. Not away 15 minutes after its
+    time, it's put straight back where it stood on the main, and goes. The
+    signalman puts back the yard's routes either way, and nothing's put
+    where another vehicle stands (`Railway.clearFor`).
 
 ## Step 9 (W): Scale safeguards
 

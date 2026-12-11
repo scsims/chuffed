@@ -160,6 +160,26 @@ export class Railway {
     this.index();
   }
 
+  /** The length vehicles take laid end to end by `teleport`, m. */
+  layLength(vehicles: Vehicle[]): number {
+    return vehicles.reduce((sum, v, i) => sum + 2 * v.halfLength + (i ? Math.max(vehicles[i - 1]!.spec.couplingSlack, v.spec.couplingSlack) / 2 : 0), 0);
+  }
+
+  /** Whether the line from `rearOf`, the way it faces, is free of vehicles (but `ignoring`) for `length` m, and doesn't end first. */
+  clearFor(rearOf: TrackPosition, length: number, ignoring: Set<Vehicle> = new Set()): boolean {
+    let clear = true;
+    const walked = this.track.walk(rearOf.seg, rearOf.s, rearOf.dir, length, (span) => {
+      const lo = Math.min(span.from, span.to);
+      const hi = Math.max(span.from, span.to);
+      for (const v of this.vehicles) {
+        if (ignoring.has(v) || v.position.seg !== span.seg) continue;
+        if (v.position.s + v.halfLength >= lo && v.position.s - v.halfLength <= hi) clear = false;
+      }
+      return !clear;
+    });
+    return clear && walked.endOfLine === null;
+  }
+
   /** Take vehicles off the railway, uncoupling them from anything they're coupled to. */
   removeVehicles(gone: Vehicle[]): void {
     const set = new Set(gone);
