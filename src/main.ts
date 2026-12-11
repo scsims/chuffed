@@ -546,6 +546,8 @@ for (const p of pilots.values()) standing.push(p.engine);
 
 /** Each works's exchange sidings, with the wagons waiting for the day's first trip. */
 const sidings = network.minerals.map((m) => new MineralSidings(railway, mineralSidingsSpec(network, m)));
+// The pilots and the works's wagons were put on after the stock was drawn: draw them too.
+for (const v of railway.vehicles) if (!views.has(v)) addView(v);
 
 /** The day's working timetable, from the time play starts: the stopping trains, expresses and parcels. */
 const traffic = new Timetable(railway, {
