@@ -356,17 +356,40 @@ export function planTown(options: CityOptions): TownPlan {
 
   const districts = placeDistricts(options.seed, rng, bounds, rail, canalField, line, canal);
 
+  // Each centre lies within its own cell, jittered by at most 0.3 of it, so
+  // the nearest to any point in the town is in its cell or one within two
+  // of it: look only there.
+  const cellKey = (i: number, j: number) => (i + 1000) * 2000 + (j + 1000);
+  const byCell = new Map<number, number>();
+  districts.forEach((d, i) => byCell.set(cellKey(Math.floor(d.x / DISTRICT_CELL.x), Math.floor(d.z / DISTRICT_CELL.z)), i));
   const nearestDistrict = (x: number, z: number) => {
-    let best = 0;
+    const ci = Math.floor(x / DISTRICT_CELL.x);
+    const cj = Math.floor(z / DISTRICT_CELL.z);
+    let best = -1;
     let bestD = Infinity;
-    districts.forEach((d, i) => {
-      const dd = (d.x - x) ** 2 + (d.z - z) ** 2;
-      if (dd < bestD) {
-        bestD = dd;
-        best = i;
+    for (let i = ci - 2; i <= ci + 2; i++) {
+      for (let j = cj - 2; j <= cj + 2; j++) {
+        const k = byCell.get(cellKey(i, j));
+        if (k === undefined) continue;
+        const d = districts[k]!;
+        const dd = (d.x - x) ** 2 + (d.z - z) ** 2;
+        if (dd < bestD || (dd === bestD && k < best)) {
+          bestD = dd;
+          best = k;
+        }
       }
-    });
+    }
     return best;
+  };
+  // Whether a block centred at c, reaching r from it, lies wholly nearer
+  // another district than di: then no part of it can be di's. (For any
+  // point p of it, |p - d| ≥ |c - d| - r and |p - e| ≤ |c - e| + r.)
+  const whollyElsewhere = (c: Vec2, r: number, di: number) => {
+    const d = districts[di]!;
+    const k = nearestDistrict(c.x, c.z);
+    if (k === di || k < 0) return false;
+    const e = districts[k]!;
+    return Math.hypot(c.x - d.x, c.z - d.z) - Math.hypot(c.x - e.x, c.z - e.z) > 2 * r;
   };
 
   // Lay out each district's blocks on its own grid, keeping those that lie
@@ -380,6 +403,7 @@ export function planTown(options: CityOptions): TownPlan {
     for (let i = -Math.ceil(reach / pitchL); i <= Math.ceil(reach / pitchL); i++) {
       for (let j = -Math.ceil(reach / pitchD); j <= Math.ceil(reach / pitchD); j++) {
         const c = toWorld(d, d.angle, i * pitchL, j * pitchD);
+        if (whollyElsewhere(c, Math.hypot(style.blockLength, style.blockDepth) / 2, di)) continue;
         const frame: Frame = { x: c.x, z: c.z, angle: d.angle, length: style.blockLength, depth: style.blockDepth, district: di, id: `${d.id} ${i},${j}` };
         fitBlock(frame, 0, (f) => {
           const pts = samplePoints(f);
@@ -475,7 +499,8 @@ export function planTown(options: CityOptions): TownPlan {
   const heavy = frames.filter((f) => districts[f.district]!.kind === 'industrial' && !special.has(f.id) && f.length >= 100 && f.depth >= 66);
   const takeBest = (list: Frame[], score: (f: Frame) => number, what: Special) => {
     if (list.length === 0) return;
-    const best = list.reduce((a, f) => (score(f) < score(a) ? f : a));
+    const scores = list.map(score);
+    const best = list[scores.reduce((a, v, i) => (v < scores[a]! ? i : a), 0)]!;
     list.splice(list.indexOf(best), 1);
     special.set(best.id, what);
   };
@@ -488,7 +513,10 @@ export function planTown(options: CityOptions): TownPlan {
   const underLine = (f: Frame) =>
     power !== undefined && Math.sign(f.z - centreDistrict.z) === Math.sign(power.z - centreDistrict.z) && Math.abs(f.x - power.x) < 160 + Math.abs(f.z - power.z) * 0.4;
   // Collieries sank their shafts where the coal measures came up under the hills: at the foot of one, if there are any.
-  const hillFoot = (f: Frame) => (options.open?.length ? open.distance(f.x, f.z, 3000) : -Math.hypot(f.x - centreDistrict.x, f.z - centreDistrict.z));
+  // Searched in a coarse field of its own: the hills may be kilometres off.
+  const hills = new PointField(200);
+  for (const p of options.open ?? []) hills.add(p.x, p.z);
+  const hillFoot = (f: Frame) => (options.open?.length ? hills.distance(f.x, f.z, 3000) : -Math.hypot(f.x - centreDistrict.x, f.z - centreDistrict.z));
   takeBest(heavy, (f) => hillFoot(f) + (underLine(f) ? 1e5 : 0), 'colliery');
   takeBest(
     frames.filter((f) => !special.has(f.id) && districts[f.district]!.kind !== 'centre' && f.length >= 50 && f.depth >= 34),

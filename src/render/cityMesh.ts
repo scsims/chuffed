@@ -413,24 +413,77 @@ function streetTextures(kind: 'setts' | 'flags'): { map: THREE.CanvasTexture; no
   return t;
 }
 
-export function createCityMesh(city: City): THREE.Group {
-  // Built in square tiles, one mesh per material in each, so the renderer
-  // can skip the tiles out of view and those lost in the fog (see FogCull).
-  const builders = new Map<string, { key: Key; builder: MeshBuilder }>();
-  let tile = 'all';
-  const at = (x: number, z: number) => {
-    tile = `${Math.floor(x / CITY_TILE)},${Math.floor(z / CITY_TILE)}`;
-  };
-  const middle = (c: Vec2[]) => at(c.reduce((s, p) => s + p.x, 0) / c.length, c.reduce((s, p) => s + p.z, 0) / c.length);
-  const b = (k: Key) => {
-    const id = `${tile}|${k}`;
-    let m = builders.get(id);
-    if (!m) builders.set(id, (m = { key: k, builder: new MeshBuilder() }));
-    return m.builder;
-  };
+/** What stands in one tile of the town: everything whose middle falls in it. */
+interface TileContents {
+  x: number;
+  z: number;
+  blocks: City['blocks'];
+  buildings: Building[];
+  chimneys: City['chimneys'];
+  gasholders: City['gasholders'];
+  tanks: City['tanks'];
+  allotments: Allotments[];
+  parks: Park[];
+}
 
-  for (const block of city.blocks) {
-    middle(block.corners);
+const tileOf = (x: number, z: number) => `${Math.floor(x / CITY_TILE)},${Math.floor(z / CITY_TILE)}`;
+const middleOf = (c: Vec2[]): Vec2 => ({ x: c.reduce((s, p) => s + p.x, 0) / c.length, z: c.reduce((s, p) => s + p.z, 0) / c.length });
+
+/** Sort the town into its tiles. */
+function sortIntoTiles(city: City): Map<string, TileContents> {
+  const tiles = new Map<string, TileContents>();
+  const get = (p: Vec2) => {
+    const key = tileOf(p.x, p.z);
+    let t = tiles.get(key);
+    if (!t) {
+      const x = Math.floor(p.x / CITY_TILE) * CITY_TILE;
+      const z = Math.floor(p.z / CITY_TILE) * CITY_TILE;
+      tiles.set(key, (t = { x, z, blocks: [], buildings: [], chimneys: [], gasholders: [], tanks: [], allotments: [], parks: [] }));
+    }
+    return t;
+  };
+  for (const b of city.blocks) get(middleOf(b.corners)).blocks.push(b);
+  for (const b of city.buildings) get(b).buildings.push(b);
+  for (const c of city.chimneys) get(c).chimneys.push(c);
+  for (const g of city.gasholders) get(g).gasholders.push(g);
+  for (const t of city.tanks) get(t).tanks.push(t);
+  for (const a of city.allotments) get(middleOf(a.corners)).allotments.push(a);
+  for (const p of city.parks) get(middleOf(p.corners)).parks.push(p);
+  return tiles;
+}
+
+/** One mesh per material: the materials shared between every tile. */
+class CityMaterials {
+  private readonly materials = new Map<Key, THREE.Material>();
+  get(key: Key): THREE.Material {
+    let m = this.materials.get(key);
+    if (!m) this.materials.set(key, (m = cityMaterial(key)));
+    return m;
+  }
+}
+
+/** Meshes, one for each material, from a set of builders. */
+function meshesOf(builders: Map<Key, MeshBuilder>, materials: CityMaterials, name: string): THREE.Group {
+  const group = new THREE.Group();
+  group.name = name;
+  for (const [key, builder] of builders) {
+    if (builder.empty) continue;
+    const mesh = new THREE.Mesh(builder.build(), materials.get(key));
+    mesh.name = `${name}|${key}`;
+    group.add(mesh);
+  }
+  return group;
+}
+
+/** Build one tile's meshes. */
+function buildTile(t: TileContents, city: City, materials: CityMaterials, name: string): THREE.Group {
+  const builders = new Map<Key, MeshBuilder>();
+  const b = (k: Key) => {
+    let m = builders.get(k);
+    if (!m) builders.set(k, (m = new MeshBuilder()));
+    return m;
+  };
+  for (const block of t.blocks) {
     addRoad(b('setts'), block.corners, block.road);
     addBlock(b('pavement'), block.corners);
     // Villas stand in gardens: grass inside the pavement.
@@ -439,12 +492,8 @@ export function createCityMesh(city: City): THREE.Group {
       b('grass').quad(g[0], g[3], g[2], g[1], [0, 0, 1, 1], 1);
     }
   }
-  for (const bldg of city.buildings) {
-    at(bldg.x, bldg.z);
-    addBuilding(b, bldg);
-  }
-  for (const c of city.chimneys) {
-    at(c.x, c.z);
+  for (const bldg of t.buildings) addBuilding(b, bldg);
+  for (const c of t.chimneys) {
     const g = new THREE.CylinderGeometry(c.topRadius, c.baseRadius, c.height, 14, 1, true);
     b('sootyBrick:plain').add(g, new THREE.Matrix4().makeTranslation(c.x, c.height / 2, c.z), 0.85);
     const cap = new THREE.CylinderGeometry(c.topRadius * 1.25, c.topRadius * 1.25, 1.2, 14, 1, true);
@@ -452,51 +501,145 @@ export function createCityMesh(city: City): THREE.Group {
     g.dispose();
     cap.dispose();
   }
-  for (const g of city.gasholders) {
-    at(g.x, g.z);
-    addGasholder(b, g);
-  }
+  for (const g of t.gasholders) addGasholder(b, g);
   // Works tanks: iron vats on a brick plinth, a lid on top.
-  for (const t of city.tanks) {
-    at(t.x, t.z);
-    const plinth = new THREE.CylinderGeometry(t.radius + 0.3, t.radius + 0.3, 0.8, 20, 1, false);
-    const vat = new THREE.CylinderGeometry(t.radius, t.radius, t.height, 24, 1, false);
-    const lid = new THREE.ConeGeometry(t.radius + 0.1, 0.8, 24, 1, true);
-    b('sootyBrick:plain').add(plinth, new THREE.Matrix4().makeTranslation(t.x, 0.4, t.z), 0.8);
-    b('tank').add(vat, new THREE.Matrix4().makeTranslation(t.x, 0.8 + t.height / 2, t.z), 1);
-    b('tank').add(lid, new THREE.Matrix4().makeTranslation(t.x, 0.8 + t.height + 0.4, t.z), 0.85);
+  for (const tk of t.tanks) {
+    const plinth = new THREE.CylinderGeometry(tk.radius + 0.3, tk.radius + 0.3, 0.8, 20, 1, false);
+    const vat = new THREE.CylinderGeometry(tk.radius, tk.radius, tk.height, 24, 1, false);
+    const lid = new THREE.ConeGeometry(tk.radius + 0.1, 0.8, 24, 1, true);
+    b('sootyBrick:plain').add(plinth, new THREE.Matrix4().makeTranslation(tk.x, 0.4, tk.z), 0.8);
+    b('tank').add(vat, new THREE.Matrix4().makeTranslation(tk.x, 0.8 + tk.height / 2, tk.z), 1);
+    b('tank').add(lid, new THREE.Matrix4().makeTranslation(tk.x, 0.8 + tk.height + 0.4, tk.z), 0.85);
     plinth.dispose();
     vat.dispose();
     lid.dispose();
   }
-  for (const bldg of city.buildings) {
-    if (!bldg.sign) continue;
-    at(bldg.x, bldg.z);
-    addSign(b('sign'), bldg);
-  }
-  for (const a of city.allotments) {
-    middle(a.corners);
-    addAllotments(b, a);
-  }
-  for (const p of city.parks) {
-    middle(p.corners);
-    addPark(b, p);
-  }
-  tile = 'all';
-  addCanal(b, city.canal.path, city.canal.width);
+  for (const bldg of t.buildings) if (bldg.sign) addSign(b('sign'), bldg);
+  for (const a of t.allotments) addAllotments(b, a);
+  for (const p of t.parks) addPark(b, p);
+  return meshesOf(builders, materials, name);
+}
 
+/** The canal, all of it: one long ribbon, built at once. */
+function buildCanal(city: City, materials: CityMaterials): THREE.Group {
+  const builders = new Map<Key, MeshBuilder>();
+  addCanal(
+    (k: Key) => {
+      let m = builders.get(k);
+      if (!m) builders.set(k, (m = new MeshBuilder()));
+      return m;
+    },
+    city.canal.path,
+    city.canal.width,
+  );
+  return meshesOf(builders, materials, 'city:canal');
+}
+
+/** The whole town at once, tile by tile: one mesh per material in each tile. */
+export function createCityMesh(city: City): THREE.Group {
+  const materials = new CityMaterials();
   const group = new THREE.Group();
   group.name = 'city';
-  const materials = new Map<Key, THREE.Material>();
-  for (const [id, { key, builder }] of builders) {
-    if (builder.empty) continue;
-    let material = materials.get(key);
-    if (!material) materials.set(key, (material = cityMaterial(key)));
-    const mesh = new THREE.Mesh(builder.build(), material);
-    mesh.name = `city:${id}`;
-    group.add(mesh);
-  }
+  for (const [key, t] of sortIntoTiles(city)) group.add(buildTile(t, city, materials, `city:${key}`));
+  group.add(buildCanal(city, materials));
   return group;
+}
+
+/**
+ * The town drawn only round the camera. Tiles within `keep` metres are
+ * built, nearest first, a few milliseconds' worth each frame; tiles beyond
+ * `drop` are taken out of the scene and kept in a cache of the last
+ * `cacheSize`, for coming back to, before their geometry is let go. Each
+ * frame, tiles lost in the fog are hidden.
+ */
+export class CityStreamer {
+  readonly group = new THREE.Group();
+  private readonly tiles: Map<string, TileContents>;
+  private readonly materials = new CityMaterials();
+  private readonly shown = new Map<string, THREE.Group>();
+  /** Dropped tiles, oldest first. */
+  private readonly cache = new Map<string, THREE.Group>();
+  /** How many tiles have been built, all told: for checking. */
+  builds = 0;
+
+  constructor(
+    private readonly city: City,
+    private readonly keep = 700,
+    private readonly drop = 900,
+    private readonly cacheSize = 12,
+  ) {
+    this.group.name = 'city';
+    this.tiles = sortIntoTiles(city);
+    this.group.add(freezeTile(buildCanal(city, this.materials)));
+  }
+
+  /** How far a tile lies from a point, m: 0 within it. */
+  private distance(t: TileContents, x: number, z: number): number {
+    const dx = Math.max(t.x - x, 0, x - (t.x + CITY_TILE));
+    const dz = Math.max(t.z - z, 0, z - (t.z + CITY_TILE));
+    return Math.hypot(dx, dz);
+  }
+
+  /** Build every tile within reach of a point now: for the start, before the first frame. */
+  prime(x: number, z: number): void {
+    this.update(new THREE.Vector3(x, 0, z), Infinity, Infinity);
+  }
+
+  /** How many tiles are in the scene, and how many are waiting to be built. */
+  get stats(): { shown: number; cached: number; waiting: number } {
+    return { shown: this.shown.size, cached: this.cache.size, waiting: this.waiting };
+  }
+  private waiting = 0;
+
+  update(camera: THREE.Vector3, fogFar: number, budgetMs = 4): void {
+    const want: Array<{ key: string; t: TileContents; d: number }> = [];
+    for (const [key, t] of this.tiles) {
+      const d = this.distance(t, camera.x, camera.z);
+      const shown = this.shown.get(key);
+      if (shown) {
+        if (d > this.drop) this.retire(key, shown);
+        // Buildings overhang their tile by a little: hide only what's well into the fog.
+        else shown.visible = d - 40 < fogFar;
+      } else if (d < this.keep) want.push({ key, t, d });
+    }
+    want.sort((a, b) => a.d - b.d);
+    this.waiting = want.length;
+    const start = performance.now();
+    for (const { key, t, d } of want) {
+      if (performance.now() - start > budgetMs) break;
+      let g = this.cache.get(key);
+      if (g) this.cache.delete(key);
+      else {
+        g = freezeTile(buildTile(t, this.city, this.materials, `city:${key}`));
+        this.builds++;
+      }
+      g.visible = d - 40 < fogFar;
+      this.group.add(g);
+      this.shown.set(key, g);
+      this.waiting--;
+    }
+  }
+
+  private retire(key: string, g: THREE.Group): void {
+    this.group.remove(g);
+    this.shown.delete(key);
+    this.cache.set(key, g);
+    while (this.cache.size > this.cacheSize) {
+      const [oldest, old] = this.cache.entries().next().value as [string, THREE.Group];
+      this.cache.delete(oldest);
+      old.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    }
+  }
+}
+
+/** Fixed scenery: matrices worked out once (see `freeze`). */
+function freezeTile<T extends THREE.Object3D>(o: T): T {
+  o.updateMatrixWorld(true);
+  o.traverse((x) => {
+    x.matrixAutoUpdate = false;
+    x.matrixWorldAutoUpdate = false;
+  });
+  return o;
 }
 
 /** The city's tiles, metres square. */

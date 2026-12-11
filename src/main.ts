@@ -59,7 +59,7 @@ import { ExhaustBeats, LocoEffects } from './render/locoEffects';
 import { Soundscape, type AmbientPlace } from './audio/Soundscape';
 import { RailJoints } from './audio/RailJoints';
 import { Rain } from './render/rain';
-import { createCityMesh, createStreetLamps } from './render/cityMesh';
+import { CityStreamer, createStreetLamps } from './render/cityMesh';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
@@ -438,9 +438,14 @@ world.scene.add(freeze(terrainMesh.group));
 shadeTunnels([terrainMesh.lining, ...trackMesh.materials]);
 city.buildings.push(...network.buildings);
 await stage(0.6, 'Building the mills…');
-const cityMesh = freeze(createCityMesh(city));
-world.scene.add(cityMesh);
-fogCull.add(cityMesh);
+// The town is drawn round the camera, a tile at a time as it moves; only
+// the tiles round the engine are built before the first frame.
+const cityMesh = new CityStreamer(city);
+world.scene.add(cityMesh.group);
+{
+  const p = track.poseAt(loco.position);
+  cityMesh.prime(p.x, p.z);
+}
 const streetLamps = createStreetLamps(city);
 world.scene.add(freeze(streetLamps.group));
 world.scene.add(freeze(createBridges([...network.bridges, ...city.bridges])));
@@ -962,6 +967,7 @@ if (import.meta.env.DEV)
       world,
       signalViews,
       city,
+      cityMesh,
       traffic,
       cab,
       cabCamera,
@@ -1072,6 +1078,7 @@ world.renderer.setAnimationLoop(() => {
   streetLamps.update(world.camera.position);
   trackMesh.update(world.camera.position);
   fogCull.update(world.camera.position, (world.scene.fog as THREE.Fog).far);
+  cityMesh.update(world.camera.position, (world.scene.fog as THREE.Fog).far);
   updateNearLamps(world.camera.position);
   particles.update(dt);
   const right = new THREE.Vector3().setFromMatrixColumn(world.camera.matrixWorld, 0);

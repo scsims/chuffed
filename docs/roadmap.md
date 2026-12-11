@@ -197,6 +197,32 @@ where neither depends on the other.
   - GPU and frame timings no worse than now;
   - no hitches while driving the length of the line at ×4 (time the
     frames).
+- *Done, without the worker:*
+  - Measured first: on the full-size town, laying out the plan took about
+    2 s, filling every tile 0.3 s, and building the meshes 0.7 s. So the
+    plan was the slow part, not the filling a worker would have taken off
+    the main thread.
+  - The plan was sped up without changing the town by a single building:
+    - `PointField.distance` searches ring by ring and stops at the
+      nearest point;
+    - nearest districts are looked up from the cells round a point;
+    - grid blocks wholly in another district are skipped before testing;
+    - each candidate for the big works is scored once;
+    - the hills are searched in a coarse field.
+    The whole town now takes about 1.8 s to generate instead of 2.5–2.7 s
+    in the same test.
+  - `CityStreamer` (in `cityMesh.ts`) sorts the town into its 320 m tiles
+    and builds the tiles within 700 m of the camera, nearest first, about
+    4 ms' worth a frame. It drops tiles beyond 900 m, keeps the last dozen
+    dropped for coming back to, and hides tiles lost in the fog. Before the
+    first frame it builds only the tiles round the engine: 21 of 232 for
+    the express at Polfield Central.
+  - Checked on the express at ×4: 472 city meshes in the scene instead of
+    3,170. A tile takes 1.3–7.6 ms to build, and no slow frame lined up
+    with a tile build.
+  - The town's data (blocks, buildings, chimneys) is still made whole at
+    load, since the lamps, smoke, vegetation, parked carts and boundaries
+    all read it. Streaming those is for when the town outgrows memory.
 
 ## Step 8 (W + T): The region, and longer journeys
 
