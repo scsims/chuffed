@@ -2,8 +2,25 @@ import * as THREE from 'three/webgpu';
 import { ready, stage } from './ui/splash';
 import {
   AutoFireman,
+  BLACK_FIVE,
+  BOGIE_BOLSTER,
+  BOGIE_VAN,
   BRAKE_VAN_20T,
   buildYardBox,
+  CATTLE_WAGON,
+  CONFLAT,
+  COVERED_VAN,
+  CRAB,
+  engineAtFront,
+  engineLabel,
+  FISH_VAN,
+  FOWLER_4F,
+  JUBILEE,
+  LNWR_BRAKE_VAN,
+  MIDLAND_BRAKE_VAN,
+  ROYAL_SCOT,
+  SIX_WHEEL_VAN,
+  type VehicleSpec,
   leverFor,
   workPoints,
   workSignal,
@@ -32,7 +49,7 @@ import { clockText, wrapHours } from './render/daylight';
 import { describeSteamEvent, renderFootplate } from './ui/footplate';
 import { ParticleSystem } from './render/particles';
 import { ExhaustBeats, LocoEffects } from './render/locoEffects';
-import { Soundscape, WHISTLE_NOTES, type AmbientPlace } from './audio/Soundscape';
+import { Soundscape, type AmbientPlace } from './audio/Soundscape';
 import { RailJoints } from './audio/RailJoints';
 import { Rain } from './render/rain';
 import { createCityMesh, createStreetLamps } from './render/cityMesh';
@@ -114,14 +131,94 @@ railway.placeRake({ seg: road(home, 4), s: 55, dir: 1 }, [
   [OPEN_WAGON_12T, 'Salford Brick 14'],
   [OPEN_WAGON_12T, 'Ancoats Mill 5'],
 ]);
+// Vans at the goods shed, and on Road 1 a rake of vans, cattle wagons and a container to be made up.
+railway.placeRake({ seg: road(home, 4), s: 25, dir: 1 }, [
+  [COVERED_VAN, 'LMS 511204'],
+  [COVERED_VAN, 'LMS 508876'],
+]);
+railway.placeRake({ seg: road(home, 1), s: 50, dir: 1 }, [
+  [COVERED_VAN, 'LMS 513390'],
+  [COVERED_VAN, 'LMS 509141'],
+  [CATTLE_WAGON, 'LMS 14402'],
+  [CATTLE_WAGON, 'LMS 14517'],
+  [CONFLAT, 'LMS 300581'],
+  [COVERED_VAN, 'LMS 512067'],
+]);
 
-// Empties waiting to be fetched from the next yard along the line.
+/**
+ * Engines standing in steam, the fireman looking after them: a goods
+ * ready to leave the next yard, and engines on shed at the terminus.
+ * They aren't the player's: their news isn't reported.
+ */
+const standing: Vehicle[] = [];
+let engineCount = 0;
+/** An engine (and tender) standing with its front towards the way `rearOf` faces, behind `train` (rear first). */
+function standEngine(rearOf: { seg: number; s: number; dir: 1 | -1 }, spec: VehicleSpec, train: Array<[VehicleSpec, string]> = []): Vehicle[] {
+  const items = engineAtFront(spec, engineLabel(spec, 11 + engineCount++ * 3));
+  const placed = railway.placeRake(rearOf, [...train, ...items.map((c) => [c.spec, c.label] as [VehicleSpec, string])]);
+  placed.forEach((v, i) => {
+    const item = items[i - train.length];
+    if (item) v.load = v.spec.capacity * item.load;
+    if (v.spec.kind === 'tender' || v.spec.kind === 'brake-van') v.handBrakeOn = true;
+    if (v.engine) {
+      v.autoFireman = new AutoFireman();
+      v.controls!.brake = 1;
+      standing.push(v);
+    }
+  });
+  return placed;
+}
+
+// Empties waiting to be fetched from the next yard along the line; there, a
+// 4F stands with a goods ready to go; flats with a container and a load of
+// rails, and vans at the goods shed.
 for (const other of yards.slice(1)) {
   railway.placeRake({ seg: road(other, 1), s: 80, dir: 1 }, [
     [OPEN_WAGON_12T, `${other.name} Colliery 18`],
     [OPEN_WAGON_12T, `${other.name} Colliery 23`],
     [OPEN_WAGON_12T, 'LMS 288140'],
   ]);
+  const goods = standEngine({ seg: road(other, 2), s: track.segment(road(other, 2)).length - 2, dir: -1 }, FOWLER_4F, [
+    [MIDLAND_BRAKE_VAN, 'LMS brake van 357210'],
+    [CATTLE_WAGON, 'LMS 14630'],
+    [COVERED_VAN, 'LMS 510733'],
+    [COVERED_VAN, 'LMS 512918'],
+    [OPEN_WAGON_12T, `${other.name} Colliery 31`],
+    [OPEN_WAGON_12T, 'LMS 301145'],
+  ]);
+  goods.slice(4, 6).forEach(loaded);
+  railway
+    .placeRake({ seg: road(other, 3), s: 40, dir: 1 }, [
+      [CONFLAT, 'LMS 300644'],
+      [CONFLAT, 'LMS 300702'],
+      [BOGIE_BOLSTER, 'LMS 720155'],
+      [LNWR_BRAKE_VAN, 'LMS brake van 290418'],
+    ])
+    .slice(0, 3)
+    .forEach((v) => (v.load = v.spec.capacity * 0.6));
+  railway.placeRake({ seg: road(other, 4), s: 40, dir: 1 }, [
+    [COVERED_VAN, 'LMS 509420'],
+    [COVERED_VAN, 'LMS 511986'],
+    [COVERED_VAN, 'LMS 513577'],
+  ]);
+}
+
+// On shed at the terminus: the express engines and the mixed-traffic ones,
+// two to a road, facing out, a 4F at the end of the coaling road.
+const shedRoads = track.segments.filter((s) => /^Shed road \d$/.test(s.name ?? '') && track.isEndOfLine({ seg: s.id, end: 'B' }));
+const shedRoad = (n: number) => shedRoads.find((s) => s.name === `Shed road ${n}`);
+for (const [n, specs] of [
+  [1, [FOWLER_4F]],
+  [2, [ROYAL_SCOT, JUBILEE]],
+  [3, [BLACK_FIVE, CRAB]],
+] as Array<[number, VehicleSpec[]]>) {
+  const seg = shedRoad(n);
+  if (!seg) continue;
+  let s = seg.length - 3;
+  for (const spec of specs) {
+    standEngine({ seg: seg.id, s, dir: -1 }, spec);
+    s -= spec.lengthOverBuffers + (spec.tender?.lengthOverBuffers ?? 0) + 3;
+  }
 }
 
 // Coaches standing in the terminus: a set in the bay, spares on the carriage siding.
@@ -131,6 +228,15 @@ for (const [seg, s, specs] of [
 ] as const) {
   railway.placeRake({ seg, s, dir: 1 }, [...specs]).forEach((v) => (v.handBrakeOn = true));
 }
+// Vans for the parcels and the fish traffic, beyond the coaches.
+railway.placeRake({ seg: network.terminus.siding, s: 95, dir: 1 }, [
+  [BOGIE_VAN, 'LMS 31215'],
+  [SIX_WHEEL_VAN, 'LMS 33870'],
+]);
+railway.placeRake({ seg: network.terminus.bay, s: 120, dir: 1 }, [
+  [FISH_VAN, 'LMS 40312'],
+  [FISH_VAN, 'LMS 40377'],
+]);
 
 // Wagons on the quays: coal for the ships' bunkers, and others waiting to load.
 const dockName = network.docks.name;
@@ -148,6 +254,17 @@ railway.placeRake({ seg: network.docks.quays.south, s: 90, dir: 1 }, [
   [OPEN_WAGON_12T, `${dockName} Dock Co. 3`],
   [BRAKE_VAN_20T, 'LMS brake van 284377'],
 ])[0]!.handBrakeOn = true;
+// Fish vans for the catch landed on the north quay; vans and a container for the ships' cargo on the south.
+railway.placeRake({ seg: network.docks.quays.north, s: 200, dir: 1 }, [
+  [FISH_VAN, 'LMS 40108'],
+  [FISH_VAN, 'LMS 40121'],
+  [FISH_VAN, 'LMS 40156'],
+]);
+railway.placeRake({ seg: network.docks.quays.south, s: 160, dir: 1 }, [
+  [COVERED_VAN, 'LMS 508133'],
+  [COVERED_VAN, 'LMS 512740'],
+  [CONFLAT, 'LMS 300488'],
+])[2]!.load = CONFLAT.capacity * 0.5;
 
 // ---- Scene ------------------------------------------------------------------
 
@@ -180,7 +297,9 @@ function addView(v: Vehicle) {
   const next = railway.couplingAt(v, 'front');
   const nextVehicle = next ? (next.a === v ? next.b : next.a) : null;
   const vanEnd = nextVehicle && nextVehicle.spec.kind.endsWith('coach') ? 'rear' : 'front';
-  const view = createVehicleView(v, { vanEnd });
+  // A tender wears its engine's paint.
+  const engine = v.spec.kind === 'tender' && nextVehicle?.engine ? nextVehicle.spec : undefined;
+  const view = createVehicleView(v, { vanEnd, engine });
   world.scene.add(view.root);
   views.set(v, view);
   shadeTunnels(litMaterials(view.root));
@@ -361,6 +480,12 @@ let mapRedraw = 0;
 /** Every vehicle of a passenger train: their knocks and engine news aren't the player's business. */
 const serviceVehicles = new Set<Vehicle>();
 const serviceEngines = new Map<Vehicle, { effects: LocoEffects; beats: ExhaustBeats }>();
+// The engines standing in steam are looked after the same way.
+for (const v of standing) {
+  serviceEngines.set(v, { effects: new LocoEffects(particles, railway, v), beats: new ExhaustBeats() });
+  for (const c of railway.couplings) if (c.a === v || c.b === v) serviceVehicles.add(c.a).add(c.b);
+  serviceVehicles.add(v);
+}
 function trafficArrivals() {
   for (const e of traffic.drainEvents()) {
     if (e.type === 'appeared') {
@@ -732,7 +857,33 @@ const footplate = document.getElementById('footplate')!;
 const signalboxPanel = document.getElementById('signalbox')!;
 
 // Handle for poking at the simulation from the browser console during development.
-if (import.meta.env.DEV) Object.assign(window, { chuffed: { railway, track, loco, engine, sound, particles, yards, network, world, signalViews, city, traffic, cab, cabCamera, worldPicker, occlusion } });
+if (import.meta.env.DEV)
+  Object.assign(window, {
+    chuffed: {
+      railway,
+      track,
+      loco,
+      engine,
+      sound,
+      particles,
+      yards,
+      network,
+      world,
+      signalViews,
+      city,
+      traffic,
+      cab,
+      cabCamera,
+      worldPicker,
+      occlusion,
+      /** Draw a vehicle put on the railway from the console. */
+      addView,
+      /** Follow a vehicle with the camera, as Tab does. */
+      select: (v: Vehicle) => (selected = v),
+      /** Set the time of day, hours. */
+      setClock,
+    },
+  });
 
 // ---- Loop -------------------------------------------------------------------
 
@@ -803,7 +954,8 @@ world.renderer.setAnimationLoop(() => {
     const at = centreOf(engineVehicle);
     for (const steam of theirs) sound.chuff(at, Math.min(1.5, Math.sqrt(steam / 0.4)), engineVehicle.velocity);
     const e = engineVehicle.engine!;
-    sound.whistle(engineVehicle.label, at, e.whistleSounding, e.pressureGauge / e.spec.workingPressure, engineVehicle.spec.lengthOverBuffers > 12 ? WHISTLE_NOTES.big : WHISTLE_NOTES.small);
+    const voice = engineVehicle.spec.traction!.whistle;
+    sound.whistle(engineVehicle.label, at, e.whistleSounding, e.pressureGauge / e.spec.workingPressure, voice.note, voice.kind);
   }
   citySmoke.update(dt, world.camera.position);
   for (const c of scattered) c.update(world.camera.position);
@@ -823,6 +975,7 @@ world.renderer.setAnimationLoop(() => {
     injectors: engine.fireman.injectors.filter(Boolean).length,
     speed: loco.velocity,
     whistle: engine.whistleSounding,
+    whistleNote: loco.spec.traction!.whistle.note,
     pressure: engine.pressureGauge / engine.spec.workingPressure,
     slip: loco.slipping ? loco.wheelSpeed - loco.velocity : 0,
     skid: railway.vehicles.reduce((m, v) => (v.skidding ? Math.max(m, Math.abs(v.velocity)) : m), 0),

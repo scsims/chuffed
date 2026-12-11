@@ -10,7 +10,13 @@ import * as THREE from 'three/webgpu';
  * - engines with "LMS" in gold, shaded red, on the tank sides, the number
  *   on the bunker, and a cast number plate on the smokebox door; the
  *   passenger engine lined out in red;
- * - coaches with "LMS" and the coach's number along the lower panels.
+ * - coaches with "LMS" and the coach's number along the lower panels;
+ * - tender engines with "LMS" on the tender and the number on the cab
+ *   side, the named ones with cast nameplates; Royal Scots and Jubilees
+ *   in crimson lake lined yellow and black, Black Fives lined red;
+ * - covered vans and cattle wagons in goods grey, the cattle wagons'
+ *   lower planks limewashed; containers and passenger-rated vans in
+ *   crimson lake, the vans panelled and lined like the coaches.
  *
  * Owners and numbers come from the vehicle's label: "Ashworth Coal Co. 112"
  * is owner "Ashworth Coal Co.", number "112".
@@ -21,11 +27,16 @@ export interface Label {
   number: string;
   /** Owned by the railway itself. */
   railway: boolean;
+  /** An engine's name, if it carries one. */
+  name?: string;
 }
 
 export function parseLabel(label: string): Label {
   // A label made up for stock nobody named ("LMS 20T brake van #12"): the railway's, numbered at random.
   if (label.includes('#')) return { owner: 'LMS', number: String((hash(label) % 90000) + 200000), railway: true };
+  // A named engine: "LMS 5552 Silver Jubilee".
+  const named = /^LMS (\d+) (.*[^\d\s].*)$/.exec(label);
+  if (named) return { owner: 'LMS', number: named[1]!, railway: true, name: named[2]!.trim() };
   const m = /^(.*?)\s*(\d+)\s*$/.exec(label);
   const owner = (m ? m[1]! : label).trim();
   const number = m ? m[2]! : String(hash(label) % 90000 + 10000);
@@ -184,7 +195,7 @@ export function vanLettering(label: string, length: number, height: number, tons
  * `length` by `height` metres: `text` in gold shaded red, letters `size`
  * metres high; lined out in red, inset `lining` metres, if asked.
  */
-export function engineLettering(text: string, length: number, height: number, size: number, lining: number | null): THREE.CanvasTexture {
+export function engineLettering(text: string, length: number, height: number, size: number, lining: number | null, liningStyle: EngineLining = 'red'): THREE.CanvasTexture {
   const ppm = 256;
   const w = Math.round(length * ppm);
   const h = Math.round(height * ppm);
@@ -192,15 +203,193 @@ export function engineLettering(text: string, length: number, height: number, si
   if (lining !== null) {
     const i = lining * ppm;
     const r = 0.12 * ppm;
-    ctx.strokeStyle = '#a3271c';
-    ctx.lineWidth = 0.025 * ppm;
-    ctx.beginPath();
-    ctx.roundRect(i, i, w - 2 * i, h - 2 * i, r);
-    ctx.stroke();
+    const line = (colour: string, width: number, inset: number) => {
+      ctx.strokeStyle = colour;
+      ctx.lineWidth = width * ppm;
+      ctx.beginPath();
+      ctx.roundRect(i + inset * ppm, i + inset * ppm, w - 2 * (i + inset * ppm), h - 2 * (i + inset * ppm), Math.max(4, r - inset * ppm));
+      ctx.stroke();
+    };
+    if (liningStyle === 'red') line('#a3271c', 0.025, 0);
+    else {
+      // Crimson lake's lining: a black band edged in yellow.
+      line('#d8b45a', 0.012, -0.02);
+      line('#111', 0.025, 0);
+      line('#d8b45a', 0.012, 0.02);
+    }
   }
   // Spaced out, as the LMS painted them.
   const spaced = /^[A-Z]+$/.test(text) ? text.split('').join(' ') : text;
   letter(ctx, spaced, w / 2, h / 2, size * ppm, w * 0.9, 1, GOLD, GOLD_SHADE, 'Arial, sans-serif');
+  return texture(canvas);
+}
+
+/** How an engine is lined out: in red on black, or yellow and black on crimson lake. */
+export type EngineLining = 'red' | 'crimson';
+
+/**
+ * A cast nameplate, `length` by `height` metres: raised brass letters and
+ * rim on a black (or, on a crimson engine, red) ground.
+ */
+export function namePlate(name: string, length: number, height: number, ground = '#151312'): THREE.CanvasTexture {
+  const ppm = 320;
+  const w = Math.round(length * ppm);
+  const h = Math.round(height * ppm);
+  const [canvas, ctx] = canvasOf(w, h);
+  ctx.fillStyle = '#b8943f';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = ground;
+  ctx.fillRect(h * 0.1, h * 0.1, w - h * 0.2, h * 0.8);
+  letter(ctx, name.toUpperCase(), w / 2, h * 0.54, h * 0.62, w - h * 0.4, 1, '#e0c068', '#4a3a18', 'Georgia, serif');
+  return texture(canvas);
+}
+
+/**
+ * A covered van's or a cattle wagon's side, `length` by `height` metres,
+ * laid out as the open wagon's relief map (planks, the doors in the
+ * middle fifth, strapping): goods grey, lettered small. A cattle wagon's
+ * side is its lower, close-boarded part, limewashed against disease.
+ */
+export function goodsVanSide(label: string, length: number, height: number, tons: number, cattle = false): THREE.CanvasTexture {
+  const { number } = parseLabel(label);
+  const w = 1024;
+  const h = 256;
+  const [canvas, ctx] = canvasOf(w, h);
+  const sx = h / height / (w / length);
+  ctx.fillStyle = LMS_GREY;
+  ctx.fillRect(0, 0, w, h);
+  weather(ctx, w, h, hash(label));
+  if (cattle) {
+    // Limewash slopped over the boards: a wash thickest low down, with
+    // a few uneven runs and splashes above it, softened as by rain.
+    let r = hash(label) || 1;
+    const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+    ctx.save();
+    ctx.filter = 'blur(3px)';
+    const wash = ctx.createLinearGradient(0, h * 0.35, 0, h);
+    wash.addColorStop(0, 'rgba(226,222,208,0)');
+    wash.addColorStop(0.5, 'rgba(226,222,208,0.35)');
+    wash.addColorStop(1, 'rgba(230,226,212,0.7)');
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 45; i++) {
+      ctx.fillStyle = `rgba(226,222,208,${0.12 + rnd() * 0.25})`;
+      const x = rnd() * w;
+      const top = h * (0.2 + rnd() * rnd() * 0.6);
+      const width = 3 + rnd() * rnd() * 40;
+      ctx.beginPath();
+      ctx.ellipse(x, (top + h) / 2, width / 2, (h - top) / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  const ink = cattle ? '#1d1b19' : '#efeae0';
+  letter(ctx, 'L M S', w * 0.2, h * 0.3, h * 0.2, w * 0.25, sx, ink, null, 'Arial, sans-serif');
+  letter(ctx, number, w * 0.2, h * 0.75, h * 0.14, w * 0.25, sx, ink, null, 'Arial, sans-serif');
+  letter(ctx, `${tons} T`, w * 0.82, h * 0.75, h * 0.14, w * 0.2, sx, ink, null, 'Arial, sans-serif');
+  return texture(canvas);
+}
+
+/** What a passenger-rated van is, for its side's layout. */
+export type ParcelsVan = 'fish' | 'six-wheel' | 'bogie';
+
+/**
+ * A passenger-rated van's side, `length` by `height` metres, from its
+ * front end at the left: crimson lake panelled and lined like the
+ * coaches, "LMS" and the number in gold. A fish van has louvres at each
+ * end and its doors in the middle; a brake van has pairs of double doors
+ * and the guard's door and windows, in the middle of a bogie van and at
+ * one end of a six-wheeler. Lit, it shows only the guard's lamp.
+ */
+export function passengerVanSide(kind: ParcelsVan, label: string, length: number, height: number, lit = false): THREE.CanvasTexture {
+  const { number } = parseLabel(label);
+  const w = 1024;
+  const h = Math.round((w * height) / length);
+  const [canvas, ctx] = canvasOf(w, Math.max(64, h));
+  const H = canvas.height;
+  const ppm = w / length;
+  const paint = (c: string) => (lit ? '#000' : c);
+  ctx.fillStyle = paint('#6b1c1a');
+  ctx.fillRect(0, 0, w, H);
+  if (!lit) weather(ctx, w, H, hash(label));
+  const panel = (x0: number, x1: number, y0: number, y1: number) => {
+    if (lit) return;
+    ctx.strokeStyle = '#2a0b09';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(x0 * ppm, y0 * H, (x1 - x0) * ppm, (y1 - y0) * H);
+    ctx.strokeStyle = 'rgba(255,190,150,0.25)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x0 * ppm + 2, y0 * H + 2, (x1 - x0) * ppm - 4, (y1 - y0) * H - 4);
+  };
+  const door = (x: number, width: number) => panel(x, x + width, 0.06, 0.95);
+  const window = (x: number, width: number, glow = '#ffd79a') => {
+    ctx.fillStyle = lit ? glow : '#24282b';
+    ctx.fillRect(x * ppm, H * 0.16, width * ppm, H * 0.28);
+  };
+  if (kind === 'fish') {
+    // Louvres at each end, the doors in the middle.
+    for (const x0 of [0.25, length - 2.25]) {
+      for (let y = 0.1; y < 0.88; y += 0.06) {
+        ctx.fillStyle = paint('#3a0f0d');
+        ctx.fillRect(x0 * ppm, y * H, 2 * ppm, H * 0.025);
+      }
+    }
+    door(length / 2 - 1.2, 1.15);
+    door(length / 2 + 0.05, 1.15);
+    for (let x = 2.5; x < length - 2.5; x += 1.2) if (Math.abs(x - length / 2) > 1.4) panel(x, x + 1.1, 0.1, 0.9);
+  } else {
+    const guard = kind === 'bogie' ? length / 2 - 1 : length - 2.6;
+    // The guard's door, his windows each side of it, and the van's double doors along the rest.
+    door(guard + 0.6, 0.7);
+    window(guard + 0.1, 0.4, '#a77a44');
+    window(guard + 1.4, 0.4, '#a77a44');
+    const doubles = kind === 'bogie' ? [2.4, 6.4, length - 7.6, length - 3.6] : [2.0, 5.2];
+    for (const x of doubles) {
+      door(x, 0.65);
+      door(x + 0.7, 0.65);
+    }
+    for (let x = 0.3; x < length - 0.6; x += 0.9) {
+      const clear = [guard, ...doubles].every((d) => x + 0.85 < d - 0.05 || x > d + (d === guard ? 2.0 : 1.45));
+      if (clear) panel(x, x + 0.8, 0.5, 0.92);
+    }
+  }
+  if (!lit) {
+    // The waist and cantrail lines, gold edged black.
+    for (const y of [0.09, 0.48]) {
+      ctx.fillStyle = '#111';
+      ctx.fillRect(0, y * H - 2, w, 5);
+      ctx.fillStyle = GOLD;
+      ctx.fillRect(0, y * H, w, 2);
+    }
+    const sx = 1;
+    const size = H * 0.13;
+    letter(ctx, 'L M S', w * (kind === 'fish' ? 0.32 : 0.5), H * 0.7, size, w * 0.12, sx, GOLD, GOLD_SHADE, 'Georgia, serif');
+    letter(ctx, number, w * (kind === 'fish' ? 0.68 : 0.12), H * 0.7, size * 0.8, w * 0.1, sx, GOLD, null, 'Georgia, serif');
+    if (kind === 'fish') letter(ctx, 'FISH', w * 0.5, H * 0.3, size * 0.7, w * 0.1, sx, GOLD, null, 'Georgia, serif');
+  }
+  return texture(canvas);
+}
+
+/**
+ * A door-to-door container's side, `length` by `height` metres: crimson
+ * lake, planked and ribbed, "LMS" and the slogan, the number and the
+ * container's type in the corner.
+ */
+export function containerSide(label: string, length: number, height: number): THREE.CanvasTexture {
+  const { number } = parseLabel(label);
+  const w = 512;
+  const h = Math.round((w * height) / length);
+  const [canvas, ctx] = canvasOf(w, h);
+  ctx.fillStyle = '#6b1c1a';
+  ctx.fillRect(0, 0, w, h);
+  weather(ctx, w, h, hash(label));
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  for (let x = 0; x < w; x += w / 6) ctx.fillRect(x, 0, 4, h);
+  ctx.fillRect(0, 0, w, 5);
+  ctx.fillRect(0, h - 5, w, 5);
+  letter(ctx, 'L M S', w / 2, h * 0.33, h * 0.24, w * 0.5, 1, '#efeae0', null, 'Arial, sans-serif');
+  letter(ctx, 'DOOR TO DOOR', w / 2, h * 0.62, h * 0.12, w * 0.6, 1, '#efeae0', null, 'Arial, sans-serif');
+  letter(ctx, `BD ${number}`, w * 0.82, h * 0.86, h * 0.08, w * 0.25, 1, '#efeae0', null, 'Arial, sans-serif');
   return texture(canvas);
 }
 

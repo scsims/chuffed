@@ -23,3 +23,15 @@ describe('vehicle labels', () => {
     expect(townOf('Ashworth Coal Co.')).toMatch(/^[A-Z]+$/);
   });
 });
+
+describe('engine names', () => {
+  it('reads the name after a named engine number', () => {
+    expect(parseLabel('LMS 5552 Silver Jubilee')).toEqual({ owner: 'LMS', number: '5552', railway: true, name: 'Silver Jubilee' });
+    expect(parseLabel('LMS 6125 3rd Carabinier')).toMatchObject({ number: '6125', name: '3rd Carabinier' });
+  });
+
+  it('leaves unnamed stock without one', () => {
+    expect(parseLabel('LMS 4027').name).toBeUndefined();
+    expect(parseLabel('LMS tender 5552')).toEqual({ owner: 'LMS', number: '5552', railway: true });
+  });
+});
