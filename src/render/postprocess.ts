@@ -20,7 +20,16 @@ export interface Occlusion {
   enabled: boolean;
   /** The AO pass itself, for tuning. */
   readonly node: ReturnType<typeof ao>;
+  /**
+   * Close work, on the footplate: a shorter reach and more samples, so the
+   * fittings shade the backhead behind them and each other, and the cab's
+   * corners close in, without the whole cab going grey.
+   */
+  close(on: boolean): void;
 }
+
+const OUTSIDE = { radius: 0.6, thickness: 1, scale: 0.9, samples: 8 };
+const FOOTPLATE = { radius: 0.22, thickness: 0.35, scale: 1.25, samples: 12 };
 
 export function createOcclusion(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): Occlusion {
   const fog = scene.fog as THREE.Fog;
@@ -30,11 +39,14 @@ export function createOcclusion(renderer: THREE.WebGPURenderer, scene: THREE.Sce
   // No normals given: GTAO finds them from the depth.
   const occlusion = ao(depth, null as unknown as THREE.Node, camera);
   occlusion.resolutionScale = 0.5;
-  occlusion.radius.value = 0.6;
-  occlusion.thickness.value = 1;
-  occlusion.scale.value = 0.9;
-  // Half the default: barely different to look at, and cheaper.
-  occlusion.samples.value = 8;
+  // Outside, half the default samples: barely different to look at, and cheaper.
+  const tune = (t: typeof OUTSIDE) => {
+    occlusion.radius.value = t.radius;
+    occlusion.thickness.value = t.thickness;
+    occlusion.scale.value = t.scale;
+    occlusion.samples.value = t.samples;
+  };
+  tune(OUTSIDE);
 
   const haze = smoothstep(reference('near', 'float', fog), reference('far', 'float', fog).mul(0.6), scenePass.getViewZNode().negate());
   const shade = mix(occlusion.getTextureNode().r, float(1), haze);
@@ -45,6 +57,7 @@ export function createOcclusion(renderer: THREE.WebGPURenderer, scene: THREE.Sce
   const self: Occlusion = {
     enabled: true,
     node: occlusion,
+    close: (on) => tune(on ? FOOTPLATE : OUTSIDE),
     render() {
       if (self.enabled) pipeline.render();
       else renderer.render(scene, camera);

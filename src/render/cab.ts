@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { PSI, type Vehicle } from '../sim';
 import { JINTY_CAB, footplateOf, type CabSpec } from './vehicleMesh';
+import { backheadFinish, cabFloor, cabPaint, cabRoof, enclosed, fittingShade, worn, type BackheadBox } from './cabFinish';
 
 /**
  * An engine's footplate: the backhead with its fittings, the gauges, and the
@@ -44,18 +45,28 @@ const BH = -1.96;
 const FLOOR = C.floor;
 
 const mat = (color: number, roughness = 0.6, metalness = 0, emissive = 0) =>
-  new THREE.MeshStandardMaterial({ color, roughness, metalness, emissive });
+  enclosed({ color, roughness, metalness, emissive });
+// The fittings as they'd be a few weeks out of the works: brass tarnished
+// where the cleaners don't reach, steel grimed but bright where it's
+// handled, iron black and rusty, wood dark with grease. Colours linear.
 const M = {
-  backhead: mat(0x1c1b19, 0.55, 0.3),
-  brass: mat(0xb8913f, 0.3, 0.85),
-  steel: mat(0x8e8a82, 0.3, 0.9),
-  iron: mat(0x26231f, 0.7, 0.5),
-  red: mat(0x8a1f17, 0.5, 0.1),
-  wood: mat(0x5a3d22, 0.8),
-  glass: new THREE.MeshStandardMaterial({ color: 0xcfe3e8, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.25 }),
+  brass: worn({ colour: [0.5, 0.34, 0.11], roughness: 0.32, metalness: 0.85, dull: [0.12, 0.09, 0.045], amount: 0.55 }),
+  /** The gauge cases and the clothing band, which the crew kept polished. */
+  brightBrass: worn({ colour: [0.56, 0.4, 0.14], roughness: 0.22, metalness: 0.9, dull: [0.2, 0.14, 0.06], amount: 0.2 }),
+  steel: worn({ colour: [0.26, 0.25, 0.23], roughness: 0.4, metalness: 0.85, dull: [0.03, 0.028, 0.025], amount: 0.6 }),
+  /** Worn bright by hands: the regulator, the reverser's wheel, the brake handle's ball. */
+  polished: worn({ colour: [0.58, 0.57, 0.54], roughness: 0.18, metalness: 0.95, dull: [0.18, 0.17, 0.16], amount: 0.25 }),
+  iron: worn({ colour: [0.028, 0.026, 0.023], roughness: 0.75, metalness: 0.45, dull: [0.07, 0.04, 0.022], amount: 0.35 }),
+  red: worn({ colour: [0.22, 0.028, 0.016], roughness: 0.55, metalness: 0.1, dull: [0.04, 0.012, 0.008], amount: 0.5 }),
+  wood: worn({ colour: [0.075, 0.042, 0.02], roughness: 0.55, metalness: 0, dull: [0.022, 0.014, 0.008], amount: 0.5, scale: 40 }),
+  copper: worn({ colour: [0.42, 0.16, 0.07], roughness: 0.35, metalness: 0.85, dull: [0.07, 0.045, 0.028], amount: 0.6 }),
+  enamel: worn({ colour: [0.08, 0.1, 0.12], roughness: 0.35, metalness: 0.05, dull: [0.02, 0.02, 0.02], amount: 0.45, scale: 30 }),
+  seat: worn({ colour: [0.11, 0.07, 0.035], roughness: 0.7, metalness: 0, dull: [0.03, 0.02, 0.012], amount: 0.4, scale: 12 }),
+  glass: enclosed({ color: 0xcfe3e8, roughness: 0.05, metalness: 0, transparent: true, opacity: 0.25 }),
   water: mat(0x6f8f96, 0.2, 0.1),
   coal: mat(0x111010, 0.85, 0.2),
   glow: new THREE.MeshBasicMaterial({ color: 0xff8a2a }),
+  lampGlass: new THREE.MeshBasicMaterial({ color: 0xffe2a8 }),
 };
 
 const box = (l: number, h: number, w: number, m: THREE.Material, x = 0, y = 0, z = 0) => {
@@ -146,15 +157,15 @@ function gauge(max: number, step: number, red: number | null, label: string, rad
   // The case (x from −0.025 to +0.025, the crew towards −x), closed at the back.
   const R = radius * 1.08;
   const turn = (m: THREE.Mesh) => ((m.rotation.z = Math.PI / 2), m);
-  g.add(turn(new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.05, 28, 1, true), M.brass)));
-  const back = new THREE.Mesh(new THREE.CircleGeometry(R, 28).rotateY(Math.PI / 2), M.brass);
+  g.add(turn(new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.05, 28, 1, true), M.brightBrass)));
+  const back = new THREE.Mesh(new THREE.CircleGeometry(R, 28).rotateY(Math.PI / 2), M.brightBrass);
   back.position.x = 0.025;
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(R, radius * 0.07, 8, 28).rotateY(Math.PI / 2), M.brass);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(R, radius * 0.07, 8, 28).rotateY(Math.PI / 2), M.brightBrass);
   rim.position.x = -0.025;
   g.add(back, rim);
   const face = new THREE.Mesh(
     new THREE.CircleGeometry(radius * 1.04, 32).rotateY(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ map: dialFace(max, step, red, label), roughness: 0.4 }),
+    enclosed({ map: dialFace(max, step, red, label), roughness: 0.4 }),
   );
   face.position.x = 0.012;
   g.add(face);
@@ -209,12 +220,36 @@ export class Cab {
 
     // ---- The backhead: the back of the firebox, standing into the cab ------
     const top = 2.96;
-    g.add(box(BH - C.front, top - FLOOR, 1.3, M.backhead, (BH + C.front) / 2, (top + FLOOR) / 2, 0));
-    // Clothing band and a handrail across the top.
-    g.add(box(0.02, 0.04, 1.3, M.brass, BH - 0.005, top - 0.08, 0));
+    const fireY = FLOOR + 0.55;
+    {
+      const centre: [number, number, number] = [(BH + C.front) / 2, (top + FLOOR) / 2, 0];
+      // Where the fittings stand on its face, for the shade round them.
+      const on = (y: number, z: number, r: number) => ({ at: [BH - centre[0], y - centre[1], z] as [number, number, number], r });
+      const shade = fittingShade([
+        on(fireY, 0, 0.32),
+        on(2.76, -0.2, 0.12),
+        on(2.3, -0.58, 0.1),
+        on(2.5, 0.44, 0.1),
+        on(2.5, -0.44, 0.1),
+        on(2.95, 0.56, 0.09),
+        on(2.95, -0.56, 0.09),
+        on(2.6, 0.3, 0.1),
+        on(2.88, 0, 0.06),
+        on(top - 0.08, 0, 0.05),
+      ]);
+      g.add(box(BH - C.front, top - FLOOR, 1.3, backheadFinish(shade, top - FLOOR), ...centre));
+    }
+    // Clothing band across the top.
+    g.add(box(0.02, 0.04, 1.3, M.brightBrass, BH - 0.005, top - 0.08, 0));
+
+    // ---- The cab's inside: its sheets lined in sooty stone paint, the roof, the floorboards ----
+    const shift = g.position.clone();
+    const backhead: BackheadBox = { x: BH + shift.x, top: top + shift.y, halfWidth: 0.65 };
+    const lining = cabLining(F, backhead, C.back + 0.3 + (F.back - C.back));
+    lining.position.copy(shift).negate();
+    g.add(lining);
 
     // ---- Firehole: two sliding doors over the glow -------------------------
-    const fireY = FLOOR + 0.55;
     this.glow = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.3).rotateY(-Math.PI / 2), M.glow);
     this.glow.position.set(BH - 0.004, fireY, 0);
     g.add(this.glow);
@@ -257,6 +292,11 @@ export class Cab {
     const lamp = new THREE.PointLight(0xffd9a0, 0.5, 2.5, 2);
     lamp.position.set(BH - 0.3, 3.35, 0);
     g.add(lamp);
+    // Its housing, on a bracket from the spectacle plate: a black box with a reflector and a glass.
+    g.add(box(0.12, 0.1, 0.14, M.iron, BH - 0.24, 3.42, 0), box(0.18, 0.02, 0.02, M.iron, BH - 0.12, 3.47, 0));
+    const lampGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.06).rotateX(Math.PI / 2), M.lampGlass);
+    lampGlass.position.set(BH - 0.24, 3.367, 0);
+    g.add(lampGlass);
 
     // ---- Regulator: a handle pivoted on the backhead, swung to the driver's side to open ----
     const REG_PIVOT = new THREE.Vector3(BH - 0.05, 2.76, -0.2);
@@ -264,14 +304,25 @@ export class Cab {
     const REG_SWING = (70 * Math.PI) / 180;
     const regulator = new THREE.Group();
     regulator.position.copy(REG_PIVOT);
-    const regBar = box(0.035, REG_LENGTH, 0.05, M.steel, 0, -REG_LENGTH / 2, 0);
-    const regGrip = rod(0.026, 0.14, M.wood);
+    // A forged handle, tapering from the boss, with a wooden grip and a balance weight above.
+    const regBar = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.022, REG_LENGTH, 10).translate(0, -REG_LENGTH / 2, 0), M.polished);
+    regBar.scale.set(1, 1, 1.5);
+    const regGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.028, 0.15, 12), M.wood);
     regGrip.rotation.z = Math.PI / 2;
-    regGrip.position.set(-0.06, -REG_LENGTH, 0);
-    const regBoss = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.07, 16), M.brass);
+    regGrip.position.set(-0.07, -REG_LENGTH, 0);
+    const regWeight = box(0.04, 0.09, 0.07, M.steel, 0, 0.1, 0);
+    const regBoss = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.065, 0.07, 18), M.brass);
     regBoss.rotation.z = Math.PI / 2;
-    regulator.add(regBar, regGrip, regBoss);
+    const regNut = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.03, 6), M.steel);
+    regNut.rotation.z = Math.PI / 2;
+    regNut.position.x = -0.045;
+    regulator.add(regBar, regGrip, regWeight, regBoss, regNut);
     g.add(regulator);
+    // The quadrant it swings over, with a stop at each end of its travel.
+    const quadrant = new THREE.Mesh(new THREE.TorusGeometry(REG_LENGTH * 0.82, 0.012, 6, 24, REG_SWING).rotateZ(-Math.PI / 2).rotateY(Math.PI / 2), M.brass);
+    quadrant.position.copy(REG_PIVOT).add(new THREE.Vector3(0.03, 0, 0));
+    g.add(quadrant);
+    for (const a of [0, REG_SWING]) g.add(box(0.03, 0.03, 0.03, M.iron, REG_PIVOT.x + 0.02, REG_PIVOT.y - REG_LENGTH * 0.82 * Math.cos(a), REG_PIVOT.z - REG_LENGTH * 0.82 * Math.sin(a)));
     this.controls.push({
       name: 'Regulator',
       kind: 'drag',
@@ -293,13 +344,21 @@ export class Cab {
     const brakeAngle = (v: number) => -0.6 + v * 1.4;
     const brake = new THREE.Group();
     brake.position.copy(BRAKE_PIVOT);
-    const brakeBar = box(0.03, BRAKE_LENGTH, 0.035, M.steel, 0, BRAKE_LENGTH / 2, 0);
-    const brakeKnob = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 8), M.red);
+    const brakeBar = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.018, BRAKE_LENGTH, 10).translate(0, BRAKE_LENGTH / 2, 0), M.steel);
+    const brakeKnob = new THREE.Mesh(new THREE.SphereGeometry(0.032, 14, 10), M.polished);
     brakeKnob.position.y = BRAKE_LENGTH;
-    const brakeBody = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.09, 14), M.brass);
+    const brakeBody = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.09, 16), M.brass);
     brakeBody.rotation.z = Math.PI / 2;
     brake.add(brakeBar, brakeKnob, brakeBody);
     g.add(brake);
+    // The valve's body behind the handle, its gland nut, and the steam pipe down from it.
+    g.add(box(0.05, 0.14, 0.12, M.brass, BRAKE_PIVOT.x + 0.04, BRAKE_PIVOT.y - 0.02, BRAKE_PIVOT.z));
+    const brakeGland = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.04, 6), M.brass);
+    brakeGland.rotation.z = Math.PI / 2;
+    brakeGland.position.set(BRAKE_PIVOT.x - 0.06, BRAKE_PIVOT.y, BRAKE_PIVOT.z);
+    const brakePipe = rod(0.016, BRAKE_PIVOT.y - FLOOR - 0.1, M.copper);
+    brakePipe.position.set(BRAKE_PIVOT.x + 0.04, (BRAKE_PIVOT.y - 0.1 + FLOOR) / 2, BRAKE_PIVOT.z + 0.07);
+    g.add(brakeGland, brakePipe);
     this.controls.push({
       name: 'Steam brake',
       kind: 'drag',
@@ -321,11 +380,15 @@ export class Cab {
     // ---- Whistle: a handle at the top of the backhead, pulled down ----------
     const whistle = new THREE.Group();
     whistle.position.set(BH - 0.04, 3.02, -0.62);
-    const whistleHandle = box(0.2, 0.03, 0.035, M.steel, -0.1, 0, 0);
+    const whistleHandle = box(0.2, 0.025, 0.03, M.polished, -0.1, 0, 0);
     const whistleKnob = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), M.wood);
     whistleKnob.position.x = -0.2;
     whistle.add(whistleHandle, whistleKnob);
-    g.add(whistle, box(0.06, 0.12, 0.06, M.brass, BH - 0.02, 3.04, -0.62));
+    const whistleValve = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.12, 12), M.brass);
+    whistleValve.position.set(BH - 0.02, 3.04, -0.62);
+    const whistlePipe = rod(0.012, 0.5, M.copper);
+    whistlePipe.position.set(BH - 0.01, 3.35, -0.62);
+    g.add(whistle, whistleValve, whistlePipe);
     this.controls.push({
       name: 'Whistle',
       kind: 'hold',
@@ -337,8 +400,21 @@ export class Cab {
 
     // ---- Screw reverser on its pedestal, the driver's side, with its indicator ----
     const REV = { x: -2.12, z: -1.02, y: 2.42 };
-    g.add(box(0.12, REV.y - FLOOR - 0.05, 0.12, M.iron, REV.x, (REV.y + FLOOR) / 2, REV.z));
-    const revWheel = handwheel(0.15, M.steel, 3);
+    const columnHeight = REV.y - FLOOR - 0.12;
+    const revColumn = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, columnHeight, 14), M.iron);
+    revColumn.position.set(REV.x, FLOOR + 0.04 + columnHeight / 2, REV.z);
+    const revFoot = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.04, 16), M.iron);
+    revFoot.position.set(REV.x, FLOOR + 0.06, REV.z);
+    // The screw's housing across the top, the wheel on its end, and a catch to lock it.
+    const revHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.22, 14), M.iron);
+    revHousing.rotation.z = Math.PI / 2;
+    revHousing.position.set(REV.x + 0.03, REV.y, REV.z);
+    const revCatch = box(0.02, 0.1, 0.02, M.steel, REV.x - 0.03, REV.y + 0.09, REV.z + 0.05);
+    revCatch.rotation.x = 0.3;
+    g.add(revColumn, revFoot, revHousing, revCatch);
+    // The scale's frame.
+    g.add(box(0.012, 0.34, 0.1, M.iron, REV.x - 0.055, REV.y - 0.33, REV.z));
+    const revWheel = handwheel(0.15, M.polished, 3);
     revWheel.position.set(REV.x - 0.1, REV.y, REV.z);
     const revHandle = rod(0.016, 0.1, M.wood);
     revHandle.rotation.z = Math.PI / 2;
@@ -348,10 +424,10 @@ export class Cab {
     // The cut-off scale: fore gear at the top, back gear below.
     const scale = new THREE.Mesh(
       new THREE.PlaneGeometry(0.07, 0.3).rotateY(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ map: reverserScale(), roughness: 0.5 }),
+      enclosed({ map: reverserScale(), roughness: 0.5 }),
     );
-    scale.position.set(REV.x - 0.062, REV.y - 0.33, REV.z);
-    const pointer = box(0.02, 0.012, 0.09, M.brass, REV.x - 0.07, 0, REV.z);
+    scale.position.set(REV.x - 0.068, REV.y - 0.33, REV.z);
+    const pointer = box(0.02, 0.012, 0.09, M.brass, REV.x - 0.082, 0, REV.z);
     g.add(scale, pointer);
     this.controls.push({
       name: 'Reverser',
@@ -389,6 +465,17 @@ export class Cab {
     const GLASS = { bottom: 2.28, length: 0.44 };
     for (const z of [-0.44, 0.44]) {
       g.add(box(0.06, 0.07, 0.06, M.brass, BH - 0.04, GLASS.bottom - 0.04, z), box(0.06, 0.07, 0.06, M.brass, BH - 0.04, GLASS.bottom + GLASS.length + 0.04, z));
+      // The cocks top and bottom, each with its handle, and the drain cock below with its pipe to the floor.
+      for (const y of [GLASS.bottom - 0.04, GLASS.bottom + GLASS.length + 0.04]) {
+        g.add(box(0.03, 0.03, 0.04, M.brass, BH - 0.075, y, z), box(0.012, 0.012, 0.12, M.polished, BH - 0.09, y, z - Math.sign(z) * 0.06));
+      }
+      const drain = rod(0.012, GLASS.bottom - 0.1 - FLOOR, M.copper);
+      drain.position.set(BH - 0.04, (GLASS.bottom - 0.1 + FLOOR) / 2, z);
+      g.add(drain, box(0.03, 0.04, 0.03, M.brass, BH - 0.04, GLASS.bottom - 0.12, z));
+      // The backing plate behind the glass, striped so the water's line shows by the stripes' bend.
+      const backing = new THREE.Mesh(new THREE.PlaneGeometry(0.05, GLASS.length).rotateY(-Math.PI / 2), enclosed({ map: gaugeStripes(), roughness: 0.6 }));
+      backing.position.set(BH - 0.012, GLASS.bottom + GLASS.length / 2, z);
+      g.add(backing);
       const tube = rod(0.017, GLASS.length, M.glass);
       tube.position.set(BH - 0.04, GLASS.bottom + GLASS.length / 2, z);
       const column = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 1, 8).translate(0, 0.5, 0), M.water);
@@ -416,7 +503,12 @@ export class Cab {
     ] as const) {
       const wheel = handwheel(0.065, M.red, 3);
       wheel.position.set(BH - 0.06, 2.95, z);
-      g.add(wheel, box(0.05, 0.05, 0.05, M.brass, BH - 0.02, 2.95, z));
+      const valve = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.07, 12), M.brass);
+      valve.rotation.z = Math.PI / 2;
+      valve.position.set(BH - 0.03, 2.95, z);
+      const pipe = rod(0.016, 2.88 - FLOOR, M.copper);
+      pipe.position.set(BH - 0.025, (2.88 + FLOOR) / 2, z + Math.sign(z) * 0.06);
+      g.add(wheel, valve, box(0.05, 0.08, 0.05, M.brass, BH - 0.02, 2.9, z), pipe);
       let turned = f.injectors[i] ? 1 : 0;
       this.animate.push((dt) => {
         const want = f.injectors[i] ? 1 : 0;
@@ -431,6 +523,12 @@ export class Cab {
         describe: () => `Injector ${i + 1} (${i === 0 ? "fireman's" : "driver's"} side) ${f.injectors[i] ? 'on' : 'off'} · click to turn ${f.injectors[i] ? 'off' : 'on'}`,
       });
     }
+
+    // The steam pipe across the top of the backhead, feeding them.
+    const steamPipe = rod(0.018, 1.12, M.copper);
+    steamPipe.rotation.x = Math.PI / 2;
+    steamPipe.position.set(BH - 0.03, 2.86, 0);
+    g.add(steamPipe);
 
     // ---- Blower valve: a handwheel on the fireman's side -------------------
     const blower = handwheel(0.075, M.steel, 4);
@@ -455,10 +553,18 @@ export class Cab {
     const damper = new THREE.Group();
     damper.position.copy(DAMPER_PIVOT);
     const damperBar = box(0.03, DAMPER_LENGTH, 0.03, M.iron, 0, DAMPER_LENGTH / 2, 0);
-    const damperGrip = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), M.steel);
+    const damperGrip = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), M.polished);
     damperGrip.position.y = DAMPER_LENGTH;
     damper.add(damperBar, damperGrip);
     g.add(damper, box(0.25, 0.05, 0.06, M.iron, DAMPER_PIVOT.x, FLOOR + 0.03, DAMPER_PIVOT.z));
+    // The notched rack that holds it, beside it.
+    const rack = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.012, 4, 16, 1.0).rotateZ(Math.PI / 2 - 0.5), M.iron);
+    rack.position.set(DAMPER_PIVOT.x, DAMPER_PIVOT.y, DAMPER_PIVOT.z + 0.035);
+    g.add(rack);
+    for (let i = 0; i <= 5; i++) {
+      const a = 0.45 - 0.18 * i;
+      g.add(box(0.015, 0.03, 0.02, M.iron, DAMPER_PIVOT.x - Math.sin(a) * 0.3, DAMPER_PIVOT.y + Math.cos(a) * 0.3, DAMPER_PIVOT.z + 0.035));
+    }
     this.controls.push({
       name: 'Damper',
       kind: 'drag',
@@ -481,7 +587,7 @@ export class Cab {
     const sanderKnob = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), M.wood);
     sanderKnob.position.y = 0.32;
     sander.add(sanderBar, sanderKnob);
-    g.add(sander);
+    g.add(sander, box(0.1, 0.03, 0.02, M.iron, -1.9, 2.1, -C.halfWidth + 0.13));
     this.controls.push({
       name: 'Sanders',
       kind: 'click',
@@ -496,6 +602,11 @@ export class Cab {
     const column = rod(0.035, 1.0, M.iron);
     column.position.set(HB.x, FLOOR + 0.5, HB.z);
     rear.add(column);
+    const hbFoot = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.06, 14), M.iron);
+    hbFoot.position.set(HB.x, FLOOR + 0.07, HB.z);
+    const hbThread = rod(0.04, 0.12, M.steel);
+    hbThread.position.set(HB.x, FLOOR + 0.94, HB.z);
+    rear.add(hbFoot, hbThread);
     const crank = new THREE.Group();
     crank.position.set(HB.x, FLOOR + 1.02, HB.z);
     const crankArm = box(0.03, 0.03, 0.22, M.iron, 0, 0, 0.11);
@@ -531,6 +642,33 @@ export class Cab {
     const blade = box(0.32, 0.02, 0.26, M.steel, C.back + 0.5, FLOOR + 0.06, -0.2);
     blade.rotation.z = 0.1;
     rear.add(blade);
+    // Its handle from the blade's back up against the bunker, with the T-grip at the top.
+    const heel = new THREE.Vector3(C.back + 0.35, FLOOR + 0.07, -0.2);
+    const grip = new THREE.Vector3(C.back + 0.06, FLOOR + 0.82, -0.2);
+    const shaft = rod(0.018, heel.distanceTo(grip), M.wood);
+    shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), grip.clone().sub(heel).normalize());
+    shaft.position.copy(heel).add(grip).multiplyScalar(0.5);
+    const tHandle = rod(0.02, 0.13, M.wood);
+    tHandle.rotation.x = Math.PI / 2;
+    tHandle.position.copy(grip);
+    rear.add(shaft, tHandle);
+
+    // ---- The crew's things: a tea can warming on the shelf over the firehole, and the oil feeder ----
+    const shelfY = fireY + 0.3;
+    g.add(box(0.14, 0.015, 0.5, M.iron, BH - 0.07, shelfY, 0));
+    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.14, 16), M.enamel);
+    can.position.set(BH - 0.08, shelfY + 0.08, 0.14);
+    const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, 0.02, 16), M.enamel);
+    lid.position.set(BH - 0.08, shelfY + 0.16, 0.14);
+    const bail = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.004, 4, 16, Math.PI), M.steel);
+    bail.position.set(BH - 0.08, shelfY + 0.15, 0.14);
+    g.add(can, lid, bail);
+    const feeder = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.06, 0.09, 14), M.steel);
+    feeder.position.set(BH - 0.08, shelfY + 0.05, -0.14);
+    const spout = rod(0.006, 0.28, M.steel);
+    spout.rotation.z = 1.05;
+    spout.position.set(BH - 0.2, shelfY + 0.12, -0.14);
+    g.add(feeder, spout);
     this.controls.push({
       name: 'Coal',
       kind: 'click',
@@ -632,4 +770,137 @@ function mulberry(seed: number) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+/** The stripes behind a water gauge glass: black and white diagonals, which the water bends the other way. */
+function gaugeStripes(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 32;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#e4ddcc';
+  ctx.fillRect(0, 0, 32, 256);
+  ctx.fillStyle = '#16130f';
+  for (let y = -32; y < 288; y += 18) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(32, y + 14);
+    ctx.lineTo(32, y + 22);
+    ctx.lineTo(0, y + 8);
+    ctx.fill();
+  }
+  const t = new THREE.CanvasTexture(canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/**
+ * The inside of the cab, in the engine's frame: a lining of painted sheet a
+ * little inside the cab's own sheets (clear of them, so they never show
+ * through), the roof's underside, the floorboards, and a tip-up seat for
+ * each of the crew under the side openings. The painted and boarded
+ * surfaces are built where they stand, not moved there: their patterns and
+ * shade are worked out from the geometry's own coordinates.
+ */
+function cabLining(c: CabSpec, backhead: BackheadBox, coalAt: number): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'cab lining';
+  const paint = cabPaint(c, backhead);
+  const IN = 0.065;
+  const inner = c.halfWidth - IN;
+  const under = c.halfWidth + 0.1;
+  const R = (under * under + c.rise * c.rise) / (2 * c.rise);
+  const roofY = (z: number) => c.eaves + c.rise - R + Math.sqrt(R * R - z * z);
+  // Across the cab (z) from one side to the other, floor to roof, with holes.
+  const across = (bottom: number, holes: Array<{ z: number; y: number; r: number }>, x: number) => {
+    const s = new THREE.Shape();
+    s.moveTo(-inner, bottom);
+    s.lineTo(inner, bottom);
+    for (let k = 0; k <= 16; k++) {
+      const z = inner - (2 * inner * k) / 16;
+      s.lineTo(z, roofY(z) - 0.015);
+    }
+    s.closePath();
+    for (const h of holes) {
+      const p = new THREE.Path();
+      p.absarc(h.z, h.y, h.r + 0.01, 0, Math.PI * 2, true);
+      s.holes.push(p);
+    }
+    const geometry = new THREE.ShapeGeometry(s, 24).rotateY(-Math.PI / 2).translate(x, 0, 0);
+    g.add(new THREE.Mesh(geometry, paint));
+  };
+  const look = c.lookout;
+  across(c.floor, [look, { ...look, z: -look.z }], c.front - 0.035);
+  if (!c.openBack) {
+    const y = (c.backSheet + c.eaves) / 2 + 0.05;
+    across(c.backSheet, [{ z: 0.62, y, r: 0.16 }, { z: -0.62, y, r: 0.16 }], c.back + 0.035);
+  }
+  // The sides, round their openings.
+  const length = c.front - c.back;
+  const { x0, x1, y0, y1 } = c.opening;
+  for (const side of [-1, 1]) {
+    const s = new THREE.Shape();
+    s.moveTo(0.04, c.floor);
+    s.lineTo(length - 0.04, c.floor);
+    s.lineTo(length - 0.04, c.eaves);
+    s.lineTo(0.04, c.eaves);
+    s.closePath();
+    const r = 0.18;
+    const hole = new THREE.Path();
+    hole.moveTo(x0, y0);
+    hole.lineTo(x0, y1 - r);
+    hole.quadraticCurveTo(x0, y1, x0 + r, y1);
+    hole.lineTo(x1 - r, y1);
+    hole.quadraticCurveTo(x1, y1, x1, y1 - r);
+    hole.lineTo(x1, y0);
+    hole.closePath();
+    s.holes.push(hole);
+    g.add(new THREE.Mesh(new THREE.ShapeGeometry(s, 8).translate(c.back, 0, side * inner), paint));
+    // The opening's edge: the sheet's thickness, painted, between the lining and the outside.
+    const edges = [
+      [x0, y0, x0, y1],
+      [x1, y0, x1, y1],
+      [x0, y0, x1, y0],
+    ] as const;
+    for (const [ax, ay, bx, by] of edges) {
+      const w = Math.hypot(bx - ax, by - ay);
+      // Built in place (the paint's patterns are in the engine's frame, read from the geometry).
+      const strip = new THREE.PlaneGeometry(ax === bx ? IN : w, ax === bx ? w : IN);
+      if (ax === bx) strip.rotateY(Math.PI / 2);
+      else strip.rotateX(-Math.PI / 2);
+      strip.translate(c.back + (ax + bx) / 2, (ay + by) / 2, side * (c.halfWidth - IN / 2));
+      g.add(new THREE.Mesh(strip, paint));
+    }
+    // A tip-up seat on its iron bracket under the opening, towards its back.
+    const seatX = c.back + x0 + 0.32;
+    const seatY = y0 - 0.14;
+    const seatZ = side * (inner - 0.17);
+    g.add(box(0.34, 0.035, 0.3, M.seat, seatX, seatY, seatZ));
+    g.add(box(0.36, 0.05, 0.03, M.seat, seatX, seatY - 0.01, side * (inner - 0.015)));
+    for (const dx of [-0.13, 0.13]) {
+      const strut = box(0.025, 0.36, 0.025, M.iron, seatX + dx, seatY - 0.14, side * (inner - 0.1));
+      strut.rotation.x = side * 0.85;
+      g.add(strut);
+    }
+  }
+  // The roof's underside.
+  const roof = new THREE.BufferGeometry();
+  const pos: number[] = [];
+  const STEPS = 16;
+  for (let k = 0; k < STEPS; k++) {
+    const za = -inner + (2 * inner * k) / STEPS;
+    const zb = -inner + (2 * inner * (k + 1)) / STEPS;
+    const ya = roofY(za) - 0.015;
+    const yb = roofY(zb) - 0.015;
+    const xa = c.back + 0.04;
+    const xb = c.front - 0.04;
+    pos.push(xa, ya, za, xb, ya, za, xb, yb, zb, xa, ya, za, xb, yb, zb, xa, yb, zb);
+  }
+  roof.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  roof.computeVertexNormals();
+  g.add(new THREE.Mesh(roof, cabRoof(c, backhead)));
+  // The floorboards, a centimetre over the shell's floor.
+  const boards = new THREE.PlaneGeometry(length - 0.08, 2 * inner).rotateX(-Math.PI / 2).translate((c.front + c.back) / 2, c.floor + 0.05, 0);
+  g.add(new THREE.Mesh(boards, cabFloor(c, backhead, coalAt)));
+  return g;
 }

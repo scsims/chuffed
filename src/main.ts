@@ -393,6 +393,7 @@ function setView(mode: ViewMode) {
   if (mode === cabCamera.mode) return;
   if (cabCamera.mode === 'outside') orbitOffset.subVectors(world.camera.position, world.controls.target);
   cabCamera.setMode(mode, world.camera);
+  occlusion.close(mode !== 'outside');
   document.getElementById('cabtip')!.style.display = 'none';
   world.controls.enabled = mode === 'outside';
   if (mode === 'outside') {
