@@ -55,6 +55,8 @@ const OUT_OF_SIGHT = 470;
 const CLEAR_TO_START = 400;
 /** A train this near the buffers at the end of its run is taken off once out of sight, m. */
 const END_OF_RUN = 650;
+/** The yard's pilot is sent out of the headshunt this long before a goods is booked in to refuge, s. */
+const PILOT_OUT_AHEAD = 10 * 60;
 
 export class Timetable {
   readonly running: RunningTrain[] = [];
@@ -140,6 +142,7 @@ export class Timetable {
         }
       } else {
         r.driver.update(dt);
+        this.clearForRefuge(r, now);
       }
       for (const e of r.driver.drainEvents()) {
         const entry = r.record.find((x) => x.call.at === e.stop.at)!;
@@ -165,6 +168,22 @@ export class Timetable {
         this.events.push({ type: 'gone', train: r });
       }
     }
+  }
+
+  /**
+   * A goods whose next stop is a refuge: the yard's pilot is told to get out
+   * of the headshunt in good time, so the goods needn't stand on the main
+   * waiting for him.
+   */
+  private clearForRefuge(r: RunningTrain, now: GameTime): void {
+    const pilots = this.options.pilots;
+    const stop = r.driver.nextStop;
+    if (!pilots || !stop) return;
+    const call = r.record.find((x) => x.call.at === stop.at)?.call;
+    const refuge = call?.work.find((w) => w.type === 'refuge');
+    if (refuge?.type !== 'refuge') return;
+    const due = call!.arrive ?? call!.pass ?? call!.depart;
+    if (due === undefined || now >= due - PILOT_OUT_AHEAD) pilots.get(refuge.headshunt)?.sendOut();
   }
 
   private start(t: TimetabledTrain): void {

@@ -11,7 +11,7 @@ describe('a goods refuging in a yard', () => {
     // (An Up goods only stops at a yard to refuge, and on many seeds its path needs none.)
     [7, 'U'],
     [5, 'U'],
-  ] as const)('gets inside off the main, lets the train behind by, and comes out on time (seed %i, %s goods)', (seed, line) => {
+  ] as const)('gets inside off the main without waiting for the pilot, lets the train behind by, and comes out on time (seed %i, %s goods)', (seed, line) => {
     const n = generateNetwork(seed);
     const { trains } = workingDay(n);
     const goods = trains.find((t) => t.id.startsWith(`${line}G`) && t.calls.some((c) => c.work.some((w) => w.type === 'refuge')))!;
@@ -51,6 +51,8 @@ describe('a goods refuging in a yard', () => {
     let inside = false;
     let mainClearWhileInside = true;
     const overtook = new Set<string>();
+    /** How long it stood on the main for the yard's pilot to get out of the headshunt, s. */
+    let waitedForPilot = 0;
     const discAt = n.track.poseAt(disc);
     /** Off its own line: a Down goods once inside, an Up goods once over on the Down main. */
     const offLine = line === 'D' ? ['inside'] : ['in', 'back', 'inside', 'out', 'backOut', 'leave'];
@@ -66,6 +68,8 @@ describe('a goods refuging in a yard', () => {
       if (turn && r && !run) run = new DutyRun(railway, { ...turn, tasks: [] }, r.vehicles.find((v) => v.engine)!);
       if (run) news.push(...run.update(now));
       if (!r?.refuge) continue;
+      const pilot = r.refuge.pilot;
+      if (pilot && ['over', 'crossing', 'in'].includes(r.refuge.phase) && pilot.phase !== 'parked' && Math.abs(r.vehicles[0]!.velocity) < 0.05) waitedForPilot += DT;
       if (r.refuge.phase === 'inside') {
         inside = true;
         if (r.vehicles.some((v) => ['Down main', 'Up main'].includes(n.track.segment(v.position.seg).name ?? ''))) mainClearWhileInside = false;
@@ -82,6 +86,9 @@ describe('a goods refuging in a yard', () => {
     const record = gr?.record.find((x) => x.call === refuge || x.call.name === refuge.name);
     expect(inside).toBe(true);
     expect(mainClearWhileInside).toBe(true);
+    // The pilot sent out of the headshunt ahead of it, an Up goods doesn't stand on the main waiting for him. A Down goods
+    // refuges where it's just put wagons off: it waits while he puts them away, a minute or so, as that's work, not waiting.
+    expect(waitedForPilot).toBeLessThan(line === 'U' ? 10 : 2 * 60);
     // Something faster went by meanwhile.
     expect([...overtook].some((id) => by.some((t) => t.id === id))).toBe(true);
     // Away again, on its way to the next call, about on time.

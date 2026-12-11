@@ -464,6 +464,10 @@ where neither depends on the other.
     time, it's put straight back where it stood on the main, and goes. The
     signalman puts back the yard's routes either way, and nothing's put
     where another vehicle stands (`Railway.clearFor`).
+  - The yard's pilot is sent out of the headshunt ten minutes before a goods
+    is booked in to refuge (once it's the goods's next stop), so an Up goods
+    runs straight in rather than standing four minutes on the Down main. If
+    no goods comes for it in 25 minutes he goes back.
 
 ## Step 9 (W): Scale safeguards
 

@@ -38,6 +38,8 @@ const SPARE = 4;
  * rather than hold up the yard and the goods using it.
  */
 export const PILOT_LIMIT = 8 * 60;
+/** Sent out of the headshunt ahead of a goods that's to refuge, he waits on his road this long for it at most, s. */
+const OUT_FOR = 25 * 60;
 
 export class YardPilot {
   phase: Phase = 'home';
@@ -55,6 +57,8 @@ export class YardPilot {
   private holder: object | null = null;
   /** A goods wants him out of the headshunt. */
   private wantedOut = false;
+  /** How long he's been wanted out of the headshunt with nobody yet come for it, s. */
+  private wantedFor = 0;
 
   constructor(
     readonly railway: Railway,
@@ -88,8 +92,22 @@ export class YardPilot {
       this.wantedOut = false;
       return true;
     }
-    if (!home && this.phase === 'home') this.wantedOut = true;
+    if (!home && this.phase === 'home') this.wanted();
     return false;
+  }
+
+  /**
+   * The signalman's word that a goods is coming to refuge: he gets out of the
+   * headshunt now, so it can run straight in. If it hasn't come for the
+   * headshunt in 25 minutes, he goes back.
+   */
+  sendOut(): void {
+    if (!this.holder && !this.wantedOut) this.wanted();
+  }
+
+  private wanted(): void {
+    this.wantedOut = true;
+    this.wantedFor = 0;
   }
 
   /**
@@ -128,6 +146,7 @@ export class YardPilot {
       this.hands.stand();
       return;
     }
+    if (this.wantedOut && (this.wantedFor += dt) > OUT_FOR) this.wantedOut = false;
     const r = this.railway;
     const busy = this.phase === 'approach' || this.phase === 'propel' || this.phase === 'vacate' || this.phase === 'returning';
     this.moving = busy ? this.moving + dt : 0;
