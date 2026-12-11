@@ -38,6 +38,7 @@ import {
   Railway,
   RAIL_CONDITION_NAMES,
   RAIL_CONDITIONS,
+  MineralSidings,
   Timetable,
   type RailCondition,
   type RailwayEvent,
@@ -67,7 +68,7 @@ import { CountryStreamer } from './render/countryMesh';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardVehicles } from './world';
+import { Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, mineralSidingsSpec, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -543,10 +544,14 @@ const gameClock = new GameClock(duty.bookOn);
 const pilots = yardPilots(railway, yards.slice(1).map((y) => y.layout));
 for (const p of pilots.values()) standing.push(p.engine);
 
+/** Each works's exchange sidings, with the wagons waiting for the day's first trip. */
+const sidings = network.minerals.map((m) => new MineralSidings(railway, mineralSidingsSpec(network, m)));
+
 /** The day's working timetable, from the time play starts: the stopping trains, expresses and parcels. */
 const traffic = new Timetable(railway, {
   boxes,
   pilots,
+  sidings,
   // The player's engine's other trains in its diagram are left out: she's the player's for the day.
   trains: day.filter((t) => t.enters.time >= gameClock.time - 5 * 60 && t.id !== duty.train?.id && !t.formation.some((c) => c.label === duty.engine)),
 });

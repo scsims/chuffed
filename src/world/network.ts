@@ -165,6 +165,10 @@ export interface NetworkMineral {
   centreline: Array<Pose & { chainage: number }>;
   /** The works's frame: where the single line reaches it, heading on out; x along, z to the right. */
   works: Pose;
+  /** The run-round loop's hand points: the near end's, Road 3's off Road 2, the far end's. */
+  exchange: { west: string; road3: string; east: string };
+  /** The branch's length, junction to works, m. */
+  length: number;
 }
 
 export interface Station {
@@ -1153,7 +1157,18 @@ function layMineral(
     ], m.name),
   ];
   return {
-    mineral: { name: m.name, kind: m.kind, junction, chainage: t, layout, description: `main:${placeId(m.name)}`, centreline, works: E },
+    mineral: {
+      name: m.name,
+      kind: m.kind,
+      junction,
+      chainage: t,
+      layout,
+      description: `main:${placeId(m.name)}`,
+      centreline,
+      works: E,
+      exchange: { west: `${pre}P5`, road3: `${pre}P8`, east: `${pre}P6` },
+      length: route!.length,
+    },
     places,
     works,
     cuts,

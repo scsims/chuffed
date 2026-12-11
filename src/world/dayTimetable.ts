@@ -1,7 +1,26 @@
-import { expressTrain, goodsTrain, MPH, parcelsTrain, railwayTime, stoppingTrain, type Call, type ConsistItem, type GameTime, type TimetabledTrain, type TrainKind, type Work } from '../sim';
+import {
+  BRAKE_VAN_20T,
+  engineAtFront,
+  engineLabel,
+  expressTrain,
+  FOWLER_4F,
+  goodsTrain,
+  MPH,
+  OPEN_WAGON_12T,
+  parcelsTrain,
+  railwayTime,
+  stoppingTrain,
+  type Call,
+  type ConsistItem,
+  type GameTime,
+  type MineralSidingsSpec,
+  type TimetabledTrain,
+  type TrainKind,
+  type Work,
+} from '../sim';
 import { planDiagrams, type Diagram } from './diagrams';
 import { mulberry32 } from './random';
-import type { Network } from './network';
+import type { Network, NetworkMineral } from './network';
 import { roadOf, type Place } from './places';
 
 /**
@@ -23,6 +42,11 @@ import { roadOf, type Place } from './places';
  * terminus, calling at the stations short of the junction, and out along
  * the branch to its terminus; and back, from the branch terminus to the
  * main's.
+ *
+ * Each mineral branch has two trips a day from the terminus: down the main,
+ * up the branch to the works's exchange sidings, where it leaves the wagons
+ * it brought and takes the ones waiting, and back up the main to the
+ * terminus, each way in a path clear of the other trains.
  */
 
 /** The shape of the day's service, chosen from the seed. */
@@ -320,6 +344,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       if (g) trains.push(g);
     }
   });
+  planTrips(network, trains, pattern);
   trains.sort((a, b) => a.enters.time - b.enters.time);
   const diagrams = planDiagrams(trains, network);
   return { pattern, trains, diagrams };
@@ -583,6 +608,152 @@ function withRefuges(network: Network, base: TimetabledTrain, line: 'Down' | 'Up
     enters: { ...base.enters, time: line === 'Down' ? time - READY_BEFORE : time },
     calls,
   };
+}
+
+/** A mineral trip's speed, m/s; and the time allowed at the works for the swap, s. */
+const TRIP_SPEED = 25 * MPH;
+const EXCHANGE_TIME = 20 * 60;
+/** Trips run out of the terminus between these hours. */
+const TRIP_HOURS = [6.5, 13];
+/** Wagons on a trip, by the kind of works. */
+const TRIP_WAGONS: Record<NetworkMineral['kind'], number> = { colliery: 14, powerStation: 16, brickworks: 8, quarry: 12 };
+
+/**
+ * What a trip brings and what it takes away, as fractions of what a wagon
+ * carries: empties out to a colliery, quarry or brickworks and loads back;
+ * coal out to a power station and its empties back.
+ */
+const TRIP_LOADS: Record<NetworkMineral['kind'], { out: number; back: number }> = {
+  colliery: { out: 0, back: 1 },
+  quarry: { out: 0, back: 1 },
+  brickworks: { out: 0, back: 0.8 },
+  powerStation: { out: 1, back: 0 },
+};
+
+/** A trip's or the works's wagons, along the train from the engine: owners' wagons from a colliery or quarry, the company's opens else. */
+function tripWagons(m: NetworkMineral, n: number): Array<{ spec: typeof OPEN_WAGON_12T; label: string }> {
+  const own = m.kind === 'colliery' || m.kind === 'quarry';
+  const base = m.name.split(' ')[0]!;
+  return Array.from({ length: TRIP_WAGONS[m.kind] }, (_, k) => ({
+    spec: OPEN_WAGON_12T,
+    label: own ? `${base} ${100 + ((n * 37 + k * 11) % 400)}` : `LMS ${300000 + ((n * 409 + k * 23) % 9000)}`,
+  }));
+}
+
+/** A works's exchange sidings as the day starts: what the first trip will take away, waiting in Road 3. */
+export function mineralSidingsSpec(network: Network, m: NetworkMineral): MineralSidingsSpec {
+  const works = network.places.find((p) => p.kind === 'works' && p.branch === m.name)!;
+  const i = network.minerals.indexOf(m);
+  return {
+    description: m.description,
+    points: m.exchange,
+    road1: roadOf(works, 'Road 1').at.seg,
+    road3Stand: roadOf(works, 'Road 3').at,
+    waiting: [...tripWagons(m, 1000 + i), { spec: BRAKE_VAN_20T, label: `LMS ${731000 + i * 7}` }],
+    load: TRIP_LOADS[m.kind].back,
+  };
+}
+
+/**
+ * The mineral trips: two a day to each works, each in the first path at or
+ * after the time it would like that's clear of every other train on the
+ * main, out and back. One engine in steam: a works's second trip doesn't go
+ * up the branch till its first is off it.
+ */
+function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern): void {
+  const terminus = network.places.find((p) => p.kind === 'terminus' && !p.branch)!;
+  const along = network.places.filter((p) => (p.kind === 'station' || p.kind === 'yard') && !p.branch).sort((a, b) => a.chainage - b.chainage);
+  const lineOf = (t: TimetabledTrain) => (t.id[0] === 'D' ? 'Down' : 'Up');
+  const others = {
+    Down: trains.filter((t) => t.kind !== 'mineral' && lineOf(t) === 'Down').map(passing),
+    Up: trains.filter((t) => t.kind !== 'mineral' && lineOf(t) === 'Up').map(passing),
+  };
+  let n = 0;
+  network.minerals.forEach((m, i) => {
+    const works = network.places.find((p) => p.kind === 'works' && p.branch === m.name)!;
+    const junction = network.places.find((p) => p.kind === 'junction' && p.name === m.junction)!;
+    const short = along.filter((p) => p.chainage < junction.chainage);
+    const road = (p: Place, line: 'Down' | 'Up') => roadOf(p, p.kind === 'yard' ? `${line} main` : `${line} platform`).at;
+    const v = TRIP_SPEED;
+    /** Out from the terminus at `t0`: its calls to the works, and when it's there. */
+    const out = (t0: number) => {
+      const calls: Call[] = [{ place: terminus.id, name: terminus.name, at: roadOf(terminus, 'Down platform').at, depart: t0, work: [] }];
+      let t = t0;
+      let c = terminus.chainage;
+      let first = true;
+      for (const p of [...short, junction]) {
+        t += runningTime(p.chainage - c, v, first, false);
+        first = false;
+        c = p.chainage;
+        calls.push({ place: p.id, name: p.name, at: p === junction ? roadOf(junction, 'Down main').at : road(p, 'Down'), pass: minute(t), work: [] });
+      }
+      t += runningTime(m.length, v, false, true);
+      return { calls, arrive: minute(t) };
+    };
+    /** Back from the works at `d`: its calls to the terminus. */
+    const back = (d: number) => {
+      const calls: Call[] = [];
+      let t = d + runningTime(m.length, v, true, false);
+      calls.push({ place: junction.id, name: junction.name, at: roadOf(junction, 'Branch').at, pass: minute(t), work: [] });
+      let c = junction.chainage;
+      for (const p of [...short].reverse()) {
+        t += runningTime(p.chainage - c, v, false, false);
+        c = p.chainage;
+        calls.push({ place: p.id, name: p.name, at: road(p, 'Up'), pass: minute(t), work: [] });
+      }
+      t += runningTime(terminus.chainage - c, v, false, true);
+      calls.push({ place: terminus.id, name: terminus.name, at: roadOf(terminus, 'Up platform').at, arrive: minute(t), work: [] });
+      return calls;
+    };
+    const legs = (calls: Call[]) => passing({ calls, enters: { place: terminus.id } } as TimetabledTrain);
+    /** Off the branch: a later trip to the same works can't go up it before. */
+    let offBranch = 0;
+    for (const hour of TRIP_HOURS) {
+      const preferred = Math.round(hour * 3600 + (pattern.down + 15 + 25 * i) * 60);
+      let found: TimetabledTrain | null = null;
+      for (let k = 0; k < 90 && !found; k++) {
+        const t0 = preferred + k * 240;
+        const o = out(t0);
+        const down = legs(o.calls);
+        if (!others.Down.every((x) => clear(down, x))) continue;
+        if (t0 < offBranch) continue;
+        for (let d = o.arrive + EXCHANGE_TIME; d <= o.arrive + EXCHANGE_TIME + 3 * 3600; d += 240) {
+          const b = back(d);
+          const up = legs(b);
+          if (!others.Up.every((x) => clear(up, x))) continue;
+          const id = `MT${railwayTime(t0).replace('.', '')}${i}`;
+          const loads = TRIP_LOADS[m.kind];
+          const wagons = tripWagons(m, n);
+          const formation: ConsistItem[] = [
+            { spec: BRAKE_VAN_20T, label: `LMS ${732000 + n * 11}`, load: 0 },
+            ...[...wagons].reverse().map((w) => ({ ...w, load: loads.out, for: works.id })),
+            ...engineAtFront(FOWLER_4F, engineLabel(FOWLER_4F, n + 40)),
+          ];
+          found = {
+            id,
+            name: `${railwayTime(t0)} ${terminus.name} to ${m.name} and back`,
+            kind: 'mineral',
+            enters: { at: network.starts.down, time: t0 - READY_BEFORE, place: terminus.id },
+            formation,
+            calls: [
+              ...o.calls,
+              { place: works.id, name: works.name, at: roadOf(works, 'Road 1').at, arrive: o.arrive, depart: d, work: [{ type: 'exchange', points: m.exchange }] },
+              ...b,
+            ],
+            lineSpeed: v,
+            crew: 'ai',
+            route: m.description,
+          };
+          others.Down.push(down);
+          others.Up.push(up);
+          offBranch = b[0]!.pass!;
+          n++;
+          break;
+        }
+      }
+      if (found) trains.push(found);
+    }
+  });
 }
 
 /** Where a train is at each place it calls at or passes, and at the east end if it comes on there, s. */

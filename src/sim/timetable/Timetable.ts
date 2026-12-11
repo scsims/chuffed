@@ -6,6 +6,7 @@ import type { Direction, TrackPosition } from '../track/Track';
 import { Driver, type Stop } from '../driving/Driver';
 import { Refuge } from '../driving/Refuge';
 import { PutOff } from '../driving/PutOff';
+import { Exchange, type MineralSidings } from '../driving/Exchange';
 import type { YardPilot } from '../driving/YardPilot';
 import { Guard } from '../driving/Guard';
 import { stoppingCalls, type Call, type GameTime, type TimetabledTrain } from './types';
@@ -32,6 +33,8 @@ export interface RunningTrain {
   putOff?: PutOff;
   /** In the van at the back, if it's a goods. */
   guard?: Guard;
+  /** A mineral trip swapping its wagons at a works: the driver waits meanwhile. */
+  exchange?: Exchange;
 }
 
 export type TimetableEvent =
@@ -47,6 +50,8 @@ export interface TimetableOptions {
   giveUpAfter?: number;
   /** The yards' pilots, by headshunt: a goods asks its yard's before using the headshunt. */
   pilots?: Map<number, YardPilot>;
+  /** The mineral works's exchange sidings, turned round between trips. */
+  sidings?: MineralSidings[];
 }
 
 /** Trains appear and vanish only this far from the observer, m: beyond the smog. */
@@ -57,6 +62,8 @@ const CLEAR_TO_START = 400;
 const END_OF_RUN = 650;
 /** The yard's pilot is sent out of the headshunt this long before a goods is booked in to refuge, s. */
 const PILOT_OUT_AHEAD = 10 * 60;
+/** How often the works's sidings are looked at, to turn them round between trips, s. */
+const SIDINGS_EVERY = 20;
 
 export class Timetable {
   readonly running: RunningTrain[] = [];
@@ -66,6 +73,7 @@ export class Timetable {
   private readonly giveUpAfter: number;
   /** Game time at the last update, for the drivers' booked departures. */
   private now: GameTime = 0;
+  private sidingsIn = 0;
 
   constructor(
     readonly railway: Railway,
@@ -90,6 +98,8 @@ export class Timetable {
   routeOf(v: Vehicle): string | undefined {
     const r = this.running.find((x) => x.vehicles.includes(v));
     if (!r) return undefined;
+    // A mineral trip runs under its works's description, there and back.
+    if (r.train.kind === 'mineral') return r.train.route;
     // Coming out of a refuge to cross back over: shunting, not away yet.
     if (r.refuge?.shunting) return 'main:cross';
     return describeRunning(r.train.route, this.railway.coupledSet(v).includes(r.vehicles.at(-1)!));
@@ -123,6 +133,15 @@ export class Timetable {
     }
 
     for (const p of this.options.pilots?.values() ?? []) p.update(dt);
+    // Between trips, the works ready what the last left for the next.
+    this.sidingsIn -= dt;
+    if (this.sidingsIn <= 0) {
+      this.sidingsIn = SIDINGS_EVERY;
+      for (const s of this.options.sidings ?? []) {
+        if (this.running.some((r) => r.train.route === s.spec.description)) continue;
+        s.turnRound((v) => unseen(this.railway.bodyPose(v)));
+      }
+    }
     for (const r of [...this.running]) {
       r.guard?.update();
       if (r.putOff) {
@@ -133,6 +152,10 @@ export class Timetable {
           for (const v of r.putOff.left) r.vehicles.splice(r.vehicles.indexOf(v), 1);
           r.putOff = undefined;
         }
+      } else if (r.exchange) {
+        r.exchange.update(dt);
+        r.driver.passTime(dt);
+        if (r.exchange.done) this.awayFromExchange(r, now);
       } else if (r.refuge) {
         r.refuge.update(dt, now);
         if (r.refuge.done) {
@@ -152,6 +175,9 @@ export class Timetable {
         // Into the yard, if he's to wait there.
         const refuge = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'refuge') : undefined;
         if (refuge?.type === 'refuge') r.refuge = new Refuge(this.railway, r.vehicles, refuge, entry.call.depart ?? now, this.options.boxes, this.options.pilots?.get(refuge.headshunt));
+        // At a works's exchange sidings, the swap.
+        const exchange = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'exchange') : undefined;
+        if (exchange?.type === 'exchange') r.exchange = new Exchange(this.railway, r.vehicles, exchange);
         // Wagons off for the yard, if he's to put them off himself.
         const detach = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'detach') : undefined;
         if (detach?.type === 'detach' && detach.yard && detach.count > 0) {
@@ -160,7 +186,7 @@ export class Timetable {
         }
         this.events.push({ type: e.type, train: r, call: entry.call, time: now, late: booked === undefined ? 0 : now - booked });
       }
-      const link = this.railway.neighbourAt(r.vehicles[0]!, 'front', END_OF_RUN);
+      const link = this.railway.neighbourAt(r.vehicles[0]!, r.driver.backwards ? 'rear' : 'front', END_OF_RUN);
       const atEnd = link !== undefined && link.b === null && link.gap < END_OF_RUN;
       if (atEnd && r.driver.nextStop === null && r.vehicles.every((v) => unseen(this.railway.bodyPose(v)))) {
         this.railway.removeVehicles(r.vehicles);
@@ -168,6 +194,28 @@ export class Timetable {
         this.events.push({ type: 'gone', train: r });
       }
     }
+  }
+
+  /**
+   * A trip coupled on to its wagons at the works: at its booked time it's
+   * away with them, engine first, the engine running backwards, the guard in
+   * the van at the back.
+   */
+  private awayFromExchange(r: RunningTrain, now: GameTime): void {
+    const x = r.exchange!;
+    const old = r.driver;
+    const i = old.options.stops.indexOf(old.nextStop!);
+    const entry = r.record.find((e) => e.call.at === old.nextStop!.at)!;
+    if (entry.call.depart !== undefined && now < entry.call.depart) return;
+    const train = x.train;
+    r.vehicles.splice(0, r.vehicles.length, ...train);
+    const van = train.at(-1)!;
+    van.handBrakeOn = false;
+    r.guard = new Guard(this.railway, van);
+    r.driver = new Driver(this.railway, r.vehicles, { ...old.options, stops: old.options.stops.slice(i + 1), backwards: !old.backwards });
+    r.exchange = undefined;
+    entry.departed = now;
+    this.events.push({ type: 'departed', train: r, call: entry.call, time: now, late: entry.call.depart === undefined ? 0 : now - entry.call.depart });
   }
 
   /**

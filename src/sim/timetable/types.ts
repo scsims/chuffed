@@ -33,6 +33,15 @@ export type Work =
   | { type: 'water' }
   | { type: 'run-round' }
   /**
+   * At a mineral works's exchange sidings, a trip swaps its wagons: stood on
+   * the loop's Road 1, the engine comes off, runs forward on to the works
+   * line over the loop's far points (`east`), back along Road 2 and out over
+   * the near points (`west`) on to the single line, and forward over the
+   * loop's points to Road 3 (`road3`) on to the wagons waiting there. It
+   * takes them away the way it came, engine first, running backwards.
+   */
+  | { type: 'exchange'; points: { west: string; road3: string; east: string } }
+  /**
    * Into a yard off the main, out of the way of faster trains: whistle at
    * the disc (`disc`) for the road in, set back into the headshunt (over
    * hand points `points`, segment `headshunt`) until the engine is past the

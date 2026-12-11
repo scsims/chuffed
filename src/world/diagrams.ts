@@ -67,13 +67,13 @@ export function planDiagrams(trains: TimetabledTrain[], network: Network): Diagr
       const set = t.formation.filter((c) => !engineEnd(c)).reverse();
       d = { id: `Turn ${diagrams.length + 1}`, engine: label, spec: engine.spec, trains: [], set, free: { at, from: 0 } };
       diagrams.push(d);
-    } else if (t.kind !== 'goods') {
+    } else if (t.kind !== 'goods' && t.kind !== 'mineral') {
       // Run round: the set turned end for end.
       d.set = [...d.set].reverse();
     }
     d.trains.push(t.id);
-    // A goods's wagons are its own: only the engine is the diagram's.
-    const set = t.kind === 'goods' ? t.formation.filter((c) => !engineEnd(c)) : [...d.set].reverse();
+    // A goods's (or a mineral trip's) wagons are its own: only the engine is the diagram's.
+    const set = t.kind === 'goods' || t.kind === 'mineral' ? t.formation.filter((c) => !engineEnd(c)) : [...d.set].reverse();
     t.formation = [...set, ...engineAtFront(d.spec, d.engine)];
     const end = endOf(t);
     d.free = { at: end, from: lastTime(t) + (end === 'east' ? AWAY : TURNROUND) };

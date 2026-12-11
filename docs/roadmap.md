@@ -565,6 +565,28 @@ see a few trains a day, and each works has its own small engine.
   the terrain takes pits (a cut's `floor`) and faces (its `slope`), and
   the ground about each works is drawn on a 5 m grid so they come out
   true.
+- *10c done:* two trips a day to each works (`planTrips` in
+  `dayTimetable.ts`), each in the first path from about 06.30 and 13.00
+  that's clear of every other train out on the Down main and back on the
+  Up; a works's second trip goes up the branch only once its first is off.
+  - A trip is a 4F, its wagons (empties out to a colliery, quarry or
+    brickworks, coal out to a power station) and a van, out of the
+    terminus. It runs under the works's description, so the junction's
+    signalman turns it up the branch.
+  - At the works (`Exchange`) the engine comes off on Road 1, runs on to
+    the works line, back along Road 2 and out on to the single line, and
+    forward into Road 3 on to the wagons waiting there; 20 minutes are
+    allowed. At its time it's away with them back to the terminus, engine
+    first and tender first: the `Driver` can now run a train backwards. If
+    the swap isn't done in 25 minutes, the engine goes straight on to its
+    wagons.
+  - Until the works has its engine (10d), `MineralSidings` turns the
+    sidings round between trips at a stroke, unseen: what the last trip
+    left on Road 1 is loaded (or emptied) and stands in Road 3 for the
+    next, van at the buffer end.
+  - There's no train staff yet: with one trip at a time on a branch, it's
+    not needed to keep them apart. It can come with the player's turns on
+    the branches (10e).
 - **Tests:**
   - every branch can be run out and back, meeting the junction's points
     only as the locking allows;

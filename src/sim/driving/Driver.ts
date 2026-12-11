@@ -42,6 +42,12 @@ export interface DriverOptions {
    * signalman clears the starter for only when asked.
    */
   whistleAtSignals?: boolean;
+  /**
+   * The train runs the other way from how its vehicles face: an engine
+   * running tender first (or bunker first) with its train behind it. The
+   * train is still listed front first, the way it runs.
+   */
+  backwards?: boolean;
 }
 
 export type DriverEvent = { type: 'arrived'; stop: Stop } | { type: 'departed'; stop: Stop };
@@ -91,6 +97,8 @@ export class Driver {
   private readonly brakeDecel: number;
   /** The deceleration stops are planned at, m/s². */
   private readonly planDecel: number;
+  /** +1 running the way the vehicles face, -1 running backwards. */
+  private readonly sign: 1 | -1;
 
   constructor(
     readonly railway: Railway,
@@ -101,6 +109,7 @@ export class Driver {
     const engine = train.find((v) => v.engine);
     if (!engine?.controls) throw new Error('A train needs an engine to drive');
     this.engine = engine;
+    this.sign = options.backwards ? -1 : 1;
     this.signals = indexSignals(options.boxes);
     const mass = train.reduce((m, v) => m + v.mass, 0);
     const force = train.reduce((f, v) => f + (v.spec.vacuumBrakeForce ?? 0) + (v.spec.traction?.brakeForce ?? 0), 0);
@@ -111,6 +120,17 @@ export class Driver {
 
   get front(): Vehicle {
     return this.train[0]!;
+  }
+
+  /** Whether he's running the train backwards (see `DriverOptions.backwards`). */
+  get backwards(): boolean {
+    return this.sign < 0;
+  }
+
+  /** The leading end of the train, facing the way it runs. */
+  private head(): TrackPosition {
+    const p = this.railway.track.move(this.front.position, this.sign * this.front.halfLength).position;
+    return this.sign > 0 ? p : { ...p, dir: (-p.dir) as 1 | -1 };
   }
 
   /** Done at the call he's standing at, whatever his time: away as soon as the road's clear. */
@@ -127,7 +147,7 @@ export class Driver {
   /** How far the line falls from the front of the train to a point `distance` ahead, m (negative: it rises). */
   private fallTo(distance: number): number {
     const { track } = this.railway;
-    const front = track.move(this.front.position, this.front.halfLength).position;
+    const front = this.head();
     const at = track.move(front, distance).position;
     return track.poseAt(front).y - track.poseAt(at).y;
   }
@@ -145,8 +165,8 @@ export class Driver {
   /** Call before each railway step. */
   update(dt: number): void {
     const c = this.engine.controls!;
-    const speed = this.front.velocity;
-    c.reverser = Math.min(1, Math.max(0.35, 1 - speed / 20));
+    const speed = this.sign * this.front.velocity;
+    c.reverser = this.sign * Math.min(1, Math.max(0.35, 1 - speed / 20));
 
     // ---- Standing at a station --------------------------------------------
     if (this.dwell !== null) {
@@ -224,7 +244,7 @@ export class Driver {
   private limits(): Limit[] {
     const out: Limit[] = [];
     const { track } = this.railway;
-    const front = track.move(this.front.position, this.front.halfLength).position;
+    const front = this.head();
 
     // The next station.
     const stop = this.nextStop;
@@ -251,7 +271,7 @@ export class Driver {
     }
 
     // Anything on the line ahead.
-    const link = this.railway.neighbourAt(this.front, 'front', LOOKAHEAD);
+    const link = this.railway.neighbourAt(this.front, this.sign > 0 ? 'front' : 'rear', LOOKAHEAD);
     if (link) {
       out.push(
         link.b
