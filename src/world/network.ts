@@ -20,6 +20,7 @@ import {
 } from '../sim';
 import type { Building } from './city';
 import { DOCK, planDocks, type Docks } from './docks';
+import { deadEnd, place, roadOf, toBuffers, type Place } from './places';
 import { bridgeClearance, type Bridge } from './bridges';
 import { LineFrame, planHills, Terrain } from './terrain';
 import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
@@ -160,6 +161,8 @@ export interface Network {
   length: number;
   /** Station buildings, for the city to draw. */
   buildings: Building[];
+  /** Everywhere a train can be booked to, west to east: see `places.ts`. */
+  places: Place[];
 }
 
 interface Piece {
@@ -513,6 +516,48 @@ export function generateNetwork(seed: number): Network {
   }
   const terrain = new Terrain(planHills(busy, plan.length, mulberry32(seed ^ 0x51ab)), new LineFrame(centreline));
 
+  // West to east: the Down line was laid from the east, so reverse.
+  const networkYards: NetworkYard[] = laid.reverse().map((l) => {
+    // The Up main's signals, worked from the same box.
+    const toe = yards.find((y) => y.name === l.name)!.toe;
+    const layout = yardSignals(l.yard);
+    const pre = initials(l.name);
+    layout.junction.crossover = { down: `${pre} P7`, up: `${pre} P8` };
+    // The disc stands on the Down a little beyond the crossover, facing an engine setting back.
+    layout.sites.crossover = { disc: down(toe + CROSSOVER.down + CROSSOVER.discBeyond, -1) };
+    layout.sites.up = {
+      distant: up(toe + UP_SIGNAL_OFFSETS.distant, -1),
+      home: up(toe + UP_SIGNAL_OFFSETS.home, -1),
+      starter: up(toe + UP_SIGNAL_OFFSETS.starter, -1),
+    };
+    return { name: l.name, layout };
+  });
+
+  const places: Place[] = [
+    place(terminus.name, 'terminus', 0, [
+      // Both mains end at the buffers under the trainshed.
+      { name: 'Up platform', at: terminus.stop },
+      { name: 'Down platform', at: down(STOP_SHORT + 2, -1) },
+      { name: 'Bay', at: toBuffers(track, terminus.bay) },
+      { name: 'Carriage siding', at: toBuffers(track, terminus.siding) },
+    ]),
+    place(`${plan.terminus.split(' ')[0]} Shed`, 'shed', TERMINUS.shedX[0], [1, 2, 3].map((n) => ({ name: `Shed road ${n}`, at: toBuffers(track, deadEnd(track, `Shed road ${n}`)) }))),
+    ...stations.map((st) => place(st.name, 'station', st.from, [
+      { name: 'Down platform', at: st.stops.down },
+      { name: 'Up platform', at: st.stops.up },
+    ])),
+    ...networkYards.map((y) => place(`${y.name} Sidings`, 'yard', yards.find((f) => f.name === y.name)!.toe, [
+      ...y.layout.roadSegments.map((seg, i) => ({ name: `Road ${i + 1}`, at: toBuffers(track, seg) })),
+      { name: 'Headshunt', at: toBuffers(track, y.layout.headshunt) },
+    ])),
+    place(`${docks.name} Docks`, 'docks', dockFeature.c0, [
+      { name: 'North quay', at: toBuffers(track, docks.quays.north) },
+      { name: 'Warehouse siding', at: toBuffers(track, docks.quays.warehouse) },
+      { name: 'South quay', at: toBuffers(track, docks.quays.south) },
+      { name: 'Headshunt', at: toBuffers(track, deadEnd(track, 'Dock headshunt')) },
+    ]),
+  ].sort((a, b) => a.chainage - b.chainage);
+
   return {
     seed,
     track,
@@ -523,28 +568,14 @@ export function generateNetwork(seed: number): Network {
     waterTower,
     docks,
     reserved,
-    // West to east: the Down line was laid from the east, so reverse.
-    yards: laid.reverse().map((l) => {
-      // The Up main's signals, worked from the same box.
-      const toe = yards.find((y) => y.name === l.name)!.toe;
-      const layout = yardSignals(l.yard);
-      const pre = initials(l.name);
-      layout.junction.crossover = { down: `${pre} P7`, up: `${pre} P8` };
-      // The disc stands on the Down a little beyond the crossover, facing an engine setting back.
-      layout.sites.crossover = { disc: down(toe + CROSSOVER.down + CROSSOVER.discBeyond, -1) };
-      layout.sites.up = {
-        distant: up(toe + UP_SIGNAL_OFFSETS.distant, -1),
-        home: up(toe + UP_SIGNAL_OFFSETS.home, -1),
-        starter: up(toe + UP_SIGNAL_OFFSETS.starter, -1),
-      };
-      return { name: l.name, layout };
-    }),
+    yards: networkYards,
     stations,
     // Trains come on near the start of each line, the rear a little way in from the buffers.
     starts: { down: down(START_IN, 1), up: up(plan.length - START_IN, -1) },
     centreline,
     length: plan.length,
     buildings,
+    places,
   };
 }
 
@@ -555,23 +586,22 @@ export function generateNetwork(seed: number): Network {
  */
 export function passengerRoutes(network: Network, interval = 360, first = 30): ServiceRoute[] {
   const dwell = 30;
-  const stations = [...network.stations].sort((a, b) => a.from - b.from);
+  const stations = network.places.filter((p) => p.kind === 'station');
+  const terminus = network.places.find((p) => p.kind === 'terminus')!;
+  const stop = (p: Place, road: string) => ({ name: p.name, at: roadOf(p, road).at, dwell });
   return [
     {
       name: 'Down',
       start: network.starts.down,
-      stops: stations.map((s) => ({ name: s.name, at: s.stops.down, dwell })),
+      stops: stations.map((s) => stop(s, 'Down platform')),
       first,
       interval,
     },
     {
       name: 'Up',
       start: network.starts.up,
-      stops: [
-        ...[...stations].reverse().map((s) => ({ name: s.name, at: s.stops.up, dwell })),
-        // The end of the run: into the terminus.
-        { name: network.terminus.name, at: network.terminus.stop, dwell },
-      ],
+      // West at the end of the run: into the terminus.
+      stops: [...[...stations].reverse(), terminus].map((s) => stop(s, 'Up platform')),
       first: first + interval / 2,
       interval,
     },

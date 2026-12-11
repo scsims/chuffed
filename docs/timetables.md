@@ -213,16 +213,27 @@ rest of the railway to life around the player. The larger network
 (`large-world.md`) adds longer journeys and junctions without changing any of
 this: a `Call` just names places further away.
 
-## Things to decide
+## Decided
 
-- **Time scale.** 1:1 is right for driving, and too slow for a 60-mile run with
-  nothing happening. Options are time compression when nothing's near, or
-  skipping between timing points with a summary. Compression is simpler and
-  keeps the world honest.
-- **How strict to be about the rules.** Real shunting was governed by the
-  Rule Book: hand signals from the shunter, the brake van always at the rear
-  of a goods, no running with a wagon's hand brake on. Some of it is fun to
-  enforce (brake van at the rear), and some only gets in the way.
-- **Where the player's duty starts.** On shed, preparing the engine (oil
-  round, fire up, water) is authentic and slow. It could be offered, but
-  skipped by default.
+The game stays relaxed: the player can take it seriously, but doesn't have to.
+
+- **Time compression**, chosen by the player (×1, ×2, ×4, ×8). It drops back to
+  1:1 on its own whenever anything needs the player's attention:
+  - a signal ahead showing **caution or danger** is about to come into view
+    (within sighting distance, about 400 m, plus braking distance at the
+    present speed);
+  - the next call is coming up;
+  - a task at a call is waiting;
+  - another train is near.
+
+  The player puts it back up when they're ready. Computer trains are unaffected,
+  except that they run faster too.
+- **Shunting and formation rules are not enforced** for now. Wagon labels say
+  where vehicles are going, and tasks check that they got there, but the game
+  doesn't check marshalling order, a brake van at the rear, hand signals or
+  hand brakes on running wagons. These could come later as an option.
+- **Preparing the engine** (oil round, fire up, raise steam, take water,
+  check the sand) is offered on the start screen and **skipped by default**.
+  When it's skipped, the duty starts with the engine ready, in steam, at the
+  shed exit signal. The start screen has a "Prepare the engine yourself"
+  option beside the duty list.

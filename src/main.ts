@@ -41,6 +41,8 @@ import {
   type VehicleEnd,
   columnInReach,
   COLUMN_RATE,
+  GameClock,
+  Lookout,
 } from './sim';
 import { createWorld } from './render/scene';
 import { createTrackMesh } from './render/trackMesh';
@@ -513,15 +515,26 @@ const rain = new Rain();
 world.scene.add(rain.lines);
 /** How the sky looks for each rail condition: 0 dry, 1 pouring. */
 const WETNESS: Record<RailCondition, number> = { dry: 0, damp: 0.45, wet: 1 };
-/** The time of day, hours: it runs at the real rate, and T and Shift+T move it on or back an hour. */
-let clock = 13;
+/**
+ * Game time: it runs at the real rate unless the player runs it faster
+ * ([ and ]), and T and Shift+T move it on or back an hour.
+ */
+const gameClock = new GameClock(13 * 3600);
+/** The time of day, hours, as last shown. */
+let clock = gameClock.hours;
 function setClock(hours: number) {
-  clock = wrapHours(hours);
+  gameClock.time = wrapHours(hours) * 3600;
+  showTime();
+}
+function showTime() {
+  clock = gameClock.hours;
   const light = world.setTimeOfDay(clock);
   setStockReflection(STOCK_REFLECTION * (0.1 + 0.9 * light.daylight));
   rain.setLight(0.13 + 0.87 * light.daylight);
 }
-setClock(clock);
+showTime();
+/** Watches ahead of the engine, to drop back to normal time when something needs the driver. */
+const lookout = new Lookout(railway, boxes);
 
 /** Where work goes on around the railway, to be heard: worked out once the scene is built. */
 let places: AmbientPlace[] | null = null;
@@ -707,6 +720,14 @@ window.addEventListener('keydown', (e) => {
         note(`Weather: ${RAIL_CONDITION_NAMES[next]}`);
       }
       break;
+    case 'BracketRight':
+    case 'BracketLeft':
+      if (!e.repeat) {
+        const was = gameClock.rate;
+        const rate = e.code === 'BracketRight' ? gameClock.faster() : gameClock.slower();
+        if (rate !== was) note(rate === 1 ? 'Time at its normal rate' : `Time running ×${rate}`);
+      }
+      break;
     case 'KeyT':
       setClock(clock + (e.shiftKey ? -1 : 1));
       note(`Time: ${clockText(clock)}`);
@@ -833,7 +854,7 @@ function drawHud() {
     .join('');
   const s = selected;
   hud.innerHTML = `
-    <h1>Chuffed · ${yard.name} goods yard · ${clockText(clock)}</h1>
+    <h1>Chuffed · ${yard.name} goods yard · ${clockText(clock)}${gameClock.rate > 1 ? ` <span class="reverse">×${gameClock.rate}</span>` : ''}</h1>
     <div><b>${loco.label}</b> ${(Math.abs(loco.velocity) / MPH).toFixed(1)} mph</div>
     <div>Regulator ${(c.regulator * 100).toFixed(0)}% · ${gear} · brake ${(c.brake * 100).toFixed(0)}%</div>
     <div class="points">${points}</div>
@@ -844,7 +865,7 @@ function drawHud() {
       W/S regulator · A/D reverser · Space steam brake<br>
       0–3 throw hand points · Tab select vehicle<br>
       C/X couple or uncouple front/rear · H hand brake · L load<br>
-      T / Shift+T time of day ±1 hour · K weather<br>
+      [ / ] run time slower or faster · T / Shift+T time of day ±1 hour · K weather<br>
       N take water at a column · Q whistle (at a signal: ask for the road) · M sound ${sound.muted ? 'off' : sound.started ? 'on' : '(press any key)'}<br>
       V outside / driver / fireman · Z lean out · U hide panels · P map of the line · J shading on/off<br>
       On the footplate: drag handles, click valves and coal, drag to look
@@ -862,6 +883,8 @@ if (import.meta.env.DEV)
     chuffed: {
       railway,
       track,
+      gameClock,
+      lookout,
       loco,
       engine,
       sound,
@@ -914,43 +937,54 @@ world.renderer.setAnimationLoop(() => {
   } else if (!cab.state.brakeByHand) c.brake = clamp(c.brake - dt, 0, 1);
   c.whistle = held.has('KeyQ') || cab.state.whistle;
 
-  // Passenger trains come and go out of sight of the camera.
-  traffic.update(dt, world.camera.position);
+  // The railway, in small steps: more of them when time runs faster.
+  const steps = started ? gameClock.advance(dt) : [];
+  const gameDt = steps.reduce((a, b) => a + b, 0);
   mapRedraw -= dt;
   if (networkMap.shown && mapRedraw <= 0) {
     mapRedraw = 0.25;
     networkMap.draw(loco, traffic.trains.map((t) => ({ vehicles: t.vehicles, name: t.name.replace(' stopping train', '') })));
   }
-  trafficArrivals();
-  for (const t of traffic.trains) t.driver.drainEvents();
+  for (const h of steps) {
+    // Passenger trains come and go out of sight of the camera.
+    traffic.update(h, world.camera.position);
+    trafficArrivals();
+    for (const t of traffic.trains) t.driver.drainEvents();
 
-  railway.step(dt);
-  updateWatering(dt);
-  for (const e of railway.drainEvents()) {
-    if ('vehicle' in e ? serviceVehicles.has(e.vehicle) : serviceVehicles.has(e.a)) continue;
-    hear(e);
-    const text = describe(e);
-    if (text) note(text);
-  }
-  for (const y of yards) {
-    y.signalman.update(dt);
-    for (const e of y.signalman.drainEvents()) {
-      const text = describeSignallingEvent(e);
+    railway.step(h);
+    updateWatering(h);
+    for (const e of railway.drainEvents()) {
+      if ('vehicle' in e ? serviceVehicles.has(e.vehicle) : serviceVehicles.has(e.a)) continue;
+      hear(e);
+      const text = describe(e);
       if (text) note(text);
     }
+    for (const y of yards) {
+      y.signalman.update(h);
+      for (const e of y.signalman.drainEvents()) {
+        const text = describeSignallingEvent(e);
+        if (text) note(text);
+      }
+    }
   }
-  for (const v of signalViews) v.update(dt);
+  // Back to normal time when something comes into view that needs the driver.
+  const sighted = lookout.watch(loco, traffic.trains);
+  if (sighted.length > 0 && gameClock.rate > 1) {
+    gameClock.setRate(1);
+    note(`Normal time: ${sighted.map((x) => x.text).join('; ')}`);
+  }
+  for (const v of signalViews) v.update(gameDt);
 
   for (const view of views.values()) updateVehicleView(view, railway);
   couplingViews.update(railway);
   cab.update(dt);
 
   // Smoke, steam and sound.
-  const beats = exhaustBeats.update(loco, dt);
-  locoEffects.update(dt, beats);
+  const beats = exhaustBeats.update(loco, gameDt);
+  locoEffects.update(gameDt, beats);
   for (const [engineVehicle, fx] of serviceEngines) {
-    const theirs = fx.beats.update(engineVehicle, dt);
-    fx.effects.update(dt, theirs);
+    const theirs = fx.beats.update(engineVehicle, gameDt);
+    fx.effects.update(gameDt, theirs);
     const at = centreOf(engineVehicle);
     for (const steam of theirs) sound.chuff(at, Math.min(1.5, Math.sqrt(steam / 0.4)), engineVehicle.velocity);
     const e = engineVehicle.engine!;
@@ -1013,7 +1047,7 @@ world.renderer.setAnimationLoop(() => {
 
   hudTimer -= dt;
   if (hudTimer <= 0) {
-    setClock(clock + (0.1 - hudTimer) / 3600);
+    showTime();
     drawHud();
     hudTimer = 0.1;
   }

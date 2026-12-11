@@ -5,6 +5,7 @@ export * from './city';
 export * from './random';
 export * from './PointField';
 export * from './network';
+export * from './places';
 export * from './docks';
 export * from './roadVehicles';
 export * from './vegetation';

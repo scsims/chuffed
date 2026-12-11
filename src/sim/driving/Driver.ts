@@ -1,7 +1,8 @@
 import type { Railway } from '../rolling/Railway';
 import type { Vehicle } from '../rolling/Vehicle';
-import type { SignalBox, SignalSpec } from '../signalling/SignalBox';
-import type { SegmentId, TrackPosition } from '../track/Track';
+import type { SignalBox } from '../signalling/SignalBox';
+import type { TrackPosition } from '../track/Track';
+import { indexSignals, signalsAhead, type SignalIndex } from './lookahead';
 
 /**
  * A steady driver for a train the player isn't driving. He runs at line
@@ -66,7 +67,7 @@ export class Driver {
   private events: DriverEvent[] = [];
   private readonly engine: Vehicle;
   /** Signals by the segment they stand on. */
-  private readonly signalsOn = new Map<SegmentId, Array<{ box: SignalBox; sig: SignalSpec }>>();
+  private readonly signals: SignalIndex;
   /** Best deceleration the train's brakes can give, m/s². */
   private readonly brakeDecel: number;
 
@@ -79,13 +80,7 @@ export class Driver {
     const engine = train.find((v) => v.engine);
     if (!engine?.controls) throw new Error('A train needs an engine to drive');
     this.engine = engine;
-    for (const box of options.boxes) {
-      for (const sig of box.signals) {
-        const list = this.signalsOn.get(sig.at.seg) ?? [];
-        list.push({ box, sig });
-        this.signalsOn.set(sig.at.seg, list);
-      }
-    }
+    this.signals = indexSignals(options.boxes);
     const mass = train.reduce((m, v) => m + v.mass, 0);
     const force = train.reduce((f, v) => f + (v.spec.vacuumBrakeForce ?? 0) + (v.spec.traction?.brakeForce ?? 0), 0);
     this.brakeDecel = force / mass;
@@ -190,15 +185,9 @@ export class Driver {
     }
 
     // Stop signals at danger ahead, for this direction.
-    track.walk(front.seg, front.s, front.dir, LOOKAHEAD, (span) => {
-      for (const { box, sig } of this.signalsOn.get(span.seg) ?? []) {
-        if (sig.at.dir !== span.travel || sig.kind === 'distant' || !box.applies(sig)) continue;
-        const s = sig.at.s;
-        const ahead = span.travel === 1 ? s > span.from && s <= span.to : s < span.from && s >= span.to;
-        if (!ahead || box.aspect(sig) !== 'danger') continue;
-        out.push({ distance: span.startDistance + Math.abs(s - span.from) - STAND_OFF.signal, why: 'signal' });
-      }
-    });
+    for (const a of signalsAhead(track, this.signals, front, LOOKAHEAD)) {
+      if (a.sig.kind !== 'distant' && a.aspect === 'danger') out.push({ distance: a.distance - STAND_OFF.signal, why: 'signal' });
+    }
 
     // Anything on the line ahead.
     const link = this.railway.neighbourAt(this.front, 'front', LOOKAHEAD);
