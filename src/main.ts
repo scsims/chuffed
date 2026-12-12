@@ -368,8 +368,14 @@ railway.vehicles.forEach(addView);
 // ---- The footplate ----------------------------------------------------------
 
 const locoRoot = views.get(loco)!.root;
-const cab = new Cab(loco, locoRoot.children[0]!, (text) => note(text));
+const tenderVehicle = (() => {
+  const c = railway.couplingAt(loco, 'rear');
+  const v = c && (c.a === loco ? c.b : c.a);
+  return v?.spec.kind === 'tender' ? v : undefined;
+})();
+const cab = new Cab(loco, locoRoot.children[0]!, (text) => note(text), tenderVehicle && { vehicle: tenderVehicle, body: views.get(tenderVehicle)!.root.children[0]! });
 shadeTunnels(litMaterials(cab.group));
+shadeTunnels(litMaterials(cab.tenderGroup));
 /**
  * The footplate's fittings are a hundred-odd small parts, too small to make
  * out from any distance: they're only drawn when you're near or aboard.
@@ -1151,7 +1157,7 @@ world.renderer.setAnimationLoop(() => {
   water.update(dt);
 
   const near = cabCamera.inCab || world.camera.position.distanceTo(locoRoot.position) < CAB_DETAIL_RANGE;
-  cabDetail.visible = near;
+  cabDetail.visible = cab.tenderGroup.visible = near;
 
   const pose = railway.bodyPose(selected);
   marker.position.set(pose.x, pose.y + 5.2, pose.z);

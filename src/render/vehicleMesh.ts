@@ -3,6 +3,7 @@ import { float, Fn, materialColor, materialEmissive, materialReference, material
 import { FOOT, INCH, type Railway, type Vehicle, type VehicleEnd, type VehicleSpec } from '../sim';
 import { RAIL_TOP } from './trackMesh';
 import { glowAtNight, haloSprite, lampLight, OIL } from './lighting';
+import { tenderPlate } from './cabFinish';
 import {
   coachLettering,
   containerSide,
@@ -769,7 +770,7 @@ export function engineFittings(spec: VehicleSpec): EngineFittings {
       safetyValves: { x: d.safetyValves, y: d.firebox.top + 0.3 },
       whistle: { x: d.whistle.x, y: d.firebox.top + 0.45 },
       // On the tender, its back: no column fills it from beside the engine.
-      filler: { x: -spec.lengthOverBuffers / 2 - tender + 1, y: 3.0, z: 0.4 },
+      filler: { x: -spec.lengthOverBuffers / 2 - tender + 1, y: spec.tender ? TENDER_SHAPES[tenderStyle(spec.tender)].sideTop + 0.1 : 3.0, z: 0.4 },
     };
   }
   return isBigEngine(spec)
@@ -1225,8 +1226,10 @@ function cabShell(c: CabSpec): THREE.Group {
     // The rain strip along the roof's edge.
     g.add(box(length + 0.2, 0.04, 0.04, MATERIALS.black, (c.front + c.back) / 2, c.eaves + 0.06, side * (c.halfWidth + 0.05)));
   }
-  const roof = curvedRoof(length + 0.25, c.halfWidth + 0.1, c.eaves, c.rise, MATERIALS.roof);
-  roof.position.x = (c.front + c.back) / 2;
+  // An open cab's roof reaches back over the gap to the tender.
+  const reach = c.openBack ? 0.15 : 0;
+  const roof = curvedRoof(length + 0.25 + reach, c.halfWidth + 0.1, c.eaves, c.rise, MATERIALS.roof);
+  roof.position.x = (c.front + c.back - reach) / 2;
   g.add(roof);
   // A sliding ventilator on the roof's crown.
   g.add(box(0.7, 0.08, 0.5, MATERIALS.roof, (c.front + c.back) / 2 - 0.2, c.eaves + c.rise + 0.07, 0));
@@ -1420,7 +1423,7 @@ const TENDER_ENGINES: Record<string, TenderEngineDesign> = {
     dome: { x: 1.0, r: 0.36, height: 0.42 },
     safetyValves: -1.7,
     whistle: { x: -2.95, hooter: false },
-    cab: tenderCab(-3.1, -5.08, 1.6, 3.8, false),
+    cab: tenderCab(-3.1, -5.45, 1.6, 3.8, false),
     // The big cylinders, steeply inclined on the real engine: level here.
     cylinders: { x: 3.35, y: 1.15, r: 0.4, outside: true },
     paint: 'black',
@@ -1618,8 +1621,11 @@ function tenderEngineBody(v: Vehicle): THREE.Group {
     // The cab, open at the back, and the backhead inside.
     g.add(cabShell(c));
     g.add(box(0.1, d.firebox.top - c.floor - 0.4, 1.4, MATERIALS.ironwork, c.front - 0.06, (d.firebox.top + c.floor) / 2 - 0.1, 0));
-    // The fall plate over the gap to the tender.
-    g.add(box(0.5, 0.025, 1.3, MATERIALS.ironwork, back + 0.15, c.floor + 0.015, 0));
+    // The fall plate, the width of the footplate over the gap to the tender's front.
+    const fall0 = back - TENDER_SETBACK;
+    const fall1 = c.back + 0.12;
+    const fallWidth = 2 * (v.spec.tender ? TENDER_SHAPES[tenderStyle(v.spec.tender)].halfWidth : 1.08) - 0.04;
+    g.add(box(fall1 - fall0, 0.025, fallWidth, MATERIALS.ironwork, (fall0 + fall1) / 2, c.floor + 0.045, 0));
 
     // Cylinders: outside, with covers and slide bars back to the crosshead.
     const cyl = d.cylinders;
@@ -1669,14 +1675,35 @@ function tenderEngineBody(v: Vehicle): THREE.Group {
 // ---- Tenders ----------------------------------------------------------------------
 
 type TenderStyle = 'fowler' | 'fowler-high' | 'stanier';
+/**
+ * Half width over the tank, and the heights of its flat sides and of the
+ * sides' top (curving in above them on Stanier's): not far short of the
+ * cab's eaves, so a tender carries the engine's line on.
+ */
+const TENDER_SHAPES: Record<TenderStyle, { halfWidth: number; tankTop: number; sideTop: number }> = {
+  fowler: { halfWidth: 1.08, tankTop: 2.8, sideTop: 2.8 },
+  'fowler-high': { halfWidth: 1.08, tankTop: 3.25, sideTop: 3.25 },
+  stanier: { halfWidth: 1.3, tankTop: 3.05, sideTop: 3.42 },
+};
+/**
+ * How far the tender's front plate stands back from its drawbar end: close
+ * up behind the cab, with just the room the two need to turn on the
+ * sharpest curve (150 m: the corners close by 7 cm).
+ */
+const TENDER_SETBACK = 0.2;
+/** Where a tender's front plate is, along its body: the cab's back wall, the coal coming through it. */
+export const tenderFrontOf = (tender: VehicleSpec): number => tender.lengthOverBuffers / 2 - TENDER_SETBACK;
 const tenderStyle = (spec: VehicleSpec): TenderStyle => (spec.name.includes('Stanier') ? 'stanier' : spec.name.includes('high') ? 'fowler-high' : 'fowler');
+
+let tenderFrontPaint: THREE.Material | undefined;
 
 /**
  * A tender, in the paint of the engine it runs with: outside frames with
  * the axleboxes and springs, the tank round the coal space, and "LMS" on
  * the side. Fowler's is narrow with a flared top and coal rails (or, behind
  * a Royal Scot, high flush sides); Stanier's is as wide as the cab, its
- * sides curving in at the top.
+ * sides curving in at the top. Its front plate stands close up behind the
+ * cab, nearly as high as the eaves, holding back the coal.
  */
 function tenderBody(v: Vehicle, engine: VehicleSpec | undefined): THREE.Group {
   const d = engine ? TENDER_ENGINES[engine.name] : undefined;
@@ -1686,21 +1713,21 @@ function tenderBody(v: Vehicle, engine: VehicleSpec | undefined): THREE.Group {
     const half = v.spec.lengthOverBuffers / 2;
     const rear = -half + BUFFER_LENGTH;
     const black = MATERIALS.black;
-    const hw = style === 'stanier' ? 1.3 : 1.08;
+    const { halfWidth: hw, tankTop, sideTop } = TENDER_SHAPES[style];
+    // The tank stands behind the front plate.
+    const face = tenderFrontOf(v.spec);
+    const tankFront = face - 0.04;
     const deck = 1.32;
     const radius = v.spec.wheelDiameter / 2;
     // Outside frames, the wheels' tops showing below them, with axleboxes and springs.
     for (const side of [-1, 1]) {
-      g.add(box(half - rear - 0.2, 0.42, 0.05, black, (half + rear) / 2 - 0.1, deck - 0.24, side * 0.98));
+      g.add(box(tankFront - rear, 0.42, 0.05, black, (tankFront + rear) / 2, deck - 0.24, side * 0.98));
       for (const x of v.spec.axleOffsets) {
         g.add(box(0.32, 0.36, 0.14, MATERIALS.ironwork, x, radius + 0.05, side * 1.0));
         g.add(box(0.95, 0.09, 0.1, MATERIALS.ironwork, x, radius + 0.3, side * 1.03));
       }
     }
-    g.add(box(half - rear, 0.08, 2 * hw + 0.08, black, (half + rear) / 2, deck, 0));
-    const tankFront = half - 0.85;
-    const tankTop = style === 'stanier' ? 2.62 : 2.58;
-    const sideTop = style === 'fowler' ? tankTop : 3.0;
+    g.add(box(tankFront - rear, 0.08, 2 * hw + 0.08, black, (tankFront + rear) / 2, deck, 0));
     if (style === 'stanier') {
       // Across the tender: straight sides, then curving in at the top.
       const s = new THREE.Shape();
@@ -1721,24 +1748,37 @@ function tenderBody(v: Vehicle, engine: VehicleSpec | undefined): THREE.Group {
       if (style === 'fowler') {
         // The flared coping round the top, and three coal rails above it round the coal space.
         for (const side of [-1, 1]) g.add(box(tankFront - rear, 0.1, 0.08, black, (tankFront + rear) / 2, tankTop + 0.03, side * (hw + 0.03)).rotateX(-side * 0.5));
-        for (const k of [1, 2, 3]) for (const side of [-1, 1]) g.add(box(3.4, 0.03, 0.03, black, tankFront - 1.7, tankTop + k * 0.11, side * (hw - 0.02)));
-        for (const side of [-1, 1]) for (const x of [tankFront - 0.1, tankFront - 1.7, tankFront - 3.3]) g.add(box(0.03, 0.34, 0.03, black, x, tankTop + 0.17, side * (hw - 0.02)));
+        for (const k of [1, 2, 3]) for (const side of [-1, 1]) g.add(box(3.4, 0.03, 0.03, black, tankFront - 1.7, tankTop + k * 0.13, side * (hw - 0.02)));
+        for (const side of [-1, 1]) for (const x of [tankFront - 0.1, tankFront - 1.7, tankFront - 3.3]) g.add(box(0.03, 0.4, 0.03, black, x, tankTop + 0.2, side * (hw - 0.02)));
       }
     }
-    // The coal, heaped in the coal space at the front; the tank top and its filler behind.
-    const coalTop = style === 'fowler' ? tankTop + 0.25 : sideTop - 0.1;
-    const heap = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), MATERIALS.coal);
-    heap.scale.set(1.8, 0.45, hw - 0.12);
-    heap.position.set(tankFront - 1.9, coalTop - 0.3, 0);
+    // The front plate, up nearly to the cab's eaves with its corners rounded off, and
+    // down past the footplate's floor: what the crew see behind them.
+    const eaves = d?.cab.eaves ?? 3.75;
+    const plateTop = eaves - 0.2;
+    const r = 0.4;
+    const plate = new THREE.Shape();
+    plate.moveTo(-hw + 0.01, deck - 0.2);
+    plate.lineTo(hw - 0.01, deck - 0.2);
+    plate.lineTo(hw - 0.01, plateTop - r);
+    plate.quadraticCurveTo(hw - 0.01, plateTop, hw - 0.01 - r, plateTop);
+    plate.lineTo(-hw + 0.01 + r, plateTop);
+    plate.quadraticCurveTo(-hw + 0.01, plateTop, -hw + 0.01, plateTop - r);
+    plate.closePath();
+    const front = new THREE.Mesh(scaleShapeUVs(new THREE.ExtrudeGeometry(plate, { depth: 0.04, bevelEnabled: false, curveSegments: 6 }), PLATE_TILE).rotateY(-Math.PI / 2), (tenderFrontPaint ??= tenderPlate(deck - 0.2, plateNormal())));
+    front.position.x = face;
+    g.add(front);
+    // The coal, heaped in the coal space behind it; the tank top and its filler at the back.
+    const coalBase = sideTop - 0.1;
+    const heap = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), MATERIALS.coal);
+    heap.scale.set(1.9, plateTop - 0.08 - coalBase, hw - 0.1);
+    heap.position.set(tankFront - 1.94, coalBase, 0);
     g.add(heap);
     g.add(cylinderX(0.28, 0.12, black, rear + 1.0, sideTop + 0.05, 0, 16).rotateZ(Math.PI / 2));
-    // The front: the coal plate with its doors, and toolboxes either side.
-    g.add(box(0.06, 1.0, 2 * hw - 0.2, paint.plate, tankFront + 0.03, deck + 0.55, 0));
-    for (const side of [-1, 1]) g.add(box(0.55, 0.45, 0.45, paint.plate, half - 0.35, deck + 0.27, side * (hw - 0.3)));
     // Handrails at the front corners, for the crew climbing up.
     for (const side of [-1, 1]) {
       const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1.1, 8), MATERIALS.brass);
-      rail.position.set(half - 0.1, deck + 0.75, side * (hw + 0.04));
+      rail.position.set(tankFront - 0.08, deck + 0.75, side * (hw + 0.04));
       g.add(rail);
     }
     // "LMS" on the side, lined if the engine is.

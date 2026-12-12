@@ -192,6 +192,27 @@ export function worn(w: Wear, shade?: N): THREE.MeshStandardNodeMaterial {
 }
 
 /**
+ * The plate at a tender's front, behind the crew: black whatever the
+ * engine's livery, dull with coal dust, run with streaks where the tank
+ * has slopped over, rusting and scraped bare towards the footplate. In the
+ * tender's frame, `deck` the height of the plate's foot. `normals` are its
+ * rivets and seams.
+ */
+export function tenderPlate(deck: number, normals: THREE.Texture): THREE.MeshStandardNodeMaterial {
+  const m = new THREE.MeshStandardNodeMaterial({ metalness: 0.1, normalMap: normals, normalScale: new THREE.Vector2(0.8, 0.8) });
+  const p = positionLocal;
+  const low = float(1).sub(smoothstep(deck + 0.2, deck + 1.3, p.y));
+  const dust = smoothstep(0.3, 0.8, noise(vec3(p.x, p.y.mul(2.2), p.z.mul(2.2)))).mul(0.5).add(low.mul(0.35));
+  const runs = smoothstep(0.6, 0.85, noise(vec3(p.x, p.y.mul(0.7), p.z.mul(11)))).mul(0.35);
+  const rust = smoothstep(0.62, 0.82, noise(p.mul(9))).mul(low.mul(0.5).add(0.12));
+  m.colorNode = mix(mix(mix(BLACK, COAL_DUST, dust), STONE, runs.mul(0.2)), RUST, rust);
+  m.roughnessNode = mix(float(0.55), float(0.92), dust);
+  // Under the cab roof's edge, and shut in by the cab ahead.
+  m.aoNode = float(0.55);
+  return m;
+}
+
+/**
  * Shade round the fittings on a surface: each a dark halo of radius r
  * about a point, in the surface mesh's own frame. For the backhead, whose
  * fittings stand close on its face.

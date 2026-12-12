@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { PSI, type Vehicle } from '../sim';
-import { JINTY_CAB, footplateOf, type CabSpec } from './vehicleMesh';
+import { JINTY_CAB, footplateOf, tenderFrontOf, type CabSpec } from './vehicleMesh';
 import { backheadFinish, cabFloor, cabPaint, cabRoof, enclosed, fittingShade, worn, type BackheadBox } from './cabFinish';
 
 /**
@@ -193,6 +193,8 @@ export interface CabState {
 
 export class Cab {
   readonly group = new THREE.Group();
+  /** What stands at a tender's front, in the tender's body: empty on a tank engine. */
+  readonly tenderGroup = new THREE.Group();
   readonly controls: CabControl[] = [];
   /** The engine's cab, in its body's frame. */
   readonly footplate: CabSpec;
@@ -205,6 +207,8 @@ export class Cab {
     private readonly loco: Vehicle,
     body: THREE.Object3D,
     private readonly note: (text: string) => void,
+    /** The tender behind, and its body: the coal comes through its front, and the hand brake is on it. */
+    tender?: { vehicle: Vehicle; body: THREE.Object3D },
   ) {
     const engine = loco.engine!;
     const controls = loco.controls!;
@@ -217,6 +221,13 @@ export class Cab {
     const rear = new THREE.Group();
     rear.position.x = F.back - F.front - (C.back - C.front);
     g.add(rear);
+    // The coal and its door, the shovel and the hand brake: at the bunker's
+    // front, or a tender's, moving with it as the two turn on a curve.
+    const bunker = tender ? this.tenderGroup : rear;
+    if (tender) {
+      bunker.position.set(tenderFrontOf(tender.vehicle.spec) - C.back, F.floor - C.floor, 0);
+      tender.body.add(bunker);
+    }
 
     // ---- The backhead: the back of the firebox, standing into the cab ------
     const top = 2.96;
@@ -601,22 +612,23 @@ export class Cab {
     const HB = { x: -3.4, z: 0.95 };
     const column = rod(0.035, 1.0, M.iron);
     column.position.set(HB.x, FLOOR + 0.5, HB.z);
-    rear.add(column);
+    bunker.add(column);
     const hbFoot = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.06, 14), M.iron);
     hbFoot.position.set(HB.x, FLOOR + 0.07, HB.z);
     const hbThread = rod(0.04, 0.12, M.steel);
     hbThread.position.set(HB.x, FLOOR + 0.94, HB.z);
-    rear.add(hbFoot, hbThread);
+    bunker.add(hbFoot, hbThread);
     const crank = new THREE.Group();
     crank.position.set(HB.x, FLOOR + 1.02, HB.z);
     const crankArm = box(0.03, 0.03, 0.22, M.iron, 0, 0, 0.11);
     const crankHandle = rod(0.018, 0.1, M.wood);
     crankHandle.position.set(0, 0.05, 0.22);
     crank.add(crankArm, crankHandle);
-    rear.add(crank);
-    let wound = loco.handBrakeOn ? 1 : 0;
+    bunker.add(crank);
+    const braked = tender?.vehicle ?? loco;
+    let wound = braked.handBrakeOn ? 1 : 0;
     this.animate.push((dt) => {
-      const want = loco.handBrakeOn ? 1 : 0;
+      const want = braked.handBrakeOn ? 1 : 0;
       wound += Math.sign(want - wound) * Math.min(Math.abs(want - wound), dt * 0.8);
       crank.rotation.y = wound * Math.PI * 10;
     });
@@ -624,8 +636,8 @@ export class Cab {
       name: 'Hand brake',
       kind: 'click',
       hit: [crankArm, crankHandle],
-      click: () => (loco.handBrakeOn = !loco.handBrakeOn),
-      describe: () => `Hand brake ${loco.handBrakeOn ? 'on' : 'off'} · click to ${loco.handBrakeOn ? 'wind off' : 'screw on'}`,
+      click: () => (braked.handBrakeOn = !braked.handBrakeOn),
+      describe: () => `Hand brake ${braked.handBrakeOn ? 'on' : 'off'} · click to ${braked.handBrakeOn ? 'wind off' : 'screw on'}`,
     });
 
     // ---- The coal: the shovelling plate at the bunker's front ---------------
@@ -637,11 +649,11 @@ export class Cab {
       lump.rotation.set(rng() * 3, rng() * 3, rng() * 3);
       coal.add(lump);
     }
-    rear.add(coal);
+    bunker.add(coal);
     // The shovel, propped against the bunker.
     const blade = box(0.32, 0.02, 0.26, M.steel, C.back + 0.5, FLOOR + 0.06, -0.2);
     blade.rotation.z = 0.1;
-    rear.add(blade);
+    bunker.add(blade);
     // Its handle from the blade's back up against the bunker, with the T-grip at the top.
     const heel = new THREE.Vector3(C.back + 0.35, FLOOR + 0.07, -0.2);
     const grip = new THREE.Vector3(C.back + 0.06, FLOOR + 0.82, -0.2);
@@ -651,7 +663,7 @@ export class Cab {
     const tHandle = rod(0.02, 0.13, M.wood);
     tHandle.rotation.x = Math.PI / 2;
     tHandle.position.copy(grip);
-    rear.add(shaft, tHandle);
+    bunker.add(shaft, tHandle);
 
     // ---- The crew's things: a tea can warming on the shelf over the firehole, and the oil feeder ----
     const shelfY = fireY + 0.3;
@@ -674,7 +686,7 @@ export class Cab {
       kind: 'click',
       hit: [coal, blade],
       click: shovel,
-      describe: () => `Bunker: ${(engine.bunkerCoal / 1000).toFixed(2)} t · click to fire a shovelful`,
+      describe: () => `${tender ? 'Tender' : 'Bunker'}: ${(engine.bunkerCoal / 1000).toFixed(2)} t · click to fire a shovelful`,
     });
     this.animate.push(() => (coal.visible = engine.bunkerCoal > 0));
 
@@ -684,7 +696,7 @@ export class Cab {
     const hole = { z: 0.42, width: 0.6, height: 0.55 };
     const face = C.back + 0.012;
     // The opening: dark, with the bunker's coal heaped up behind.
-    rear.add(box(0.01, hole.height, hole.width, M.coal, face, FLOOR + hole.height / 2, hole.z));
+    bunker.add(box(0.01, hole.height, hole.width, M.coal, face, FLOOR + hole.height / 2, hole.z));
     const heaped = new THREE.Group();
     for (let i = 0; i < 18; i++) {
       const lump = new THREE.Mesh(new THREE.DodecahedronGeometry(0.05 + rng() * 0.05, 0), M.coal);
@@ -692,13 +704,13 @@ export class Cab {
       lump.rotation.set(rng() * 3, rng() * 3, rng() * 3);
       heaped.add(lump);
     }
-    rear.add(heaped);
+    bunker.add(heaped);
     // The frame round it, and the guides the door runs in, up to above the opening.
     const guide = hole.height * 2 + 0.1;
-    rear.add(box(0.05, 0.05, hole.width + 0.14, M.iron, face + 0.02, FLOOR + hole.height + 0.025, hole.z));
+    bunker.add(box(0.05, 0.05, hole.width + 0.14, M.iron, face + 0.02, FLOOR + hole.height + 0.025, hole.z));
     for (const side of [-1, 1]) {
-      rear.add(box(0.05, guide, 0.04, M.iron, face + 0.02, FLOOR + guide / 2, hole.z + side * (hole.width / 2 + 0.05)));
-      rear.add(box(0.015, guide, 0.03, M.iron, face + 0.055, FLOOR + guide / 2, hole.z + side * (hole.width / 2 + 0.03)));
+      bunker.add(box(0.05, guide, 0.04, M.iron, face + 0.02, FLOOR + guide / 2, hole.z + side * (hole.width / 2 + 0.05)));
+      bunker.add(box(0.015, guide, 0.03, M.iron, face + 0.055, FLOOR + guide / 2, hole.z + side * (hole.width / 2 + 0.03)));
     }
     // The door itself: a plate with a stiffening rib and a handle.
     const door = new THREE.Group();
@@ -708,7 +720,7 @@ export class Cab {
     door.add(handle);
     for (const dz of [-0.07, 0.07]) door.add(box(0.04, 0.03, 0.02, M.steel, 0.03, -hole.height * 0.25, dz));
     door.position.set(face + 0.04, FLOOR + hole.height / 2 + 0.02, hole.z);
-    rear.add(door);
+    bunker.add(door);
     let coalDoor = true;
     let lift = 1;
     this.animate.push((dt) => {
