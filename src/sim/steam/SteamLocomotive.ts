@@ -68,6 +68,8 @@ export type SteamEvent =
   | { type: 'safety-valves'; lifted: boolean }
   | { type: 'injector-knocked-off'; injector: number; reason: string }
   | { type: 'priming' }
+  /** More water in the cylinders than she can work with, and the cocks shut: the relief valves lift. */
+  | { type: 'water-in-cylinders' }
   | { type: 'fusible-plug-melted' }
   | { type: 'fire-out' }
   /** A shovelful went on, by hand or by the auto-fireman. */
@@ -119,7 +121,32 @@ const SAFETY_FLOW_PER_PSI = 0.8; // kg/s per psi above the set pressure
 const BOILER_HEAT_LOSS = 25_000;
 /** Cylinder condensation in a saturated engine: steam used per steam that does work. */
 const CONDENSATION = 1.2;
-/** Leakage of the steam chest to atmosphere through the cylinders and drain cocks, kg/s per Pa. */
+/** Choked flow of saturated steam through an opening, kg/s per m² per Pa of the pressure behind it. */
+const CHOKED_FLUX = 0.00139;
+/**
+ * Cylinder cocks, one at each end of each cylinder: the area of one, as a
+ * fraction of the bore squared. About half the ends have steam in them at
+ * any time; in mid gear the valves hardly let any in.
+ */
+const COCK_AREA = 3.8e-4;
+const COCK_MID_GEAR = 0.15;
+/** Cylinders gone cold condense this much steam warming through, kg per m³ they sweep, taking about this long, s. */
+const WARMING_STEAM = 55;
+const WARMING_TIME = 45;
+/** With no steam in them they cool over about this long, s. */
+const COOLING_TIME = 25 * 60;
+/** Water they can take without harm, as a fraction of their clearance: past this it's knocking at the covers. */
+const WATER_ROOM = 0.15;
+/** Water goes out of the cocks in about this long, s: blown out by steam, or just draining. */
+const DRAIN_TIME = { blown: 4, dripping: 30 };
+/** And some goes up the chimney with the exhaust, as a fraction of it each stroke; or past the relief valves, per s. */
+const CARRIED_OVER = 0.01;
+const RELIEVED = 0.15;
+/** Water brought over from the boiler when priming, as a fraction of the steam. */
+const PRIMING_WATER = 0.5;
+/** Working with water in the cylinders or coming over, she gives this much of her effort. */
+const WET_EFFORT = 0.6;
+/** Leakage of the steam chest to atmosphere through the cylinders, kg/s per Pa. */
 const CHEST_LEAK = 2e-7;
 /** Exhaust back pressure rises with the square of the flow through the (reference engine's) blast pipe, Pa per (kg/s)². */
 const BACK_PRESSURE = 2.8e4;
@@ -175,6 +202,14 @@ export class SteamLocomotive {
 
   // Cylinders
   chestPressure: number;
+  /** The cylinder cocks, worked by the driver: open, they let out the water, and steam with it. */
+  cylinderCocks = false;
+  /** How warm the cylinders are: 1 as hot as the steam, 0 stone cold. */
+  cylinderWarmth = 1;
+  /** Water lying in them, kg. */
+  cylinderWater = 0;
+  /** Too much water in them, the cocks shut, and the wheels turning. */
+  waterlogged = false;
 
   readonly fireman: FiremanControls = {
     fireholeDoor: false,
@@ -195,6 +230,7 @@ export class SteamLocomotive {
     cutoff: 0,
     meanEffectivePressure: 0, // Pa
     safetyValveFlow: 0, // kg/s
+    cocks: 0, // kg/s, steam out of the cylinder cocks
   };
 
   /** Mean force the cylinders put on the wheel treads, N, along the engine's front. */
@@ -243,9 +279,33 @@ export class SteamLocomotive {
     this.burning = burning;
     this.green = 0;
     this.tankWater = this.spec.tankCapacity * tankFraction;
+    this.cylinderWarmth = 0;
+    this.cylinderWater = this.cylinderWaterRoom * 0.8;
+    this.cylinderCocks = true;
+  }
+
+  /** As she's found after standing in steam a good while: the cylinders cooled, and the cocks left open, as they should be. */
+  standIdle(): void {
+    this.cylinderWarmth = 0.45;
+    this.cylinderCocks = true;
   }
 
   // ---- Readouts ------------------------------------------------------------
+
+  /** Volume swept by all the cylinders' pistons in one stroke of each, m³. */
+  private get sweptByAll(): number {
+    return this.swept * this.spec.cylinders;
+  }
+
+  /** Water the cylinders can take, all told, kg. */
+  private get cylinderWaterRoom(): number {
+    return 2 * this.sweptByAll * this.spec.clearance * 1000 * WATER_ROOM;
+  }
+
+  /** Water in the cylinders as a fraction of what they can take. */
+  get cylinderWetness(): number {
+    return this.cylinderWater / this.cylinderWaterRoom;
+  }
 
   get pressureGauge(): number {
     return this.pressure - ATMOSPHERE;
@@ -420,7 +480,7 @@ export class SteamLocomotive {
 
     // Flow through the regulator: choked below about 58% pressure ratio,
     // falling linearly to nothing as the chest reaches boiler pressure.
-    const chokedFlux = 0.00139 * pb; // kg/s per m², saturated steam
+    const chokedFlux = CHOKED_FLUX * pb; // kg/s per m², saturated steam
     const ratio = pc / pb;
     const inflow = s.regulatorArea * regulatorOpening(regulator) * chokedFlux * Math.min(1, (1 - ratio) / 0.42);
 
@@ -433,21 +493,27 @@ export class SteamLocomotive {
       cutoff > 0.01 ? strokesPerSecond * this.swept * (cutoff + s.clearance) * rho * CONDENSATION : 0;
     const leak = CHEST_LEAK * Math.max(0, pc - ATMOSPHERE);
 
+    // Out of the cocks, and condensing on cold cylinder walls.
+    const above = Math.max(0, pc - ATMOSPHERE);
+    const cocks = this.cylinderCocks ? CHOKED_FLUX * above * COCK_AREA * s.bore ** 2 * s.cylinders * (cutoff > 0.01 ? 1 : COCK_MID_GEAR) : 0;
+    const condensing = this.stepCylinderWater(h, above, strokesPerSecond / (2 * s.cylinders), cutoff > 0.01 ? 1 : COCK_MID_GEAR);
+
     // Chest pressure from its mass balance; steam density ≈ proportional to pressure.
     const capacity = (s.steamChestVolume * rho) / pc; // kg per Pa
-    pc += ((inflow - demand - leak) / capacity) * h;
+    pc += ((inflow - demand - leak - cocks - condensing) / capacity) * h;
     pc = Math.min(Math.max(pc, ATMOSPHERE), pb);
     this.chestPressure = pc;
 
     t.cutoff = cutoff;
     t.steamToCylinders = inflow;
     t.exhaust = demand;
+    t.cocks = cocks;
 
     // Indicated mean effective pressure, then force at the rail.
     const back = ATMOSPHERE + BACK_PRESSURE * (demand / this.grateScale) ** 2;
     let mep = cutoff > 0.01 ? pc * admissionFactor(cutoff, s.clearance) - back : 0;
     mep = Math.max(0, mep);
-    if (this.priming) mep *= 0.6;
+    if (this.priming || this.waterlogged) mep *= WET_EFFORT;
     t.meanEffectivePressure = mep;
     // Mean force at the wheel treads over a revolution; whether the rail can
     // take it is the railway's business (see adhesion.ts).
@@ -455,6 +521,35 @@ export class SteamLocomotive {
     this.tractiveForce = force * Math.sign(reverser);
 
     return inflow;
+  }
+
+  /**
+   * The cylinders' warmth and the water in them. Steam let into cold
+   * cylinders condenses till they're warmed through; the water goes out of
+   * the cocks, or a little at a time up the chimney. Left in with the cocks
+   * shut, there's soon more than the pistons have room for. Returns the
+   * steam condensing, kg/s.
+   */
+  private stepCylinderWater(h: number, above: number, revsPerSecond: number, admitted: number): number {
+    const t = this.telemetry;
+    const toWarm = WARMING_STEAM * this.sweptByAll; // kg to warm through from cold
+    const steam = Math.min(1, above / 5e5) * admitted;
+    const condensing = ((1 - this.cylinderWarmth) * toWarm * steam) / WARMING_TIME;
+    this.cylinderWarmth += (condensing / toWarm) * h - (this.cylinderWarmth * (1 - steam) * h) / COOLING_TIME;
+
+    const primed = this.priming ? t.steamToCylinders * PRIMING_WATER : 0;
+    let out = CARRIED_OVER * 2 * revsPerSecond;
+    if (this.cylinderCocks) out += (1 - steam) / DRAIN_TIME.dripping + steam / DRAIN_TIME.blown;
+    if (this.waterlogged) out += RELIEVED;
+    this.cylinderWater = Math.max(0, this.cylinderWater + (condensing + primed - this.cylinderWater * out) * h);
+
+    if (!this.waterlogged && !this.cylinderCocks && revsPerSecond > 0.02 && this.cylinderWetness > 1) {
+      this.waterlogged = true;
+      this.events.push({ type: 'water-in-cylinders' });
+    } else if (this.waterlogged && (this.cylinderCocks || this.cylinderWetness < 0.5)) {
+      this.waterlogged = false;
+    }
+    return condensing;
   }
 
   private checkWaterLevel(h: number, regulator: number): void {

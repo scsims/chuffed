@@ -218,7 +218,7 @@ export interface VehicleView {
 type WheelStyle = 'spoked' | 'disc' | 'holed';
 
 /** Quartered cranks: the right-hand (+z) crank leads the left by 90°. */
-const CRANK_PHASE = { [-1]: 0, [1]: Math.PI / 2 } as Record<number, number>;
+export const CRANK_PHASE = { [-1]: 0, [1]: Math.PI / 2 } as Record<number, number>;
 /** Crank throw: half the 26 in stroke of both engines' cylinders. */
 const CRANK_THROW = 13 * INCH;
 const TYRE_DEPTH = 0.15;
@@ -756,6 +756,49 @@ export interface EngineFittings {
   whistle: { x: number; y: number };
   /** The tank fillers, one each side (±z), where a water column's bag goes in. */
   filler: { x: number; y: number; z: number };
+  /** The mouths of the cylinder cocks' drain pipes. */
+  cocks: DrainCock[];
+}
+
+/** One cylinder cock's drain: where it lets out (z to the right), which end of which cylinder it's from, and that cylinder's crank. */
+export interface DrainCock {
+  x: number;
+  y: number;
+  z: number;
+  end: 1 | -1;
+  /** The crank pin's angle with the wheels as they were built. */
+  crank: number;
+}
+
+/** Outside cylinders drain below each end; from inside ones the pipes come out low down ahead of the wheels, side by side. */
+function drainCocks(cyl: { x: number; y: number; r: number; outside: boolean }, count: number): DrainCock[] {
+  const out: DrainCock[] = [];
+  for (const side of [-1, 1] as const) {
+    for (const end of [-1, 1] as const) {
+      out.push(
+        cyl.outside
+          ? { x: cyl.x + end * 0.48, y: cyl.y - cyl.r - 0.14, z: side * 1.14, end, crank: CRANK_PHASE[side]! }
+          : { x: cyl.x + 0.3, y: 0.42, z: side * (end > 0 ? 0.62 : 0.5), end, crank: CRANK_PHASE[side]! },
+      );
+    }
+  }
+  // A third cylinder, inside: its crank between the others'.
+  if (count > 2) for (const end of [-1, 1] as const) out.push({ x: cyl.x + 1.0, y: 0.42, z: end * 0.3, end, crank: (5 * Math.PI) / 4 });
+  return out;
+}
+
+/** The cocks' pipes, down to where they let out. */
+function drainPipes(g: THREE.Group, spec: VehicleSpec): void {
+  for (const c of engineFittings(spec).cocks) {
+    const side = Math.sign(c.z);
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.2, 8), MATERIALS.ironwork);
+    pipe.position.set(c.x, c.y + 0.1, c.z);
+    // Turned out at the foot, away from the wheels.
+    const mouth = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.1, 8), MATERIALS.ironwork);
+    mouth.rotation.x = Math.PI / 2;
+    mouth.position.set(c.x, c.y, c.z + side * 0.03);
+    g.add(pipe, mouth);
+  }
 }
 
 /** A big engine (over 12 m) is drawn as the 2-6-4T, a small one as the Jinty. */
@@ -771,11 +814,12 @@ export function engineFittings(spec: VehicleSpec): EngineFittings {
       whistle: { x: d.whistle.x, y: d.firebox.top + 0.45 },
       // On the tender, its back: no column fills it from beside the engine.
       filler: { x: -spec.lengthOverBuffers / 2 - tender + 1, y: spec.tender ? TENDER_SHAPES[tenderStyle(spec.tender)].sideTop + 0.1 : 3.0, z: 0.4 },
+      cocks: drainCocks(d.cylinders, spec.traction!.steam.cylinders),
     };
   }
   return isBigEngine(spec)
-    ? { chimney: { x: 5.0, y: 4.0 }, safetyValves: { x: -1.25, y: 3.65 }, whistle: { x: -1.5, y: 4.05 }, filler: { x: 2.38, y: 3.3, z: 1.08 } }
-    : { chimney: { x: 3.25, y: 3.85 }, safetyValves: { x: -1.25, y: 3.45 }, whistle: { x: -1.65, y: 3.95 }, filler: { x: 2.1, y: 3.0, z: 1.0 } };
+    ? { chimney: { x: 5.0, y: 4.0 }, safetyValves: { x: -1.25, y: 3.65 }, whistle: { x: -1.5, y: 4.05 }, filler: { x: 2.38, y: 3.3, z: 1.08 }, cocks: drainCocks({ x: 3.95, y: CYLINDER_Y, r: 0.34, outside: true }, 2) }
+    : { chimney: { x: 3.25, y: 3.85 }, safetyValves: { x: -1.25, y: 3.45 }, whistle: { x: -1.65, y: 3.95 }, filler: { x: 2.1, y: 3.0, z: 1.0 }, cocks: drainCocks({ x: 3.5, y: 0.8, r: 0.3, outside: false }, 2) };
 }
 
 // ---- Engines ----------------------------------------------------------------------
@@ -1299,6 +1343,7 @@ function passengerTank(v: Vehicle): THREE.Group {
     // Slide bars, above and below the crosshead's path.
     for (const dy of [-0.14, 0.14]) g.add(box(0.95, 0.05, 0.06, MATERIALS.rod, 2.93, CYLINDER_Y + dy, side * 1.02));
   }
+  drainPipes(g, v.spec);
   buffers(g, v.halfLength);
   return g;
 }
@@ -1340,7 +1385,8 @@ function tankEngine(v: Vehicle): THREE.Group {
     { x: 3.2 + 0.5 + 0.12, y: boilerY + 0.46 },
     false,
   );
-  // Cylinders between the frames: inside cylinders, so only the steam chest shows.
+  // Cylinders between the frames: inside cylinders, so only their drain pipes show.
+  drainPipes(g, v.spec);
   buffers(g, v.halfLength);
   return g;
 }
@@ -1638,6 +1684,7 @@ function tenderEngineBody(v: Vehicle): THREE.Group {
         for (const dy of [-0.14, 0.14]) g.add(box(1.0, 0.05, 0.06, MATERIALS.rod, cyl.x - 1.05, cyl.y + dy, side * 1.02));
       }
     }
+    drainPipes(g, v.spec);
 
     // Livery: the number on the cab side, lined like the tender if lined.
     const { number, name } = parseLabel(v.label);

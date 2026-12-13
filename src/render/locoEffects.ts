@@ -1,36 +1,8 @@
-import type { Railway, Vehicle } from '../sim';
+import { endPressure, PSI, type Railway, type Vehicle } from '../sim';
+import type { Beat } from './exhaustBeats';
 import type { ParticleSystem } from './particles';
 import { RAIL_TOP } from './trackMesh';
 import { engineFittings, type EngineFittings } from './vehicleMesh';
-
-/**
- * Exhaust beats: two double-acting cylinders give four exhaust beats per
- * turn of the driving wheels. Each beat carries the steam the cylinders
- * used since the last one, so starting away gives a few big, slow chuffs
- * and running gives quick, light ones.
- */
-export class ExhaustBeats {
-  private lastBeat: number | null = null;
-  private steamSinceBeat = 0;
-
-  /** Steam mass (kg) of each beat that fell in this frame, oldest first. */
-  update(loco: Vehicle, dt: number): number[] {
-    const e = loco.engine;
-    if (!e) return [];
-    const beatsPerRev = 2 * e.spec.cylinders;
-    // Beats follow the driving wheels, so a slip sends them racing.
-    const position = (loco.wheelTravel / (Math.PI * loco.spec.wheelDiameter)) * beatsPerRev;
-    const beat = Math.floor(position);
-    this.steamSinceBeat += e.telemetry.exhaust * dt;
-    if (this.lastBeat === null) this.lastBeat = beat;
-    const crossed = Math.min(Math.abs(beat - this.lastBeat), 8);
-    this.lastBeat = beat;
-    if (crossed === 0) return [];
-    const each = this.steamSinceBeat / crossed;
-    this.steamSinceBeat = 0;
-    return Array.from({ length: crossed }, () => each);
-  }
-}
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const STEAM = [0.93, 0.93, 0.9] as const;
@@ -51,12 +23,15 @@ function exhaustColour(smoke: number, base: number): [number, number, number] {
 /**
  * Smoke and steam from one engine: chimney puffs on the exhaust beats, a
  * lazy drift from the blower or a hot fire when standing, the safety
- * valves' jet and the whistle.
+ * valves' jet, the whistle, and the jets from the cylinder cocks.
  */
 export class LocoEffects {
   private wispTimer = 0;
   private valveTimer = 0;
   private whistleTimer = 0;
+  private cockTimers: number[] = [];
+  /** How hard the cylinder cocks are blowing this frame, 0–1: rises and falls with the strokes. */
+  cocksBlowing = 0;
   /** Where things are on the engine, in its own frame (x forward, y up from rail). */
   private readonly fittings: EngineFittings;
 
@@ -69,11 +44,12 @@ export class LocoEffects {
   }
 
   /** World position of a point on the engine. */
-  private at(local: { x: number; y: number }, out = { x: 0, y: 0, z: 0 }) {
+  private at(local: { x: number; y: number; z?: number }, out = { x: 0, y: 0, z: 0 }) {
     const pose = this.railway.bodyPose(this.loco);
-    out.x = pose.x + Math.cos(pose.heading) * local.x;
+    const z = local.z ?? 0;
+    out.x = pose.x + Math.cos(pose.heading) * local.x - Math.sin(pose.heading) * z;
     out.y = pose.y + RAIL_TOP + local.y;
-    out.z = pose.z + Math.sin(pose.heading) * local.x;
+    out.z = pose.z + Math.sin(pose.heading) * local.x + Math.cos(pose.heading) * z;
     return out;
   }
 
@@ -84,7 +60,7 @@ export class LocoEffects {
     return { x: Math.cos(heading) * v, z: Math.sin(heading) * v };
   }
 
-  update(dt: number, beats: number[]): void {
+  update(dt: number, beats: Beat[]): void {
     const e = this.loco.engine;
     if (!e) return;
     const t = e.telemetry;
@@ -92,7 +68,7 @@ export class LocoEffects {
     const chimney = this.at(this.fittings.chimney);
 
     // ---- Exhaust beats --------------------------------------------------------
-    for (const steam of beats) {
+    for (const { steam } of beats) {
       if (steam < 0.004) continue;
       const strength = Math.min(1.5, Math.sqrt(steam / 0.4));
       const [r, g, b] = exhaustColour(t.smoke, 0.32);
@@ -173,6 +149,8 @@ export class LocoEffects {
       }
     }
 
+    this.blowCocks(dt, lv);
+
     // ---- Whistle --------------------------------------------------------------
     if (e.whistleSounding) {
       const w = this.at(this.fittings.whistle);
@@ -198,5 +176,61 @@ export class LocoEffects {
         });
       }
     }
+  }
+
+  /**
+   * Steam from the open cylinder cocks: each end of each cylinder blows
+   * while there's steam in it, so the jets shift from end to end and side
+   * to side as the wheels turn. Wet and heavy while there's water in her.
+   */
+  private blowCocks(dt: number, lv: { x: number; z: number }): void {
+    const e = this.loco.engine!;
+    this.cocksBlowing = 0;
+    if (!e.cylinderCocks || e.telemetry.cocks < 0.002) return;
+    const gauge = e.chestPressure - (e.pressure - e.pressureGauge);
+    const pressure = Math.min(1, gauge / (100 * PSI));
+    const gear = this.loco.controls!.reverser;
+    // In mid gear the valves just crack the ports.
+    const cutoff = Math.max(0.05, e.telemetry.cutoff);
+    const open = e.telemetry.cutoff > 0.01 ? 1 : 0.35;
+    const angle = -this.loco.wheelTravel / (this.loco.spec.wheelDiameter / 2);
+    const heading = this.railway.bodyPose(this.loco).heading;
+    const [cos, sin] = [Math.cos(heading), Math.sin(heading)];
+    const wet = Math.min(1, e.cylinderWetness * 2);
+    const cocks = this.fittings.cocks;
+    cocks.forEach((c, i) => {
+      const steam = endPressure(c.crank + angle, c.end, gear, cutoff, e.spec.clearance) * pressure * open;
+      this.cocksBlowing += steam / (cocks.length / 2);
+      if (steam < 0.03) return;
+      const from = this.at(c);
+      const side = Math.sign(c.z);
+      // However fast time runs, no more than a moment's steam a frame.
+      let due = (this.cockTimers[i] ?? Math.random()) + Math.min(dt, 0.1) * (14 + 34 * steam);
+      for (; due >= 1; due--) {
+        const speed = (4 + 8 * Math.sqrt(steam)) * rand(0.75, 1.15);
+        // Out to the side, a little ahead, and down at the ballast.
+        const ahead = speed * rand(0.2, 0.5);
+        const out = side * speed * rand(0.7, 0.95);
+        this.particles.spawn({
+          x: from.x,
+          y: from.y,
+          z: from.z,
+          vx: lv.x + cos * ahead - sin * out,
+          vy: rand(-0.4, 0.5) - 0.4 * wet,
+          vz: lv.z + sin * ahead + cos * out,
+          size: 0.08,
+          endSize: rand(1.6, 3) * (0.6 + 0.4 * Math.sqrt(steam)),
+          life: rand(1.2, 2.6),
+          alpha: 0.26 + 0.14 * wet,
+          r: 0.95,
+          g: 0.95,
+          b: 0.94,
+          drag: 2.6,
+          buoyancy: 1.9 - 0.8 * wet,
+          floor: from.y - c.y - RAIL_TOP,
+        });
+      }
+      this.cockTimers[i] = due;
+    });
   }
 }

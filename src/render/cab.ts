@@ -598,6 +598,29 @@ export class Cab {
     });
     this.animate.push(() => (sander.rotation.z = loco.sanding ? -0.5 : 0.25));
 
+    // ---- Cylinder cocks: a lever on the floor, the driver's side --------------
+    const cocks = new THREE.Group();
+    cocks.position.set(-2.06, FLOOR + 0.04, -0.64);
+    const cocksBar = box(0.028, 0.5, 0.028, M.steel, 0, 0.25, 0);
+    const cocksGrip = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 8), M.polished);
+    cocksGrip.position.y = 0.5;
+    cocks.add(cocksBar, cocksGrip);
+    // Its plate: the rod to the cylinders runs under the floor.
+    g.add(cocks, box(0.24, 0.05, 0.06, M.iron, -2.06, FLOOR + 0.03, -0.64));
+    this.controls.push({
+      name: 'Cylinder cocks',
+      kind: 'click',
+      hit: [cocksBar, cocksGrip],
+      click: () => (engine.cylinderCocks = !engine.cylinderCocks),
+      describe: () => `Cylinder cocks ${engine.cylinderCocks ? 'open' : 'shut'} · click to ${engine.cylinderCocks ? 'shut' : 'open: lets the water out of the cylinders'}`,
+    });
+    let cocksAt = engine.cylinderCocks ? 1 : 0;
+    this.animate.push((dt) => {
+      const want = engine.cylinderCocks ? 1 : 0;
+      cocksAt += Math.sign(want - cocksAt) * Math.min(Math.abs(want - cocksAt), dt * 5);
+      cocks.rotation.z = 0.3 - 0.65 * cocksAt;
+    });
+
     // ---- Hand brake: a screw column at the back, the fireman's side ---------
     const HB = { x: -3.4, z: 0.95 };
     const column = rod(0.035, 1.0, M.iron);

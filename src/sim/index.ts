@@ -18,6 +18,8 @@ export * from './signalling/handWork';
 export * from './steam/steamTables';
 export * from './steam/SteamLocomotive';
 export * from './steam/AutoFireman';
+export * from './steam/AutoCocks';
+export * from './steam/cylinders';
 export * from './driving/Driver';
 export * from './driving/Refuge';
 export * from './driving/Guard';

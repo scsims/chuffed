@@ -25,9 +25,13 @@ export function renderFootplate(loco: Vehicle, rail: RailCondition, auto: boolea
   const fireDesc = e.burning < 1 ? 'out' : e.burning < 80 ? 'thin' : e.fireMass > 300 ? 'too thick' : 'good';
   const cutoff = c.reverser === 0 ? 'mid gear' : `${c.reverser > 0 ? 'fore' : 'back'} ${pct(t.cutoff)} cut-off`;
 
+  const warmth = e.cylinderWarmth > 0.85 ? 'hot' : e.cylinderWarmth > 0.5 ? 'warm' : 'cold';
+
   const warnings = [
     e.safetyValvesLifted && 'Blowing off',
     e.priming && 'Priming!',
+    e.waterlogged && 'Water in the cylinders: open the cocks!',
+    e.cylinderCocks && Math.abs(loco.velocity) > 4 && e.cylinderWetness < 0.1 && 'Cylinders clear: shut the cocks',
     e.plugMelted && 'FUSIBLE PLUG MELTED',
     t.smoke > 0.5 && 'Black smoke',
     glass < 0.15 && !e.plugMelted && 'Water low!',
@@ -48,6 +52,8 @@ export function renderFootplate(loco: Vehicle, rail: RailCondition, auto: boolea
       <span class="${f.injectors[0] ? 'reverse' : ''}">[I] injector 1 ${f.injectors[0] ? 'on' : 'off'}</span>
       <span class="${f.injectors[1] ? 'reverse' : ''}">[O] injector 2 ${f.injectors[1] ? 'on' : 'off'}</span>
       <span>[F] fire a shovelful</span>
+      <span class="${e.cylinderCocks ? 'reverse' : ''}">[.] cylinder cocks ${e.cylinderCocks ? 'open' : 'shut'}</span>
+      <span>Cylinders ${warmth}${e.cylinderWetness > 0.15 ? ', water in them' : ''}</span>
     </div>
     <div>Bunker ${(e.bunkerCoal / 1000).toFixed(2)} t · tanks ${Math.round(e.tankWater / 4.546)} gal</div>
     <div>[K] ${RAIL_CONDITION_NAMES[rail]} · adhesion ${adhesion(loco.velocity, rail, loco.sanding && loco.sand > 0).toFixed(2)}</div>
@@ -68,6 +74,8 @@ export function describeSteamEvent(e: SteamEvent): string | null {
       return `<span class="warn">Injector ${e.injector + 1} knocked off: ${e.reason}</span>`;
     case 'priming':
       return '<span class="warn">Priming: water going over with the steam!</span>';
+    case 'water-in-cylinders':
+      return '<span class="warn">Water knocking in the cylinders: open the cocks!</span>';
     case 'fusible-plug-melted':
       return '<span class="warn">Fusible plug melted! Fire out, engine failed.</span>';
     case 'fire-out':

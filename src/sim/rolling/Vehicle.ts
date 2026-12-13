@@ -1,5 +1,6 @@
 import type { TrackPosition } from '../track/Track';
 import { SteamLocomotive, type SteamSpec } from '../steam/SteamLocomotive';
+import type { AutoCocks } from '../steam/AutoCocks';
 import type { AutoFireman } from '../steam/AutoFireman';
 
 export type VehicleKind =
@@ -123,6 +124,8 @@ export class Vehicle {
   readonly engine: SteamLocomotive | null;
   /** When set, the fire and water are looked after automatically. */
   autoFireman: AutoFireman | null = null;
+  /** When set, the cylinder cocks are worked by the driver who has her (not the player). */
+  autoCocks: AutoCocks | null = null;
   /** A label for display, e.g. a wagon number. */
   label: string;
 

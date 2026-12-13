@@ -59,7 +59,8 @@ import { CouplingViews, createVehicleView, engineFittings, disposeVehicleView, s
 import { clockText, wrapHours } from './render/daylight';
 import { describeSteamEvent, renderFootplate } from './ui/footplate';
 import { ParticleSystem } from './render/particles';
-import { ExhaustBeats, LocoEffects } from './render/locoEffects';
+import { ExhaustBeats } from './render/exhaustBeats';
+import { LocoEffects } from './render/locoEffects';
 import { Soundscape, type AmbientPlace } from './audio/Soundscape';
 import { RailJoints } from './audio/RailJoints';
 import { Rain } from './render/rain';
@@ -164,6 +165,9 @@ loco.autoFireman = choice.prepare ? null : autoFireman;
 if (choice.prepare) {
   duty = withPreparation(duty, { workingPressure: engine.spec.workingPressure, grateScale: engine.grateScale });
   engine.standCold(40 * PSI, 30 * engine.grateScale, 0.35, 0.4);
+} else if (!duty.train || duty.train.enters.place) {
+  // Not just come in off the line: she's been standing, cooling, her cocks open.
+  engine.standIdle();
 }
 const dutyRun = new DutyRun(railway, duty, loco);
 // A goods turn's guard, in the van at the back once the train's on the railway.
@@ -836,6 +840,9 @@ window.addEventListener('keydown', (e) => {
     case 'KeyG':
       if (!e.repeat) loco.sanding = !loco.sanding;
       break;
+    case 'Period':
+      if (!e.repeat) engine.cylinderCocks = !engine.cylinderCocks;
+      break;
     case 'KeyM':
       if (!e.repeat) {
         sound.setMuted(!sound.muted);
@@ -906,6 +913,7 @@ function hear(e: RailwayEvent) {
       break;
     case 'engine':
       if (e.event.type === 'fired') sound.shovel(centreOf(e.vehicle));
+      if (e.event.type === 'water-in-cylinders') sound.clank(centreOf(e.vehicle), 1, 'buffer');
       break;
   }
 }
@@ -965,7 +973,7 @@ function drawHud() {
     <div>front: ${endState(s, 'front')}</div>
     <div>rear: ${endState(s, 'rear')}</div>
     <div class="keys">
-      W/S regulator · A/D reverser · Space steam brake<br>
+      W/S regulator · A/D reverser · Space steam brake · . (full stop) cylinder cocks<br>
       0–3 throw hand points · Tab select vehicle<br>
       C/X couple or uncouple front/rear · H hand brake · L load<br>
       [ / ] run time slower or faster · T / Shift+T time of day ±1 hour · K weather<br>
@@ -1119,8 +1127,11 @@ world.renderer.setAnimationLoop(() => {
     const theirs = fx.beats.update(engineVehicle, gameDt);
     fx.effects.update(gameDt, theirs);
     const at = centreOf(engineVehicle);
-    for (const steam of theirs) sound.chuff(at, Math.min(1.5, Math.sqrt(steam / 0.4)), engineVehicle.velocity);
+    for (const { steam, ago } of theirs) sound.chuff(at, Math.min(1.5, Math.sqrt(steam / 0.4)), engineVehicle.velocity, ago * dt);
     const e = engineVehicle.engine!;
+    if (e.telemetry.cocks > 0.02) {
+      for (const { ago } of theirs) sound.drain(at, fx.effects.cocksBlowing, Math.min(1.2, 1.5 / Math.max(1, Math.abs(engineVehicle.velocity))), ago * dt);
+    }
     const voice = engineVehicle.spec.traction!.whistle;
     sound.whistle(engineVehicle.label, at, e.whistleSounding, e.pressureGauge / e.spec.workingPressure, voice.note, voice.kind);
   }
@@ -1136,11 +1147,12 @@ world.renderer.setAnimationLoop(() => {
   const right = new THREE.Vector3().setFromMatrixColumn(world.camera.matrixWorld, 0);
   sound.setListener(world.camera.position, right.x, right.z);
   const engineAt = centreOf(loco);
-  for (const steam of beats) sound.chuff(engineAt, Math.min(1.5, Math.sqrt(steam / 0.4)), loco.velocity);
+  for (const { steam, ago } of beats) sound.chuff(engineAt, Math.min(1.5, Math.sqrt(steam / 0.4)), loco.velocity, ago * dt);
   railJoints.update(railway, sound, world.camera.position);
   sound.update(engineAt, {
     safety: engine.safetyValvesLifted,
     blower: engine.fireman.blower,
+    cocks: locoEffects.cocksBlowing,
     injectors: engine.fireman.injectors.filter(Boolean).length,
     speed: loco.velocity,
     whistle: engine.whistleSounding,

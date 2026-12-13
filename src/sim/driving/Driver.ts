@@ -1,3 +1,4 @@
+import { AutoCocks } from '../steam/AutoCocks';
 import type { Railway } from '../rolling/Railway';
 import type { Vehicle } from '../rolling/Vehicle';
 import type { SignalBox } from '../signalling/SignalBox';
@@ -109,6 +110,7 @@ export class Driver {
     const engine = train.find((v) => v.engine);
     if (!engine?.controls) throw new Error('A train needs an engine to drive');
     this.engine = engine;
+    engine.autoCocks ??= new AutoCocks();
     this.sign = options.backwards ? -1 : 1;
     this.signals = indexSignals(options.boxes);
     const mass = train.reduce((m, v) => m + v.mass, 0);

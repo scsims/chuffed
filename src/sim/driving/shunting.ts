@@ -1,5 +1,6 @@
 import type { Track, TrackPosition } from '../track/Track';
 import type { Vehicle } from '../rolling/Vehicle';
+import { AutoCocks } from '../steam/AutoCocks';
 
 /**
  * A shunting driver's hands on an engine: a steady crawl one way or the
@@ -12,7 +13,9 @@ export class ShuntingHands {
     return Math.abs(v) < 0.1 ? 0.1 : 0.3;
   }
   private stalled = 0;
-  constructor(readonly engine: Vehicle) {}
+  constructor(readonly engine: Vehicle) {
+    engine.autoCocks ??= new AutoCocks();
+  }
 
   /** Regulator and reverser for a speed along the engine's front (negative: setting back), or the brake. */
   drive(speed: number, dt: number): void {

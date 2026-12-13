@@ -12,11 +12,13 @@ import { ao } from 'three/addons/tsl/display/GTAONode.js';
  * found from the depth too, so the stones' painted relief doesn't count as
  * shape. It's laid over the picture and fades into the fog with distance,
  * as the fog already hides that detail. See-through things (smoke, halos)
- * write no depth, so they neither cast it nor take it.
+ * write no depth, so they don't cast it; and smoke and steam leave in the
+ * picture's alpha how much shows through them, so what's behind them isn't
+ * shaded on top of them.
  */
 export interface Occlusion {
   render(): void;
-  /** Whether AO is on; off draws the scene straight. */
+  /** Whether AO is on; off draws the scene unshaded. */
   enabled: boolean;
   /** The AO pass itself, for tuning. */
   readonly node: ReturnType<typeof ao>;
@@ -49,10 +51,14 @@ export function createOcclusion(renderer: THREE.WebGPURenderer, scene: THREE.Sce
   tune(OUTSIDE);
 
   const haze = smoothstep(reference('near', 'float', fog), reference('far', 'float', fog).mul(0.6), scenePass.getViewZNode().negate());
-  const shade = mix(occlusion.getTextureNode().r, float(1), haze);
+  const shade = mix(float(1), mix(occlusion.getTextureNode().r, float(1), haze), colour.a);
 
   const pipeline = new THREE.RenderPipeline(renderer);
-  pipeline.outputNode = vec4(colour.rgb.mul(shade), colour.a);
+  pipeline.outputNode = vec4(colour.rgb.mul(shade), float(1));
+
+  // Off, the same picture unshaded: drawn straight to the page, the smoke's alpha would let the page show through.
+  const plain = new THREE.RenderPipeline(renderer);
+  plain.outputNode = vec4(colour.rgb, float(1));
 
   const self: Occlusion = {
     enabled: true,
@@ -60,7 +66,7 @@ export function createOcclusion(renderer: THREE.WebGPURenderer, scene: THREE.Sce
     close: (on) => tune(on ? FOOTPLATE : OUTSIDE),
     render() {
       if (self.enabled) pipeline.render();
-      else renderer.render(scene, camera);
+      else plain.render();
     },
   };
   return self;

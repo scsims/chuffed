@@ -28,6 +28,8 @@ export interface ParticleSpawn {
   drag: number;
   /** Upward acceleration of warm gas, m/s². */
   buoyancy: number;
+  /** The ground under it, if it's low enough to matter: it spreads up from there as it grows, not down through it. */
+  floor?: number;
 }
 
 const WIND = { x: 1.2, y: 0, z: 0.7 }; // m/s, a light westerly
@@ -63,6 +65,7 @@ export class ParticleSystem {
   private readonly rgb: Float32Array;
   private readonly drag: Float32Array;
   private readonly buoyancy: Float32Array;
+  private readonly floor: Float32Array;
   // GPU attributes.
   private readonly posAttr: THREE.InstancedBufferAttribute;
   private readonly sizeAttr: THREE.InstancedBufferAttribute;
@@ -81,6 +84,7 @@ export class ParticleSystem {
     this.rgb = new Float32Array(max * 3);
     this.drag = new Float32Array(max);
     this.buoyancy = new Float32Array(max);
+    this.floor = new Float32Array(max);
 
     this.posAttr = new THREE.InstancedBufferAttribute(new Float32Array(max * 3), 3);
     this.sizeAttr = new THREE.InstancedBufferAttribute(new Float32Array(max), 1);
@@ -89,6 +93,13 @@ export class ParticleSystem {
     for (const a of [this.posAttr, this.sizeAttr, this.colourAttr, this.alphaAttr]) a.setUsage(THREE.DynamicDrawUsage);
 
     const material = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false });
+    // Laid over the picture as usual, but taking from its alpha as much as they hide: what's behind them
+    // isn't to have its ambient occlusion drawn over the smoke (see postprocess.ts).
+    material.blending = THREE.CustomBlending;
+    material.blendSrc = THREE.SrcAlphaFactor;
+    material.blendDst = THREE.OneMinusSrcAlphaFactor;
+    material.blendSrcAlpha = THREE.ZeroFactor;
+    material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
     const disc = softDisc();
     material.positionNode = instancedDynamicBufferAttribute(this.posAttr, 'vec3');
     material.scaleNode = instancedDynamicBufferAttribute(this.sizeAttr, 'float');
@@ -126,6 +137,7 @@ export class ParticleSystem {
     this.rgb[i3 + 2] = s.b;
     this.drag[i] = s.drag;
     this.buoyancy[i] = s.buoyancy;
+    this.floor[i] = s.floor ?? -Infinity;
   }
 
   update(dt: number): void {
@@ -155,10 +167,10 @@ export class ParticleSystem {
       const t = this.age[j]! / this.life[j]!;
       const j3 = j * 3;
       pos[j3] = this.p[j3]!;
-      pos[j3 + 1] = this.p[j3 + 1]!;
       pos[j3 + 2] = this.p[j3 + 2]!;
       // Expands quickly at first, then slowly.
       size[j] = this.size0[j]! + (this.size1[j]! - this.size0[j]!) * Math.sqrt(t);
+      pos[j3 + 1] = Math.max(this.p[j3 + 1]!, this.floor[j]! + 0.42 * size[j]!);
       colour[j3] = this.rgb[j3]!;
       colour[j3 + 1] = this.rgb[j3 + 1]!;
       colour[j3 + 2] = this.rgb[j3 + 2]!;
@@ -180,7 +192,7 @@ export class ParticleSystem {
       arr[i3 + 1] = arr[l3 + 1]!;
       arr[i3 + 2] = arr[l3 + 2]!;
     }
-    for (const arr of [this.age, this.life, this.size0, this.size1, this.alpha0, this.drag, this.buoyancy]) {
+    for (const arr of [this.age, this.life, this.size0, this.size1, this.alpha0, this.drag, this.buoyancy, this.floor]) {
       arr[i] = arr[last]!;
     }
   }

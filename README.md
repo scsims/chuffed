@@ -21,6 +21,11 @@ beside a double-track main line, joined to the Down line at its own
 signal box:
 
 - W/S regulator, A/D reverser (fore/back gear), hold Space for the steam brake
+- . (full stop) opens or shuts the cylinder cocks. Standing, the cylinders cool, and
+  the first steam into them condenses: start away with the cocks open, till
+  the water's blown out and the cylinders are warm, then shut them, or
+  you're wasting steam. Left shut on a cold engine the water knocks in the
+  cylinders, and she loses a good part of her pull till it's gone.
 - 0–3 throw the nearest yard's hand points P0–P3 (refused while a vehicle stands on them)
 - Click points or a signal, out in the world or on the map (P), to work it yourself:
   hand points are thrown, box points and signals moved by their levers, so the
@@ -90,7 +95,8 @@ ambient occlusion (the soft shading where things meet), for a slow machine. On t
 engine can be worked with the mouse alone: drag the regulator, the steam
 brake handle and the damper lever; drag the reverser and blower wheels up
 or down (or use the scroll wheel on them); click the firehole doors, the
-injector valves, the sanding lever and the hand brake; click the fire or
+injector valves, the sanding lever, the cylinder cocks' lever (on the
+floor by the driver) and the hand brake; click the fire or
 the coal to fire a shovelful; and hold the whistle handle down. Drag
 anywhere else to look round. The gauges and the water in the gauge glasses
 show the boiler's state.

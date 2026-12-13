@@ -17,6 +17,8 @@
 export interface WhistleSound {
   /** Open (true) or shut, with the boiler's pressure as a fraction of working pressure. */
   update(open: boolean, pressure: number, gain: number, pan: number, distance: number): void;
+  /** Done with: stop and unplug it all. */
+  dispose(): void;
 }
 
 /** The partials of the bell: [multiple of the note, level, detune cents]. */
@@ -143,6 +145,10 @@ export function createWhistle(ctx: AudioContext, noise: AudioBuffer, destination
       air.frequency.setTargetAtTime(Math.max(1500, 14000 / (1 + distance / 150)), now, 0.1);
       // Far off, the echo is most of it.
       send.gain.setTargetAtTime(0.18 + 0.5 * (1 - gain), now, 0.1);
+    },
+    dispose() {
+      for (const s of [wobble, breathSource, ...oscillators.map((o) => o.osc)]) s.stop();
+      for (const n of [level, air, pan, send, depth]) n.disconnect();
     },
   };
 }

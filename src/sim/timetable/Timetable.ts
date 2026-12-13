@@ -243,6 +243,8 @@ export class Timetable {
     const vehicles = placed.reverse();
     const engine = vehicles.find((v) => v.engine)!;
     engine.autoFireman = new AutoFireman();
+    // Starting from a platform she's been standing there a while.
+    if (t.enters.place) engine.engine!.standIdle();
     const front = vehicles[0]!;
     const frontAt = this.railway.track.move(front.position, front.halfLength).position;
     const calls = stoppingCalls(t);

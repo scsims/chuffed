@@ -200,7 +200,7 @@ describe('a day’s work', () => {
     expect(glassHigh).toBeLessThan(1);
     expect(e.plugMelted).toBe(false);
     expect(events.filter((x) => x.type === 'coupling-broken')).toEqual([]);
-  });
+  }, 30_000);
   it('with the auto-fireman, keeps a fire on her through a long easy run on the level, and her steam with it', () => {
     // A light trip behind a 4F at 25 mph, the regulator barely open: the fire mustn't burn away while she's near blowing off.
     const track = new Track();

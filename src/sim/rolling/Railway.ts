@@ -399,6 +399,7 @@ export class Railway {
     const c = v.controls;
     if (!engine || !c) return 0;
     v.autoFireman?.step(engine, h, c.regulator);
+    v.autoCocks?.step(engine, h, v.wheelSpeed);
     // The cylinders use steam at the rate the wheels turn, slipping or not.
     engine.step(h, v.slipping ? v.wheelSpeed : v.velocity, c.regulator, c.reverser, c.whistle);
     for (const event of engine.drainEvents()) this.pendingEvents.push({ type: 'engine', vehicle: v, event });
