@@ -107,9 +107,9 @@ const HEADWAY = 4 * 60;
  */
 const BY_YARD = 2 * 60;
 /**
- * With the passenger trains as close as they are by day, a goods may find no path quite clear of them
- * at the yards: then the one behind's held at the yard's home a little while it gets inside. The longest
- * such holds it'll try for in turn, s, till there's a path: at first none.
+ * Should a day goods find no path quite clear of the passenger trains at the yards, the one behind's
+ * held at the yard's home a little while it gets inside. The longest such holds it'll try for in turn,
+ * s, till there's a path: at first none, which is nearly always enough.
  */
 const HELD = [-BY_YARD, 0, 2 * 60, 4 * 60, 6 * 60];
 /** And for a day goods with no path even so, at any time of the day, s. */
@@ -588,6 +588,32 @@ function pathGoods(network: Network, base: TimetabledTrain, ctx: PathingContext)
     return r.byYards.every(([p, x]) => free(ctx.downMainUse, p, x, x, CROSSING_CLEAR));
   };
 
+  /** Times away from a refuge, by its yard, that lead nowhere: what's beyond depends on nothing before. */
+  const dead = new Set<string>();
+  /**
+   * Whether it can run on from `upto` yards on to the end, filling in the refuges it waits in. Where it
+   * can't from one yard, whenever it leaves there, it tries leaving the one before later, and so on back.
+   */
+  const search = (t0: number, refuges: Array<number | undefined>, upto: number): boolean => {
+    if (upto > yards) return true;
+    if (ok(t0, refuges, upto) && search(t0, refuges, upto + 1)) return true;
+    // Caught on the way to the next yard: wait in the last one, as long as need be.
+    const j = upto - 1;
+    if (j < 0 || !canLeave[j]) return false;
+    const from = plan(t0, refuges, upto).ready[j]!;
+    for (let d = from; d <= from + REFUGE.longest; d += 120) {
+      const key = `${j} ${d}`;
+      if (dead.has(key)) continue;
+      refuges[j] = d;
+      if (ok(t0, refuges, upto)) {
+        if (search(t0, refuges, upto + 1)) return true;
+        dead.add(key);
+      }
+    }
+    refuges[j] = undefined;
+    return false;
+  };
+
   for (let k = Math.ceil(ctx.from / 240); k * 240 < ctx.within; k++) {
     const t0 = (ctx.preferred + k * 240) % DAY;
     // Not just after midnight: it'd be put in the platform the day before.
@@ -600,26 +626,7 @@ function pathGoods(network: Network, base: TimetabledTrain, ctx: PathingContext)
     const from = t0 + points[0]!.t - 3600;
     near = about.filter(([, first, last]) => last >= from && first <= from + 3600 + span + 3600).map(([o]) => o);
     const refuges: Array<number | undefined> = [];
-    let failed = false;
-    for (let upto = 0; upto <= yards && !failed; upto++) {
-      if (ok(t0, refuges, upto)) continue;
-      // Caught on the way to the next yard: wait in the last one, as long as need be.
-      const j = upto - 1;
-      if (j < 0 || !canLeave[j]) {
-        failed = true;
-        break;
-      }
-      const from = refuges[j] !== undefined ? refuges[j]! + 60 : plan(t0, refuges, upto).ready[j]!;
-      failed = true;
-      for (let d = from; d <= from + REFUGE.longest; d += 120) {
-        refuges[j] = d;
-        if (ok(t0, refuges, upto)) {
-          failed = false;
-          break;
-        }
-      }
-    }
-    if (failed) continue;
+    if (!search(t0, refuges, 0)) continue;
     const r = plan(t0, refuges, yards);
     for (const [p, a, b] of r.inYard) use(ctx.yardUse, p, a, b);
     for (const [p, a, b] of r.onDownMain) use(ctx.downMainUse, p, a, b);

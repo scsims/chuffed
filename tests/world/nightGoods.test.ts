@@ -34,14 +34,14 @@ describe('the night goods', () => {
     }
   });
 
-  it.each([1930, 42, 7, 5])('stand at a yard only between the trains that run by it (seed %i)', (seed) => {
+  it.each([1930, 42, 7, 5, 10, 1066])('and the day’s, stand at a yard only between the trains that run by it (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const { trains } = workingDay(n);
     const chainage = new Map(n.places.filter((p) => !p.branch && p.kind !== 'works').map((p) => [p.id, p.chainage]));
     /** A train's times at the places along the main it's timed at. */
     const marks = (t: (typeof trains)[number]) => t.calls.flatMap((c) => [c.arrive, c.pass, c.depart].flatMap((x) => (x !== undefined && chainage.has(c.place) ? [[chainage.get(c.place)!, x] as const] : [])));
     let stood = 0;
-    for (const g of trains.filter((t) => t.id.startsWith('DG') && (t.enters.time >= 20 * HOUR || t.enters.time < 5 * HOUR))) {
+    for (const g of trains.filter((t) => t.id.startsWith('DG'))) {
       for (const c of g.calls.filter((x) => x.arrive !== undefined && x.depart !== undefined && x.work.some((w) => w.type === 'detach'))) {
         const yard = chainage.get(c.place)!;
         stood++;
@@ -56,6 +56,6 @@ describe('the night goods', () => {
         }
       }
     }
-    expect(stood).toBeGreaterThan(6);
+    expect(stood).toBeGreaterThan(10);
   });
 });
