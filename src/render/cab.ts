@@ -66,7 +66,6 @@ const M = {
   water: mat(0x6f8f96, 0.2, 0.1),
   coal: mat(0x111010, 0.85, 0.2),
   glow: new THREE.MeshBasicMaterial({ color: 0xff8a2a }),
-  lampGlass: new THREE.MeshBasicMaterial({ color: 0xffe2a8 }),
 };
 
 const box = (l: number, h: number, w: number, m: THREE.Material, x = 0, y = 0, z = 0) => {
@@ -299,15 +298,6 @@ export class Cab {
     this.fireLight = new THREE.PointLight(0xff7a2a, 0, 4.5, 2);
     this.fireLight.position.set(BH - 0.35, fireY, 0);
     g.add(this.fireLight);
-    // A gauge lamp, so the dials can be read in a dark cab.
-    const lamp = new THREE.PointLight(0xffd9a0, 0.5, 2.5, 2);
-    lamp.position.set(BH - 0.3, 3.35, 0);
-    g.add(lamp);
-    // Its housing, on a bracket from the spectacle plate: a black box with a reflector and a glass.
-    g.add(box(0.12, 0.1, 0.14, M.iron, BH - 0.24, 3.42, 0), box(0.18, 0.02, 0.02, M.iron, BH - 0.12, 3.47, 0));
-    const lampGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.06).rotateX(Math.PI / 2), M.lampGlass);
-    lampGlass.position.set(BH - 0.24, 3.367, 0);
-    g.add(lampGlass);
 
     // ---- Regulator: a handle pivoted on the backhead, swung to the driver's side to open ----
     const REG_PIVOT = new THREE.Vector3(BH - 0.05, 2.76, -0.2);

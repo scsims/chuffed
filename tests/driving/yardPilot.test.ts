@@ -23,7 +23,8 @@ it('the computer goods puts off at every yard, and the pilots put the wagons awa
   const yards = n.yards.slice(1);
   const pilots = yardPilots(railway, yards.map((y) => y.layout));
   const end = Math.max(...goods.calls.map((c) => c.arrive ?? c.pass ?? c.depart ?? 0)) + 10 * 60;
-  const day = trains.filter((t) => t.id[0] === 'D' && t.enters.time >= goods.enters.time - 15 * 60 && t.enters.time <= end);
+  // (Not the next goods: the pilots would be at work again for that.)
+  const day = trains.filter((t) => t.id[0] === 'D' && (t === goods || t.kind !== 'goods') && t.enters.time >= goods.enters.time - 15 * 60 && t.enters.time <= end);
   timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: day, pilots });
   const rail: RailwayEvent[] = [];
   const signalling: SignallingEvent[] = [];
@@ -121,4 +122,20 @@ it('a pilot that gets stuck is put straight home, and the wagons on a road', () 
   expect(pilot.phase).toBe('home');
   expect(pilot.engine.position.seg).toBe(yard.headshunt);
   for (const w of wagons) expect(yard.roadSegments).toContain(w.position.seg);
+}, 120000);
+
+/** Laid straight on a road, wagons stay coupled, whichever way they face and whatever order they're given in. */
+it.each([1, -1] as const)('wagons put straight on a road stay coupled (facing %i)', (dir) => {
+  const n = generateNetwork(42);
+  const railway = new Railway(n.track);
+  const yard = n.yards[1]!.layout;
+  const pilot = yardPilots(railway, [yard]).get(yard.headshunt)!;
+  const wagons = railway.placeRake({ seg: yard.headshunt, s: dir === 1 ? 30 : 70, dir }, Array.from({ length: 4 }, () => OPEN_WAGON_12T));
+  for (const given of [wagons, [...wagons].reverse()]) {
+    expect(pilot.stable(given)).toBe(true);
+    for (let t = 0; t < 5; t += DT) railway.step(DT);
+    expect(railway.drainEvents().filter((e) => e.type === 'coupling-broken')).toEqual([]);
+    expect(railway.coupledSet(wagons[0]!).length).toBe(4);
+    for (const w of wagons) expect(yard.roadSegments).toContain(w.position.seg);
+  }
 }, 120000);

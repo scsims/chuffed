@@ -29,7 +29,8 @@ import { roadOf, type Place } from './places';
  * (half-hourly in the peaks), expresses through the day (hourly, or only in
  * the peaks and every other hour between), parcels trains early and late,
  * and pick-up goods calling at the yards, each put in a path between the
- * passenger trains where it neither holds one up nor is caught. There are no
+ * passenger trains where it neither holds one up nor is caught; and more of
+ * them through the night, when the line is the goods's. There are no
  * loops to pass in, so each express is put in behind a stopping train far
  * enough that it doesn't catch it before the end of the line. Times are worked out from the
  * distances between places and how fast each kind of train runs, with a
@@ -60,7 +61,11 @@ export interface Pattern {
   express: 'hourly' | 'peaks';
   /** The goods each way, and roughly when each would like to run (hours). */
   goods: number[];
+  /** The night goods each way: the same, from the evening round past midnight to the small hours. */
+  nightGoods: number[];
 }
+
+const DAY = 24 * 3600;
 
 /** The morning and evening peaks: hours whose trains all run half-hourly, and the expresses every hour. */
 const PEAK = (h: number) => (h >= 7 && h <= 9) || (h >= 16 && h <= 19);
@@ -73,7 +78,8 @@ export function planPattern(seed: number): Pattern {
   const express = rng() < 0.6 ? 'hourly' : 'peaks';
   const count = 2 + Math.floor(rng() * 2);
   const goods = Array.from({ length: count }, (_, i) => Math.floor(9 + (i * 11) / count + rng() * 3));
-  return { stoppers, down, up, express, goods };
+  const nightGoods = [20.25, 21.75, 23.25, 0.75, 2.25].map((h) => (h * 60 + Math.floor(rng() * 45)) / 60);
+  return { stoppers, down, up, express, goods, nightGoods };
 }
 
 /** The day: every train, and the engine diagrams that work them. */
@@ -90,31 +96,75 @@ export interface DayOptions {
 }
 
 type Kind = 'stopping' | 'express' | 'parcels' | 'goods';
-const SPEED: Record<Kind, number> = { stopping: 45 * MPH, express: 60 * MPH, parcels: 40 * MPH, goods: 25 * MPH };
+const SPEED: Record<Kind, number> = { stopping: 45 * MPH, express: 60 * MPH, parcels: 40 * MPH, goods: 30 * MPH };
 /** Booked dwell at a station, s (at parcels stations, the time to load the vans; at a yard, to put off the goods's wagons). */
-const DWELL: Record<Kind, number> = { stopping: 60, express: 60, parcels: 180, goods: 8 * 60 };
+const DWELL: Record<Kind, number> = { stopping: 60, express: 60, parcels: 180, goods: 10 * 60 };
 /** Trains on the same line keep at least this far apart at every place, s. */
 const HEADWAY = 4 * 60;
+/**
+ * And at a yard one of them runs by, where the other's a goods calling: it need only be there after
+ * the train ahead's gone by, and off the main before the one behind comes, s.
+ */
+const BY_YARD = 2 * 60;
+/**
+ * With the passenger trains as close as they are by day, a goods may find no path quite clear of them
+ * at the yards: then the one behind's held at the yard's home a little while it gets inside. The longest
+ * such holds it'll try for in turn, s, till there's a path: at first none.
+ */
+const HELD = [-BY_YARD, 0, 2 * 60, 4 * 60, 6 * 60];
+/** And for a day goods with no path even so, at any time of the day, s. */
+const HELD_LONG = [8 * 60, 12 * 60];
+/** A day goods starts within this of the time it would like, s, if it can, or failing that this. */
+const DAY_GOODS_WITHIN = [2.5 * 3600, 5 * 3600];
+/** A night goods within this. */
+const NIGHT_GOODS_WITHIN = 4.5 * 3600;
 /** Goods on the same line start at least this far apart, s. */
 const GOODS_APART = 40 * 60;
 /** Before departure, when a train starting at the terminus is put in the platform, s. */
 const READY_BEFORE = 4 * 60;
-/** Allowance per run between stops for starting and stopping, and recovery on top, as fractions and seconds. */
-const ACCEL = 0.25;
-const DECEL = 0.45;
-const RECOVERY = 0.12;
+/**
+ * Allowances on each run between stops. How fast a train gets away, m/s²,
+ * averaged up to its speed: as the engines manage it with their booked
+ * loads, the last few miles an hour of an express's coming slowly. How
+ * hard it's stopped: gently, as a driver feeling for the platform would.
+ * And recovery on top, as a fraction, for a check or a moment's lost time.
+ */
+const accelTo = (v: number) => (v > 50 * MPH ? 0.1 : 0.15);
+const DECEL = 0.3;
+const RECOVERY = 0.15;
 
 const minute = (t: number) => Math.ceil(t / 60 - 1e-9) * 60;
 
 /** Running time between two places `d` metres apart at `v`, starting and stopping as asked. */
 function runningTime(d: number, v: number, start: boolean, stop: boolean): number {
-  const t = Math.abs(d) / v + (start ? v / (2 * ACCEL) : 0) + (stop ? v / (2 * DECEL) : 0);
+  const t = Math.abs(d) / v + (start ? v / (2 * accelTo(v)) : 0) + (stop ? v / (2 * DECEL) : 0);
   return t * (1 + RECOVERY);
 }
 
 /** The day's trains, worked by their diagrams' engines. */
 export function dayTimetable(network: Network, options: DayOptions = {}): TimetabledTrain[] {
   return workingDay(network, options).trains;
+}
+
+/**
+ * What's to run from `from` for the next day and night, in order: the rest of
+ * today's trains, and after midnight tomorrow's, on times past 24 hours.
+ * Each train once, so a turn can be worked on round midnight.
+ */
+export function trainsFrom(day: TimetabledTrain[], from: GameTime): TimetabledTrain[] {
+  const later = (t: TimetabledTrain, d: number): TimetabledTrain =>
+    d === 0
+      ? t
+      : {
+          ...t,
+          enters: { ...t.enters, time: t.enters.time + d },
+          calls: t.calls.map((c) => {
+            const moved = { ...c };
+            for (const f of ['arrive', 'depart', 'pass'] as const) if (c[f] !== undefined) moved[f] = c[f] + d;
+            return moved;
+          }),
+        };
+  return [-DAY, 0, DAY].flatMap((d) => day.filter((t) => t.enters.time + d >= from && t.enters.time + d < from + DAY).map((t) => later(t, d)));
 }
 
 export function workingDay(network: Network, options: DayOptions = {}): WorkingDay {
@@ -316,7 +366,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
   // The goods's use of each yard (calls and refuges), and of the Down main by Up goods crossing to and from refuges.
   const yardUse: Uses = new Map();
   const downMainUse: Uses = new Map();
-  pattern.goods.forEach((hour, i) => {
+  const runGoods = (hour: number, i: number, night: boolean) => {
     for (const line of ['Down', 'Up'] as const) {
       const n = nth('goods');
       // A Down goods starts beyond the first yard, beside the terminus (it's the home yard, where its train was made up),
@@ -329,22 +379,40 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
           ? calls.map((p, k) => ({ place: p.id, count: 2 + ((n * 5 + k * 3 + i) % 3) }))
           : [{ place: terminus.id, count: yards.reduce((sum, _, k) => sum + 2 + ((n * 5 + k * 3 + i) % 3), 0) }];
       const formation = goodsTrain(n, drops);
-      const preferred = hour * 3600 + (line === 'Down' ? down : up) * 60;
-      const others = trains.filter((t) => lineOf(t) === line).map(passing);
+      const preferred = Math.round(hour * 3600) + (line === 'Down' ? down : up) * 60;
+      let others = trains.filter((t) => lineOf(t) === line).map((t) => withRunBy(passing(t), t, network));
+      // Round midnight: the trains of the day before, and the day after.
+      if (night) others = others.flatMap((o) => [o, ...[-DAY, DAY].map((d) => new Map([...o].map(([k, t]) => [k, t + d] as const)))]);
       const goodsTimes = trains.filter((t) => t.kind === 'goods' && lineOf(t) === line).map((t) => t.enters.time);
       // Where it can, it waits in a yard on the way while faster trains go by.
-      const g = pathGoods(network, add('goods', line, 0, formation, (p) => calls.includes(p), false), {
+      const base = add('goods', line, 0, formation, (p) => calls.includes(p), false);
+      const path = (held: number, within: number, from = 0) => pathGoods(network, base, {
         others,
         down: trains.filter((t) => lineOf(t) === 'Down'),
         preferred,
         goodsTimes,
         yardUse,
         downMainUse,
+        night,
+        held,
+        from,
+        within,
       });
+      let g: TimetabledTrain | null = null;
+      let from = 0;
+      for (const within of night ? [NIGHT_GOODS_WITHIN] : DAY_GOODS_WITHIN) {
+        for (const held of HELD) g ??= path(held, within, from);
+        from = within;
+      }
+      if (!night) for (const held of HELD_LONG) g ??= path(held, DAY_GOODS_WITHIN[0]!);
+      if (!night) g ??= path(HELD_LONG.at(-1)!, DAY, DAY_GOODS_WITHIN[0]!);
       if (g) trains.push(g);
     }
-  });
+  };
+  pattern.goods.forEach((hour, i) => runGoods(hour, i, false));
   planTrips(network, trains, pattern);
+  // The night's, after everything else has its path.
+  pattern.nightGoods.forEach((hour, i) => runGoods(hour, pattern.goods.length + i, true));
   trains.sort((a, b) => a.enters.time - b.enters.time);
   const diagrams = planDiagrams(trains, network);
   return { pattern, trains, diagrams };
@@ -357,19 +425,26 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
  * back over the crossover on to the Up).
  */
 const REFUGE = {
-  Down: { move: 2 * 60, in: 5 * 60, out: 3 * 60 },
+  Down: { move: 60, in: 3 * 60, out: 3 * 60 },
   Up: { move: 2 * 60, in: 9 * 60, out: 6 * 60 },
   longest: 100 * 60,
 };
-/** A Down goods's rear stands this far beyond the disc it sets back by, m; an Up goods's this far short of the Up disc. */
+/** A Down goods's rear stands this far beyond the disc it sets back by, m; an Up goods's this far short of the Up disc:
+ * more than a driver may pull up short of his mark, and the train's slack, or its own van's across the disc and keeps it on. */
 const REFUGE_CLEAR = 15;
-const UP_REFUGE_SHORT = 3;
+const UP_REFUGE_SHORT = 10;
 /** Clear of a Down train by the yard while an Up goods is on the Down main, s: time enough to put the crossover back before its signals come off. */
 const CROSSING_CLEAR = 2 * 60;
 
+/** The last night goods starts by now: after this the morning's trains are about. */
+const NIGHT_GOODS_OVER = 5.5 * 3600;
+/** And the last of the day's. */
+const DAY_GOODS_OVER = 20 * 3600;
+
 /** Time spans, by place. */
 type Uses = Map<string, Array<[number, number]>>;
-const use = (u: Uses, place: string, from: number, to: number) => u.set(place, [...(u.get(place) ?? []), [from, to]]);
+/** (And the same a day either side, for the trains that run round midnight.) */
+const use = (u: Uses, place: string, from: number, to: number) => u.set(place, [...(u.get(place) ?? []), ...[-DAY, 0, DAY].map((d): [number, number] => [from + d, to + d])]);
 /** Whether a span keeps a headway clear of every span at a place. */
 const free = (u: Uses, place: string, from: number, to: number, margin = HEADWAY) => (u.get(place) ?? []).every(([a, b]) => to + margin <= a || from >= b + margin);
 
@@ -395,6 +470,13 @@ interface PathingContext {
   goodsTimes: GameTime[];
   yardUse: Uses;
   downMainUse: Uses;
+  /** A night goods: it may start in the small hours, but not be put off till the day. */
+  night: boolean;
+  /** How long a train behind may be held at a yard while it gets inside (see HELD), s. */
+  held: number;
+  /** How long after the time it would like it may start, s: from, and to. */
+  from: number;
+  within: number;
 }
 
 /**
@@ -439,7 +521,7 @@ function pathGoods(network: Network, base: TimetabledTrain, ctx: PathingContext)
   const downBy = new Map<string, number[]>();
   if (line === 'Up') {
     const chainage = new Map(network.places.map((p) => [p.id, p.chainage]));
-    for (const id of yardIds) downBy.set(id, ctx.down.map((t) => timeAt(t, chainage, chainage.get(id)!)).filter((x): x is number => x !== null));
+    for (const id of yardIds) downBy.set(id, ctx.down.map((t) => timeAt(t, chainage, chainage.get(id)!)).filter((x): x is number => x !== null).flatMap((x) => [x - DAY, x, x + DAY]));
   }
 
   /** For a start at `t0` and refuge departures, up to `upto` yards on: the stretches between refuges, as `passing` maps, and what it does at the yards. */
@@ -496,22 +578,27 @@ function pathGoods(network: Network, base: TimetabledTrain, ctx: PathingContext)
   /** The trains about while it runs from a start time: the only ones it could meet. */
   const span = points.at(-1)!.t - points[0]!.t + REFUGE.longest * yards;
   let near: Array<Map<string, number>> = [];
+  const about = ctx.others.map((o) => [o, Math.min(...o.values()), Math.max(...o.values())] as const);
   const ok = (t0: number, refuges: Array<number | undefined>, upto: number) => {
     const r = plan(t0, refuges, upto);
-    if (!r.legs.every((leg) => near.every((o) => clear(leg, o)))) return false;
+    if (!r.legs.every((leg) => near.every((o) => clear(leg, o, ctx.held)))) return false;
     if (!r.inYard.every(([p, a, b]) => free(ctx.yardUse, p, a, b))) return false;
     // An Up goods crosses the Down main between Down trains; a Down goods doesn't run by while one does.
     if (!r.onDownMain.every(([p, a, b]) => (downBy.get(p) ?? []).every((x) => x + CROSSING_CLEAR <= a || x >= b + CROSSING_CLEAR))) return false;
     return r.byYards.every(([p, x]) => free(ctx.downMainUse, p, x, x, CROSSING_CLEAR));
   };
 
-  for (let k = 0; k < 24 * 15; k++) {
-    const t0 = (ctx.preferred + k * 240) % (24 * 3600);
-    if (t0 < 3 * 3600) continue;
+  for (let k = Math.ceil(ctx.from / 240); k * 240 < ctx.within; k++) {
+    const t0 = (ctx.preferred + k * 240) % DAY;
+    // Not just after midnight: it'd be put in the platform the day before.
+    if (t0 < (ctx.night ? 2 * READY_BEFORE : 3 * 3600)) continue;
+    if (ctx.night && t0 > NIGHT_GOODS_OVER && t0 < 18 * 3600) continue;
+    // A day goods is never put off into the night: there are goods enough then, with clear paths of their own.
+    if (!ctx.night && t0 >= DAY_GOODS_OVER) continue;
     // Goods a fair way apart, so the yards aren't all called on at once.
-    if (ctx.goodsTimes.some((g) => Math.abs(g - t0) < GOODS_APART)) continue;
+    if (ctx.goodsTimes.some((g) => [-DAY, 0, DAY].some((d) => Math.abs(g + d - t0) < GOODS_APART))) continue;
     const from = t0 + points[0]!.t - 3600;
-    near = ctx.others.filter((o) => [...o.values()].some((x) => x >= from && x <= from + 3600 + span + 3600));
+    near = about.filter(([, first, last]) => last >= from && first <= from + 3600 + span + 3600).map(([o]) => o);
     const refuges: Array<number | undefined> = [];
     let failed = false;
     for (let upto = 0; upto <= yards && !failed; upto++) {
@@ -665,8 +752,8 @@ function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern
   const along = network.places.filter((p) => (p.kind === 'station' || p.kind === 'yard') && !p.branch).sort((a, b) => a.chainage - b.chainage);
   const lineOf = (t: TimetabledTrain) => (t.id[0] === 'D' ? 'Down' : 'Up');
   const others = {
-    Down: trains.filter((t) => t.kind !== 'mineral' && lineOf(t) === 'Down').map(passing),
-    Up: trains.filter((t) => t.kind !== 'mineral' && lineOf(t) === 'Up').map(passing),
+    Down: trains.filter((t) => t.kind !== 'mineral' && lineOf(t) === 'Down').map((t) => withRunBy(passing(t), t, network)),
+    Up: trains.filter((t) => t.kind !== 'mineral' && lineOf(t) === 'Up').map((t) => withRunBy(passing(t), t, network)),
   };
   let n = 0;
   network.minerals.forEach((m, i) => {
@@ -772,13 +859,44 @@ function passing(t: TimetabledTrain): Map<string, number> {
   return out;
 }
 
-/** Two trains on the same line (by their passing times) keep their order at every place they both reach, a headway apart. */
-function clear(pa: Map<string, number>, pb: Map<string, number>): boolean {
+/**
+ * A train's passing times with the yards and junctions it runs by added,
+ * between the places it's timed at: a goods stands on the main at a yard,
+ * and has to be inside before the next train comes by there, not at the
+ * next station; and a mineral trip comes off its branch at a junction.
+ */
+function withRunBy(times: Map<string, number>, t: TimetabledTrain, network: Network): Map<string, number> {
+  // Along the main line: not the branches and works, whose chainages are measured up their own lines.
+  const chainage = new Map(network.places.filter((p) => !p.branch && p.kind !== 'works').map((p) => [p.id, p.chainage]));
+  for (const y of network.places) {
+    if ((y.kind !== 'yard' && y.kind !== 'junction') || y.branch || times.has(`${y.id}>`) || times.has(`${y.id}<`)) continue;
+    const at = timeAt(t, chainage, y.chainage);
+    if (at === null) continue;
+    times.set(`${y.id}|>`, at);
+    times.set(`${y.id}|<`, at);
+  }
+  return times;
+}
+
+/**
+ * Two trains on the same line (by their passing times) keep their order at
+ * every place they both reach, a headway apart. Where the second only runs
+ * by a junction the first joins or leaves the line at, or a yard the first, a goods, calls at, it may find the goods still there
+ * and be held by it, for up to `held` s (less than none: it must be gone by that much).
+ */
+function clear(pa: Map<string, number>, pb: Map<string, number>, held = -BY_YARD): boolean {
   let order = 0;
   for (const [place, ta] of pa) {
-    const tb = pb.get(place);
+    const timed = pb.get(place);
+    const tb = timed ?? pb.get(`${place.slice(0, -1)}|${place.slice(-1)}`);
     if (tb === undefined) continue;
     const d = ta - tb;
+    if (timed === undefined) {
+      // The goods ahead: in off the main, or not long after. Behind: not there till the other's gone by.
+      if (order === 0 && Math.abs(d) >= BY_YARD) order = Math.sign(d);
+      else if (!(order < 0 ? d <= held : order > 0 && d >= BY_YARD)) return false;
+      continue;
+    }
     if (Math.abs(d) < HEADWAY) return false;
     const s = Math.sign(d);
     if (order === 0) order = s;

@@ -227,7 +227,10 @@ export class Timetable {
     const pilots = this.options.pilots;
     const stop = r.driver.nextStop;
     if (!pilots || !stop) return;
-    const call = r.record.find((x) => x.call.at === stop.at)?.call;
+    const i = r.record.findIndex((x) => x.call.at === stop.at);
+    // Stood at a yard with its wagons put off, it's the next call that counts: the
+    // pilot, his wagons put away, stays out if it's going inside there, rather than go home first.
+    const call = r.record[r.record[i]?.arrived !== undefined ? i + 1 : i]?.call;
     const refuge = call?.work.find((w) => w.type === 'refuge');
     if (refuge?.type !== 'refuge') return;
     const due = call!.arrive ?? call!.pass ?? call!.depart;

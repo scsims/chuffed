@@ -3,6 +3,8 @@ import { SHOVELFUL, type SteamLocomotive } from './SteamLocomotive';
 
 /** The least fire he lets her have, kg per unit of grate (`grateScale`): about two-thirds of the thinnest he'd fire to. */
 const BED = 75;
+/** He lets fresh coal catch down to this before firing again, kg per unit of grate: a big grate takes more at a time, and burns it faster. */
+const CATCHING = 15;
 
 /**
  * A steady, competent fireman, as an assist for players who only want to
@@ -34,7 +36,7 @@ export class AutoFireman {
     const target = (110 + 150 * Math.min(1, this.demand / engine.grateScale)) * engine.grateScale;
     const holdOff = gauge > set - 4 * PSI || (nearBlowingOff && !working);
     const bed = BED * engine.grateScale;
-    if (this.shovelfulsToGo === 0 && engine.green < 15) {
+    if (this.shovelfulsToGo === 0 && engine.green < CATCHING * engine.grateScale) {
       if (engine.fireMass < target - SHOVELFUL && !holdOff) this.shovelfulsToGo = Math.min(4, Math.ceil((target - engine.fireMass) / SHOVELFUL));
       // Holding off or not, the bed's kept up: a shovelful or two at a time.
       else if (engine.fireMass < bed) this.shovelfulsToGo = Math.min(2, Math.ceil((bed - engine.fireMass) / SHOVELFUL));

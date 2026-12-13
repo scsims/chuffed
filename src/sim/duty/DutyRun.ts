@@ -18,6 +18,8 @@ export interface CallRecord {
   inside?: GameTime;
   /** For a call passed without stopping. */
   passed?: GameTime;
+  /** Stood with the work there done and the train made up: the next move's away. (Buffering up to couple isn't leaving.) */
+  ready?: boolean;
 }
 
 export interface Ticket {
@@ -110,10 +112,14 @@ export class DutyRun {
         if (c.arrived === undefined && speed < 0.1 && there(i)) {
           c.arrived = now;
           if (c.call.depart !== undefined || i === 0) news.push(`At ${c.call.name}`);
-        } else if (c.arrived !== undefined && c.departed === undefined && c.call.depart !== undefined && speed > 0.5 && this.readyToGo(c)) {
-          c.departed = now;
-          const late = Math.round((now - c.call.depart) / 60);
-          news.push(late < 0 ? `Left ${c.call.name} ${-late} min early!` : `Left ${c.call.name}${late > 0 ? `, ${late} late` : ', right time'}`);
+        } else if (c.arrived !== undefined && c.departed === undefined && c.call.depart !== undefined) {
+          if (!this.readyToGo(c)) c.ready = false;
+          else if (speed < 0.1) c.ready = true;
+          if (c.ready && speed > 0.5) {
+            c.departed = now;
+            const late = Math.round((now - c.call.depart) / 60);
+            news.push(late < 0 ? `Left ${c.call.name} ${-late} min early!` : `Left ${c.call.name}${late > 0 ? `, ${late} late` : ', right time'}`);
+          }
         }
       } else if (c.passed === undefined && there(i)) {
         c.passed = now;

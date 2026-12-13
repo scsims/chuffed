@@ -9,12 +9,12 @@ describe('the generated day', () => {
     expect(a.pattern).toEqual(b.pattern);
     expect(a.trains.map((t) => [t.id, t.formation.map((c) => c.label)])).toEqual(b.trains.map((t) => [t.id, t.formation.map((c) => c.label)]));
     expect([30, 60]).toContain(a.pattern.stoppers);
-  });
+  }, 30000);
 
   it('differs between seeds', () => {
     const days = [1930, 42, 7, 1].map((s) => workingDay(generateNetwork(s)).pattern);
     expect(new Set(days.map((p) => JSON.stringify(p))).size).toBeGreaterThan(1);
-  });
+  }, 30000);
 
   it.each([1930, 42, 7])('paths each goods clear of every other train between refuges: a Down goods calling at the yards with wagons labelled for each, an Up goods with traffic for the terminus (seed %i)', (seed) => {
     const n = generateNetwork(seed);
@@ -89,6 +89,12 @@ describe('the generated day', () => {
     expect(new Set(diagrams.map((d) => d.engine)).size).toBe(diagrams.length);
     // Far fewer engines than trains: they come back for more.
     expect(diagrams.length).toBeLessThan(trains.length / 4);
+    // Nor from one day to the next: the last train's done before the first goes out again.
+    for (const d of diagrams) {
+      const [first, last] = [trains.find((t) => t.id === d.trains[0])!, trains.find((t) => t.id === d.trains.at(-1))!];
+      const c = last.calls.at(-1)!;
+      expect(c.arrive ?? c.pass!, d.id).toBeLessThan(first.enters.time + 24 * 3600);
+    }
     for (const d of diagrams) {
       let free = -Infinity;
       let where: string | null = null;

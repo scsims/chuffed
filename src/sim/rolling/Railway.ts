@@ -150,6 +150,7 @@ export class Railway {
       if (centre.blocked) throw new Error('Vehicles run off the end of the line');
       v.position = { ...centre.position };
       v.velocity = 0;
+      v.teleports++;
       prev = v;
       cursor = this.track.move(centre.position, v.halfLength).position;
     }

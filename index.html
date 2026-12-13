@@ -184,15 +184,21 @@
         font-family: Georgia, 'Times New Roman', serif;
         color: #2a1d16;
         max-height: 66%;
-        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
       }
       #splash .duties[hidden] {
         display: none;
       }
+      /* The list scrolls; booking on stays in sight under it. */
       #splash .duties ul {
         list-style: none;
         margin: 0.4em 0;
         padding: 0;
+        align-self: stretch;
+        min-height: 0;
+        overflow-y: auto;
       }
       #splash .duties li label {
         display: grid;
@@ -202,6 +208,14 @@
         border-bottom: 1px dotted #b8a888;
         cursor: pointer;
         font-size: clamp(11px, 1.8vh, 14px);
+      }
+      #splash .duties li.shift {
+        margin-top: 0.6em;
+        font-weight: bold;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        font-size: clamp(10px, 1.6vh, 13px);
+        color: #7a2b1e;
       }
       #splash .duties li label:hover {
         background: #ece0c2;
@@ -420,8 +434,9 @@
             const sheet = document.getElementById('splash-duties');
             const list = document.getElementById('splash-duty-list');
             const book = document.getElementById('splash-book');
+            const heading = (text) => Object.assign(document.createElement('li'), { className: 'shift', textContent: text });
             list.replaceChildren(
-              ...duties.map((d) => {
+              ...duties.flatMap((d, i) => {
                 const li = document.createElement('li');
                 const label = document.createElement('label');
                 const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'duty', value: d.id, checked: d.id === chosen });
@@ -430,7 +445,9 @@
                 const summary = Object.assign(document.createElement('span'), { className: 'summary', textContent: d.summary });
                 label.append(radio, time, title, summary);
                 li.append(label);
-                return li;
+                // The night turns under a heading of their own.
+                const first = duties.some((x) => x.night) && (i === 0 || !!d.night !== !!duties[i - 1].night);
+                return first ? [heading(d.night ? 'Night turns' : 'Day turns'), li] : [li];
               }),
             );
             sheet.hidden = false;

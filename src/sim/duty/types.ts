@@ -35,6 +35,8 @@ export interface Duty {
   /** A line or two for the start screen. */
   summary: string;
   bookOn: GameTime;
+  /** Worked in the dark: listed with the night turns. */
+  night?: boolean;
   /** The engine's label, and for a pilot turn its class. */
   engine: string;
   /** The train worked, with its calls; none for a yard pilot. */

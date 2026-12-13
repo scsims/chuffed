@@ -134,6 +134,47 @@ describe('the signalman', () => {
     expect(t.yard.track.segment(loco.position.seg).name).toBe('Trap siding');
   });
 
+  it('counts a signal passed by the leading end: one standing part-way past it at danger may go on', () => {
+    // As a goods back on its train, the front wagons put off, can stand: its nose just by the home, and the signal put back.
+    for (const [nose, spads] of [[1, 0], [-1, 1]] as const) {
+      const t = setup();
+      const home = t.yard.sites.downHome;
+      const loco = t.railway.addVehicle(JINTY, t.yard.track.move(home, nose - JINTY.lengthOverBuffers / 2).position);
+      t.run(4, { train: [loco], speed: 1.5 });
+      expect(t.spads()).toHaveLength(spads);
+    }
+  });
+
+  it('clears the home again for a train that has passed it and set back behind it', () => {
+    const t = setup();
+    const loco = t.railway.addVehicle(JINTY, t.behind(t.yard.sites.downHome, 200));
+    const drive = (seconds: number, speed: number) => t.run(seconds, { train: [loco], speed });
+    drive(45, 5); // past the home, short of the starter
+    expect(t.state(2)).toBe('normal');
+    expect(t.state(3)).toBe('reverse');
+    drive(10, -5);
+    t.run(0.1, { train: [loco], speed: 0 });
+    expect(t.state(2)).toBe('normal');
+    t.run(40, { train: [loco], speed: 0 });
+    expect(t.state(2)).toBe('reverse');
+    drive(30, 5);
+    expect(t.spads()).toEqual([]);
+  });
+
+  it('puts a signal back after a train that had passed it before and was put straight back in rear of it', () => {
+    const t = setup();
+    const start = t.behind(t.yard.sites.downHome, 100);
+    const loco = t.railway.addVehicle(JINTY, start);
+    for (let k = 0; k < 2; k++) {
+      t.run(40, { train: [loco], speed: 0 });
+      expect(t.state(2)).toBe('reverse');
+      t.run(75, { train: [loco], speed: 5 });
+      expect([t.state(2), t.state(3)]).toEqual(['normal', 'normal']);
+      t.railway.teleport([loco], start);
+    }
+    expect(t.spads()).toEqual([]);
+  });
+
   it('sets the road back into the yard for a train standing on the main', () => {
     const t = setup();
     const { yard, railway } = t;

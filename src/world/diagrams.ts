@@ -28,6 +28,7 @@ export interface Diagram {
 const TURNROUND = 30 * 60;
 /** Beyond the east end, the run on to wherever it's going, turnround, and back, s. */
 const AWAY = 50 * 60;
+const DAY = 24 * 3600;
 
 /** The engine and its tender, at the front of a formation. */
 const engineEnd = (c: ConsistItem) => !!c.spec.traction || c.label.startsWith('LMS tender');
@@ -48,13 +49,17 @@ export function planDiagrams(trains: TimetabledTrain[], network: Network): Diagr
     return c.arrive ?? c.pass ?? c.depart ?? t.enters.time;
   };
 
+  /** When its engine's ready for another, after a train. */
+  const freeAfter = (t: TimetabledTrain): GameTime => lastTime(t) + (endOf(t) === 'east' ? AWAY : TURNROUND);
+  const byId = new Map(trains.map((t) => [t.id, t]));
   const diagrams: Array<Diagram & { set: ConsistItem[]; free: { at: string; from: GameTime } }> = [];
   const used = new Set<string>();
   for (const t of [...trains].sort((a, b) => a.enters.time - b.enters.time)) {
     const at = startOf(t);
-    // The engine that's waited longest there, of the right kind.
+    // The engine that's waited longest there, of the right kind; and back in time for its first train tomorrow, the
+    // same every day, if this one runs past midnight.
     const ready = diagrams
-      .filter((d) => d.free.at === at && d.free.from <= t.enters.time && group(trains.find((x) => x.id === d.trains[0])!) === group(t))
+      .filter((d) => d.free.at === at && d.free.from <= t.enters.time && group(byId.get(d.trains[0]!)!) === group(t) && freeAfter(t) <= byId.get(d.trains[0]!)!.enters.time + DAY)
       .sort((a, b) => a.free.from - b.free.from)[0];
     let d = ready;
     if (!d) {
@@ -75,8 +80,7 @@ export function planDiagrams(trains: TimetabledTrain[], network: Network): Diagr
     // A goods's (or a mineral trip's) wagons are its own: only the engine is the diagram's.
     const set = t.kind === 'goods' || t.kind === 'mineral' ? t.formation.filter((c) => !engineEnd(c)) : [...d.set].reverse();
     t.formation = [...set, ...engineAtFront(d.spec, d.engine)];
-    const end = endOf(t);
-    d.free = { at: end, from: lastTime(t) + (end === 'east' ? AWAY : TURNROUND) };
+    d.free = { at: endOf(t), from: freeAfter(t) };
   }
   return diagrams.map(({ id, engine, spec, trains: ids }) => ({ id, engine, spec, trains: ids }));
 }

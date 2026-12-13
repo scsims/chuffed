@@ -3,6 +3,7 @@ import type { Vehicle } from '../rolling/Vehicle';
 import type { SignalBox, SignalSpec } from '../signalling/SignalBox';
 import type { GameTime, Work } from '../timetable/types';
 import type { TrackPosition } from '../track/Track';
+import { ShuntingHands } from './shunting';
 import type { YardPilot } from './YardPilot';
 
 /**
@@ -312,10 +313,11 @@ export class Refuge {
     const c = this.engine.controls!;
     const v = this.engine.velocity;
     const short = Math.sign(speed) * (speed - v);
-    this.stalled = Math.abs(v) < 0.1 && short > 0.3 ? this.stalled + 1 / 30 : 0;
+    const open = short > ShuntingHands.short(v);
+    this.stalled = Math.abs(v) < 0.1 && open ? this.stalled + 1 / 30 : 0;
     // Full gear and more regulator to get a heavy train on the move.
     c.reverser = Math.sign(speed) * (this.stalled > 0 || Math.abs(v) < 0.5 ? 1 : 0.75);
-    c.regulator = short > 0.3 ? Math.min(1, Math.min(0.5, 0.15 + short * 0.2) + this.stalled * 0.05) : 0;
+    c.regulator = open ? Math.min(1, Math.min(0.5, 0.15 + short * 0.2) + this.stalled * 0.05) : 0;
     c.brake = short < -0.4 ? Math.min(1, 0.3 + Math.abs(v) * 0.3) : 0;
   }
 }

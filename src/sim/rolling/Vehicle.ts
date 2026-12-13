@@ -99,6 +99,8 @@ export class Vehicle {
   handBrakeOn = false;
   /** Total distance moved along the track, m (signed). */
   odometer = 0;
+  /** How many times it's been put straight somewhere else (`Railway.teleport`), not run there. */
+  teleports = 0;
   /**
    * Distance turned by the (driving) wheels' treads, m (signed). Equal to
    * the odometer unless the wheels have slipped or skidded.

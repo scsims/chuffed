@@ -112,7 +112,14 @@ export class Driver {
     this.sign = options.backwards ? -1 : 1;
     this.signals = indexSignals(options.boxes);
     const mass = train.reduce((m, v) => m + v.mass, 0);
-    const force = train.reduce((f, v) => f + (v.spec.vacuumBrakeForce ?? 0) + (v.spec.traction?.brakeForce ?? 0), 0);
+    // Only the vehicles braked from the engine: the vacuum's pipe ends at the first wagon without one, and fitted
+    // vehicles beyond it, about a mixed goods, do nothing.
+    const piped = (v: Vehicle) => v.engine !== null || v.spec.vacuumBrakeForce !== undefined;
+    const at = train.indexOf(engine);
+    let [from, to] = [at, at + 1];
+    while (from > 0 && piped(train[from - 1]!)) from--;
+    while (to < train.length && piped(train[to]!)) to++;
+    const force = train.slice(from, to).reduce((f, v) => f + (v.spec.vacuumBrakeForce ?? 0) + (v.spec.traction?.brakeForce ?? 0), 0);
     this.brakeDecel = force / mass;
     // A loose-coupled goods has only the engine's brakes: plan stops within them, with something in hand.
     this.planDecel = Math.min(PLAN_DECEL, this.brakeDecel * 0.6);
@@ -166,7 +173,8 @@ export class Driver {
   update(dt: number): void {
     const c = this.engine.controls!;
     const speed = this.sign * this.front.velocity;
-    c.reverser = this.sign * Math.min(1, Math.max(0.35, 1 - speed / 20));
+    // Linked up as she gets away, to a short cut-off at speed: any longer and she uses steam faster than she makes it.
+    c.reverser = this.sign * Math.min(1, Math.max(0.2, 1 - speed / 20));
 
     // ---- Standing at a station --------------------------------------------
     if (this.dwell !== null) {
@@ -222,11 +230,13 @@ export class Driver {
     this.stoodAtSignal = 0;
 
     // ---- Driving to the target speed ----------------------------------------
-    if (speed > target + 0.3) {
+    // At the mark and still just moving, he pulls up there: left to the margin, he'd creep on by it.
+    const atMark = room === 0 && speed > 0;
+    if (atMark || speed > target + 0.3) {
       c.regulator = 0;
       const needed = nearest ? (speed * speed / 2 + GRAVITY * fall) / Math.max(room, 0.3) : 0;
       const over = (speed - target) * 0.25;
-      c.brake = Math.min(1, Math.max(needed / this.brakeDecel, over, 0));
+      c.brake = Math.min(1, Math.max(needed / this.brakeDecel, over, atMark ? HOLDING_BRAKE : 0));
       this.status = nearest ? `Braking for ${describe(nearest, stop)}` : 'Braking';
     } else {
       c.brake = Math.max(0, c.brake - dt * 1.5);

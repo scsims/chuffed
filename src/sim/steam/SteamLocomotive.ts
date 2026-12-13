@@ -104,6 +104,8 @@ const AIR_PER_ROOT_DRAUGHT = 1.1;
 /**
  * The fire's figures (air, a good thickness of fire) are for a 16 sq ft
  * grate, the Jinty's; a bigger grate takes proportionally more of both.
+ * So are the blast pipe's: a bigger engine's passes proportionally more
+ * steam for the same draught, and the same back pressure.
  */
 export const REFERENCE_GRATE = 1.486; // m²
 /** Steam an injector consumes per kg of water it delivers. */
@@ -119,7 +121,7 @@ const BOILER_HEAT_LOSS = 25_000;
 const CONDENSATION = 1.2;
 /** Leakage of the steam chest to atmosphere through the cylinders and drain cocks, kg/s per Pa. */
 const CHEST_LEAK = 2e-7;
-/** Exhaust back pressure rises with the square of the flow through the blast pipe, Pa per (kg/s)². */
+/** Exhaust back pressure rises with the square of the flow through the (reference engine's) blast pipe, Pa per (kg/s)². */
 const BACK_PRESSURE = 2.8e4;
 /** The water must stay off the crown; this long uncovered and the lead plug melts, s. */
 const PLUG_MELT_TIME = 8;
@@ -218,7 +220,8 @@ export class SteamLocomotive {
     const height = b.glassBottom + glass * (b.glassTop - b.glassBottom);
     this.waterMass = (b.crownVolume + height * b.waterSurfaceArea) / vf(this.pressure);
     this.energy = this.waterMass * hf(this.pressure);
-    this.burning = initial.burning ?? 160;
+    // The same good thickness on any grate.
+    this.burning = initial.burning ?? 160 * Math.max(1, this.grateScale);
     this.green = initial.green ?? 0;
     this.tankWater = spec.tankCapacity;
     this.bunkerCoal = spec.bunkerCapacity;
@@ -312,7 +315,7 @@ export class SteamLocomotive {
     // ---- Fire --------------------------------------------------------------
     const f = this.fireman;
     const t = this.telemetry;
-    const blast = BLAST.draught * Math.pow(Math.max(t.exhaust, 0) / BLAST.flow, BLAST.exponent);
+    const blast = BLAST.draught * Math.pow(Math.max(t.exhaust, 0) / (BLAST.flow * this.grateScale), BLAST.exponent);
     const blowerOn = gauge > 5 * PSI ? f.blower : 0;
     const alight = this.burning > 1;
     t.draught = (alight ? NATURAL_DRAUGHT : 0) + blowerOn * BLOWER.draught + blast;
@@ -441,7 +444,7 @@ export class SteamLocomotive {
     t.exhaust = demand;
 
     // Indicated mean effective pressure, then force at the rail.
-    const back = ATMOSPHERE + BACK_PRESSURE * demand * demand;
+    const back = ATMOSPHERE + BACK_PRESSURE * (demand / this.grateScale) ** 2;
     let mep = cutoff > 0.01 ? pc * admissionFactor(cutoff, s.clearance) - back : 0;
     mep = Math.max(0, mep);
     if (this.priming) mep *= 0.6;

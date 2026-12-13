@@ -3,11 +3,14 @@ import {
   admissionFactor,
   AutoFireman,
   BRAKE_VAN_20T,
+  Driver,
+  expressTrain,
   FOWLER_4F,
   hf,
   JINTY,
   LBF,
   LONG_TON,
+  MPH,
   OPEN_WAGON_12T,
   pressureFromHf,
   PSI,
@@ -226,5 +229,27 @@ describe('a day’s work', () => {
     expect(thinnest).toBeGreaterThan(60 * e.grateScale);
     expect(lowest).toBeGreaterThan(140 * PSI);
     expect(loco.velocity).toBeGreaterThan(10);
+  }, 120_000);
+  it('with the auto-fireman, a Royal Scot worked hard with an express keeps her fire, and her speed', () => {
+    const track = new Track();
+    startAt(track, 0, 0).straight(48000);
+    const railway = new Railway(track);
+    const formation = expressTrain(0);
+    const rake = railway.placeRake({ seg: 0, s: 20, dir: 1 }, formation.map((c) => [c.spec, c.label] as [typeof c.spec, string]));
+    rake.forEach((v, i) => (v.load = v.spec.capacity * formation[i]!.load));
+    const loco = rake.find((v) => v.engine)!;
+    const e = loco.engine!;
+    loco.autoFireman = new AutoFireman();
+    const driver = new Driver(railway, [...rake].reverse(), { lineSpeed: 60 * MPH, boxes: [], stops: [] });
+    let thinnest = Infinity;
+    const dt = 1 / 30;
+    for (let t = 0; t < 25 * 60; t += dt) {
+      driver.update(dt);
+      railway.step(dt);
+      if (t > 120) thinnest = Math.min(thinnest, e.fireMass);
+      if (t > 8 * 60) expect(loco.velocity).toBeGreaterThan(55 * MPH);
+    }
+    expect(thinnest).toBeGreaterThan(75 * e.grateScale);
+    expect(e.pressureGauge).toBeGreaterThan(80 * PSI);
   }, 120_000);
 });

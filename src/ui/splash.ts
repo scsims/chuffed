@@ -12,7 +12,7 @@ export interface DutyChoice {
 
 interface SplashApi {
   progress(fraction: number, caption?: string): void;
-  choose(duties: Array<{ id: string; time: string; title: string; summary: string }>, chosen: string): Promise<DutyChoice>;
+  choose(duties: Array<{ id: string; time: string; title: string; summary: string; night?: boolean }>, chosen: string): Promise<DutyChoice>;
   ready(): Promise<void>;
 }
 
@@ -37,7 +37,7 @@ export async function stage(fraction: number, caption: string): Promise<void> {
 }
 
 /** Offer today's turns and wait for the player to book on to one. */
-export function chooseDuty(duties: Array<{ id: string; time: string; title: string; summary: string }>, chosen: string): Promise<DutyChoice> {
+export function chooseDuty(duties: Array<{ id: string; time: string; title: string; summary: string; night?: boolean }>, chosen: string): Promise<DutyChoice> {
   return api ? api.choose(duties, chosen) : Promise.resolve({ id: chosen, prepare: false });
 }
 

@@ -68,7 +68,7 @@ import { CountryStreamer } from './render/countryMesh';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, mineralSidingsSpec, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardVehicles } from './world';
+import { Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, mineralSidingsSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -140,7 +140,7 @@ const params = new URLSearchParams(location.search);
 const choice = params.has('duty')
   ? { id: params.get('duty')!, prepare: params.get('prepare') === '1' }
   : await chooseDuty(
-      offered.map((d) => ({ id: d.id, time: railwayTime(d.bookOn), title: d.title, summary: d.summary })),
+      offered.map((d) => ({ id: d.id, time: railwayTime(d.bookOn), title: d.title, summary: d.summary, night: d.night })),
       'pilot',
     );
 let duty = offered.find((d) => d.id === choice.id) ?? offered[0]!;
@@ -562,7 +562,7 @@ const traffic = new Timetable(railway, {
   pilots,
   sidings,
   // The player's engine's other trains in its diagram are left out: she's the player's for the day.
-  trains: day.filter((t) => t.enters.time >= gameClock.time - 5 * 60 && t.id !== duty.train?.id && !t.formation.some((c) => c.label === duty.engine)),
+  trains: trainsFrom(day, gameClock.time - 5 * 60).filter((t) => t.id !== duty.train?.id && !t.formation.some((c) => c.label === duty.engine)),
 });
 
 // ---- The map of the line ------------------------------------------------------
@@ -614,7 +614,9 @@ const WETNESS: Record<RailCondition, number> = { dry: 0, damp: 0.45, wet: 1 };
 /** The time of day, hours, as last shown. */
 let clock = gameClock.hours;
 function setClock(hours: number) {
-  gameClock.time = wrapHours(hours) * 3600;
+  // The nearest such time to now, so that going on past midnight is the next day, and its trains run.
+  const day = Math.round((gameClock.time / 3600 - wrapHours(hours)) / 24);
+  gameClock.time = (wrapHours(hours) + 24 * day) * 3600;
   showTime();
 }
 function showTime() {

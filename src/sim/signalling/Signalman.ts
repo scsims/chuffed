@@ -95,7 +95,7 @@ export class Signalman {
   private readonly replacements: Array<{ lever: number; at: number }> = [];
   /** Vehicles that have passed each signal in its direction and not come back. */
   private readonly beyond = new Map<SignalSpec, Set<Vehicle>>();
-  private readonly seen = new Map<Vehicle, { seg: SegmentId; s: number; dir: Direction; odometer: number }>();
+  private readonly seen = new Map<Vehicle, { seg: SegmentId; s: number; dir: Direction; odometer: number; teleports: number }>();
   private readonly whistling = new Set<Vehicle>();
   private readonly retryAt = new Map<RouteSpec, number>();
   private events: SignallingEvent[] = [];
@@ -191,22 +191,48 @@ export class Signalman {
     }
     for (const v of railway.vehicles) {
       const before = this.seen.get(v);
-      this.seen.set(v, { ...v.position, odometer: v.odometer });
+      this.seen.set(v, { ...v.position, odometer: v.odometer, teleports: v.teleports });
       if (!before) continue;
+      // Put straight somewhere else: past none of them now, as far as he knows, so he minds it when it comes by again.
+      if (before.teleports !== v.teleports) {
+        for (const set of this.beyond.values()) set.delete(v);
+        continue;
+      }
       const moved = v.odometer - before.odometer;
       if (moved === 0) continue;
       const travel = (before.dir * Math.sign(moved)) as Direction;
-      railway.track.walk(before.seg, before.s, travel, Math.abs(moved), (span) => {
-        for (const sig of this.box.signals) {
-          if (sig.at.seg !== span.seg) continue;
-          const s = sig.at.s;
-          const crossed = span.travel === 1 ? s > span.from && s <= span.to : s < span.from && s >= span.to;
-          if (!crossed) continue;
-          if (span.travel === sig.at.dir) this.passed(sig, v);
-          else this.beyond.get(sig)!.delete(v);
-        }
+      // By the end that's foremost the way the signal faces, as its driver goes by: the
+      // leading end passing it, and, going back, the trailing end clear behind it again.
+      this.sweep(before, travel, v.halfLength, Math.abs(moved), (sig, facing) => {
+        if (facing) this.passed(sig, v);
+      });
+      this.sweep(before, travel, -v.halfLength, Math.abs(moved), (sig, facing) => {
+        if (!facing) this.beyond.get(sig)!.delete(v);
       });
     }
+  }
+
+  /** The signals gone by, by a point `offset` m along the way it's going from a place, moving on `distance` m; and whether each faces it. */
+  private sweep(at: { seg: SegmentId; s: number }, travel: Direction, offset: number, distance: number, each: (sig: SignalSpec, facing: boolean) => void): void {
+    const { track } = this.box.railway;
+    const look = (span: { seg: SegmentId; from: number; to: number; travel: Direction }) => {
+      for (const sig of this.box.signals) {
+        if (sig.at.seg !== span.seg) continue;
+        const s = sig.at.s;
+        const crossed = span.travel === 1 ? s > span.from && s <= span.to : s < span.from && s >= span.to;
+        if (crossed) each(sig, span.travel === sig.at.dir);
+      }
+    };
+    const from = at.s + travel * offset;
+    const to = from + travel * distance;
+    const { length } = track.segment(at.seg);
+    // Nearly always all on one segment.
+    if (from >= 0 && from <= length && to >= 0 && to <= length) {
+      look({ seg: at.seg, from, to, travel });
+      return;
+    }
+    const p = track.move({ seg: at.seg, s: at.s, dir: travel }, offset).position;
+    track.walk(p.seg, p.s, p.dir, distance, (span) => void look(span));
   }
 
   private passed(sig: SignalSpec, v: Vehicle): void {
@@ -260,7 +286,11 @@ export class Signalman {
   private watchApproaches(): void {
     for (const route of this.routes) {
       if (route.call === 'whistle') continue;
-      if (this.active.some((a) => a.spec === route)) continue;
+      const set = this.active.find((a) => a.spec === route);
+      if (set) {
+        this.clearAgain(set);
+        continue;
+      }
       if ((this.retryAt.get(route) ?? 0) > this.time) continue;
       const via = route.via;
       const forIt = (v: Vehicle) => describedFor(this.describe(v), via);
@@ -268,6 +298,23 @@ export class Signalman {
       this.retryAt.set(route, this.time + APPROACH_RETRY);
       this.request(route);
     }
+  }
+
+  /**
+   * A train that passed a route's first signal and set back behind it again
+   * (back on to its train, having worked a yard), with the signals beyond
+   * still off for it: the first one off again, or it'd stand there for ever.
+   */
+  private clearAgain(a: ActiveRoute): void {
+    const { entrance, clearAhead } = a.spec;
+    if (!a.used || this.box.lever(entrance).state === 'reverse' || this.tasks.some((t) => t.route === a)) return;
+    if ((this.retryAt.get(a.spec) ?? 0) > this.time) return;
+    if (!this.trainWaitingAt(entrance) || this.pathVehicles(entrance, clearAhead).length > 0) return;
+    if (this.nearestInRear(entrance, STANDING_REACH, (v) => describedFor(this.describe(v), a.spec.via), true) === null) return;
+    this.retryAt.set(a.spec, this.time + APPROACH_RETRY);
+    a.used = false;
+    for (const l of a.spec.levers) this.tasks.push({ lever: l.lever, state: l.state, route: a });
+    this.say(`Setting the road: ${a.spec.name}.`);
   }
 
   // ---- Working the frame -------------------------------------------------

@@ -255,13 +255,17 @@ export class YardPilot {
     this.hands.stand();
   }
 
-  /** Coupled vehicles in their order along the line, from one end. */
+  /** Coupled vehicles in their order along the line, rear first as `teleport` lays them: laid the other way about, their couplings would part. */
   private inOrder(vehicles: Vehicle[]): Vehicle[] {
     if (vehicles.length < 2) return vehicles;
     const set = new Set(vehicles);
     const linked = (v: Vehicle) =>
       (['front', 'rear'] as const).map((e) => this.railway.couplingAt(v, e)).flatMap((c) => (c ? [c.a === v ? c.b : c.a] : [])).filter((o) => set.has(o));
-    const end = vehicles.find((v) => linked(v).length < 2) ?? vehicles[0]!;
+    const behind = (v: Vehicle) => {
+      const c = this.railway.couplingAt(v, 'rear');
+      return c !== undefined && set.has(c.a === v ? c.b : c.a);
+    };
+    const end = vehicles.find((v) => linked(v).length < 2 && !behind(v)) ?? vehicles[0]!;
     const out = [end];
     while (out.length < vehicles.length) {
       const next = linked(out.at(-1)!).find((o) => !out.includes(o));

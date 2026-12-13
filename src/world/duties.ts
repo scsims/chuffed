@@ -1,12 +1,14 @@
-import { PSI, railwayTime, type Duty, type DutyTask, type TimetabledTrain } from '../sim';
+import { PSI, railwayTime, type Duty, type DutyTask, type GameTime, type TimetabledTrain } from '../sim';
 import type { Network } from './network';
 
 /**
  * The turns of duty on offer: the yard pilot at the first yard, and five
  * trains out of the day's timetable: a stopper each way, the Down express
  * the length of the line, a branch train, and the pick-up goods, putting off
- * wagons at every yard on the way. Each can be taken with the engine
- * ready in steam, or found cold to be prepared first.
+ * wagons at every yard on the way. Then the night turns: the yard pilot
+ * again, and the goods that run from the evening to the small hours. Each
+ * can be taken with the engine ready in steam, or found cold to be
+ * prepared first.
  */
 
 /** How long before the booked time a turn starts when the player prepares the engine, s. */
@@ -23,8 +25,12 @@ const TRAIN_TURNS: Array<[string, number]> = [
   ['DE', 13 * 3600 + 15 * 60],
   ['DB', 14 * 3600],
   // The first Down goods of the day.
-  ['DG', 0],
+  ['DG', 6 * 3600],
 ];
+
+/** Night, for the goods turns: dark from start to finish, or nearly. */
+const NIGHT = { from: 20 * 3600, to: 5 * 3600 };
+const atNight = (t: GameTime) => t >= NIGHT.from || t < NIGHT.to;
 
 export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   const home = network.yards[0]!;
@@ -45,9 +51,10 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     destinations: Object.fromEntries([...road3.map((l) => [l, `${yardName}, Road 2`]), ...cattle.map((l) => [l, `${yardName}, Road 3`])]),
   };
 
-  const trains = TRAIN_TURNS.flatMap(([kind, after]) => {
-    const t = day.find((x) => x.id.startsWith(kind) && (x.calls[0]?.depart ?? x.enters.time) >= after);
-    if (!t) return [];
+  const nightPilot: Duty = { ...pilot, id: 'pilot-night', title: `${yardName} night pilot`, summary: `The yard pilot's work in the dark, by the yard lamps. ${pilot.summary}`, bookOn: 22 * 3600, night: true };
+
+  /** A train as a turn; `brief` leaves out how the yards are worked, told once for the day's goods. */
+  const turn = (t: TimetabledTrain, brief = false): Duty => {
     const engine = t.formation.find((c) => c.spec.traction)!;
     const first = t.calls.find((c) => c.depart !== undefined);
     const isRefuge = (c: (typeof t.calls)[number]) => c.work.some((w) => w.type === 'refuge');
@@ -72,8 +79,13 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     // A branch train's route is the signalman's business: he'll set it from the description.
     const junction = t.route === 'branch' ? t.calls.find((c) => c.pass !== undefined) : undefined;
     const via = junction ? ` Over ${junction.name} on to the branch.` : '';
+    const wagons = t.formation.filter((v) => v.for).length;
     const what =
-      t.kind === 'goods'
+      t.kind === 'goods' && !tasks.length
+        ? `${wagons} wagons for ${t.calls.at(-1)!.name}, straight through past the yards.`
+        : t.kind === 'goods' && brief
+          ? `Calls at ${stops.slice(0, -1).join(', ')} and ${stops.at(-1)} to put off ${wagons} wagons, worked as the pick-up goods is by day.${refuges.length ? ` Booked into the yard out of the way at ${refuges.join(' and ')}.` : ''}`
+          : t.kind === 'goods'
         ? `Calls at ${stops.slice(0, -1).join(', ')} and ${stops.at(-1)}, standing on the main short of each yard's points. Uncouple behind the wagons for the yard (next to the engine), draw them forward past the disc, whistle, and set them back into the yard's headshunt (hand points 0). Then whistle at the exit signal, come out on to the main, and set back on to your train.${
             refuges.length
               ? ` Booked into the yard out of the way of faster trains at ${refuges.join(' and ')}: once your train's made up, draw on beyond the points, whistle at the disc, and set the whole train back into the headshunt (hand points 0) till the engine's past the exit signal. Whistle there at your time to come out.`
@@ -95,9 +107,17 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
       tasks,
       destinations,
     };
-    return [duty];
-  });
-  return [pilot, ...trains];
+    return duty;
+  };
+  const trains = TRAIN_TURNS.flatMap(([kind, after]) => day.find((x) => x.id.startsWith(kind) && (x.calls[0]?.depart ?? x.enters.time) >= after) ?? []).map((t) => turn(t));
+  // The night's goods, from the evening round past midnight. An Up goods that waits in a yard on the way goes in over
+  // the crossover and engine first, which the signalman only works for the timetable's own drivers: not offered.
+  const refuges = (t: TimetabledTrain) => t.calls.some((c) => c.work.some((w) => w.type === 'refuge'));
+  const goods = day
+    .filter((t) => t.kind === 'goods' && atNight(t.enters.time) && !(t.id.startsWith('U') && refuges(t)) && !trains.some((d) => d.id === t.id))
+    .sort((a, b) => ((a.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)) - ((b.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)))
+    .map((t) => ({ ...turn(t, true), night: true }));
+  return [pilot, ...trains, nightPilot, ...goods];
 }
 
 /** The turn taken with the engine found cold: book on earlier, and get her ready first. */

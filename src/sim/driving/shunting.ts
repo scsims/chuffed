@@ -7,6 +7,10 @@ import type { Vehicle } from '../rolling/Vehicle';
  * the move.
  */
 export class ShuntingHands {
+  /** How far short of the speed he wants he opens the regulator, m/s: stood still, at any less than the slowest creep, or he'd stand there for ever. */
+  static short(v: number): number {
+    return Math.abs(v) < 0.1 ? 0.1 : 0.3;
+  }
   private stalled = 0;
   constructor(readonly engine: Vehicle) {}
 
@@ -15,9 +19,10 @@ export class ShuntingHands {
     const c = this.engine.controls!;
     const v = this.engine.velocity;
     const short = Math.sign(speed) * (speed - v);
-    this.stalled = Math.abs(v) < 0.1 && short > 0.3 ? this.stalled + dt : 0;
+    const open = short > ShuntingHands.short(v);
+    this.stalled = Math.abs(v) < 0.1 && open ? this.stalled + dt : 0;
     c.reverser = Math.sign(speed) * (this.stalled > 0 || Math.abs(v) < 0.5 ? 1 : 0.75);
-    c.regulator = short > 0.3 ? Math.min(1, Math.min(0.5, 0.15 + short * 0.2) + this.stalled * 0.05) : 0;
+    c.regulator = open ? Math.min(1, Math.min(0.5, 0.15 + short * 0.2) + this.stalled * 0.05) : 0;
     c.brake = short < -0.4 ? Math.min(1, 0.3 + Math.abs(v) * 0.3) : 0;
   }
 
