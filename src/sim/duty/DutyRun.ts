@@ -142,7 +142,7 @@ export class DutyRun {
    */
   private readyToGo(c: CallRecord): boolean {
     const work = this.duty.tasks.every((t, k) => t.call !== c.call.place || this.done[k]);
-    const rear = this.duty.train?.formation[0]?.label;
+    const rear = this.duty.rearFrom?.[c.call.place] ?? this.duty.train?.formation[0]?.label;
     // Setting back into a refuge isn't leaving it: coming out is.
     if (c.call.work.some((w) => w.type === 'refuge') && c.inside === undefined) return false;
     return work && (rear === undefined || this.train.some((v) => v.label === rear));
@@ -165,6 +165,10 @@ export class DutyRun {
           const v = this.railway.vehicles.find((x) => x.label === label);
           return v !== undefined && k.segments.includes(v.position.seg) && (!k.detached || !ours.has(v));
         });
+      }
+      case 'coupled': {
+        const ours = this.train;
+        return k.labels.every((label) => ours.some((v) => v.label === label));
       }
       case 'steam':
         return e.pressureGauge >= k.pressure;

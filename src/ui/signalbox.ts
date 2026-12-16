@@ -33,6 +33,7 @@ export function describeSignallingEvent(e: SignallingEvent): string | null {
     case 'spad':
       return `<span class="warn">SPAD: ${e.vehicle.label} passed ${e.signal.lever} (${e.signal.name}) at danger!</span>`;
     case 'lever':
+    case 'staff':
       return null;
   }
 }

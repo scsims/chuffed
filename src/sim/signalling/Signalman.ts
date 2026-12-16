@@ -37,6 +37,19 @@ export interface RouteSpec {
    * matches a route for the wider one.
    */
   via?: string;
+  /**
+   * The train staff for a single line beyond: 'give', he hands it to the train
+   * the route's for, and won't set it while it's out; 'take', he has it back
+   * from the train coming off.
+   */
+  staff?: 'give' | 'take';
+  /** Not for trains of this description, though it'd take any other: the main past a works's junction, not for the works. */
+  notVia?: string;
+}
+
+/** Whether a route is for a train of this description. */
+function routeFor(route: RouteSpec, description: string | undefined): boolean {
+  return describedFor(description, route.via) && !(route.notVia !== undefined && describedFor(description, route.notVia));
 }
 
 /** Whether a train of this description (none: the main) is one a route is for. */
@@ -49,13 +62,17 @@ export function describedFor(description: string | undefined, via: string | unde
 export interface SignalmanOptions {
   /** The description of the train a vehicle belongs to, if he's been told it. */
   describe?: (v: Vehicle) => string | undefined;
+  /** The single line his train staff is for: 'the Blackhaugh Colliery branch'. */
+  staff?: string;
 }
 
 export type SignallingEvent =
   | { type: 'signalman'; text: string }
   | { type: 'lever'; lever: number; state: LeverState }
   /** A signal passed at danger. */
-  | { type: 'spad'; signal: SignalSpec; vehicle: Vehicle };
+  | { type: 'spad'; signal: SignalSpec; vehicle: Vehicle }
+  /** The train staff handed to a train's engine, or taken back from it. */
+  | { type: 'staff'; given: boolean; line: string; engine: Vehicle };
 
 interface ActiveRoute {
   spec: RouteSpec;
@@ -101,6 +118,10 @@ export class Signalman {
   private events: SignallingEvent[] = [];
 
   private readonly describe: (v: Vehicle) => string | undefined;
+  /** The train staff, if he has a single line: the engine that has it out, or none while it's in the box. */
+  readonly staff: { line: string; with: Vehicle | null } | null;
+  /** Who he last told to wait for it, so he doesn't keep on. */
+  private toldWait: Vehicle | null = null;
 
   constructor(
     readonly box: SignalBox,
@@ -108,6 +129,7 @@ export class Signalman {
     options: SignalmanOptions = {},
   ) {
     this.describe = options.describe ?? (() => undefined);
+    this.staff = options.staff !== undefined ? { line: options.staff, with: null } : null;
     for (const s of box.signals) this.beyond.set(s, new Set());
   }
 
@@ -141,6 +163,12 @@ export class Signalman {
       const off = this.box.lever(route.entrance).state === 'reverse';
       this.say(off ? `You've got the road for ${route.name}.` : `Hold on, I'm setting ${route.name}.`);
       return true;
+    }
+    // Only one train on the single line: the one with the staff.
+    if (route.staff === 'give' && this.staff?.with) {
+      if (this.toldWait !== this.staff.with) this.say(`The staff for ${this.staff.line} is out with ${this.staff.with.label}: wait till it's back.`);
+      this.toldWait = this.staff.with;
+      return false;
     }
     // He looks before he pulls anything, where the points already lie for it: a starter pulled and put back again
     // would fool a driver stood at it.
@@ -245,11 +273,28 @@ export class Signalman {
 
     if (this.box.isOff(sig)) {
       const route = this.active.find((a) => a.spec.entrance === sig.lever);
-      if (route) route.used = true;
+      if (route) {
+        route.used = true;
+        this.passStaff(route.spec, v);
+      }
       this.replacements.push({ lever: sig.lever, at: this.time + REPLACE_AFTER });
     } else if (sig.kind !== 'distant') {
       this.events.push({ type: 'spad', signal: sig, vehicle: v });
       this.say(`${v.label} has passed ${sig.lever} signal at danger! Stop and come to the box.`);
+    }
+  }
+
+  /** A train going on to the single line takes the staff with it; one coming off gives it back. */
+  private passStaff(route: RouteSpec, v: Vehicle): void {
+    if (!this.staff || !route.staff) return;
+    const engine = this.box.railway.coupledSet(v).find((x) => x.engine) ?? v;
+    if (route.staff === 'give' && !this.staff.with) {
+      this.staff.with = engine;
+      this.toldWait = null;
+      this.events.push({ type: 'staff', given: true, line: this.staff.line, engine });
+    } else if (route.staff === 'take' && this.staff.with) {
+      this.events.push({ type: 'staff', given: false, line: this.staff.line, engine: this.staff.with });
+      this.staff.with = null;
     }
   }
 
@@ -272,7 +317,7 @@ export class Signalman {
     const description = this.describe(engine);
     for (const route of this.routes) {
       if (route.call !== 'whistle') continue;
-      if (!describedFor(description, route.via)) continue;
+      if (!routeFor(route, description)) continue;
       const d = this.nearestInRear(route.entrance, route.whistleReach ?? WHISTLE_REACH, (v) => train.has(v), false);
       // A train standing across a signal, partly past it, isn't waiting at it.
       if (d !== null && this.pathVehicles(route.entrance, 2).some((v) => train.has(v))) continue;
@@ -292,8 +337,7 @@ export class Signalman {
         continue;
       }
       if ((this.retryAt.get(route) ?? 0) > this.time) continue;
-      const via = route.via;
-      const forIt = (v: Vehicle) => describedFor(this.describe(v), via);
+      const forIt = (v: Vehicle) => routeFor(route, this.describe(v));
       if (this.nearestInRear(route.entrance, route.call.approach, forIt, true) === null) continue;
       this.retryAt.set(route, this.time + APPROACH_RETRY);
       this.request(route);
@@ -310,7 +354,7 @@ export class Signalman {
     if (!a.used || this.box.lever(entrance).state === 'reverse' || this.tasks.some((t) => t.route === a)) return;
     if ((this.retryAt.get(a.spec) ?? 0) > this.time) return;
     if (!this.trainWaitingAt(entrance) || this.pathVehicles(entrance, clearAhead).length > 0) return;
-    if (this.nearestInRear(entrance, STANDING_REACH, (v) => describedFor(this.describe(v), a.spec.via), true) === null) return;
+    if (this.nearestInRear(entrance, STANDING_REACH, (v) => routeFor(a.spec, this.describe(v)), true) === null) return;
     this.retryAt.set(a.spec, this.time + APPROACH_RETRY);
     a.used = false;
     for (const l of a.spec.levers) this.tasks.push({ lever: l.lever, state: l.state, route: a });

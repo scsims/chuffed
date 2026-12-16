@@ -1,11 +1,14 @@
 import { PSI, railwayTime, type Duty, type DutyTask, type GameTime, type TimetabledTrain } from '../sim';
+import { mineralSidingsSpec } from './dayTimetable';
 import type { Network } from './network';
+import { roadOf } from './places';
 
 /**
  * The turns of duty on offer: the yard pilot at the first yard, and five
  * trains out of the day's timetable: a stopper each way, the Down express
  * the length of the line, a branch train, and the pick-up goods, putting off
- * wagons at every yard on the way. Then the night turns: the yard pilot
+ * wagons at every yard on the way; and two mineral trips, out to a works
+ * with the branch's train staff to swap wagons. Then the night turns: the yard pilot
  * again, and the goods that run from the evening to the small hours. Each
  * can be taken with the engine ready in steam, or found cold to be
  * prepared first.
@@ -109,6 +112,44 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     };
     return duty;
   };
+  /**
+   * A mineral trip as a turn: out with the staff, swap the wagons at the works's exchange sidings by running round,
+   * and back tender first with what was waiting there.
+   */
+  const trip = (t: TimetabledTrain): Duty => {
+    const base = turn(t);
+    const m = network.minerals.find((x) => x.description === t.route)!;
+    const works = network.places.find((p) => p.kind === 'works' && p.branch === m.name)!;
+    const terminus = t.calls[0]!.name;
+    const brought = t.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender')).map((c) => c.label);
+    const waiting = mineralSidingsSpec(network, m).waiting.map((w) => w.label);
+    const wagons = brought.length - 1;
+    const loaded = t.formation.some((c) => c.for && c.load > 0);
+    const engine = t.formation.find((c) => c.spec.traction)!;
+    const x = t.calls.find((c) => c.work.some((w) => w.type === 'exchange'))!;
+    const { west, road3, east } = m.exchange;
+    return {
+      ...base,
+      summary:
+        `${engine.label} (${engine.spec.name}), ${wagons} ${loaded ? 'wagons of coal' : 'empties'} and a van in the platform at ${terminus}. ` +
+        `Out along the main to ${m.junction}, where the signalman hands you the staff for the branch, and up it to ${m.name}: due ${railwayTime(x.arrive!)}. ` +
+        `Stand on Road 1 of the exchange sidings and uncouple behind the engine. Run forward on to the works line clear of the far points, and throw them (${east}, key 3). ` +
+        `Come back along Road 2, with ${road3} normal (key 2) and ${west} reversed (key 1), out on to the single line clear of ${west}. ` +
+        `Then reverse ${road3} (key 2) and go forward into Road 3 on to the ${waiting.length - 1} wagons waiting. ` +
+        `Couple up, and at ${railwayTime(x.depart!)} bring them back to ${terminus} tender first, giving up the staff at the junction.`,
+      tasks: [
+        { text: `Leave your wagons and van on Road 1 at ${m.name}`, check: { type: 'stand', labels: brought, segments: [roadOf(works, 'Road 1').at.seg], detached: true }, call: works.id },
+        { text: `Couple on to the wagons waiting in Road 3`, check: { type: 'coupled', labels: waiting }, call: works.id },
+      ],
+      destinations: Object.fromEntries([...brought.map((l) => [l, `${m.name}, Road 1`]), ...waiting.map((l) => [l, terminus])]),
+      rearFrom: { [works.id]: waiting.at(-1)! },
+    };
+  };
+  // The first trip after six in the morning, and the first after one in the afternoon, to another works if there's one.
+  const trips = day.filter((t) => t.kind === 'mineral');
+  const morning = trips.find((t) => t.calls[0]!.depart! >= 6 * 3600);
+  const afternoon = trips.filter((t) => t.calls[0]!.depart! >= 13 * 3600).sort((a, b) => Number(a.route === morning?.route) - Number(b.route === morning?.route))[0];
+  const tripTurns = [morning, afternoon].flatMap((t) => (t ? [trip(t)] : []));
   const trains = TRAIN_TURNS.flatMap(([kind, after]) => day.find((x) => x.id.startsWith(kind) && (x.calls[0]?.depart ?? x.enters.time) >= after) ?? []).map((t) => turn(t));
   // The night's goods, from the evening round past midnight. An Up goods that waits in a yard on the way goes in over
   // the crossover and engine first, which the signalman only works for the timetable's own drivers: not offered.
@@ -117,7 +158,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     .filter((t) => t.kind === 'goods' && atNight(t.enters.time) && !(t.id.startsWith('U') && refuges(t)) && !trains.some((d) => d.id === t.id))
     .sort((a, b) => ((a.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)) - ((b.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)))
     .map((t) => ({ ...turn(t, true), night: true }));
-  return [pilot, ...trains, nightPilot, ...goods];
+  return [pilot, ...trains, ...tripTurns, nightPilot, ...goods];
 }
 
 /** The turn taken with the engine found cold: book on earlier, and get her ready first. */

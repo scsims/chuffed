@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, MineralSidings, Railway, Timetable, type RailwayEvent, type TimetableEvent } from '../../src/sim';
-import { generateNetwork, mineralSidingsSpec, workingDay } from '../../src/world';
+import { buildJunctionBox, buildYardBox, DutyRun, MineralSidings, Railway, Timetable, type RailwayEvent, type TimetableEvent, type Vehicle } from '../../src/sim';
+import { generateNetwork, mineralSidingsSpec, playerDuties, workingDay } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -39,6 +39,15 @@ describe('the mineral trips', () => {
       ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
       ...n.minerals.map((x) => buildJunctionBox(railway, x.layout, x.junction, { ...describe, branch: x.description })),
     ];
+    const junction = boxes[n.yards.length + n.junctions.length]!.signalman;
+    const intoBranch = junction.routes.find((r) => r.staff === 'give')!;
+    // The player's turn on it, kept as the timetable's driver works it: the jobs are the ones he does.
+    const duty = playerDuties(n, trains).find((d) => d.train?.route === m.description) ?? null;
+    let run: DutyRun | null = null;
+    let engine: Vehicle | null = null;
+    let staffOut = false;
+    let refused = false;
+    const staffEvents: boolean[] = [];
     const spec = mineralSidingsSpec(n, m);
     const sidings = new MineralSidings(railway, spec);
     const waiting = new Set(spec.waiting.map((w) => w.label));
@@ -53,6 +62,15 @@ describe('the mineral trips', () => {
       timetable.update(DT, now, null);
       railway.step(DT);
       for (const b of boxes) b.signalman.update(DT);
+      for (const e of junction.drainEvents()) if (e.type === 'staff') staffEvents.push(e.given);
+      engine ??= railway.vehicles.find((v) => v.label === trip.formation.at(-1)!.label || (v.engine && trip.formation.some((c) => c.label === v.label))) ?? null;
+      if (engine && duty?.train?.id === trip.id) run ??= new DutyRun(railway, duty, engine);
+      run?.update(now);
+      // While the trip's at the works, its engine has the staff, and no other train's let on to the branch.
+      if (timetable.running[0]?.exchange && !staffOut) {
+        staffOut = junction.staff?.with === engine;
+        refused = !junction.request(intoBranch);
+      }
       events.push(...timetable.drainEvents());
       rail.push(...railway.drainEvents());
       const r = timetable.running[0];
@@ -76,9 +94,18 @@ describe('the mineral trips', () => {
     expect(left).toHaveLength(brought.size);
     expect(left.every((v) => n.track.segment(v.position.seg) === n.track.segment(spec.road1))).toBe(true);
     expect(road1).toBe('Road 1');
+    // The staff out with it up the branch, and back from it coming off.
+    expect(staffOut).toBe(true);
+    expect(refused).toBe(true);
+    expect(staffEvents).toEqual([true, false]);
+    expect(junction.staff?.with).toBe(null);
+    // Worked as the player's turn, every job's done and every call made.
+    expect(run).not.toBe(null);
+    expect(run!.done, log).toEqual(run!.duty.tasks.map(() => true));
+    expect(run!.finished, JSON.stringify(run!.calls.map((c) => [c.call.name, c.arrived, c.departed, c.passed]))).toBe(true);
     // And once it's gone, the works has them loaded and waiting in Road 3 for the next.
     timetable.update(30, end + 60, null);
     expect(left.every((v) => v.position.seg === spec.road3Stand.seg)).toBe(true);
     expect(left.filter((v) => v.spec.kind !== 'brake-van').every((v) => Math.abs(v.load - v.spec.capacity * spec.load) < 1e-6)).toBe(true);
-  }, 120_000);
+  }, 400_000);
 });

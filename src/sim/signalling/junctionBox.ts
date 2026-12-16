@@ -100,8 +100,8 @@ export function junctionBoxRoutes(options: { branch?: string; lead?: boolean } =
       call: { approach: 1100 },
       clearAhead: 400,
       releaseAfter: 120,
-      // A trip for a works is on the main till its own junction.
-      ...(works ? {} : { via: 'main' }),
+      // A trip for a works is on the main till its own junction; there, it's for the branch.
+      ...(works ? { notVia: options.branch } : { via: 'main' }),
     },
     {
       name: 'Down main to the branch',
@@ -115,6 +115,8 @@ export function junctionBoxRoutes(options: { branch?: string; lead?: boolean } =
       clearAhead: 400,
       releaseAfter: 120,
       via: options.branch ?? 'branch',
+      // On to a works's single line only with its staff.
+      ...(works ? { staff: 'give' as const } : {}),
     },
     {
       name: 'Branch to the Up main',
@@ -128,6 +130,7 @@ export function junctionBoxRoutes(options: { branch?: string; lead?: boolean } =
       call: { approach: 1000 },
       clearAhead: 300,
       releaseAfter: 160,
+      ...(works ? { staff: 'take' as const } : {}),
     },
     {
       name: 'Up main',
@@ -147,10 +150,12 @@ export function junctionBoxRoutes(options: { branch?: string; lead?: boolean } =
 /**
  * The box and its signalman. For a single lead to a works, `branch` is the
  * description of a train for it: 'main:' and the works's id, so that it's
- * on the main at every other junction.
+ * on the main at every other junction; and the branch is one engine in
+ * steam, the signalman keeping its train staff.
  */
 export function buildJunctionBox(railway: Railway, j: DoubleJunction, name: string, options: SignalmanOptions & { branch?: string } = {}): { box: SignalBox; signalman: Signalman } {
   const box = new SignalBox(railway, junctionBoxSpec(j, name));
   const { branch, ...rest } = options;
-  return { box, signalman: new Signalman(box, junctionBoxRoutes({ ...(branch !== undefined ? { branch } : {}), lead: j.points.lead !== undefined }), rest) };
+  const staff = branch !== undefined ? { staff: 'the branch' } : {};
+  return { box, signalman: new Signalman(box, junctionBoxRoutes({ ...(branch !== undefined ? { branch } : {}), lead: j.points.lead !== undefined }), { ...staff, ...rest }) };
 }

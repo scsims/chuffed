@@ -118,7 +118,7 @@ const junctions = network.junctions.map((j) => ({ name: j.name, layout: j.layout
 const mineralJunctions = network.minerals.map((m) => ({
   name: m.junction,
   layout: m.layout,
-  ...buildJunctionBox(railway, m.layout, m.junction, { describe: (v) => describeTrain(v), branch: m.description }),
+  ...buildJunctionBox(railway, m.layout, m.junction, { describe: (v) => describeTrain(v), branch: m.description, staff: `the ${m.name} branch` }),
 }));
 /** Every box on the line, its signalman, and where it stands. */
 const signalling = [
@@ -170,8 +170,10 @@ if (choice.prepare) {
   engine.standIdle();
 }
 const dutyRun = new DutyRun(railway, duty, loco);
-// A goods turn's guard, in the van at the back once the train's on the railway.
+// A goods turn's or a mineral trip's guard, in the van at the back once the train's on the railway.
 let guard: Guard | null = null;
+/** The branch whose train staff the player's engine carries, if any. */
+let staffFor: string | null = null;
 
 const loaded = (v: Vehicle) => ((v.load = 12 * LONG_TON), v);
 railway
@@ -686,6 +688,8 @@ function describeTrain(v: Vehicle): string | undefined {
   if (traffic.routeOf(v) !== undefined) return traffic.routeOf(v);
   const set = railway.coupledSet(v);
   if (!set.includes(loco) || !duty.train) return undefined;
+  // A mineral trip runs under its works's description, there and back, whatever it's coupled to.
+  if (duty.train.kind === 'mineral') return duty.train.route;
   // Made up when the train's last vehicle is on behind the engine.
   return describeRunning(duty.train.route, set.some((x) => x.label === duty.train!.formation[0]!.label));
 }
@@ -693,6 +697,19 @@ function nearestYard(): Yard {
   const p = railway.bodyPose(loco);
   const d = (y: Yard) => Math.hypot(y.layout.box.x - p.x, y.layout.box.z - p.z);
   return yards.reduce((a, b) => (d(b) < d(a) ? b : a));
+}
+/**
+ * The hand points on the number keys: the nearest yard's ladder, or at a works the exchange sidings' (1 the near
+ * end's, 2 Road 3's, 3 the far end's, 0 the works line's).
+ */
+function handPoints(): string[] {
+  const p = railway.bodyPose(loco);
+  const yard = nearestYard();
+  const works = network.minerals.reduce((a, b) => (Math.hypot(b.works.x - p.x, b.works.z - p.z) < Math.hypot(a.works.x - p.x, a.works.z - p.z) ? b : a));
+  if (Math.hypot(works.works.x - p.x, works.works.z - p.z) > Math.hypot(yard.layout.box.x - p.x, yard.layout.box.z - p.z)) return yard.layout.ladder;
+  const { west, road3, east } = works.exchange;
+  const fan = west.replace(/5$/, '7');
+  return [track.allPoints.some((x) => x.id === fan) ? fan : '', west, road3, east];
 }
 const held = new Set<string>();
 const log: string[] = [];
@@ -891,7 +908,7 @@ window.addEventListener('keydown', (e) => {
       }
       break;
     default: {
-      const id = e.code.startsWith('Digit') ? nearestYard().layout.ladder[Number(e.code.slice(5))] : undefined;
+      const id = e.code.startsWith('Digit') ? handPoints()[Number(e.code.slice(5))] : undefined;
       if (id && !e.repeat) note(workPoints(railway, boxes, id).text);
     }
   }
@@ -953,10 +970,10 @@ function drawHud() {
   const c = loco.controls!;
   const gear =
     c.reverser === 0 ? 'mid gear' : `${c.reverser > 0 ? 'fore' : 'back'} gear ${Math.abs(c.reverser * 100).toFixed(0)}%`;
-  const yard = nearestYard();
   const here = railway.bodyPose(loco);
-  const points = yard.layout.ladder
+  const points = handPoints()
     .map((id, i) => {
+      if (!id) return '';
       const setting = track.points(id).setting;
       const locked = railway.pointsOccupied(id) ? ' 🔒' : '';
       return `<span>[${i}]</span><span>${id}</span><span class="${setting}">${setting}${locked}</span>`;
@@ -965,7 +982,7 @@ function drawHud() {
   const s = selected;
   hud.innerHTML = `
     <h1>Chuffed · ${duty.title} · ${clockText(clock)}${gameClock.rate > 1 ? ` <span class="reverse">×${gameClock.rate}</span>` : ''}</h1>
-    <div><b>${loco.label}</b> ${(Math.abs(loco.velocity) / MPH).toFixed(1)} mph</div>
+    <div><b>${loco.label}</b> ${(Math.abs(loco.velocity) / MPH).toFixed(1)} mph${staffFor ? ` · carrying the staff for ${staffFor}` : ''}</div>
     <div>Next trains: ${traffic.upcoming(2).map((t) => t.name).join(' · ') || 'none till morning'}</div>
     <div>Regulator ${(c.regulator * 100).toFixed(0)}% · ${gear} · brake ${(c.brake * 100).toFixed(0)}%</div>
     <div class="points">${points}</div>
@@ -1093,6 +1110,10 @@ world.renderer.setAnimationLoop(() => {
       y.signalman.update(h);
       for (const e of y.signalman.drainEvents()) {
         if (e.type === 'spad') dutyRun.spad(e.vehicle);
+        if (e.type === 'staff' && e.engine === loco) {
+          staffFor = e.given ? e.line : null;
+          note(`<span class="signalman">${y.box.name}: ${e.given ? `the signalman hands you the staff for ${e.line}` : `you give the signalman back the staff for ${e.line}`}.</span>`);
+        }
         const text = describeSignallingEvent(e);
         if (text) note(text);
       }
@@ -1100,9 +1121,15 @@ world.renderer.setAnimationLoop(() => {
   }
   // The turn: jobs done, calls made, and at the end the ticket.
   for (const text of dutyRun.update(gameClock.time)) note(text);
-  if (!guard && duty.train?.kind === 'goods') {
+  if (!guard && (duty.train?.kind === 'goods' || duty.train?.kind === 'mineral')) {
     const van = railway.vehicles.find((v) => v.label === duty.train!.formation[0]!.label);
     if (van) guard = new Guard(railway, van);
+  }
+  // Coupled on to another train's van (a trip's, at the works): the guard walks along to it and takes his brake off.
+  const otherVan = guard && railway.coupledSet(loco).find((v) => v.spec.kind === 'brake-van' && v !== guard!.van);
+  if (otherVan) {
+    otherVan.handBrakeOn = false;
+    guard = new Guard(railway, otherVan);
   }
   guard?.update();
   if (dutyRun.finished && !ticketShown) showTicket();

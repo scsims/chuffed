@@ -15,11 +15,11 @@ const byHand = (t: TimetabledTrain): TimetabledTrain => ({
 const DT = 1 / 30;
 
 describe('turns of duty', () => {
-  it.each([1930, 42])('offers the yard pilot and five trains from the day, one for the branch and one a goods (seed %i)', (seed) => {
+  it.each([1930, 42])('offers the yard pilot and five trains from the day, one for the branch and one a goods, and two mineral trips (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const duties = playerDuties(n, dayTimetable(n));
     // A Down and an Up stopper, the Down express, and the branch train, from the early afternoon.
-    expect(duties.filter((d) => !d.night).map((d) => d.id.replace(/\d+$/, ''))).toEqual(['pilot', 'DS', 'US', 'DE', 'DB', 'DG']);
+    expect(duties.filter((d) => !d.night).map((d) => d.id.replace(/\d+$/, ''))).toEqual(['pilot', 'DS', 'US', 'DE', 'DB', 'DG', 'MT', 'MT']);
     // Each the first of its kind from its time: within the hour, as every pattern runs stoppers and branch trains at least
     // hourly; the express within two, as some run every other hour between the peaks.
     for (const [d, after, within] of [[duties[1]!, 1315, 100], [duties[2]!, 1315, 100], [duties[3]!, 1315, 200], [duties[4]!, 1400, 100]] as const) {
@@ -31,6 +31,17 @@ describe('turns of duty', () => {
     expect(duties.find((d) => d.id.startsWith('DE'))!.summary).toContain(`${Math.round(n.length / 100) / 10} km`);
     expect(branch.train!.route).toBe('branch');
     expect(branch.summary).toContain(n.junctions[0]!.name);
+    // The trips: a morning and an afternoon, to two works, each to leave its wagons and come away with the ones waiting.
+    const trips = duties.filter((d) => d.train?.kind === 'mineral');
+    expect(trips[0]!.bookOn).toBeLessThan(9 * 3600);
+    expect(trips[1]!.bookOn).toBeGreaterThan(13 * 3600);
+    expect(new Set(trips.map((d) => d.train!.route)).size).toBe(2);
+    for (const d of trips) {
+      expect(d.tasks.map((t) => t.check.type)).toEqual(['stand', 'coupled']);
+      expect(d.summary).toContain('staff');
+      const works = d.train!.calls.find((c) => c.work.some((w) => w.type === 'exchange'))!.place;
+      expect(d.rearFrom?.[works]).toBe((d.tasks[1]!.check as { labels: string[] }).labels.at(-1));
+    }
     for (const d of duties.filter((x) => x.train)) {
       expect(d.train!.crew).toBe('player');
       expect(d.bookOn).toBeLessThanOrEqual(d.train!.enters.time + 60);

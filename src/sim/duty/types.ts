@@ -11,6 +11,8 @@ import type { GameTime, TimetabledTrain } from '../timetable/types';
 export type TaskCheck =
   /** These vehicles all stand on these segments; `detached`: and not coupled to the engine. */
   | { type: 'stand'; labels: string[]; segments: SegmentId[]; detached: boolean }
+  /** These vehicles all coupled on behind the engine. */
+  | { type: 'coupled'; labels: string[] }
   /** Boiler pressure at least this, Pa gauge. */
   | { type: 'steam'; pressure: number }
   /** A fire of at least this many kg on the grate. */
@@ -44,4 +46,10 @@ export interface Duty {
   tasks: DutyTask[];
   /** Where vehicles are to go, by label, shown on their labels: 'Stoneburn Sidings, Road 2'. */
   destinations: Record<string, string>;
+  /**
+   * Where the train leaves a call with another rear vehicle than it started
+   * with (a mineral trip, away from the works with the wagons waiting there):
+   * that vehicle's label, by the call's place.
+   */
+  rearFrom?: Record<string, string>;
 }

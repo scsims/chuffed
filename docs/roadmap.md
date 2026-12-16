@@ -587,6 +587,22 @@ see a few trains a day, and each works has its own small engine.
   - There's no train staff yet: with one trip at a time on a branch, it's
     not needed to keep them apart. It can come with the player's turns on
     the branches (10e).
+- *10e done:* two trips are offered as turns (`playerDuties`): the first
+  after six in the morning and the first after one in the afternoon, to
+  another works where there is one.
+  - The junction's signalman keeps the branch's train staff. He hands it
+    to the train he lets on to the branch, won't let another on while it's
+    out, and has it back from the train coming off. The footplate shows
+    when you're carrying it.
+  - At the works you run round by hand: the exchange sidings' points are on
+    the number keys (1 the near end's, 2 Road 3's, 3 the far end's). The
+    jobs are to leave your wagons and van on Road 1, and to couple on to
+    those waiting in Road 3; the guard walks along to their van and takes
+    its brake off. The turn's train is made up again, for leaving, once
+    that van's on behind.
+  - The main-line route at a works's junction no longer takes the works's
+    own trips (`notVia`), so the signalman doesn't swap between the two
+    routes as one approaches.
 - **Tests:**
   - every branch can be run out and back, meeting the junction's points
     only as the locking allows;
