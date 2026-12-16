@@ -17,6 +17,7 @@ import {
   type TimetabledTrain,
   type TrainKind,
   type Work,
+  type WorksPilotSpec,
 } from '../sim';
 import { planDiagrams, type Diagram } from './diagrams';
 import { mulberry32 } from './random';
@@ -745,6 +746,19 @@ export function mineralSidingsSpec(network: Network, m: NetworkMineral): Mineral
     road3Stand: roadOf(works, 'Road 3').at,
     waiting: [...tripWagons(m, 1000 + i), { spec: BRAKE_VAN_20T, label: `LMS ${731000 + i * 7}` }],
     load: TRIP_LOADS[m.kind].back,
+  };
+}
+
+/** A works's track as its own engine works it. */
+export function worksPilotSpec(network: Network, m: NetworkMineral): WorksPilotSpec {
+  const works = network.places.find((p) => p.kind === 'works' && p.branch === m.name)!;
+  const { west, road3, east } = m.exchange;
+  return {
+    points: { west, road3, east, fan: west.replace(/5$/, '7') },
+    road1: roadOf(works, 'Road 1').at.seg,
+    road3Stand: roadOf(works, 'Road 3').at,
+    siding1Stand: roadOf(works, 'Works siding 1').at,
+    siding2Stand: roadOf(works, 'Works siding 2').at,
   };
 }
 

@@ -16,7 +16,7 @@ function run(e: SteamLocomotive, seconds: number, speed: number, regulator: numb
 const knocked = (events: SteamEvent[]) => events.some((x) => x.type === 'water-in-cylinders');
 
 describe('cylinder cocks', () => {
-  it('finds every class of engine', () => expect(engines.length).toBe(7));
+  it('finds every class of engine', () => expect(engines.length).toBe(8));
 
   it.each(engines.map((s) => [s.name, s] as const))('%s: blows steam only with the cocks and the regulator both open', (_, spec) => {
     const e = make(spec);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, DutyRun, MineralSidings, Railway, Timetable, type RailwayEvent, type TimetableEvent, type Vehicle } from '../../src/sim';
-import { generateNetwork, mineralSidingsSpec, playerDuties, workingDay } from '../../src/world';
+import { buildJunctionBox, buildYardBox, DutyRun, MineralSidings, Railway, Timetable, worksEngine, WorksPilot, type RailwayEvent, type TimetableEvent, type Vehicle } from '../../src/sim';
+import { generateNetwork, mineralSidingsSpec, playerDuties, workingDay, worksPilotSpec } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -26,7 +26,7 @@ describe('the mineral trips', () => {
     }
   });
 
-  it.each([1930, 42])('runs out to the works, swaps its wagons and brings the others back to the terminus (seed %i)', (seed) => {
+  it.each([1930, 42, 7])('runs out to the works, swaps its wagons and brings the others back to the terminus (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const { trains } = workingDay(n);
     const m = n.minerals[0]!;
@@ -103,8 +103,15 @@ describe('the mineral trips', () => {
     expect(run).not.toBe(null);
     expect(run!.done, log).toEqual(run!.duty.tasks.map(() => true));
     expect(run!.finished, JSON.stringify(run!.calls.map((c) => [c.call.name, c.arrived, c.departed, c.passed]))).toBe(true);
-    // And once it's gone, the works has them loaded and waiting in Road 3 for the next.
-    timetable.update(30, end + 60, null);
+    // And once it's gone, the works's engine has them loaded and waiting in Road 3 for the next.
+    const barclay = worksEngine(m.kind, m.name, 1);
+    const pilot = new WorksPilot(railway, worksPilotSpec(n, m), sidings, barclay.spec, barclay.label);
+    for (let t = 0; t < 60 * 60 && pilot.cycles === 0 && pilot.snaps === 0; t += DT) {
+      pilot.update(DT);
+      railway.step(DT);
+    }
+    expect(pilot.cycles).toBe(1);
+    expect(pilot.snaps).toBe(0);
     expect(left.every((v) => v.position.seg === spec.road3Stand.seg)).toBe(true);
     expect(left.filter((v) => v.spec.kind !== 'brake-van').every((v) => Math.abs(v.load - v.spec.capacity * spec.load) < 1e-6)).toBe(true);
   }, 400_000);

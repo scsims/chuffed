@@ -8,6 +8,7 @@ import { Refuge } from '../driving/Refuge';
 import { PutOff } from '../driving/PutOff';
 import { Exchange, type MineralSidings } from '../driving/Exchange';
 import type { YardPilot } from '../driving/YardPilot';
+import type { WorksPilot } from '../driving/WorksPilot';
 import { Guard } from '../driving/Guard';
 import { stoppingCalls, type Call, type GameTime, type TimetabledTrain } from './types';
 
@@ -52,6 +53,8 @@ export interface TimetableOptions {
   pilots?: Map<number, YardPilot>;
   /** The mineral works's exchange sidings, turned round between trips. */
   sidings?: MineralSidings[];
+  /** The works's own engines, each turning its sidings round between trips (instead of its being done at a stroke). */
+  works?: WorksPilot[];
 }
 
 /** Trains appear and vanish only this far from the observer, m: beyond the smog. */
@@ -133,12 +136,14 @@ export class Timetable {
     }
 
     for (const p of this.options.pilots?.values() ?? []) p.update(dt);
+    for (const w of this.options.works ?? []) w.update(dt);
     // Between trips, the works ready what the last left for the next.
     this.sidingsIn -= dt;
     if (this.sidingsIn <= 0) {
       this.sidingsIn = SIDINGS_EVERY;
       for (const s of this.options.sidings ?? []) {
         if (this.running.some((r) => r.train.route === s.spec.description)) continue;
+        if (this.options.works?.some((w) => w.sidings === s)) continue;
         s.turnRound((v) => unseen(this.railway.bodyPose(v)));
       }
     }

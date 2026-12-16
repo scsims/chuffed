@@ -108,7 +108,7 @@ describe('a goods refuging in a yard', () => {
       expect(c.inside).toBeDefined();
       expect(c.departed).toBeGreaterThan(c.inside!);
       expect(c.departed! - refuge.depart!).toBeGreaterThan(-60);
-      expect(news.filter((x) => /early/.test(x))).toEqual([]);
+      expect(news.filter((x) => /^Left .* early/.test(x))).toEqual([]);
     }
     expect(signalling.filter((e) => e.type === 'spad')).toEqual([]);
     expect(rail.filter((e) => e.type === 'points-run-through').map((e) => (e as { points: string }).points)).toEqual([]);

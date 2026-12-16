@@ -587,6 +587,18 @@ see a few trains a day, and each works has its own small engine.
   - There's no train staff yet: with one trip at a time on a branch, it's
     not needed to keep them apart. It can come with the player's turns on
     the branches (10e).
+- *10d done:* each works has its own engine, a Barclay 0-4-0ST in the
+  works's colours (`worksEngine`), standing at the end of works siding 2.
+  Once a trip has gone, leaving its wagons on Road 1 (its van at the near
+  end) and nothing in Road 3, `WorksPilot` turns the sidings round. Pushing
+  and pulling alone can't turn the order round, so it:
+  - runs round the wagons by Road 2, takes the van alone, and sets it back
+    into Road 3, down to the buffers;
+  - takes the wagons up into works siding 1, to be loaded (or emptied) for
+    eight minutes;
+  - sets them back into Road 3 on to the van, and goes home.
+  It waits while any other train is about the works. If a cycle isn't done
+  in 50 minutes, it's finished at a stroke as `MineralSidings` did before.
 - *10e done:* two trips are offered as turns (`playerDuties`): the first
   after six in the morning and the first after one in the afternoon, to
   another works where there is one.

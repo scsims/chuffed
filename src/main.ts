@@ -39,6 +39,8 @@ import {
   RAIL_CONDITION_NAMES,
   RAIL_CONDITIONS,
   MineralSidings,
+  WorksPilot,
+  worksEngine,
   Timetable,
   type RailCondition,
   type RailwayEvent,
@@ -71,7 +73,7 @@ import { CountryStreamer } from './render/countryMesh';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, mineralSidingsSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardVehicles } from './world';
+import { Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, mineralSidingsSpec, worksPilotSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -561,6 +563,12 @@ for (const p of pilots.values()) standing.push(p.engine);
 
 /** Each works's exchange sidings, with the wagons waiting for the day's first trip. */
 const sidings = network.minerals.map((m) => new MineralSidings(railway, mineralSidingsSpec(network, m)));
+/** And each works's own engine, at the end of its works siding 2, to turn them round between trips. */
+const worksEngines = network.minerals.map((m, i) => {
+  const { spec, label } = worksEngine(m.kind, m.name, 1 + ((network.seed + i) % 3));
+  return new WorksPilot(railway, worksPilotSpec(network, m), sidings[i]!, spec, label);
+});
+for (const w of worksEngines) standing.push(w.engine);
 // The pilots and the works's wagons were put on after the stock was drawn: draw them too.
 for (const v of railway.vehicles) if (!views.has(v)) addView(v);
 
@@ -569,6 +577,7 @@ const traffic = new Timetable(railway, {
   boxes,
   pilots,
   sidings,
+  works: worksEngines,
   // The player's engine's other trains in its diagram are left out: she's the player's for the day.
   trains: trainsFrom(day, gameClock.time - 5 * 60).filter((t) => t.id !== duty.train?.id && !t.formation.some((c) => c.label === duty.engine)),
 });
