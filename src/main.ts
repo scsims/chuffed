@@ -49,6 +49,8 @@ import {
   GameClock,
   Lookout,
   DutyRun,
+  lineAhead,
+  travelOf,
   PSI,
   railwayTime,
   yardPilots,
@@ -1002,7 +1004,10 @@ function drawHud() {
   footplate.innerHTML = renderFootplate(loco, railway.railCondition, loco.autoFireman !== null);
   const nearestBox = signalling.reduce((a, b) => (Math.hypot(b.at.x - here.x, b.at.z - here.z) < Math.hypot(a.at.x - here.x, a.at.z - here.z) ? b : a));
   signalboxPanel.innerHTML = renderSignalBox(nearestBox.box, nearestBox.signalman);
-  dutyPanel.innerHTML = renderDuty(dutyRun, gameClock.time);
+  // The road ahead, for the gradients and the distance to the next call.
+  const next = dutyRun.nextCall?.call.at;
+  const ahead = lineAhead(track, loco.position, travelOf(loco), 20_000, next);
+  dutyPanel.innerHTML = renderDuty(dutyRun, gameClock.time, ahead);
 }
 const dutyPanel = document.getElementById('duty')!;
 const ticketPanel = document.getElementById('ticket')!;

@@ -349,6 +349,32 @@ body.panels-hidden #duty {
   color: #1f4a33;
 }
 
+#duty .pace {
+  margin-bottom: 4px;
+}
+
+#duty table.later {
+  border-collapse: collapse;
+  margin: 2px 0 4px;
+  color: #4a3b2c;
+}
+
+#duty table.later td {
+  padding: 0 6px 0 0;
+}
+
+#duty .profile svg {
+  display: block;
+  margin-top: 4px;
+  background: rgba(107, 90, 60, 0.08);
+}
+
+#duty .profile polyline {
+  fill: none;
+  stroke: #2a1d16;
+  stroke-width: 1.5;
+}
+
 #duty ul {
   margin: 4px 0 0;
   padding-left: 1.2em;

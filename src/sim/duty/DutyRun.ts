@@ -123,6 +123,8 @@ export class DutyRun {
         }
       } else if (c.passed === undefined && there(i)) {
         c.passed = now;
+        const late = Math.round((now - c.call.pass!) / 60);
+        news.push(`Passed ${c.call.name}${late > 0 ? `, ${late} late` : late < 0 ? `, ${-late} early` : ', right time'}`);
       }
     }
 

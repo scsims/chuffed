@@ -34,3 +34,4 @@ export * from './timetable/types';
 export * from './timetable/Timetable';
 export * from './duty/types';
 export * from './duty/DutyRun';
+export * from './duty/lineAhead';
