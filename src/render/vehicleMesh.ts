@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { float, Fn, materialColor, materialEmissive, materialReference, materialRoughness, min, mix, mx_noise_float, normalWorld, positionLocal, positionWorld, smoothstep, vec3, vec4 } from 'three/tsl';
-import { FOOT, INCH, type Railway, type Vehicle, type VehicleEnd, type VehicleSpec } from '../sim';
+import { BARCLAY_0_4_0ST, FOOT, INCH, parseWorksEngine, type Railway, type Vehicle, type VehicleEnd, type VehicleSpec } from '../sim';
 import { RAIL_TOP } from './trackMesh';
 import { glowAtNight, haloSprite, lampLight, OIL } from './lighting';
 import { tenderPlate } from './cabFinish';
@@ -18,6 +18,8 @@ import {
   wagonSide,
   type EngineLining,
   type ParcelsVan,
+  worksLivery,
+  worksTankSide,
 } from './livery';
 import { BOILER_TILE, boilerNormal, normalMap, planksNormal, PLATE_TILE, plateNormal, scaleBoxUVs, scaleCylinderUVs, scaleShapeUVs, wagonSideNormal } from './surfaceDetail';
 
@@ -134,6 +136,19 @@ const CRIMSON_PAINT: Paint = {
   plate: withNormals(mat(0x5a1614, 0.45, 0.15), plateNormal(), 0.8),
   boiler: withNormals(mat(0x5a1614, 0.4, 0.2), boilerNormal(), 1),
 };
+/** A works engine's paint, one per colour: plating and clothing with the same rivets and bands as the railway's. */
+const worksPaints = new Map<number, Paint>();
+function worksPaint(colour: number): Paint {
+  let p = worksPaints.get(colour);
+  if (!p) {
+    p = {
+      plate: withNormals(mat(colour, 0.5, 0.15), plateNormal(), 0.8),
+      boiler: withNormals(mat(colour, 0.45, 0.2), boilerNormal(), 1),
+    };
+    worksPaints.set(colour, p);
+  }
+  return p;
+}
 /** The paint the engine being built is in: the engine-building parts take their plating and clothing from it. */
 let paint: Paint = BLACK_PAINT;
 function inPaint<T>(p: Paint, build: () => T): T {
@@ -384,6 +399,8 @@ const crankPin = (side: number, angle: number) => {
 interface OutsideMotion {
   y: number;
   conRod: number;
+  /** The axle the connecting rods drive, if not the middle coupled one (an 0-4-0's rear axle). */
+  main?: number;
 }
 
 /** Coupling rods (and, on an engine with outside cylinders, connecting rods) that follow the cranks round. */
@@ -400,7 +417,7 @@ function motion(body: THREE.Group, coupled: number[], radius: number, outside: O
   });
 
   // Outside cylinders: a connecting rod from the crosshead to the middle coupled axle.
-  const main = [...coupled].sort((a, b) => a - b)[Math.floor(coupled.length / 2)]!;
+  const main = outside?.main ?? [...coupled].sort((a, b) => a - b)[Math.floor(coupled.length / 2)]!;
   const conRods = outside
     ? [-1, 1].map((side) => {
         const rod = box(outside.conRod, 0.13, 0.05, MATERIALS.rod, 0, 0, side * (rodZ + 0.1));
@@ -441,6 +458,10 @@ function outsideMotion(spec: VehicleSpec, coupled: number[]): OutsideMotion | nu
     if (!d.cylinders.outside) return null;
     const main = [...coupled].sort((a, b) => a - b)[Math.floor(coupled.length / 2)]!;
     return { y: d.cylinders.y, conRod: d.cylinders.x - 1.05 - main };
+  }
+  if (isWorksEngine(spec)) {
+    const main = Math.min(...coupled);
+    return { y: WORKS.cylinder.y, conRod: WORKS.cylinder.x - WORKS.cylinder.length / 2 - 0.62 - main, main };
   }
   return spec.kind === 'tank-engine' && isBigEngine(spec) ? { y: CYLINDER_Y, conRod: CON_ROD } : null;
 }
@@ -803,6 +824,8 @@ function drainPipes(g: THREE.Group, spec: VehicleSpec): void {
 
 /** A big engine (over 12 m) is drawn as the 2-6-4T, a small one as the Jinty. */
 const isBigEngine = (spec: VehicleSpec) => spec.lengthOverBuffers > 12;
+/** The works's own engine, the Barclay saddle tank. */
+const isWorksEngine = (spec: VehicleSpec) => spec.name === BARCLAY_0_4_0ST.name;
 
 export function engineFittings(spec: VehicleSpec): EngineFittings {
   const d = TENDER_ENGINES[spec.name];
@@ -815,6 +838,17 @@ export function engineFittings(spec: VehicleSpec): EngineFittings {
       // On the tender, its back: no column fills it from beside the engine.
       filler: { x: -spec.lengthOverBuffers / 2 - tender + 1, y: spec.tender ? TENDER_SHAPES[tenderStyle(spec.tender)].sideTop + 0.1 : 3.0, z: 0.4 },
       cocks: drainCocks(d.cylinders, spec.traction!.steam.cylinders),
+    };
+  }
+  if (isWorksEngine(spec)) {
+    const w = WORKS;
+    return {
+      chimney: { x: w.chimney.x, y: w.boiler.y + w.smokebox.r + w.chimney.height },
+      safetyValves: { x: w.cab.front + 0.3, y: w.tank.top + 0.3 },
+      whistle: { x: w.cab.front + 0.12, y: w.cab.eaves + 0.1 },
+      // The saddle tank's filler, on top at the front.
+      filler: { x: w.tank.front - 0.35, y: w.tank.top + 0.05, z: 0 },
+      cocks: drainCocks({ x: w.cylinder.x, y: w.cylinder.y, r: w.cylinder.r, outside: true }, 2),
     };
   }
   return isBigEngine(spec)
@@ -1354,6 +1388,7 @@ function passengerTank(v: Vehicle): THREE.Group {
  * the footplate is built in (`JINTY_CAB`).
  */
 function tankEngine(v: Vehicle): THREE.Group {
+  if (isWorksEngine(v.spec)) return worksEngine(v);
   if (isBigEngine(v.spec)) return passengerTank(v);
   const g = new THREE.Group();
   const L = v.spec.lengthOverBuffers;
@@ -1389,6 +1424,115 @@ function tankEngine(v: Vehicle): THREE.Group {
   drainPipes(g, v.spec);
   buffers(g, v.halfLength);
   return g;
+}
+
+// ---- The works's engine ------------------------------------------------------------
+//
+// An Andrew Barclay 0-4-0 saddle tank: a short boiler with the tank slung
+// over it like a saddle, sides hanging down past its middle; a smokebox
+// and a tall chimney ahead, a dome on the tank, the safety valves on the
+// firebox in front of the cab, and outside cylinders low down at the front
+// driving the rear wheels. A small cab with round spectacles over the
+// tank, and a bunker behind. Painted and lettered in the works's colours.
+
+const WORKS = {
+  plateY: 1.12,
+  boiler: { y: 1.9, r: 0.6 },
+  smokebox: { x: 2.2, length: 0.85, r: 0.66 },
+  chimney: { x: 2.25, height: 0.98, r: 0.19 },
+  /** The saddle tank: across ±halfWidth, sides from `bottom` to `shoulder`, rising in a curve to `top`; from the cab to `front`. */
+  tank: { front: 1.74, halfWidth: 1.0, bottom: 1.5, shoulder: 2.12, top: 2.78 },
+  cylinder: { x: 2.35, y: 0.7, r: 0.23, length: 0.8 },
+  bunker: { back: -2.98, top: 2.25, halfWidth: 1.05 },
+  cab: {
+    front: -0.95,
+    back: -2.6,
+    halfWidth: 1.2,
+    floor: 1.12,
+    eaves: 3.3,
+    lookout: { z: 0.62, y: 2.95, r: 0.17 },
+    rise: 0.2,
+    opening: { x0: 0.15, x1: 1.25, y0: 2.07, y1: 3.15 },
+    backSheet: 2.3,
+  } as CabSpec,
+};
+
+/** The saddle tank's cross-section, across (x) and up (y). */
+function saddleSection(): THREE.Shape {
+  const t = WORKS.tank;
+  const s = new THREE.Shape();
+  s.moveTo(-t.halfWidth, t.bottom);
+  s.lineTo(t.halfWidth, t.bottom);
+  s.lineTo(t.halfWidth, t.shoulder);
+  // Over the top: half an ellipse from shoulder to shoulder.
+  const rise = t.top - t.shoulder;
+  for (let i = 1; i < 24; i++) {
+    const a = (Math.PI * i) / 24;
+    s.lineTo(t.halfWidth * Math.cos(a), t.shoulder + rise * Math.sin(a));
+  }
+  s.lineTo(-t.halfWidth, t.shoulder);
+  s.closePath();
+  return s;
+}
+
+function worksEngine(v: Vehicle): THREE.Group {
+  const works = parseWorksEngine(v.label);
+  const livery = worksLivery(works?.kind ?? 'colliery', works?.works ?? v.label);
+  return inPaint(worksPaint(livery.body), () => {
+    const g = new THREE.Group();
+    const w = WORKS;
+    const c = w.cab;
+    const half = v.spec.lengthOverBuffers / 2;
+    const frame = 2 * (half - BUFFER_LENGTH);
+    const black = MATERIALS.black;
+    // Frames inside the wheels, deep at this size, and the running plate over them.
+    g.add(box(frame, 0.45, 1.1, black, 0, 0.84, 0));
+    runningPlate(g, -frame / 2, frame / 2, w.plateY, 1.2, [[-1.9, w.plateY]]);
+    // Boiler and firebox under the tank; the barrel shows below it.
+    g.add(boilerX(w.boiler.r, w.tank.front - c.front, (w.tank.front + c.front) / 2, w.boiler.y));
+    smokebox(g, w.smokebox.x, w.smokebox.length, w.boiler.y, w.smokebox.r, w.plateY);
+    g.add(chimney(w.chimney.x, w.boiler.y + w.smokebox.r - 0.02, w.chimney.height, w.chimney.r));
+    // The saddle tank, its ends flat.
+    const t = w.tank;
+    const length = t.front - c.front - 0.02;
+    const geometry = scaleShapeUVs(new THREE.ExtrudeGeometry(saddleSection(), { depth: length, bevelEnabled: false, curveSegments: 8 }), PLATE_TILE);
+    geometry.rotateY(-Math.PI / 2);
+    const tank = new THREE.Mesh(geometry, paint.plate);
+    tank.position.x = c.front + 0.02 + length;
+    g.add(tank);
+    // The filler on top at the front, the dome amidships, the safety valves on the firebox ahead of the cab.
+    g.add(turned([[0.2, 0], [0.2, 0.1], [0.22, 0.12], [0, 0.13]], MATERIALS.black, t.front - 0.35, t.top - 0.04, 0, 14));
+    g.add(dome((c.front + t.front) / 2 + 0.15, t.top - 0.05, 0.3, 0.42));
+    popValves(g, c.front + 0.3, t.top - 0.1);
+    whistle(g, c.front + 0.12, t.top - 0.05, c.eaves + 0.25);
+    // Handrails along the tank sides.
+    for (const side of [-1, 1]) g.add(cylinderX(0.016, length - 0.3, MATERIALS.rod, (c.front + t.front) / 2, t.shoulder + 0.08, side * (t.halfWidth + 0.06), 8));
+    // Outside cylinders, low at the front, with their slide bars back towards the leading wheels.
+    const cyl = w.cylinder;
+    for (const side of [-1, 1]) {
+      g.add(cylinderX(cyl.r, cyl.length, paint.plate, cyl.x, cyl.y, side * 1.02, 20));
+      for (const end of [-1, 1]) g.add(cylinderX(cyl.r + 0.025, 0.05, MATERIALS.ironwork, cyl.x + end * (cyl.length / 2 - 0.02), cyl.y, side * 1.02, 20));
+      for (const dy of [-0.1, 0.1]) g.add(box(0.85, 0.04, 0.05, MATERIALS.rod, cyl.x - cyl.length / 2 - 0.42, cyl.y + dy, side * 1.0));
+    }
+    drainPipes(g, v.spec);
+    // The cab, the backhead inside, and the bunker behind.
+    g.add(cabShell(c));
+    g.add(box(0.1, t.top - c.floor - 0.4, 1.2, MATERIALS.ironwork, c.front - 0.06, (t.top + c.floor) / 2 - 0.2, 0));
+    bunker(g, c.back, w.bunker.back, c.floor, w.bunker.top, w.bunker.halfWidth);
+    // Her works's name and number on the tank sides.
+    const panel = { x0: c.front + 0.2, x1: t.front - 0.2, y0: t.bottom + 0.04, y1: t.shoulder - 0.02 };
+    decal(
+      g,
+      () => worksTankSide(works?.works ?? v.label, works?.number ?? 1, panel.x1 - panel.x0, panel.y1 - panel.y0, livery),
+      panel.x1 - panel.x0,
+      panel.y1 - panel.y0,
+      (panel.x0 + panel.x1) / 2,
+      (panel.y0 + panel.y1) / 2,
+      t.halfWidth + 0.006,
+    );
+    buffers(g, half);
+    return g;
+  });
 }
 
 // ---- Tender engines ---------------------------------------------------------------
@@ -1537,6 +1681,7 @@ const designOf = (spec: VehicleSpec) => TENDER_ENGINES[spec.name] ?? TENDER_ENGI
  */
 export function footplateOf(spec: VehicleSpec): CabSpec {
   if (spec.kind === 'tender-engine') return designOf(spec).cab;
+  if (isWorksEngine(spec)) return WORKS.cab;
   return isBigEngine(spec) ? FOWLER_4P_CAB : JINTY_SHELL;
 }
 

@@ -7,6 +7,7 @@ export * from './track/layouts/doubleJunction';
 export * from './rolling/Vehicle';
 export * from './rolling/stock';
 export * from './rolling/consists';
+export * from './rolling/industrial';
 export * from './rolling/Railway';
 export * from './rolling/adhesion';
 export * from './rolling/water';

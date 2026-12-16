@@ -426,3 +426,70 @@ export function coachLettering(label: string, length: number, height: number, do
   for (const u of doors) letter(ctx, '3', u * w, h * 0.66, h * 0.1, w * 0.03, sx, GOLD, GOLD_SHADE, 'Georgia, serif');
   return texture(canvas);
 }
+
+/** The kinds of works that keep an engine (as `IndustrialOwner` in the simulation). */
+export type WorksKindName = 'colliery' | 'powerStation' | 'brickworks' | 'quarry';
+
+/**
+ * A works engine's paint: the body colour (for the materials), the lining
+ * round the tank's panel and the colours of the letters and their shading.
+ */
+export interface WorksLivery {
+  body: number;
+  lining: string;
+  letters: string;
+  shade: string;
+}
+
+/**
+ * The colours each kind of works chose from: the collieries in deep greens,
+ * maroon or lined black, the corporation power stations in a brighter green
+ * or blue, the brickworks in a red to hide their own dust, the quarries in
+ * green or grey. Each works keeps to one, the same every time.
+ */
+const WORKS_LIVERIES: Record<WorksKindName, WorksLivery[]> = {
+  colliery: [
+    { body: 0x1e3a24, lining: '#a3271c', letters: '#d8b45a', shade: '#2a1410' },
+    { body: 0x4a1b17, lining: '#d8b45a', letters: '#e6d6a0', shade: '#1d0d0b' },
+    { body: 0x161514, lining: '#a3271c', letters: '#d9c38a', shade: '#5a1a12' },
+  ],
+  powerStation: [
+    { body: 0x2f5a30, lining: '#141414', letters: '#ece4cc', shade: '#141414' },
+    { body: 0x22364e, lining: '#d9d2c0', letters: '#e8e0c8', shade: '#0e1622' },
+  ],
+  brickworks: [
+    { body: 0x6c2a1b, lining: '#141414', letters: '#e3cf8a', shade: '#1a0c08' },
+    { body: 0x26402a, lining: '#c8b070', letters: '#e3cf8a', shade: '#10180f' },
+  ],
+  quarry: [
+    { body: 0x35502f, lining: '#d8b45a', letters: '#e3cf8a', shade: '#141a10' },
+    { body: 0x3a4652, lining: '#a3271c', letters: '#ece4cc', shade: '#141a20' },
+  ],
+};
+
+/** The livery of the works named `works`, of kind `kind`. */
+export function worksLivery(kind: WorksKindName, works: string): WorksLivery {
+  const list = WORKS_LIVERIES[kind];
+  return list[hash(works) % list.length]!;
+}
+
+/**
+ * A works engine's saddle tank side, `length` by `height` metres: a lined
+ * panel with the works's name across it in shaded serif letters and the
+ * engine's number beneath, "HOLLINWOOD COLLIERY" over "No. 2".
+ */
+export function worksTankSide(works: string, number: number, length: number, height: number, l: WorksLivery): THREE.CanvasTexture {
+  const ppm = 256;
+  const w = Math.round(length * ppm);
+  const h = Math.round(height * ppm);
+  const [canvas, ctx] = canvasOf(w, h);
+  const inset = 0.05 * ppm;
+  ctx.strokeStyle = l.lining;
+  ctx.lineWidth = 0.025 * ppm;
+  ctx.beginPath();
+  ctx.roundRect(inset, inset, w - 2 * inset, h - 2 * inset, 0.1 * ppm);
+  ctx.stroke();
+  letter(ctx, works.toUpperCase(), w / 2, h * 0.36, h * 0.27, w * 0.86, 1, l.letters, l.shade, 'Georgia, serif');
+  letter(ctx, `No. ${number}`, w / 2, h * 0.72, h * 0.24, w * 0.4, 1, l.letters, l.shade, 'Georgia, serif');
+  return texture(canvas);
+}

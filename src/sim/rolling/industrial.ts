@@ -1,0 +1,90 @@
+import { FOOT, GALLON, INCH, LONG_TON, PSI } from '../units';
+import type { VehicleSpec } from './Vehicle';
+
+/**
+ * The works's own engine: a small industrial saddle tank, as the
+ * collieries, power stations, brickworks and quarries bought by the dozen
+ * to shunt their sidings and work wagons to and from the railway's
+ * exchange sidings. Each works painted its engines in its own colours and
+ * lettered its name on the tank.
+ */
+
+const ft = (feet: number, inches = 0) => feet * FOOT + inches * INCH;
+
+/** The kinds of works with a mineral branch (as `WorksKind` in src/world). */
+export type IndustrialOwner = 'colliery' | 'powerStation' | 'brickworks' | 'quarry';
+
+/** How a works of each kind is named: "Hollinwood Colliery". */
+const SUFFIX: Record<IndustrialOwner, string> = { colliery: 'Colliery', powerStation: 'Power Station', brickworks: 'Brickworks', quarry: 'Quarry' };
+
+/**
+ * Andrew Barclay 14 in 0-4-0ST, Kilmarnock's standard industrial shunter:
+ * 3 ft 5 in wheels on a 5 ft 6 in wheelbase, two outside 14 × 22 in
+ * cylinders, 160 psi, a 9 sq ft grate, 800 gallons in the saddle tank and
+ * 15 cwt of coal in a small bunker behind the cab; about 26½ tons in
+ * working order, all of it on the coupled wheels. 14,300 lbf at 85%: as
+ * strong at a walk as a much bigger engine, but short of breath.
+ */
+export const BARCLAY_0_4_0ST: VehicleSpec = {
+  kind: 'tank-engine',
+  name: 'Barclay 14 in 0-4-0ST',
+  lengthOverBuffers: ft(23, 1),
+  axleOffsets: [ft(2, 9) + 0.05, -ft(2, 9) + 0.05],
+  wheelDiameter: ft(3, 5),
+  tareMass: 26.5 * LONG_TON,
+  capacity: 0,
+  rotationalMassFactor: 0.12,
+  rollingResistance: 0.009,
+  handBrakeForce: 22_000,
+  // Three-link couplings: she works with wagons, never a train of coaches.
+  couplingSlack: ft(0, 6),
+  traction: {
+    // A small brass bell whistle, shrill: heard all over the works.
+    whistle: { note: 1040, kind: 'bell' },
+    ratedTractiveEffort: 14_300,
+    // A steam brake on the four wheels, and no vacuum ejector.
+    brakeForce: 0.13 * 26.5 * LONG_TON * 9.81,
+    sandCapacity: 100,
+    steam: {
+      workingPressure: 160 * PSI,
+      grateArea: 9 * FOOT * FOOT,
+      cylinders: 2,
+      bore: ft(0, 14),
+      stroke: ft(0, 22),
+      clearance: 0.09,
+      maxCutoff: 0.8,
+      regulatorArea: 0.0013,
+      steamChestVolume: 0.05,
+      mechanicalEfficiency: 0.86,
+      boiler: { crownVolume: 1.4, waterSurfaceArea: 1.7, glassBottom: 0.08, glassTop: 0.38 },
+      tankCapacity: 800 * GALLON,
+      bunkerCapacity: 0.75 * LONG_TON,
+      injectorDelivery: 0.8,
+      adhesiveMass: 26.5 * LONG_TON,
+    },
+  },
+};
+
+/** A works's name with its kind: "Hollinwood" or "Hollinwood Colliery" → "Hollinwood Colliery". */
+export function worksName(kind: IndustrialOwner, name: string): string {
+  const suffix = SUFFIX[kind];
+  return name.trim().endsWith(suffix) ? name.trim() : `${name.trim()} ${suffix}`;
+}
+
+/**
+ * The engine a works keeps, and its label, "Hollinwood Colliery No. 2":
+ * the renderer letters the name and number on the saddle tank and paints
+ * her in the works's colours, chosen from the label.
+ */
+export function worksEngine(kind: IndustrialOwner, name: string, number: number): { spec: VehicleSpec; label: string } {
+  return { spec: BARCLAY_0_4_0ST, label: `${worksName(kind, name)} No. ${number}` };
+}
+
+/** A works engine's label taken apart: the works, its kind and the engine's number; null for any other label. */
+export function parseWorksEngine(label: string): { works: string; kind: IndustrialOwner; number: number } | null {
+  const m = /^(.*) No\. (\d+)$/.exec(label);
+  if (!m) return null;
+  const works = m[1]!;
+  const kind = (Object.keys(SUFFIX) as IndustrialOwner[]).find((k) => works.endsWith(SUFFIX[k]));
+  return kind ? { works, kind, number: Number(m[2]) } : null;
+}
