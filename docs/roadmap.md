@@ -692,6 +692,19 @@ traffic it really would:
   - The yard pilot never goes in: he sets P4 for Road 4.
   - Still to do: a computer goods or pilot working the siding; the works's
     own wall and gate.
+- *11b, third part, done:* a level crossing short of each yard
+  (`LevelCrossing`, `CROSSING`), so carts and lorries can reach it from
+  either side of the line.
+  - The road crosses both mains on timber decking, between four white gates
+    with red targets. The crossing keeper (`CrossingKeepers`) shuts the gates
+    against the road when a train on either main comes within 650 m and is
+    heading for the crossing, or is on it. He opens them again once it has
+    gone by.
+  - The yard's lane leaves the road through the yard's gate, then runs on to
+    the cart road and over the weighbridge; the weigh office stands beside
+    the road. The railway's fence stops at the gate posts and runs along the
+    kerb to the yard's gate.
+  - The town is kept off the road, and the road stops short of a canal.
 - **Tests:** no turn or timetabled goods carries traffic its ends wouldn't
   send or take; each yard kind is laid out and worked without a stuck move.
 

@@ -34,8 +34,8 @@ export const STAITHE_BAY = 4.5;
 export const STAITHES = { z0: 15.3, z1: 17.8, back: 1.1, sides: 1.7 } as const;
 /** Carts stand clear of the staithes, out on the cart road. */
 export const CART_Z = { open: [17.8, 18.6], byStaithes: [19.0, 19.6] } as const;
-/** The weighbridge and its office, at the cart road's gate. */
-export const WEIGHBRIDGE = { x0: 13, x1: 20, z0: 17.2, z1: 20.2, office: { x0: 4, x1: 10, z0: 17, z1: 20.6 } } as const;
+/** The weighbridge, in the cart road near where the lane comes in from the level crossing, and its office beside the road. */
+export const WEIGHBRIDGE = { x0: 13, x1: 20, z0: 17.2, z1: 20.2, office: { x0: 12.5, x1: 19, z0: 21.4, z1: 24.6 } } as const;
 
 export function yardDressing(kind: YardKind): YardDressing {
   switch (kind) {

@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { SmallYard } from '../sim';
-import { CART_Z, PLATFORM_HEIGHT, STAITHE_BAY, STAITHES, WEIGHBRIDGE, type Material, type Terminus, type YardDressing } from '../world';
+import { CART_Z, CROSSING_DECK, CROSSING_RAMP, crossingToWorld, PLATFORM_HEIGHT, TRACK_SPACING, STAITHE_BAY, STAITHES, WEIGHBRIDGE, type LevelCrossing, type Material, type Terminus, type YardDressing } from '../world';
 import { FACADES, facadeMaterial, MeshBuilder, type V3 } from './cityMesh';
 import { createLamps, GASLIGHT, glowAtNight, OIL, type Lamp } from './lighting';
 
@@ -19,6 +19,8 @@ import { createLamps, GASLIGHT, glowAtNight, OIL, type Lamp } from './lighting';
  *   in a country yard;
  * - the rest of a yard, as its kind has it (`yardDressing`): coal staithes,
  *   the weighbridge and its office, a yard crane, a cattle dock and pens;
+ * - the level crossings short of the yards: the road over the line on
+ *   timber decking, and the four gates that swing across it;
  * - the signal boxes.
  */
 
@@ -43,7 +45,9 @@ type Key =
   | 'boxGlass'
   | 'pane'
   | 'ridge'
-  | 'white';
+  | 'white'
+  | 'red'
+  | 'setts';
 
 /** Brick walls are textured with the city's facades: one tile per bay and storey. */
 const FACADE_OF: Partial<Record<Key, { material: Material; windows: boolean }>> = {
@@ -246,6 +250,8 @@ function material(k: Key): THREE.Material {
       pane: [0x1b1e21, 0.3, 0.2],
       ridge: [0x6a3428, 0.9, 0],
       white: [0xd8d4c8, 0.8, 0],
+      red: [0x9c2018, 0.6, 0],
+      setts: [0x4e4b46, 0.95, 0],
     };
     const [color, roughness, metalness] = plain[k]!;
     m = new THREE.MeshStandardMaterial({ color, roughness, metalness, vertexColors: true, side: THREE.DoubleSide });
@@ -732,21 +738,22 @@ export function createYardDressingMesh(frame: SmallYard['frame'], d: YardDressin
     }
   }
 
-  // The weighbridge at the cart road's gate: its iron table, and the weigh office with its window on to it.
+  // The weighbridge, where the lane from the level crossing comes in to the cart road: its iron table, and the weigh office with its window on to it.
   {
     const { x0, x1, z0, z1, office: o } = WEIGHBRIDGE;
     p.box('iron', [(x0 + x1) / 2, 0.03, Z((z0 + z1) / 2)], [x1 - x0, 0.06, z1 - z0]);
     p.box('coping', [(x0 + x1) / 2, 0.04, Z((z0 + z1) / 2)], [x1 - x0 + 0.5, 0.05, z1 - z0 + 0.5]);
     const H = 2.7;
-    p.wall('sootyPlain', [o.x1, Z(o.z0)], [o.x1, Z(o.z1)], 0, H, 0.3, [{ u0: 1.0, u1: 2.4, v0: 1.0, v1: 2.1 }]);
+    // Its window and door on to the road, looking over the table.
+    p.wall('sootyPlain', [o.x0, Z(o.z0)], [o.x1, Z(o.z0)], 0, H, 0.3, [{ u0: 1.0, u1: 2.6, v0: 1.0, v1: 2.1 }, { u0: 4.2, u1: 5.2, v0: 0, v1: 2.1 }]);
+    p.wall('sootyPlain', [o.x0, Z(o.z1)], [o.x1, Z(o.z1)], 0, H, 0.3, [{ u0: 2.4, u1: 3.6, v0: 1.0, v1: 2.1 }]);
     p.wall('sootyPlain', [o.x0, Z(o.z0)], [o.x0, Z(o.z1)], 0, H, 0.3);
-    p.wall('sootyPlain', [o.x0, Z(o.z0)], [o.x1, Z(o.z0)], 0, H, 0.3, [{ u0: 2.2, u1: 3.2, v0: 0, v1: 2.1 }]);
-    p.wall('sootyPlain', [o.x0, Z(o.z1)], [o.x1, Z(o.z1)], 0, H, 0.3, [{ u0: 2.0, u1: 3.6, v0: 1.0, v1: 2.1 }]);
+    p.wall('sootyPlain', [o.x1, Z(o.z0)], [o.x1, Z(o.z1)], 0, H, 0.3);
     p.b('slate').quad([o.x0 - 0.3, H + 1.0, Z((o.z0 + o.z1) / 2)], [o.x1 + 0.3, H + 1.0, Z((o.z0 + o.z1) / 2)], [o.x1 + 0.3, H - 0.1, Z(o.z0 - 0.3)], [o.x0 - 0.3, H - 0.1, Z(o.z0 - 0.3)], [0, 0, 1, 1], 1);
     p.b('slate').quad([o.x0 - 0.3, H + 1.0, Z((o.z0 + o.z1) / 2)], [o.x1 + 0.3, H + 1.0, Z((o.z0 + o.z1) / 2)], [o.x1 + 0.3, H - 0.1, Z(o.z1 + 0.3)], [o.x0 - 0.3, H - 0.1, Z(o.z1 + 0.3)], [0, 0, 1, 1], 1);
-    p.box('pane', [o.x1 + 0.16, 1.55, Z(o.z0 + 1.7)], [0.04, 1.1, 1.4]);
+    p.box('pane', [o.x0 + 1.8, 1.55, Z(o.z0 - 0.16)], [1.6, 1.1, 0.04]);
     p.box('sootyPlain', [o.x0 + 1.0, H + 1.2, Z((o.z0 + o.z1) / 2)], [0.5, 1.0, 0.5]);
-    p.lantern([o.x1 + 0.45, 2.6, Z(o.z0 + 1.7)], 0.05, 5);
+    p.lantern([o.x0 + 4.7, 2.6, Z(o.z0 - 0.45)], 0.05, 5);
   }
 
   // A yard crane on its stone base, between Road 4 and the cart road: an iron post, a timber jib over the road,
@@ -871,13 +878,129 @@ export function createYardLamps(frame: SmallYard['frame'], dressing: YardDressin
   };
   // None over the trap siding, which angles across this row from T6.
   for (let x = -95; x <= 320; x += YARD_LAMP.spacing) if (x < 150 || x > 215) post(x, -6.75);
-  for (let x = 20; x <= 262; x += YARD_LAMP.spacing) {
+  // Along the far side of the cart road, from the lane in at the yard's end.
+  for (let x = -85; x <= 262; x += YARD_LAMP.spacing) {
     if (dressing.goodsShed === 'large' && x > GOODS_SHED.x0 - 6 && x < GOODS_SHED.x1 + 6) continue;
     if (dressing.worksCrossing && x > dressing.worksCrossing[0] && x < dressing.worksCrossing[1]) continue;
     post(x, 21.6);
   }
   p.build(group);
   return group;
+}
+
+// ---- Level crossings -------------------------------------------------------------
+
+/** A crossing's gates, hung from their posts: swing them between shut across the road and shut across the line. */
+export interface CrossingGates {
+  group: THREE.Group;
+  /** 0: shut across the road, for a train; 1: across the line, the road open. */
+  swing(open: number): void;
+}
+
+/**
+ * The road over the line at a level crossing, and its lane into the yard:
+ * setts, climbing to rail level over the tracks on timber decking laid along
+ * the rails, flangeways left beside each rail. The gates are apart, to swing.
+ */
+export function createLevelCrossing(c: LevelCrossing, ground: (x: number, z: number) => number, canals: Array<{ path: Array<{ x: number; z: number }>; width: number }> = []): THREE.Group {
+  const group = placed(c, `${c.name}`);
+  const p = new Parts();
+  const Z = (v: number) => -v;
+  const W = 2 * c.gate;
+  const RAIL_TOP = 0.32;
+  const DECK = RAIL_TOP - 0.02;
+  const TRACK_HALF = TRACK_SPACING / 2;
+  const rails = [-TRACK_HALF, TRACK_HALF].flatMap((t) => [t - 0.7175, t + 0.7175]);
+  const deckTo = TRACK_HALF + CROSSING_DECK;
+  /** The road's height at v across the line, at u along it. */
+  const lie = (u: number, v: number) => {
+    const w = crossingToWorld(c, u, v);
+    const g = ground(w.x, w.z) - c.y + 0.06;
+    const a = Math.abs(v);
+    if (a <= deckTo) return DECK;
+    if (a >= deckTo + CROSSING_RAMP) return g;
+    const k = (a - deckTo) / CROSSING_RAMP;
+    return DECK + (g - DECK) * k;
+  };
+  // The decking: baulks along the rails, clear of each rail by a flangeway.
+  for (let v = -deckTo; v < deckTo - 0.01; v += 0.3) {
+    const mid = v + 0.15;
+    if (rails.some((r) => Math.abs(mid - r) < 0.2)) continue;
+    p.box('timber', [0, DECK - 0.06, Z(mid)], [W, 0.12, 0.27]);
+  }
+  // The road each side, out to where it meets the town's streets, or stops short of a canal's towpath.
+  const wet = (v: number) => {
+    const w = crossingToWorld(c, 0, v);
+    return canals.some((k) => k.path.some((q) => Math.hypot(q.x - w.x, q.z - w.z) < k.width / 2 + 6 + c.gate));
+  };
+  for (const side of [1, -1]) {
+    let reach = c.reach;
+    for (let v = deckTo + CROSSING_RAMP; v < c.reach; v += 3) if (wet(side * v)) { reach = v - 3; break; }
+    const across: number[] = [];
+    for (let v = deckTo; v < reach; v += v < deckTo + CROSSING_RAMP ? CROSSING_RAMP / 3 : 3) across.push(v);
+    across.push(reach);
+    for (let i = 0; i + 1 < across.length; i++) {
+      const v0 = side * across[i]!;
+      const v1 = side * across[i + 1]!;
+      p.bar('setts', [0, lie(0, v0) - 0.05, Z(v0)], [0, lie(0, v1) - 0.05, Z(v1)], W, 0.1);
+    }
+  }
+  // The yard's lane, off the kerb on the yard side and in to the cart road.
+  for (let u = c.gate - 0.3; u < c.lane.to; u += 3) {
+    const u1 = Math.min(c.lane.to, u + 3);
+    p.bar('setts', [u, lie(u, c.lane.v) - 0.05, Z(c.lane.v)], [u1, lie(u1, c.lane.v) - 0.05, Z(c.lane.v)], 0.1, c.lane.width);
+  }
+  // The gate posts, at the corners, just off the road.
+  for (const su of [1, -1]) for (const sv of [1, -1]) {
+    const y = lie(su * c.gate, sv * c.gate);
+    p.box('white', [su * (c.gate + 0.18), y + 0.9, Z(sv * c.gate)], [0.3, 2.3, 0.3]);
+    p.box('white', [su * (c.gate + 0.18), y + 2.1, Z(sv * c.gate)], [0.38, 0.1, 0.38]);
+  }
+  p.build(group);
+  return group;
+}
+
+/** The four gates of a crossing, each hung at its corner: swing() moves them all. */
+export function createCrossingGates(c: LevelCrossing, ground: (x: number, z: number) => number): CrossingGates {
+  const group = placed(c, `${c.name} gates`);
+  const L = c.gate;
+  const leaves: Array<{ pivot: THREE.Group; road: number; turn: number }> = [];
+  for (const su of [1, -1]) for (const sv of [1, -1]) {
+    const pivot = new THREE.Group();
+    const w = crossingToWorld(c, su * L, sv * L);
+    pivot.position.set(su * L, Math.max(0.12, ground(w.x, w.z) - c.y + 0.12), sv * -L);
+    const p = new Parts();
+    // Stiles at each end, three rails, a brace up from the hinge's foot, and pales between: painted white,
+    // with the red target in the middle, both faces.
+    p.box('white', [0.05, 0.7, 0], [0.1, 1.4, 0.1]);
+    p.box('white', [L - 0.1, 0.65, 0], [0.08, 1.3, 0.08]);
+    for (const y of [0.15, 0.75, 1.32]) p.box('white', [L / 2, y, 0], [L - 0.1, y > 1 ? 0.12 : 0.09, 0.08]);
+    p.bar('white', [0.12, 0.15, 0], [L - 0.2, 1.3, 0], 0.08, 0.07);
+    for (let x = 0.3; x < L - 0.2; x += 0.22) p.box('white', [x, 0.73, 0], [0.04, 1.15, 0.03]);
+    for (const face of [-1, 1]) {
+      const disc = new THREE.CylinderGeometry(0.32, 0.32, 0.02, 20).rotateX(Math.PI / 2);
+      p.b('red').add(disc, new THREE.Matrix4().makeTranslation(L / 2, 0.78, face * 0.06), 1);
+      disc.dispose();
+    }
+    p.build(pivot);
+    group.add(pivot);
+    // Shut across the road, it points along the fence line towards the road's middle; across the line, along the kerb towards the line's.
+    const road = Math.atan2(0, -su);
+    const rail = Math.atan2(-sv, 0);
+    let turn = rail - road;
+    while (turn > Math.PI) turn -= 2 * Math.PI;
+    while (turn < -Math.PI) turn += 2 * Math.PI;
+    leaves.push({ pivot, road, turn });
+  }
+  const swing = (open: number) => {
+    for (const l of leaves) {
+      l.pivot.rotation.y = l.road + l.turn * open;
+      l.pivot.updateMatrix();
+    }
+    group.updateMatrixWorld(true);
+  };
+  swing(1);
+  return { group, swing };
 }
 
 // ---- Signal boxes ------------------------------------------------------------------

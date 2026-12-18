@@ -16,6 +16,7 @@ import {
   Track,
   TrackCursor,
   YARD_LENGTH_BEFORE_TOE,
+  YARD_ROAD_SPACING,
   UP_SIGNAL_OFFSETS,
   YARD_TURNOUT,
   yardSignals,
@@ -36,6 +37,7 @@ import { CUTTING_HALF_WIDTH, LineFrame, planCountry, planHills, Terrain, type Cu
 import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
 import { planWorks, type WorksKind, type WorksSite } from './works';
 import { planPrivateWorks, PRIVATE_WORKS_NAME, type PrivateWorks } from './yardKinds';
+import { crossingGround, planLevelCrossing, type LevelCrossing } from './levelCrossings';
 
 /**
  * The railway, laid out from a seed.
@@ -249,6 +251,8 @@ export interface Network {
   docks: Docks;
   /** Road bridges over the river. */
   bridges: Bridge[];
+  /** A level crossing short of each goods yard, west to east: the road its carts come by. */
+  levelCrossings: LevelCrossing[];
   /** Water columns at the terminus platform ends, the shed and each yard's headshunt. */
   waterColumns: WaterColumn[];
   /** The tank that feeds the shed's column, on a brick tower: its centre and footprint, m. */
@@ -879,6 +883,10 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     return { name: l.name, kind, layout, ...(works ? { works } : {}) };
   });
 
+  // A level crossing short of each yard, its road and the yard's lane off it kept clear of the town.
+  const levelCrossings = networkYards.map((y) => planLevelCrossing(y.name, y.layout.frame, -3 * YARD_ROAD_SPACING, TRACK_SPACING));
+  for (const c of levelCrossings) reserved.push(...crossingGround(c));
+
   // Each town yard's works, along its siding beyond the cart road, and its ground kept clear of the town.
   for (const y of networkYards) {
     if (!y.works) continue;
@@ -928,6 +936,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     terrain,
     terminus,
     bridges,
+    levelCrossings,
     waterColumns,
     waterTower,
     docks,

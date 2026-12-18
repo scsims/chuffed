@@ -3,6 +3,7 @@ import { sampleTrack } from './index';
 import type { Network } from './network';
 import { TRACK_SPACING } from './network';
 import { mulberry32, type Rng } from './random';
+import { crossingFrom, crossingToWorld } from './levelCrossings';
 
 /**
  * The railway's boundary. By law the line had to be fenced off from the
@@ -16,8 +17,10 @@ import { mulberry32, type Rng } from './random';
  *
  * Each side of the line the boundary follows the edge of the railway's
  * land, a few metres beyond its outermost track or building (the signal
- * boxes among them), out round the yards (with a gate on to the cart road) and along the top of the
- * cuttings.
+ * boxes among them), out round the yards and along the top of the cuttings.
+ * It stops at the level crossings' gate posts, each side of the road, and
+ * runs along the road's kerb to the yard's gate, where the lane comes off it
+ * into the cart road.
  */
 
 export type BoundaryStyle = 'postAndWire' | 'postAndRail' | 'railings' | 'brickWall' | 'stoneWall' | 'sleeperFence' | 'paling' | 'corrugated';
@@ -150,7 +153,9 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
     else reach[side][b] = Math.max(reach[side][b]!, t);
   };
   for (const p of sampleTrack(network.track, 2)) claim(p);
-  for (const p of network.reserved) claim(p);
+  // (The crossings' roads are kept clear of the town, but they're the public's, not the railway's.)
+  const onRoad = (p: Vec2) => network.levelCrossings.some((x) => Math.abs(crossingFrom(x, p.x, p.z).u) < x.gate + 1);
+  for (const p of network.reserved) if (!onRoad(p)) claim(p);
   for (const b of network.buildings) {
     const c = Math.cos(b.angle);
     const s = Math.sin(b.angle);
@@ -162,7 +167,6 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
   }
   // The yards' cart roads are railway land too, out to the yard's far side.
   const yardSpans: Array<[number, number]> = [];
-  const gatesAt: Array<{ c: number; side: 1 | -1 }> = [];
   for (const y of network.yards) {
     const f = y.layout.frame;
     const at = (x: number, z: number) => ({ x: f.x + x * Math.cos(f.heading) + z * Math.sin(f.heading), z: f.z + x * Math.sin(f.heading) - z * Math.cos(f.heading) });
@@ -170,12 +174,17 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
     const c0 = frame.locate(at(-100, 0).x, at(-100, 0).z)?.c ?? 0;
     const c1 = frame.locate(at(262, 0).x, at(262, 0).z)?.c ?? 0;
     yardSpans.push([Math.min(c0, c1), Math.max(c0, c1)]);
-    // The goods yard's gate, off the cart road near its far end; or, where a works's ground lies beyond the far
-    // end (the works's own, unfenced by the railway), near the weighbridge.
-    const g = at(y.works ? 30 : 235, 22);
-    const gc = frame.locate(g.x, g.z);
-    if (gc) gatesAt.push({ c: gc.c, side: gc.t >= 0 ? 1 : -1 });
   }
+  // The level crossings, and the yards' lanes off them, inside the railway's land.
+  const crossings = network.levelCrossings.flatMap((x) => {
+    const f = frame.locate(x.x, x.z);
+    return f ? [{ x, c: f.c }] : [];
+  });
+  for (const { x } of crossings) {
+    for (let u = x.gate; u <= x.lane.to; u += 2) for (const dv of [-x.lane.width / 2, x.lane.width / 2]) claim(crossingToWorld(x, u, x.lane.v + dv));
+  }
+  /** Whether a crossing's road lies between two bins: the boundary's bulges don't spread across it. */
+  const across = (a: number, b: number) => crossings.some(({ c }) => (a * STEP - c) * (b * STEP - c) < 0);
   // Smooth outwards, so the boundary steps out ahead of what it goes round.
   const out = { 1: new Float64Array(bins), [-1]: new Float64Array(bins) } as Record<1 | -1, Float64Array>;
   for (const side of [1, -1] as const) {
@@ -184,7 +193,7 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
       let e = 0;
       for (let k = -4; k <= 4; k++) {
         const j = b + k;
-        if (j < 0 || j >= bins) continue;
+        if (j < 0 || j >= bins || across(b, j)) continue;
         m = Math.max(m, reach[side][j]!);
         e = Math.max(e, estate[side][j]!);
       }
@@ -230,19 +239,44 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
     let context: Context | null = null;
     let since = 0;
     let until = 0;
+    /** Where the next run begins, when it's picked up beyond a crossing. */
+    let resume: BoundaryPoint[] | null = null;
+    /** The crossing just passed, and how far out the boundary was short of it. */
+    let passing: (typeof crossings)[number] | null = null;
+    let lastOffset = HALF + MARGIN;
     const end = () => {
       if (run && run.points.length > 1) runs.push(run);
       run = null;
     };
+    /** A point of the boundary at a chainage, so far out on this side. */
+    const pointAt = (c: number, t: number): BoundaryPoint => {
+      const l = frame.at(c);
+      const x = l.x + Math.sin(l.heading) * t * side;
+      const z = l.z - Math.cos(l.heading) * t * side;
+      return { x, y: terrain.heightAt(x, z), z };
+    };
     for (let b = 0; b < bins; b++) {
       const c = b * STEP;
       const line = frame.at(c);
+      // A level crossing: the boundary comes in to the gate post at the road's kerb, and leaves off.
+      const xing = crossings.find((x) => Math.abs(c - x.c) < x.x.gate + STEP / 2);
+      if (xing) {
+        if (passing !== xing) {
+          passing = xing;
+          const r = run as BoundaryRun | null;
+          if (r && r.points.length > 0) r.points.push(pointAt(xing.c - xing.x.gate, lastOffset), pointAt(xing.c - xing.x.gate, xing.x.gate));
+          end();
+          resume = null;
+        }
+        continue;
+      }
       let offset = out[side][b]!;
       // Not over the tunnels, along the viaducts and platforms (walled already), or across an estate.
       // (An embankment isn't walled: the fence runs along its foot.)
       const raised = Math.max(formation[b]!, formation[Math.max(0, b - 1)]!, formation[Math.min(bins - 1, b + 1)]!) > ON_GROUND && !terrain.embanked(c);
       if (Number.isNaN(offset) || terrain.inTunnel(c) || raised || stationAt(c) || c < 2 || c > network.length - 2) {
         end();
+        passing = null;
         continue;
       }
       // In a cutting, out to its top: where the ground stops climbing so steeply.
@@ -256,6 +290,24 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
       }
       const p = { x: line.x + Math.sin(line.heading) * offset * side, z: line.z - Math.cos(line.heading) * offset * side };
       const y = ground(offset);
+      // Beyond a crossing: from the gate post along the kerb, and on the yard's side, the yard's gate on to the lane.
+      if (passing) {
+        const { x: xing, c: xc } = passing;
+        const at = xc + xing.gate;
+        let from: BoundaryPoint[] = [pointAt(at, xing.gate)];
+        const lane = xing.lane;
+        if (side === 1 && offset > lane.v + lane.width / 2 + 0.5) {
+          const width = lane.width + 1.5;
+          const before = [...from, pointAt(at, lane.v - width / 2)];
+          runs.push({ style: weighted(rng, STYLES.yard), side, points: before });
+          const g = pointAt(at, lane.v);
+          gates.push({ ...g, angle: line.heading - (Math.PI / 2) * side, width });
+          from = [pointAt(at, lane.v + width / 2)];
+        }
+        resume = [...from, pointAt(at, offset)];
+        passing = null;
+      }
+      lastOffset = offset;
       // What the boundary passes: the neighbourhood decides the style.
       const here: Context = c < terminusTo ? 'terminus' : yardAt(c) && side === 1 ? 'yard' : y > 2.5 ? 'hill' : (nearestDistrict(p) ?? 'open');
       if (!run || (here !== context && c - since >= RUN_MIN) || c >= until) {
@@ -264,18 +316,8 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
         context = here;
         since = c;
         until = c + PROPERTY[0] + rng() * (PROPERTY[1] - PROPERTY[0]);
-        run = { style: weighted(rng, STYLES[here]), side, points: last ? [last] : [] };
-      }
-      // A gate: leave the opening.
-      const gate = gatesAt.find((g) => g.side === side && Math.abs(g.c - c) < STEP / 2);
-      if (gate) {
-        const width = 6;
-        gates.push({ ...p, y, angle: line.heading, width });
-        const r: BoundaryRun = run;
-        r.points.push({ x: p.x - Math.cos(line.heading) * (width / 2), y, z: p.z - Math.sin(line.heading) * (width / 2) });
-        end();
-        run = { style: r.style, side, points: [{ x: p.x + Math.cos(line.heading) * (width / 2), y, z: p.z + Math.sin(line.heading) * (width / 2) }] };
-        continue;
+        run = { style: weighted(rng, STYLES[here]), side, points: resume ?? (last ? [last] : []) };
+        resume = null;
       }
       run.points.push({ ...p, y });
     }

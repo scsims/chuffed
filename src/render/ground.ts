@@ -524,7 +524,8 @@ export function createYardGround(frame: SmallYard['frame'], paths: Pose[][], see
     return t * t * (3 - 2 * t);
   };
 
-  const CART_ROAD = { z0: 16.5, z1: 21, x0: 10, x1: 262 };
+  // From the yard's end, where the lane comes in from the level crossing, to the buffers.
+  const CART_ROAD = { z0: 16.5, z1: 21, x0: YARD_GROUND.x0, x1: 262 };
   const puddles: Puddle[] = [];
   for (let i = 0; i < 34; i++) {
     puddles.push({ x: range(rng, CART_ROAD.x0, CART_ROAD.x1), z: range(rng, CART_ROAD.z0 + 0.6, CART_ROAD.z1 - 0.6), rx: range(rng, 0.8, 3), rz: range(rng, 0.4, 1.1) });

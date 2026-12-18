@@ -1,4 +1,4 @@
-import { yardToWorld, type SmallYard } from '../sim';
+import { yardToWorld, YARD_GROUND, type SmallYard } from '../sim';
 import type { City, Vec2 } from './city';
 import { PointField } from './PointField';
 import { chance, range, type Rng } from './random';
@@ -97,6 +97,15 @@ export function planVegetation({ city, rail, reserved, yards, rng, ground }: Veg
     for (let k = 0; k < n; k++) canal.add(a.x + ((e.x - a.x) * k) / n, a.z + ((e.z - a.z) * k) / n);
   }
   const built = new Built(city);
+  /** Within a goods yard's ground: its roads and cart road are worked, kept clear. */
+  const inYard = (q: Vec2) =>
+    yards.some((f) => {
+      const dx = q.x - f.x;
+      const dz = q.z - f.z;
+      const x = dx * Math.cos(f.heading) + dz * Math.sin(f.heading);
+      const z = dx * Math.sin(f.heading) - dz * Math.cos(f.heading);
+      return x > YARD_GROUND.x0 && x < YARD_GROUND.x1 && z > YARD_GROUND.z0 && z < YARD_GROUND.z1;
+    });
   // Over each town's ground; the country between is left for now.
   for (const b of city.areas) {
 
@@ -107,7 +116,7 @@ export function planVegetation({ city, rail, reserved, yards, rng, ground }: Veg
       const toRail = railField.distance(p.x, p.z, 20);
       // Not on the ballast and cess, the railway's or docks' ground, the canal and its towpaths, or a block.
       const clear = (q: Vec2) =>
-        railField.distance(q.x, q.z, 6) >= 5.5 && !keep.near(q.x, q.z, 9) && !canal.near(q.x, q.z, (city.canals[0]?.width ?? 0) / 2 + 4.5) && !built.covers(q);
+        railField.distance(q.x, q.z, 6) >= 5.5 && !keep.near(q.x, q.z, 9) && !canal.near(q.x, q.z, (city.canals[0]?.width ?? 0) / 2 + 4.5) && !built.covers(q) && !inYard(q);
       if (!clear(p)) continue;
       // Ground nobody's built on: the railway's banks, or waste land.
       const bank = toRail < 16;

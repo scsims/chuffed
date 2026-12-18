@@ -73,7 +73,7 @@ import { CountryStreamer } from './render/countryMesh';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, mineralSidingsSpec, worksPilotSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
+import { CrossingKeepers, Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, mineralSidingsSpec, worksPilotSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -86,7 +86,7 @@ import { SignalViews } from './render/signalMesh';
 import { pointsHitBoxes, WorldPicker } from './render/worldPick';
 import { createRailwayMesh } from './render/railwayMesh';
 import { createBoundaries } from './render/boundaryMesh';
-import { createGoodsShedMesh, createSignalBoxBuilding, createTerminusMesh, createWaterTower, createYardDressingMesh, createYardLamps } from './render/railwayBuildings';
+import { createCrossingGates, createGoodsShedMesh, createLevelCrossing, createSignalBoxBuilding, createTerminusMesh, createWaterTower, createYardDressingMesh, createYardLamps } from './render/railwayBuildings';
 import { createWaterColumns } from './render/waterColumnMesh';
 import { RAIL_TOP } from './render/trackMesh';
 import { createDocksMesh } from './render/dockMesh';
@@ -528,6 +528,14 @@ world.scene.add(countryMesh.group);
 const streetLamps = createStreetLamps(city);
 world.scene.add(freeze(streetLamps.group));
 world.scene.add(freeze(createBridges([...network.bridges, ...city.bridges])));
+// The level crossings short of the yards, and their keepers, who shut the gates against the road for the trains.
+const crossingGates = network.levelCrossings.map((c) => {
+  world.scene.add(freeze(createLevelCrossing(c, groundAt, city.canals)));
+  const gates = createCrossingGates(c, groundAt);
+  world.scene.add(gates.group);
+  return gates;
+});
+const crossingKeepers = new CrossingKeepers(network.levelCrossings, network.terrain.line);
 world.scene.add(freeze(createIndustry(city, groundAt)));
 // Weeds and scrub; carts, lorries and the like at the kerbs, in the yards' cart roads and along the dock road.
 // Each is split into chunks, shown only near the camera.
@@ -1105,6 +1113,7 @@ if (import.meta.env.DEV)
       cabCamera,
       worldPicker,
       occlusion,
+      crossingKeepers,
       /** Draw a vehicle put on the railway from the console. */
       addView,
       /** Follow a vehicle with the camera, as Tab does. */
@@ -1203,6 +1212,8 @@ world.renderer.setAnimationLoop(() => {
     note(`Normal time: ${sighted.map((x) => x.text).join('; ')}`);
   }
   for (const v of signalViews) v.update(gameDt);
+  crossingKeepers.update(gameDt, railway.vehicles.map((v) => ({ key: v, ...railway.bodyPose(v) })));
+  crossingGates.forEach((g, i) => g.swing(crossingKeepers.open[i]!));
 
   for (const view of views.values()) updateVehicleView(view, railway);
   couplingViews.update(railway);
