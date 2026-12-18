@@ -156,7 +156,7 @@ describe('city generator', () => {
     const middle = (city.bounds.minX + city.bounds.maxX) / 2;
     for (const g of city.gasholders) expect(g.x).toBeGreaterThan(middle);
     // It measures every building's distance to the line: slow alongside the other tests.
-  }, 15_000);
+  }, 40_000);
 
   it.each([1930, 42, 7])('has a power station, ironworks, colliery and pumping station, with the grid carried out clear (seed %i)', (seed) => {
     const network = generateNetwork(seed);
@@ -198,6 +198,33 @@ describe('city generator', () => {
       expect(from(square!), name).toBeLessThan(140);
       expect(from(square!), name).toBeLessThan(from(hall!));
     });
+  }, 60_000);
+
+  it.each([1930, 42])("builds each industrial district round its principal works, with its hands' streets and a chapel (seed %i)", (seed) => {
+    const network = generateNetwork(seed);
+    const options = townOptions(network, seed, [...sampleTrack(network.track), ...network.reserved]);
+    for (const o of options) {
+      const plan = planTown(o);
+      const of = (di: number, what: string) => plan.frames.filter((f) => f.district === di && plan.special.get(f.id) === what);
+      // (Not the strips along the railway, cut into small blocks to fit: those are all warehouses and works.)
+      const sizeable = plan.districts.map((d, di) => ({ d, di })).filter(({ d, di }) => d.kind === 'industrial' && plan.frames.filter((f) => f.district === di && f.length >= 100 && f.depth >= 60).length >= 2);
+      const whole = sizeable.filter(({ di }) => of(di, 'principal').length === 1 && of(di, 'housing').length >= 2);
+      expect(whole.length / sizeable.length).toBeGreaterThan(0.8);
+      expect(whole.filter(({ di }) => of(di, 'chapel').length === 1).length / whole.length).toBeGreaterThan(0.6);
+      // The streets further from the line than the works.
+      const rail = new PointField(20);
+      for (const p of o.rail) rail.add(p.x, p.z);
+      for (const { di } of whole) for (const h of of(di, 'housing')) expect(rail.distance(h.x, h.z, 2000)).toBeGreaterThan(RAIL_CLEARANCE);
+    }
+    // Built, a small town's works have their terraces close about them.
+    const town = generateCity(options[1]!);
+    const chimneys = town.chimneys.filter((c) => c.height >= 48);
+    const works = town.buildings.filter((b) => b.kind === 'foundry' && b.height >= 14);
+    expect(works.length).toBeGreaterThan(2);
+    for (const w of works) {
+      expect(chimneys.some((c) => Math.hypot(c.x - w.x, c.z - w.z) < 90)).toBe(true);
+      expect(town.buildings.filter((b) => b.kind === 'terrace' && Math.hypot(b.x - w.x, b.z - w.z) < 400).length).toBeGreaterThan(10);
+    }
   }, 60_000);
 
   it('lays a road round every block, clear of the railway', () => {

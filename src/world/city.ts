@@ -294,7 +294,7 @@ const STYLES: Record<DistrictKind, Style> = {
   villas: { blockLength: 130, blockDepth: 64, street: 10 },
 };
 
-type Special = 'church' | 'townHall' | 'square' | 'gasworks' | 'powerStation' | 'ironworks' | 'colliery' | 'pumpingStation' | 'allotments' | 'park' | 'baths' | 'cinema' | 'chapel' | 'club';
+type Special = 'church' | 'townHall' | 'square' | 'principal' | 'housing' | 'gasworks' | 'powerStation' | 'ironworks' | 'colliery' | 'pumpingStation' | 'allotments' | 'park' | 'baths' | 'cinema' | 'chapel' | 'club';
 
 /** How many names each kind of painted front has to choose from (the renderer's atlas holds this many). */
 export const SIGN_VARIANTS: Record<SignKind, number> = { shop: 12, pub: 8, cinema: 4, club: 4, baths: 4 };
@@ -565,6 +565,8 @@ export function planTown(options: CityOptions): TownPlan {
     'pumpingStation',
   );
 
+  worksAndStreets(options.seed, districts, frames, special, rail, canalField);
+
   // The grid carried out from the power station, the way it faces from the
   // centre: planned now, so each tile can keep its own stretch clear.
   const powerLine = power
@@ -636,6 +638,12 @@ export function generateCityTile(plan: TownPlan, tx: number, tz: number): CityTi
       break;
     case 'pumpingStation':
       pumpingStation(rng, f, d, city);
+      break;
+    case 'principal':
+      principalWorks(rng, f, near, city);
+      break;
+    case 'housing':
+      terraces(rng, f, city);
       break;
     case 'terraces':
     case 'tenements':
@@ -737,6 +745,57 @@ function clearOfRail(canal: Canal, rail: PointField): Canal {
 }
 
 /** The size of a cell of the grid the district centres are jittered from, m: fixed in the world, not fitted to the town. */
+/**
+ * Each industrial district built round its principal works: a big mill or
+ * an engineering works, on a large block by the line or the canal; and,
+ * furthest from them, the streets its hands lived in, close terraces back
+ * to back, two to a block, with a pub or a shop on the corners and a chapel
+ * among them. The works by the line are left as they were: firms of all
+ * kinds.
+ */
+function worksAndStreets(seed: number, districts: District[], frames: Frame[], special: Map<string, Special>, rail: PointField, canal: PointField): void {
+  const fromLine = (f: Frame) => Math.min(rail.distance(f.x, f.z, 600), canal.distance(f.x, f.z, 600));
+  districts.forEach((d, di) => {
+    if (d.kind !== 'industrial') return;
+    const own = frames.filter((f) => f.district === di && !special.has(f.id));
+    if (own.length < 3) return;
+    const drng = streamFor(seed, `works ${d.id}`);
+    // The nearest the line of the big blocks; failing one, the biggest there is, if it's big enough.
+    const big = own.filter((f) => f.length >= 100 && f.depth >= 60);
+    const fit = own.filter((f) => f.length >= 70 && f.depth >= 50);
+    const works = big.length > 0 ? big.reduce((a, f) => (fromLine(f) < fromLine(a) ? f : a)) : fit.reduce<Frame | undefined>((a, f) => (!a || f.length * f.depth > a.length * a.depth ? f : a), undefined);
+    if (works) {
+      special.set(works.id, 'principal');
+      own.splice(own.indexOf(works), 1);
+    }
+    // The streets: the blocks furthest out, near half of them, each cut in two along a back street if it's deep enough.
+    const out = own.filter((f) => f.length >= 50 && f.depth >= 2 * HOUSE_ROWS && fromLine(f) > HOUSING_FROM).sort((a, b) => fromLine(b) - fromLine(a));
+    const streets = out.slice(0, Math.ceil(own.length * HOUSING_SHARE));
+    const chapel = streets.length > 1 ? Math.floor(drng() * streets.length) : -1;
+    streets.forEach((f, k) => {
+      if (f.depth < 2 * HOUSE_ROWS + STYLES.terraces.street) {
+        special.set(f.id, k === chapel ? 'chapel' : 'housing');
+        return;
+      }
+      frames.splice(frames.indexOf(f), 1);
+      const half = (f.depth - STYLES.terraces.street) / 2;
+      for (const side of [-1, 1]) {
+        const c = toWorld(f, f.angle, 0, side * (STYLES.terraces.street + half) / 2);
+        const child: Frame = { ...f, ...c, depth: half, id: `${f.id}/${side < 0 ? 'n' : 's'}` };
+        frames.push(child);
+        special.set(child.id, k === chapel && side < 0 ? 'chapel' : 'housing');
+      }
+    });
+  });
+}
+
+/** A terrace block's rows want this depth each, house and yard, m. */
+const HOUSE_ROWS = 15;
+/** The works's streets begin this far from the line and the canal, m. */
+const HOUSING_FROM = 40;
+/** And take up to this share of an industrial district's blocks. */
+const HOUSING_SHARE = 0.45;
+
 const DISTRICT_CELL = { x: 370, z: 400 };
 /** How far out from the main station's front the centre district is centred, m. */
 const CENTRE_OUT = 200;
@@ -1334,6 +1393,28 @@ function mill(rng: Rng, f: Frame, city: City): void {
         tint: rng(),
       });
     }
+}
+
+/**
+ * A district's principal works, the whole block: a cotton mill of the
+ * largest kind, double, its engine house between and its chimney the
+ * tallest in the street; or an engineering works, an erecting shop under
+ * its lantern, machine shops in north-light sheds, the office range on the
+ * street and a tall chimney over the boilers.
+ */
+function principalWorks(rng: Rng, f: Frame, byCanal: boolean, city: City): void {
+  if (chance(rng, byCanal ? 0.6 : 0.4)) {
+    mill(rng, f, city);
+    return;
+  }
+  const L = f.length;
+  const D = f.depth;
+  const shop = Math.min(D - 30, range(rng, 26, 34));
+  put(city, f, 0, -D / 2 + shop / 2 + 3, { kind: 'foundry', length: L - 6, depth: shop, height: range(rng, 14, 18), storeys: 1, roof: 'monitor', material: 'sootyBrick', tint: rng() });
+  const sheds = D - shop - 26;
+  if (sheds >= 10) put(city, f, 6, -D / 2 + shop + 5 + sheds / 2, { kind: 'works', length: L - 20, depth: sheds, height: range(rng, 7, 9), storeys: 1, roof: 'sawtooth', material: 'sootyBrick', tint: rng() });
+  put(city, f, 0, D / 2 - 6, { kind: 'office', length: Math.min(60, L - 20), depth: 10, height: 10.5, storeys: 3, roof: 'hipped', material: 'redBrick', tint: rng() });
+  chimney(rng, city, f, -L / 2 + 6, D / 2 - 16, true);
 }
 
 type Firm = 'warehouse' | 'works' | 'factory' | 'foundry' | 'depot' | 'brewery' | 'chemical' | 'yard';

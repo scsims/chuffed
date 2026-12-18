@@ -845,6 +845,21 @@ things: its centre, and its works.
     block on its far side, facing the station across it.
   - There's one town hall to a town. A second centre district has the
     parish church instead.
+- *12b done:* each industrial district is built round its principal works
+  (`worksAndStreets`).
+  - The principal works takes the district's big block nearest the line or
+    the canal, or failing one, its biggest. It's a double cotton mill, or an
+    engineering works: an erecting shop under its lantern, machine shops in
+    north-light sheds behind, a three-storey office range on the street,
+    and a tall chimney.
+  - The workers' streets take the district's blocks furthest from the line,
+    up to nearly half of them, at least 40 m from it. Each block deep
+    enough is cut in two along a back street. They're close terraces with
+    a pub or a corner shop on the corners, and one has a chapel.
+  - The strips along the railway, cut into small blocks to fit, stay
+    warehouses and works.
+  - More than four in five industrial districts with big blocks have both their works
+    and their streets.
 
 ## Step 13 (W): Different kinds of town
 
