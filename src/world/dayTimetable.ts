@@ -222,7 +222,9 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
   const pattern = planPattern(network.seed);
   const terminus = network.places.find((p) => p.kind === 'terminus' && !p.branch)!;
   const stations = network.places.filter((p) => p.kind === 'station' && !p.branch);
-  const yards = network.places.filter((p) => p.kind === 'yard');
+  // The pick-up goods call at the goods yards; they run by the marshalling yard, whose traffic is the through goods's.
+  const marshalling = new Set(network.yards.filter((y) => y.kind === 'marshalling').map((y) => `${y.name} Sidings`));
+  const yards = network.places.filter((p) => p.kind === 'yard' && !marshalling.has(p.name));
   const depot = depotOf(network);
   // What each yard takes, by its kind: a country yard's traffic, a coal yard's, or a town's.
   const trafficOf = (id: string): YardTraffic => {

@@ -301,7 +301,8 @@ export class Terrain {
         const deep = c <= hill.c1 && this.natural(c, 0, p.x, p.z) - p.y > TUNNEL_COVER;
         if (deep && start === null) start = c;
         if (!deep && start !== null) {
-          if (c - start >= 60) this.tunnels.push({ c0: start, c1: c - 5 });
+          // A short deep stretch is cut through instead: a tunnel's at least 60 m from portal to portal.
+          if (c - 5 - start > 60) this.tunnels.push({ c0: start, c1: c - 5 });
           start = null;
         }
       }

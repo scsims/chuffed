@@ -32,14 +32,30 @@ import { degToRad, radToDeg } from '../../units';
  */
 
 export const YARD_ROAD_SPACING = 4.5; // m between track centres
-const ROADS_END_X = 260; // where the sidings' buffer stops sit
 const TURNOUT_PITCH = 40; // m along the ladder between toes
 
 const EXIT_Z = -2 * YARD_ROAD_SPACING;
 const MAIN_Z = -3 * YARD_ROAD_SPACING;
-const JUNCTION_X = 300; // toe of P5
-const TRAP_X = 150; // toe of T6
-const MEET_X = 210; // where the exit line, laid from each end, joins up
+
+/**
+ * How big a yard is: how many roads, where their buffer stops sit (x), and
+ * how long its headshunt is. A small goods yard has four roads and a short
+ * headshunt; a marshalling yard a fan of long roads, each to take a whole
+ * goods, and a shunting neck as long, to draw a whole goods out on to.
+ * Everything else is laid from these: P5's toe 40 m beyond the buffers, the
+ * trap points 150 m short of it.
+ */
+export interface YardSize {
+  roads: number;
+  roadsEnd: number;
+  neck: number;
+}
+export const SMALL_YARD: YardSize = { roads: 4, roadsEnd: 260, neck: 100 };
+export const MARSHALLING_YARD: YardSize = { roads: 10, roadsEnd: 840, neck: 420 };
+
+/** Where P5's toe is in the yard's frame. */
+export const yardJunctionX = (size: YardSize) => size.roadsEnd + 40;
+const JUNCTION_X = yardJunctionX(SMALL_YARD); // toe of P5, in a small yard
 const TRAP_DIVERGE = 18; // m of trap siding angling away from the exit line
 const TRAP_RUN = 14; // m of it lying parallel, up to its buffer stop
 
@@ -51,8 +67,9 @@ const TRAP_RUN = 14; // m of it lying parallel, up to its buffer stop
  */
 export const WORKS_SIDING = { pointsX: 95, z: 27, radius: 100, angleDeg: 25, end: 300 } as const;
 
-/** Length of running line the yard stands beside, back from P5's toe, m. */
-export const YARD_LENGTH_BEFORE_TOE = JUNCTION_X + 120;
+/** Length of running line a yard stands beside, back from P5's toe, m: past the headshunt's end. */
+export const yardLengthBeforeToe = (size: YardSize) => yardJunctionX(size) + size.neck + 20;
+export const YARD_LENGTH_BEFORE_TOE = yardLengthBeforeToe(SMALL_YARD);
 
 /** Where the box's main-line signals stand: metres from P5's toe in the direction of traffic. */
 export const YARD_SIGNAL_OFFSETS = {
@@ -101,6 +118,8 @@ export interface SmallYard {
   /** Hand points worked by the shunter. */
   ladder: string[];
   roads: string[];
+  /** How big it is: its roads, their length and its headshunt's. */
+  size: YardSize;
   /**
    * Points worked from the signal box: the yard connection, its trap, and
    * where there's an Up main, the crossover's two ends.
@@ -119,11 +138,16 @@ export interface SmallYard {
    * x = 0 (the top of the ladder), heading the direction of traffic; a point
    * (x, z) in the frame lies at origin + x·(cos h, sin h) + z·(sin h, −cos h).
    */
-  frame: { x: number; y: number; z: number; heading: number };
+  frame: { x: number; y: number; z: number; heading: number; size?: YardSize };
 }
 
-/** The yard's ground in its frame: from beyond the headshunt to past P5, from the main to the cart road. */
-export const YARD_GROUND = { x0: -112, x1: 330, z0: -11.4, z1: 22 } as const;
+/** A yard's ground in its frame: from beyond the headshunt to past P5, from the main to the cart road, or beyond the outermost road. */
+export function yardGround(size: YardSize): { x0: number; x1: number; z0: number; z1: number } {
+  const z1 = size.roads <= 4 ? 22 : (size.roads - 1) * YARD_ROAD_SPACING + 6;
+  return { x0: -size.neck - 12, x1: yardJunctionX(size) + 30, z0: -11.4, z1 };
+}
+/** A small yard's ground. */
+export const YARD_GROUND = yardGround(SMALL_YARD);
 
 /** A point in a yard's frame, in the world. */
 export function yardToWorld(frame: SmallYard['frame'], x: number, z: number): { x: number; z: number } {
@@ -145,6 +169,8 @@ export interface YardOptions {
   boxOffset?: number;
   /** Lay a works's private siding off Road 4's approach (`WORKS_SIDING`). */
   works?: boolean;
+  /** How big: a small goods yard unless said. */
+  size?: YardSize;
 }
 
 /**
@@ -157,6 +183,11 @@ export function layYard(main: TrackCursor, options: YardOptions = {}): { main: T
   const { track } = main;
   const prefix = options.prefix ?? '';
   const id = (name: string) => `${prefix}${name}`;
+  const size = options.size ?? SMALL_YARD;
+  const JUNCTION_X = yardJunctionX(size);
+  const ROADS_END_X = size.roadsEnd;
+  const TRAP_X = JUNCTION_X - 150; // toe of T6
+  const MEET_X = JUNCTION_X - 90; // where the exit line, laid from each end, joins up
   const { radius, length } = YARD_TURNOUT;
   const angleDeg = radToDeg(length / radius);
   const alpha = length / radius;
@@ -183,7 +214,7 @@ export function layYard(main: TrackCursor, options: YardOptions = {}): { main: T
   const mirror = (deg: number) => -deg;
 
   // Headshunt, from its buffer stop out to P0.
-  const headshunt = at(-100, 0).straight(100, { name: 'Headshunt' });
+  const headshunt = at(-size.neck, 0).straight(size.neck, { name: size.roads > 4 ? 'Shunting neck' : 'Headshunt' });
 
   // P0: the yard exit, diverging towards the main.
   const p0 = headshunt.points(id('P0'), { hand: 'right', ...YARD_TURNOUT });
@@ -209,8 +240,9 @@ export function layYard(main: TrackCursor, options: YardOptions = {}): { main: T
     .curve(radius, mirror(angleDeg), { name: 'Yard connection' });
   connection.straight(xOf(connection.pose) - MEET_X, { name: 'Yard exit' }).joinTo(exitEnd.openEnd!);
 
-  // The ladder: each turnout's reverse leg becomes a siding further out.
-  const ladder = ['P1', 'P2', 'P3'].map(id);
+  // The ladder: each turnout's reverse leg becomes a siding further out. A
+  // marshalling yard's are L1 on, clear of the junction's numbers.
+  const ladder = Array.from({ length: size.roads - 1 }, (_, i) => id(size.roads > 4 ? `L${i + 1}` : `P${i + 1}`));
   const roadSegments: SegmentId[] = [];
   let ladderMain: TrackCursor = p0.normal.straight(10, { name: 'Ladder' });
   ladder.forEach((pid, i) => {
@@ -221,7 +253,7 @@ export function layYard(main: TrackCursor, options: YardOptions = {}): { main: T
     const roadNumber = ladder.length - i + 1;
     const approach = { name: `Road ${roadNumber} approach` };
     let parallel: TrackCursor;
-    if (roadNumber === 4 && options.works) {
+    if (roadNumber === 4 && options.works && size.roads === 4) {
       // P4 part way along the approach's diagonal: Road 4 straight on, the works's line off to the left.
       const before = (WORKS_SIDING.pointsX - xOf(t.reverse.pose)) / Math.cos(alpha);
       const p4 = t.reverse.straight(before, approach).points(id('P4'), { hand: 'left', ...YARD_TURNOUT });
@@ -245,20 +277,21 @@ export function layYard(main: TrackCursor, options: YardOptions = {}): { main: T
   const exitSeg = beforeTrap.openEnd!.seg;
   const exitStart = track.segment(exitSeg).geometry.start;
   const yardExit: TrackPosition = { seg: exitSeg, s: TRAP_X - 15 - xOf(exitStart), dir: 1 };
-  const boxAt = world(262, MAIN_Z - (options.boxOffset ?? 7.5));
+  const boxAt = world(JUNCTION_X - 38, MAIN_Z - (options.boxOffset ?? 7.5));
 
   return {
     main: p5.normal,
     yard: {
       track,
       ladder: [id('P0'), ...ladder],
-      roads: ['Road 1', 'Road 2', 'Road 3', 'Road 4'],
+      roads: Array.from({ length: size.roads }, (_, i) => `Road ${i + 1}`),
+      size,
       junction: { points: id('P5'), trap: id('T6') },
       headshunt: headshunt.openEnd!.seg,
       roadSegments,
       ...(works ? { works } : {}),
       box: { ...boxAt, heading: traffic },
-      frame: { ...world(0, 0), y: toe.y, heading: traffic },
+      frame: { ...world(0, 0), y: toe.y, heading: traffic, size },
       toe: toePosition,
       yardExit,
     },
@@ -295,7 +328,7 @@ export function buildSmallYard(options: YardOptions = {}): SmallYard {
   const track = new Track();
   const mainZ = -MAIN_Z;
   // Laid from the east, against the traffic, so P5's toe comes first.
-  const east = startAt(track, 1000, mainZ, 180).straight(1000 - JUNCTION_X, { name: 'Down main' });
+  const east = startAt(track, 1000, mainZ, 180).straight(1000 - yardJunctionX(options.size ?? SMALL_YARD), { name: 'Down main' });
   const { main, yard } = layYard(east, options);
   main.straight(main.pose.x + 1000, { name: 'Down main' });
   return yardSignals(yard);

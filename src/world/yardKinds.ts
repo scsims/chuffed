@@ -48,6 +48,9 @@ export function yardDressing(kind: YardKind): YardDressing {
       return { goodsShed: null, staithes: [[30, 120], [129, 246]], crane: null, cattleDock: null, carts: [26, 246] };
     case 'country':
       return { goodsShed: 'lockup', staithes: [[60, 96]], crane: 120, cattleDock: [150, 182], carts: [26, 140] };
+    case 'marshalling':
+      // Nothing for the public: wagons only, sorted for where they go.
+      return { goodsShed: null, staithes: [], crane: null, cattleDock: null, carts: [0, 0] };
   }
 }
 

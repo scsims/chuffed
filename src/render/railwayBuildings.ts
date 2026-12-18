@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import type { SmallYard } from '../sim';
+import { SMALL_YARD, yardJunctionX, YARD_ROAD_SPACING, type SmallYard } from '../sim';
 import { CART_Z, CROSSING_DECK, CROSSING_RAMP, crossingToWorld, PLATFORM_HEIGHT, TRACK_SPACING, STAITHE_BAY, STAITHES, WEIGHBRIDGE, type LevelCrossing, type Material, type Terminus, type YardDressing } from '../world';
 import { FACADES, facadeMaterial, MeshBuilder, type V3 } from './cityMesh';
 import { createLamps, GASLIGHT, glowAtNight, OIL, type Lamp } from './lighting';
@@ -876,8 +876,17 @@ export function createYardLamps(frame: SmallYard['frame'], dressing: YardDressin
     p.bar('iron', [x, YARD_LAMP.height - 0.6, Z(z) - 0.4], [x, YARD_LAMP.height - 0.6, Z(z) + 0.4], 0.04); // ladder bar
     p.lantern([x, YARD_LAMP.height + 0.3, Z(z)], 0.13, 8, 2.4);
   };
+  const size = frame.size ?? SMALL_YARD;
+  const J = yardJunctionX(size);
   // None over the trap siding, which angles across this row from T6.
-  for (let x = -95; x <= 320; x += YARD_LAMP.spacing) if (x < 150 || x > 215) post(x, -6.75);
+  for (let x = 5 - size.neck; x <= J + 20; x += YARD_LAMP.spacing) if (x < J - 150 || x > J - 85) post(x, -6.75);
+  if (size.roads > 4) {
+    // A marshalling yard: tall lamps along its far side, and among the roads beyond the ladder, where the shunters work at night.
+    const far = (size.roads - 1) * YARD_ROAD_SPACING + 3.4;
+    for (let x = 5 - size.neck; x <= size.roadsEnd; x += YARD_LAMP.spacing) post(x, far);
+    p.build(group);
+    return group;
+  }
   // Along the far side of the cart road, from the lane in at the yard's end.
   for (let x = -85; x <= 262; x += YARD_LAMP.spacing) {
     if (dressing.goodsShed === 'large' && x > GOODS_SHED.x0 - 6 && x < GOODS_SHED.x1 + 6) continue;

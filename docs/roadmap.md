@@ -705,6 +705,26 @@ traffic it really would:
     the road. The railway's fence stops at the gate posts and runs along the
     kerb to the yard's gate.
   - The town is kept off the road, and the road stops short of a canal.
+- *11c, split:* **first**, the marshalling yard laid and placed; **second**,
+  through goods from the rest of the railway into its reception roads, and
+  its pilot sorting them over the neck into the fan by where they're going;
+  **third**, trains made up there leaving for the city's yards and the
+  east, with turns of duty on its pilot and its trains.
+- *11c, first part, done:* a flat-shunted marshalling yard towards the
+  city's eastern edge, between the docks and its last station
+  (`MARSHALLING_YARD`, the yard kind `marshalling`).
+  - It is laid as a goods yard is, only larger (`YardSize`): a fan of ten
+    roads, each long enough for a whole goods. They come off a ladder of hand
+    points L1–L9 (keys 1–9; P0 on 0), with a 420 m shunting neck to draw a
+    whole train out on to.
+  - The junction is the goods yards' own: trailing points, trap points, the
+    crossover to the Up, and the box and its signals. So the pilot and the
+    refuge moves can work it unchanged.
+  - Roads 1 and 2 are kept clear for arrivals. The rest stand part made up:
+    cuts of coal, vans and the odd flat or cattle wagon.
+  - It has lamps along its length and is fenced. There is no cart road, and
+    so no level crossing.
+  - For now the pick-up goods run past it.
 - **Tests:** no turn or timetabled goods carries traffic its ends wouldn't
   send or take; each yard kind is laid out and worked without a stuck move.
 

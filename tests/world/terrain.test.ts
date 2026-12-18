@@ -96,7 +96,8 @@ describe('terrain', () => {
     }
   });
 
-  it.each([1930, 7])('carries the line down off a town viaduct on an embankment, soon after the town (seed %i)', (seed) => {
+  // Seeds whose city's last station stands on a viaduct.
+  it.each([1930, 2])('carries the line down off a town viaduct on an embankment, soon after the town (seed %i)', (seed) => {
     const { terrain } = generateNetwork(seed);
     expect(terrain.embankments.length).toBeGreaterThan(0);
     for (const [c0, c1] of terrain.embankments) {
@@ -104,7 +105,8 @@ describe('terrain', () => {
       expect(k).toBeDefined();
       // Down within a ramp's length of the town, not halfway across the country.
       expect(c1 - k.c0).toBeLessThan(600);
-      for (let c = c0; c <= c1; c += 20) {
+      // From just past the viaduct's end, where its abutment stands.
+      for (let c = c0 + 2; c <= c1; c += 20) {
         const p = terrain.at(c);
         const ground = (t: number) => terrain.heightAt(p.x - Math.sin(p.heading) * t, p.z + Math.cos(p.heading) * t);
         // The formation just under the rails, both sides; falling away to the valley floor at its foot.

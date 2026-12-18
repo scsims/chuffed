@@ -137,6 +137,13 @@ export class Timetable {
       }
     }
 
+    // A goods coming on just short of its refuge: the pilot's told to get out of the way before it's even on.
+    if (this.options.pilots) for (const t of this.waiting) {
+      if (t.enters.time > now + PILOT_OUT_AHEAD) break;
+      const call = t.calls.find((c) => c.arrive !== undefined || c.depart !== undefined);
+      const refuge = call?.work.find((w) => w.type === 'refuge');
+      if (refuge?.type === 'refuge' && call!.arrive !== undefined && now >= call!.arrive - PILOT_OUT_AHEAD) this.options.pilots.get(refuge.headshunt)?.sendOut();
+    }
     for (const p of this.options.pilots?.values() ?? []) p.update(dt);
     for (const w of this.options.works ?? []) w.update(dt);
     // Between trips, the works ready what the last left for the next.

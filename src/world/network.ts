@@ -17,6 +17,8 @@ import {
   TrackCursor,
   YARD_LENGTH_BEFORE_TOE,
   YARD_ROAD_SPACING,
+  MARSHALLING_YARD,
+  yardLengthBeforeToe,
   UP_SIGNAL_OFFSETS,
   YARD_TURNOUT,
   yardSignals,
@@ -94,6 +96,8 @@ const CROSSOVER = (() => {
 const DOWN_STARTER_OUT = 260;
 /** The level straight a yard stands on: up to its junction, and on past the crossover. */
 const YARD_STRAIGHT = YARD_LENGTH_BEFORE_TOE + 70;
+/** A marshalling yard's straight, likewise. */
+const MARSHALLING_STRAIGHT = yardLengthBeforeToe(MARSHALLING_YARD) + 70;
 const STATION_STRAIGHT = 260;
 export const PLATFORM_LENGTH = 180;
 /** From a running line's centre to its platform's edge, and the platform's width, m. */
@@ -129,7 +133,7 @@ const BRANCH_TERMINUS = { throat: 20, platformFrom: 90, platformTo: 240, release
  * - `country`: a small town's yard: a cattle dock and pens, a lock-up goods
  *   shed, and a little coal.
  */
-export type YardKind = 'depot' | 'town' | 'coal' | 'country';
+export type YardKind = 'depot' | 'town' | 'coal' | 'country' | 'marshalling';
 
 export interface NetworkYard {
   name: string;
@@ -289,7 +293,7 @@ interface Section extends Piece {
 }
 
 type Feature =
-  | { kind: 'yard'; c0: number; toe: number; name: string }
+  | { kind: 'yard'; c0: number; toe: number; name: string; marshalling?: boolean }
   | { kind: 'station'; c0: number; height: number; name: string }
   | { kind: 'docks'; c0: number; name: string }
   | { kind: 'junction'; c0: number; toe: number; name: string };
@@ -334,7 +338,8 @@ export interface RouteSpec {
   /** A terminus and its engine shed at the start. */
   terminus: boolean;
   /** Along the route, in order; open country between towns. */
-  features: Array<FeatureKind | CountrySpec>;
+  /** A marshalling yard is laid as a yard, larger. */
+  features: Array<FeatureKind | 'marshalling' | CountrySpec>;
   /** Place names already taken (and their initials), shared between routes so all differ. */
   used?: Set<string>;
 }
@@ -410,8 +415,12 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     const kindRng = mulberry32(seed ^ 0x7a2d);
     const townOf = (c: number) => plan.towns.find((t) => c >= t.c0 && c <= (t.c1 || Infinity));
     yards.forEach((f, i) => {
+      if (f.marshalling) {
+        yardKinds.set(f.name, 'marshalling');
+        return;
+      }
       const town = townOf(f.toe);
-      const earlier = yards.slice(1, i).find((o) => townOf(o.toe) === town);
+      const earlier = yards.slice(1, i).find((o) => townOf(o.toe) === town && !o.marshalling);
       const kind: YardKind = i === 0 ? 'depot' : town?.size === 'small' ? 'country' : earlier ? (yardKinds.get(earlier.name) === 'coal' ? 'town' : 'coal') : kindRng() < 0.5 ? 'coal' : 'town';
       yardKinds.set(f.name, kind);
     });
@@ -421,7 +430,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     c: y.toe,
     consumed: YARD_TURNOUT.length,
     lay: (cursor) => {
-      const r = layYard(cursor, { prefix: `${initials(y.name)} `, boxOffset: TRACK_SPACING + 7, works: yardKinds.get(y.name) === 'town' });
+      const r = layYard(cursor, { prefix: `${initials(y.name)} `, boxOffset: TRACK_SPACING + 7, works: yardKinds.get(y.name) === 'town', ...(y.marshalling ? { size: MARSHALLING_YARD } : {}) });
       laid.push({ name: y.name, yard: r.yard });
       return r.main;
     },
@@ -829,7 +838,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
   // The country stays plain valley floor for now: the hills are the towns'.
   const busy: Array<[number, number]> = [[0, TERMINUS.straight + 150], [plan.length - 120, plan.length], ...plan.country];
   for (const f of plan.features) {
-    if (f.kind === 'yard') busy.push([f.c0 - 350, f.c0 + YARD_STRAIGHT + 150]);
+    if (f.kind === 'yard') busy.push([f.c0 - 350, f.c0 + (f.marshalling ? MARSHALLING_STRAIGHT : YARD_STRAIGHT) + 150]);
     else if (f.kind === 'station') busy.push([f.c0 - 200, f.c0 + STATION_STRAIGHT + 200]);
     else if (f.kind === 'junction') busy.push([f.c0 - 150, f.c0 + JUNCTION_STRAIGHT + 150]);
     else busy.push([f.c0 - 200, f.c0 + DOCK.straight + 200]);
@@ -884,7 +893,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
   });
 
   // A level crossing short of each yard, its road and the yard's lane off it kept clear of the town.
-  const levelCrossings = networkYards.map((y) => planLevelCrossing(y.name, y.layout.frame, -3 * YARD_ROAD_SPACING, TRACK_SPACING));
+  const levelCrossings = networkYards.filter((y) => y.kind !== 'marshalling').map((y) => planLevelCrossing(y.name, y.layout.frame, -3 * YARD_ROAD_SPACING, TRACK_SPACING));
   for (const c of levelCrossings) reserved.push(...crossingGround(c));
 
   // Each town yard's works, along its siding beyond the cart road, and its ground kept clear of the town.
@@ -1237,7 +1246,8 @@ function layMineral(
 
 /**
  * The main line: from the terminus out east across the city, past two
- * yards, two stations, the junction and the docks; then through open
+ * yards, the junction, the docks and a marshalling yard towards the city's
+ * edge, and two stations; then through open
  * country to a small town with a station and a yard, and on to a second
  * large town with two of each.
  */
@@ -1251,6 +1261,9 @@ function planLine(rng: Rng, used: Set<string>): Plan {
       'yard',
       'junction',
       'docks',
+      // Towards the city's eastern edge, where the through goods from the rest of the railway are remade;
+      // its last station beyond, so the line can come down off its viaduct into the country.
+      'marshalling',
       'station',
       { country: range(rng, 7000, 9000), town: 'small' },
       'station',
@@ -1385,6 +1398,10 @@ export function planRoute(rng: Rng, spec: RouteSpec): Plan {
     if (kind === 'yard') {
       add(YARD_STRAIGHT, 0);
       features.push({ kind, c0, toe: c0 + YARD_LENGTH_BEFORE_TOE, name: name() });
+    } else if (kind === 'marshalling') {
+      // Out on the edge of town, where there was room for it.
+      add(MARSHALLING_STRAIGHT, 0);
+      features.push({ kind: 'yard', c0, toe: c0 + yardLengthBeforeToe(MARSHALLING_YARD), name: name(), marshalling: true });
     } else if (kind === 'junction') {
       add(JUNCTION_STRAIGHT, 0);
       features.push({ kind, c0, toe: c0 + JUNCTION_TOE, name: name() });

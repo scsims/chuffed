@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { cameraPosition, cameraViewMatrix, float, Fn, If, max, mix, normalWorldGeometry, positionWorld, smoothstep, texture, uniform, uv, vec2, vec3, vec4, vertexColor } from 'three/tsl';
-import { yardToWorld, YARD_GROUND, type Pose, type SmallYard } from '../sim';
+import { SMALL_YARD, yardGround, yardToWorld, type Pose, type SmallYard } from '../sim';
 import { mulberry32, range, type Rng } from '../world/random';
 import { smoothNoise } from './noise';
 import { normalMap } from './surfaceDetail';
@@ -500,7 +500,14 @@ interface Puddle {
  */
 export function createYardGround(frame: SmallYard['frame'], paths: Pose[][], seed: number): THREE.Mesh {
   const rng = mulberry32(seed);
-  const { x0, x1, z0, z1 } = YARD_GROUND;
+  const size = frame.size ?? SMALL_YARD;
+  // A marshalling yard has no cart road: its roads run out to its fence.
+  const goods = size.roads <= 4;
+  const { x0, x1, z0, z1 } = yardGround(size);
+  // The texture no wider than the GPU will take: a marshalling yard's is coarser.
+  const PPM = Math.min(YARD_PPM, 4096 / (x1 - x0));
+  /** How many of a scatter: as many to the square metre as in a small yard. */
+  const many = (n: number) => Math.round((n * (x1 - x0) * (z1 - z0)) / (442 * 33.4));
   const W = x1 - x0;
   const H = z1 - z0;
   const c = Math.cos(frame.heading);
@@ -525,12 +532,12 @@ export function createYardGround(frame: SmallYard['frame'], paths: Pose[][], see
   };
 
   // From the yard's end, where the lane comes in from the level crossing, to the buffers.
-  const CART_ROAD = { z0: 16.5, z1: 21, x0: YARD_GROUND.x0, x1: 262 };
+  const CART_ROAD = goods ? { z0: 16.5, z1: 21, x0, x1: 262 } : { z0: 0, z1: 0, x0: 0, x1: 0 };
   const puddles: Puddle[] = [];
-  for (let i = 0; i < 34; i++) {
+  for (let i = 0; i < (goods ? 34 : 0); i++) {
     puddles.push({ x: range(rng, CART_ROAD.x0, CART_ROAD.x1), z: range(rng, CART_ROAD.z0 + 0.6, CART_ROAD.z1 - 0.6), rx: range(rng, 0.8, 3), rz: range(rng, 0.4, 1.1) });
   }
-  for (let i = 0; i < 26; i++) {
+  for (let i = 0; i < many(26); i++) {
     puddles.push({ x: range(rng, x0 + 8, x1 - 8), z: range(rng, z0 + 3, z1 - 3), rx: range(rng, 0.5, 2), rz: range(rng, 0.3, 0.9) });
   }
 
@@ -549,8 +556,8 @@ export function createYardGround(frame: SmallYard['frame'], paths: Pose[][], see
   };
 
   // ---- Painting, in the yard's frame: canvas x along the yard, y across it.
-  const cw = Math.round(W * YARD_PPM);
-  const ch = Math.round(H * YARD_PPM);
+  const cw = Math.round(W * PPM);
+  const ch = Math.round(H * PPM);
   const look = document.createElement('canvas');
   look.width = cw;
   look.height = ch;
@@ -559,9 +566,9 @@ export function createYardGround(frame: SmallYard['frame'], paths: Pose[][], see
   rough.width = cw;
   rough.height = ch;
   const rtx = rough.getContext('2d')!;
-  const X = (x: number) => (x - x0) * YARD_PPM;
-  const Z = (z: number) => (z - z0) * YARD_PPM;
-  const M = (m: number) => m * YARD_PPM;
+  const X = (x: number) => (x - x0) * PPM;
+  const Z = (z: number) => (z - z0) * PPM;
+  const M = (m: number) => m * PPM;
 
   ctx.fillStyle = rgb(128, 128, 128);
   ctx.fillRect(0, 0, cw, ch);
@@ -577,7 +584,7 @@ export function createYardGround(frame: SmallYard['frame'], paths: Pose[][], see
   };
 
   // Broad patches: mud, darker and lighter ash.
-  for (let i = 0; i < 110; i++) {
+  for (let i = 0; i < many(110); i++) {
     const x = range(rng, x0, x1);
     const z = range(rng, z0, z1);
     const r = range(rng, 2, 10);
@@ -586,12 +593,12 @@ export function createYardGround(frame: SmallYard['frame'], paths: Pose[][], see
     blob(ctx, x, z, r, rgb(col[0]!, col[1]!, col[2]!, 0.55), rgb(col[0]!, col[1]!, col[2]!, 0));
   }
   // Coal dust along the coal road (Road 4) and its cart road, short of the goods shed.
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; i < (goods ? 50 : 0); i++) {
     blob(ctx, range(rng, 40, 185), range(rng, 12, 18), range(rng, 1.5, 5), rgb(40, 38, 36, 0.6), rgb(40, 38, 36, 0));
   }
 
   // The cart road: churned mud between the roads and the yard wall, rutted by wheels.
-  {
+  if (goods) {
     const g = ctx.createLinearGradient(0, Z(CART_ROAD.z0 - 1), 0, Z(CART_ROAD.z1 + 1));
     g.addColorStop(0, rgb(150, 118, 86, 0));
     g.addColorStop(0.2, rgb(150, 118, 86, 0.7));
@@ -662,9 +669,9 @@ export function createYardGround(frame: SmallYard['frame'], paths: Pose[][], see
   const img = ctx.getImageData(0, 0, cw, ch);
   const d = img.data;
   for (let py = 0; py < ch; py++) {
-    const z = z0 + (py + 0.5) / YARD_PPM;
+    const z = z0 + (py + 0.5) / PPM;
     for (let px = 0; px < cw; px++) {
-      const x = x0 + (px + 0.5) / YARD_PPM;
+      const x = x0 + (px + 0.5) / PPM;
       const i = (py * cw + px) * 4;
       const n = (rng() - 0.5) * 18;
       d[i] = Math.min(255, Math.max(0, d[i]! + n));
@@ -731,5 +738,6 @@ export function onYardGround(frame: SmallYard['frame'], p: { x: number; z: numbe
   const dz = p.z - frame.z;
   const x = dx * c + dz * s;
   const z = dx * s - dz * c;
-  return x > YARD_GROUND.x0 + inset && x < YARD_GROUND.x1 - inset && z > YARD_GROUND.z0 + inset && z < YARD_GROUND.z1 - inset;
+  const g = yardGround(frame.size ?? SMALL_YARD);
+  return x > g.x0 + inset && x < g.x1 - inset && z > g.z0 + inset && z < g.z1 - inset;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BOUNDARY_HEIGHT, generateCity, generateNetwork, planBoundaries, sampleTrack } from '../../src/world';
+import { BOUNDARY_HEIGHT, crossingFrom, generateCity, generateNetwork, planBoundaries, sampleTrack } from '../../src/world';
 
 describe('railway boundary', () => {
   const network = generateNetwork(1930);
@@ -25,8 +25,14 @@ describe('railway boundary', () => {
     }
   });
 
-  it('keeps clear of every track', () => {
+  it("keeps clear of every track, but for the level crossings' gate posts", () => {
+    const atPost = (p: { x: number; z: number }) =>
+      network.levelCrossings.some((c) => {
+        const q = crossingFrom(c, p.x, p.z);
+        return Math.abs(q.u) < c.gate + 0.1 && Math.abs(q.v) < c.gate + 0.1;
+      });
     for (const p of points) {
+      if (atPost(p)) continue;
       let d = Infinity;
       for (const q of rail) d = Math.min(d, Math.hypot(p.x - q.x, p.z - q.z));
       expect(d).toBeGreaterThan(3);
@@ -68,8 +74,8 @@ describe('railway boundary', () => {
     }
   });
 
-  it('leaves a gate into each goods yard', () => {
-    expect(plan.gates.length).toBe(network.yards.length);
+  it('leaves a gate into each goods yard, but the marshalling yard', () => {
+    expect(plan.gates.length).toBe(network.yards.filter((y) => y.kind !== 'marshalling').length);
   });
 
   it('is the same from the same seed', () => {

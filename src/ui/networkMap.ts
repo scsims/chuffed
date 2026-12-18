@@ -235,11 +235,13 @@ export class NetworkMap {
       ctx.strokeStyle = COLOURS.dim;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(X(c - 120), Y.north);
-      ctx.lineTo(X(c + 160), Y.north);
-      ctx.lineTo(X(c + 260), Y.down);
+      // From the headshunt's end to the buffers, and the exit down to the junction.
+      const size = y.layout.size;
+      ctx.moveTo(X(c - size.neck - 20), Y.north);
+      ctx.lineTo(X(c + size.roadsEnd - 100), Y.north);
+      ctx.lineTo(X(c + size.roadsEnd), Y.down);
       ctx.stroke();
-      label(`${y.name} yard`, X(c + 20), Y.north - 12);
+      label(y.kind === 'marshalling' ? `${y.name} marshalling yard` : `${y.name} yard`, X(c + 20), Y.north - 12);
     }
     const dock = network.terrain.line.locate(network.docks.origin.x, network.docks.origin.z)?.c ?? 0;
     ctx.strokeStyle = COLOURS.dim;

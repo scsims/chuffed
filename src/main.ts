@@ -2,6 +2,8 @@ import * as THREE from 'three/webgpu';
 import { chooseDuty, ready, stage } from './ui/splash';
 import { renderDuty, renderTicket } from './ui/duty';
 import {
+  SMALL_YARD,
+  yardGround,
   AutoFireman,
   BLACK_FIVE,
   BOGIE_BOLSTER,
@@ -244,11 +246,54 @@ function standEngine(rearOf: { seg: number; s: number; dir: 1 | -1 }, spec: Vehi
   return placed;
 }
 
+/**
+ * A marshalling yard at the start of the day: the reception roads (1 and 2)
+ * clear for what's coming in, and on the sorting roads, cuts put together
+ * for where they're going, some roads nearly made up, others just begun:
+ * coal in the merchants' and collieries' wagons, vans of merchandise, and
+ * the odd flat, cattle wagon or brake van.
+ */
+function marshallingStock(yard: Yard): void {
+  const rng = mulberry32(seed ^ 0x3a77);
+  const kinds: Array<[VehicleSpec, () => string, number]> = [
+    [OPEN_WAGON_12T, () => `LMS ${300000 + Math.floor(rng() * 9000)}`, 0.4],
+    [OPEN_WAGON_12T, () => `${['Wardle Bros.', 'Ashworth Coal Co.', 'Hulme & Pryce', 'Kirkby Coal Co.'][Math.floor(rng() * 4)]} ${1 + Math.floor(rng() * 400)}`, 0.25],
+    [COVERED_VAN, () => `LMS ${508000 + Math.floor(rng() * 6000)}`, 0.25],
+    [CONFLAT, () => `LMS ${300500 + Math.floor(rng() * 400)}`, 0.05],
+    [CATTLE_WAGON, () => `LMS ${14000 + Math.floor(rng() * 900)}`, 0.05],
+  ];
+  const pick = () => {
+    let r = rng();
+    for (const k of kinds) if ((r -= k[2]) <= 0) return k;
+    return kinds[0]!;
+  };
+  for (let n = 3; n <= yard.layout.roadSegments.length; n++) {
+    const length = Math.floor(6 + rng() * 34);
+    const rake: Array<[VehicleSpec, string]> = [];
+    // Each road's cut is mostly of a kind: the merchants' coal for one place, vans for another.
+    const main = pick();
+    for (let i = 0; i < length; i++) {
+      const k = rng() < 0.7 ? main : pick();
+      rake.push([k[0], k[1]()]);
+    }
+    if (rng() < 0.4) rake.push([MIDLAND_BRAKE_VAN, `LMS brake van ${357000 + Math.floor(rng() * 900)}`]);
+    const seg = road(yard, n);
+    const laid = rake.reduce((m, [spec]) => m + spec.lengthOverBuffers + spec.couplingSlack, 0);
+    railway.placeRake({ seg, s: Math.max(5, track.segment(seg).length - 4 - laid), dir: 1 }, rake).forEach((v) => {
+      if (v.spec.kind !== 'brake-van' && rng() < 0.6) loaded(v);
+    });
+  }
+}
+
 // Empties waiting to be fetched from the next yard along the line; there, a
 // 4F stands with a goods ready to go; flats with a container and a load of
 // rails; and on Road 4, as the yard's kind has it, vans at the goods shed,
 // merchants' coal at the staithes, or a cattle wagon at the dock.
 for (const other of yards.slice(1)) {
+  if (other.kind === 'marshalling') {
+    marshallingStock(other);
+    continue;
+  }
   railway.placeRake({ seg: road(other, 1), s: 80, dir: 1 }, [
     [OPEN_WAGON_12T, `${other.name} Colliery 18`],
     [OPEN_WAGON_12T, `${other.name} Colliery 23`],
@@ -401,7 +446,9 @@ for (const y of network.yards) {
   // What stands in the yard follows from its kind: a goods shed, staithes, a crane, a cattle dock.
   const dressing = yardDressing(y.kind);
   if (dressing.goodsShed === 'large') world.scene.add(freeze(createGoodsShedMesh(y.layout.frame)));
-  world.scene.add(freeze(createYardDressingMesh(y.layout.frame, dressing)), freeze(createYardLamps(y.layout.frame, dressing)));
+  // A marshalling yard has only its lamps: no cart road, nothing for the public.
+  if (y.kind !== 'marshalling') world.scene.add(freeze(createYardDressingMesh(y.layout.frame, dressing)));
+  world.scene.add(freeze(createYardLamps(y.layout.frame, dressing)));
 }
 // The river and the docks, let down into the ground.
 world.cutGround(network.docks.water);
@@ -546,7 +593,7 @@ const scattered = [
   ),
   (() => {
     const rng = mulberry32(seed ^ 0x5ca1e);
-    return createRoadVehicles([...parkInStreets(city, rng), ...network.yards.flatMap((y) => yardVehicles(y.layout.frame, yardDressing(y.kind), rng)), ...dockVehicles(network.docks, rng)]);
+    return createRoadVehicles([...parkInStreets(city, rng), ...network.yards.filter((y) => y.kind !== 'marshalling').flatMap((y) => yardVehicles(y.layout.frame, yardDressing(y.kind), rng)), ...dockVehicles(network.docks, rng)]);
   })(),  // The railway's boundary: fences and walls keeping the public off the line.
   createBoundaries(planBoundaries(network, city)),
 ];
@@ -761,7 +808,16 @@ function describeTrain(v: Vehicle): string | undefined {
 }
 function nearestYard(): Yard {
   const p = railway.bodyPose(loco);
-  const d = (y: Yard) => Math.hypot(y.layout.box.x - p.x, y.layout.box.z - p.z);
+  // From the yard's ground, end to end: a marshalling yard's neck is a long way from its box.
+  const d = (y: Yard) => {
+    const f = y.layout.frame;
+    const g = yardGround(f.size ?? SMALL_YARD);
+    const dx = p.x - f.x;
+    const dz = p.z - f.z;
+    const x = dx * Math.cos(f.heading) + dz * Math.sin(f.heading);
+    const z = dx * Math.sin(f.heading) - dz * Math.cos(f.heading);
+    return Math.hypot(x - Math.max(g.x0, Math.min(g.x1, x)), z - Math.max(-20, Math.min(g.z1, z)));
+  };
   return yards.reduce((a, b) => (d(b) < d(a) ? b : a));
 }
 /**

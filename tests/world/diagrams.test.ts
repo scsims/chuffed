@@ -22,6 +22,9 @@ describe('the generated day', () => {
     const goods = trains.filter((t) => t.kind === 'goods');
     expect(goods.length).toBeGreaterThanOrEqual(4);
     const yards = n.places.filter((p) => p.kind === 'yard').map((p) => p.id);
+    // The goods yards the pick-up goods serve: not the marshalling yard, which they pass (or refuge in).
+    const marshalling = new Set(n.yards.filter((y) => y.kind === 'marshalling').map((y) => `${y.name} Sidings`));
+    const goodsYards = n.places.filter((p) => p.kind === 'yard' && !marshalling.has(p.name)).map((p) => p.id);
     const depot = depotOf(n).place;
     for (const g of goods) {
       // Into a yard on the way out of the way: not the depot it's made up in, or goes into at the end.
@@ -38,10 +41,10 @@ describe('the generated day', () => {
         // The yards all lie off the Down main: an Up goods stops at one only to refuge, and brings traffic for the depot.
         expect(calls).toEqual([]);
         expect(g.formation.filter((v) => v.for).every((v) => v.for === depot.id)).toBe(true);
-        expect(g.formation.filter((v) => v.for).length).toBeGreaterThanOrEqual(2 * yards.length);
+        expect(g.formation.filter((v) => v.for).length).toBeGreaterThanOrEqual(2 * goodsYards.length);
       } else {
         // A Down goods calls at every yard but the depot.
-        expect(calls.length).toBe(yards.length - 1);
+        expect(calls.length).toBe(goodsYards.length - 1);
         for (const c of calls) {
           const count = g.formation.filter((v) => v.for === c.place).length;
           expect(count).toBeGreaterThanOrEqual(2);

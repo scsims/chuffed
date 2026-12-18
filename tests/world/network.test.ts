@@ -21,6 +21,12 @@ function runLine(track: Track, name: string, from: 'west' | 'east') {
   return { ...r, endX: track.poseAt(r.position).x, names: new Set(r.events.map((x) => x.type)) };
 }
 
+/** Which town a yard's frame lies in. */
+const inTownOf = (n: ReturnType<typeof generateNetwork>, f: { x: number; z: number }) => {
+  const c = n.terrain.line.locate(f.x, f.z)!.c;
+  return n.towns.findIndex((t) => c >= t.c0 - 500 && c <= t.c1 + 500);
+};
+
 describe('the railway network', () => {
   it('is the same every time for the same seed, and different for another', () => {
     const a = generateNetwork(1930);
@@ -47,8 +53,11 @@ describe('the railway network', () => {
       expect(c1 - c0).toBeGreaterThan(6500);
     });
     expect(n.length).toBeGreaterThan(25_000);
-    // Two yards and two stations in the city, one of each in the small town, and two of each in the far town.
-    expect(n.yards).toHaveLength(5);
+    // Two yards and two stations in the city and a marshalling yard towards its edge, one of each in the small town, and two of each in the far town.
+    expect(n.yards).toHaveLength(6);
+    expect(n.yards.map((y) => y.kind === 'marshalling')).toEqual([false, false, true, false, false, false]);
+    const marshalling = n.yards[2]!;
+    expect(inTownOf(n, marshalling.layout.frame)).toBe(0);
     expect(n.stations).toHaveLength(5);
     const inTown = (c: number) => n.towns.findIndex((t) => c >= t.c0 && c <= t.c1);
     expect(n.stations.map((s) => inTown(s.from))).toEqual([0, 0, 1, 2, 2]);

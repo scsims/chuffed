@@ -121,8 +121,8 @@ describe('turns of duty', () => {
     const n = generateNetwork(1930);
     const duty = playerDuties(n, dayTimetable(n)).find((d) => d.id.startsWith('DG'))!;
     const yards = duty.train!.calls.filter((c) => c.arrive !== undefined && c.name.endsWith('Sidings'));
-    // Every yard but the home one by the terminus, where it starts.
-    expect(yards.length).toBe(n.yards.length - 1);
+    // Every goods yard but the home one by the terminus, where it starts; it runs by the marshalling yard.
+    expect(yards.length).toBe(n.yards.filter((y) => y.kind !== 'marshalling').length - 1);
     // At a town yard, a second job: the wagons for its works, into the works's siding.
     const worksYard = n.yards.find((y) => y.works)!;
     const worksPlace = yards.find((c) => c.name === `${worksYard.name} Sidings`)!.place;

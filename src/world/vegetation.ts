@@ -1,4 +1,4 @@
-import { yardToWorld, YARD_GROUND, type SmallYard } from '../sim';
+import { SMALL_YARD, yardGround, yardToWorld, YARD_ROAD_SPACING, type SmallYard } from '../sim';
 import type { City, Vec2 } from './city';
 import { PointField } from './PointField';
 import { chance, range, type Rng } from './random';
@@ -104,7 +104,8 @@ export function planVegetation({ city, rail, reserved, yards, rng, ground }: Veg
       const dz = q.z - f.z;
       const x = dx * Math.cos(f.heading) + dz * Math.sin(f.heading);
       const z = dx * Math.sin(f.heading) - dz * Math.cos(f.heading);
-      return x > YARD_GROUND.x0 && x < YARD_GROUND.x1 && z > YARD_GROUND.z0 && z < YARD_GROUND.z1;
+      const g = yardGround(f.size ?? SMALL_YARD);
+      return x > g.x0 && x < g.x1 && z > g.z0 && z < g.z1;
     });
   // Over each town's ground; the country between is left for now.
   for (const b of city.areas) {
@@ -196,14 +197,22 @@ export function planVegetation({ city, rail, reserved, yards, rng, ground }: Veg
   // yard wall, and round the buffer stops where nothing ever runs.
   for (const frame of yards) {
     const at = (x: number, z: number) => yardToWorld(frame, x, z);
-    for (let x = 20; x < 255; x += range(rng, 1.5, 4)) {
-      for (const z of [2.25, 6.75, 11.25]) if (chance(rng, 0.5)) out.grass.push(plant(rng, at(x, z + range(rng, -0.5, 0.5)), range(rng, 0.4, 0.9)));
-      if (chance(rng, 0.7)) out.grass.push(plant(rng, at(x, range(rng, 21.2, 21.9)), range(rng, 0.7, 1.3)));
-      if (chance(rng, 0.06)) out.bushes.push(plant(rng, at(x, 21.6), range(rng, 0.7, 1.3)));
+    const size = frame.size ?? SMALL_YARD;
+    const edge = yardGround(size).z1 - 0.4;
+    const sixFeet = Array.from({ length: size.roads - 1 }, (_, k) => (k + 0.5) * YARD_ROAD_SPACING);
+    // Past the ladder: its diagonals cross the six-foot.
+    const from = size.roads > 4 ? 420 : 20;
+    for (let x = from; x < size.roadsEnd - 5; x += range(rng, 1.5, 4)) {
+      for (const z of sixFeet) if (chance(rng, 0.5)) out.grass.push(plant(rng, at(x, z + range(rng, -0.5, 0.5)), range(rng, 0.4, 0.9)));
     }
-    for (let i = 0; i < 25; i++) out.grass.push(plant(rng, at(range(rng, -106, -94), range(rng, -1.5, 1.5)), range(rng, 0.6, 1.2)));
-    out.bushes.push(plant(rng, at(-105, 1.5), 1.2));
-    for (const z of [0, 4.5, 9, 13.5]) for (let i = 0; i < 8; i++) out.grass.push(plant(rng, at(range(rng, 258, 266), z + range(rng, -1.5, 1.5)), range(rng, 0.6, 1.2)));
+    for (let x = 20; x < size.roadsEnd - 5; x += range(rng, 1.5, 4)) {
+      if (chance(rng, 0.7)) out.grass.push(plant(rng, at(x, edge - range(rng, 0, 0.7)), range(rng, 0.7, 1.3)));
+      if (chance(rng, 0.06)) out.bushes.push(plant(rng, at(x, edge - 0.3), range(rng, 0.7, 1.3)));
+    }
+    const end = -size.neck;
+    for (let i = 0; i < 25; i++) out.grass.push(plant(rng, at(range(rng, end - 6, end + 6), range(rng, -1.5, 1.5)), range(rng, 0.6, 1.2)));
+    out.bushes.push(plant(rng, at(end - 5, 1.5), 1.2));
+    for (let k = 0; k < size.roads; k++) for (let i = 0; i < 8; i++) out.grass.push(plant(rng, at(range(rng, size.roadsEnd - 2, size.roadsEnd + 6), k * YARD_ROAD_SPACING + range(rng, -1.5, 1.5)), range(rng, 0.6, 1.2)));
   }
   if (ground) {
     for (const list of [out.grass, out.bushes, out.trees]) {

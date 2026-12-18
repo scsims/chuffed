@@ -1,6 +1,7 @@
 import type { City, DistrictKind, Vec2 } from './city';
 import { sampleTrack } from './index';
 import type { Network } from './network';
+import { SMALL_YARD, yardGround } from '../sim';
 import { TRACK_SPACING } from './network';
 import { mulberry32, type Rng } from './random';
 import { crossingFrom, crossingToWorld } from './levelCrossings';
@@ -69,8 +70,8 @@ const HALF = TRACK_SPACING / 2;
 const STEP = 5;
 /** From the outermost track or railway building to the boundary, m. */
 const MARGIN = 4;
-/** Railway ground reaching further out than this is an estate of its own (the docks): no boundary there, m. */
-const ESTATE = 45;
+/** Railway ground reaching further out than this is an estate of its own (the docks): no boundary there, m. A marshalling yard reaches out nearly this far. */
+const ESTATE = 70;
 /** From a signal box's middle out round its stairs and walkway, m. */
 const BOX_REACH = 6.5;
 /** Below this formation height the line is on the ground; above, a viaduct's walls fence it, m. */
@@ -148,7 +149,7 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
     if (b < 0 || b >= bins) return;
     const side = f.t >= 0 ? 1 : -1;
     const t = Math.abs(f.t);
-    if (t > 60) return;
+    if (t > 90) return;
     if (t > ESTATE) estate[side][b] = 1;
     else reach[side][b] = Math.max(reach[side][b]!, t);
   };
@@ -170,9 +171,11 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
   for (const y of network.yards) {
     const f = y.layout.frame;
     const at = (x: number, z: number) => ({ x: f.x + x * Math.cos(f.heading) + z * Math.sin(f.heading), z: f.z + x * Math.sin(f.heading) - z * Math.cos(f.heading) });
-    for (let x = -100; x <= 262; x += 4) claim(at(x, 21.5));
-    const c0 = frame.locate(at(-100, 0).x, at(-100, 0).z)?.c ?? 0;
-    const c1 = frame.locate(at(262, 0).x, at(262, 0).z)?.c ?? 0;
+    const size = f.size ?? SMALL_YARD;
+    const far = yardGround(size).z1 - 0.5;
+    for (let x = -size.neck; x <= size.roadsEnd + 2; x += 4) claim(at(x, far));
+    const c0 = frame.locate(at(-size.neck, 0).x, at(-size.neck, 0).z)?.c ?? 0;
+    const c1 = frame.locate(at(size.roadsEnd + 2, 0).x, at(size.roadsEnd + 2, 0).z)?.c ?? 0;
     yardSpans.push([Math.min(c0, c1), Math.max(c0, c1)]);
   }
   // The level crossings, and the yards' lanes off them, inside the railway's land.

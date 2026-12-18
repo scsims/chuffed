@@ -7,7 +7,8 @@ describe('level crossings', () => {
     const rail = sampleTrack(network.track, 0.5);
 
     it(`seed ${seed}: one short of each yard, on the line between the mains`, () => {
-      expect(network.levelCrossings).toHaveLength(network.yards.length);
+      // Not the marshalling yard's: nothing there for the carts.
+      expect(network.levelCrossings).toHaveLength(network.yards.filter((y) => y.kind !== 'marshalling').length);
       for (const c of network.levelCrossings) {
         const f = network.terrain.line.locate(c.x, c.z);
         expect(Math.abs(f!.t), c.name).toBeLessThan(0.2);
@@ -48,7 +49,7 @@ describe('level crossings', () => {
         });
         expect(gate, c.name).toBeDefined();
       }
-      expect(plan.gates).toHaveLength(network.yards.length);
+      expect(plan.gates).toHaveLength(network.levelCrossings.length);
     });
   });
 
