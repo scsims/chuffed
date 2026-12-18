@@ -1021,12 +1021,27 @@ Each seed picks what each town is, rather than every one being alike:
     Hog-backed steel trusses cross the water, and the trains run through
     them. Amid them is a 72 m swing span on a round pivot pier, with the
     bridgeman's cabin on top and a timber jetty up and down stream.
-  - The swing span is always shut to ships: it doesn't open yet. That
-    needs ships to open for, and locking with the signals either side.
+  - The swing span opens for ships: see 14d.
   - At every river bridge the embankments now stop at its ends, in a
     sloping face, so its approach arches stand clear.
   - A crossing that would leave fewer than two mineral branches is given
     up, the estuary for an ordinary river first (seed 1066 has none).
+- *14d done:* the swing span opened for ships (`SwingBridge`, `Shipping`,
+  shipMesh.ts).
+  - The bridge has its own small box of five levers, with a home and a
+    distant for each line. The blue lever draws the bolts that hold the
+    span. A home's lever and the bolts lock against each other. The bolts
+    can't be drawn with anything between the homes, nor shot again till
+    the span's in line.
+  - Coasters go up and down the estuary every hour or so, one at a time.
+    Each has a mast too tall to pass under. She comes on ready to stop
+    110 m short, and goes through only with the span right round.
+  - The bridgeman puts the trains first. He opens only when none is booked
+    over for about six minutes, and none is on its way.
+  - The homes stand on the level of the viaducts, by the trusses' towers.
+    Off the bridge's ends, on the climb, a 20-wagon goods held at one
+    couldn't start again.
+  - The span turns in 75 s, with its track and the bridgeman's cabin.
 
 ## Step 15 (W + T): A much larger network, out into the hills
 

@@ -122,6 +122,8 @@ export class Signalman {
   readonly staff: { line: string; with: Vehicle | null } | null;
   /** Who he last told to wait for it, so he doesn't keep on. */
   private toldWait: Vehicle | null = null;
+  /** A route he's said he can't set yet, for a lock that's out, so he doesn't keep on. */
+  private toldLocked: RouteSpec | null = null;
 
   constructor(
     readonly box: SignalBox,
@@ -170,6 +172,14 @@ export class Signalman {
       this.toldWait = this.staff.with;
       return false;
     }
+    // A lock that isn't his to work just now: a swing bridge open for a ship.
+    const out = route.levers.map((l) => ({ ...l, is: this.box.lever(l.lever) })).find((l) => l.is.kind === 'lock' && l.is.state !== l.state);
+    if (out) {
+      if (this.toldLocked !== route) this.say(`You'll have to wait for ${route.name}: ${out.is.name.toLowerCase()} out.`);
+      this.toldLocked = route;
+      return false;
+    }
+    this.toldLocked = null;
     // He looks before he pulls anything, where the points already lie for it: a starter pulled and put back again
     // would fool a driver stood at it.
     const pointsLie = route.levers.every((l) => this.box.lever(l.lever).kind !== 'points' || this.box.lever(l.lever).state === l.state);

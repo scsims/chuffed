@@ -16,6 +16,7 @@ export * from './signalling/Signalman';
 export * from './signalling/blackbrook';
 export * from './signalling/junctionBox';
 export * from './signalling/handWork';
+export * from './signalling/swingBridge';
 export * from './steam/steamTables';
 export * from './steam/SteamLocomotive';
 export * from './steam/AutoFireman';

@@ -200,6 +200,9 @@ body {
   background: #1a1a1a;
   border: 1px solid #555;
 }
+#signalbox .lever.lock i {
+  background: #2f6fb0;
+}
 #signalbox .lever.spare i {
   background: #eee;
 }

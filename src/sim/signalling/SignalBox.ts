@@ -6,7 +6,8 @@ import type { PointsId, PointsSetting, TrackPosition } from '../track/Track';
  * set of points by rodding or wire, and the interlocking between them.
  *
  * Levers are painted by what they work: red for stop signals (and ground
- * discs), yellow for distants, black for points, white for spares. Each
+ * discs), yellow for distants, black for points, blue for locks (a swing
+ * bridge's bolts), white for spares. Each
  * lever is normal (back in the frame) or reverse (pulled). A signal shows
  * "off" (proceed) only while its lever is reversed.
  *
@@ -17,7 +18,7 @@ import type { PointsId, PointsSetting, TrackPosition } from '../track/Track';
  * a vehicle stands on the points.
  */
 
-export type LeverKind = 'stop' | 'distant' | 'shunt' | 'points' | 'spare';
+export type LeverKind = 'stop' | 'distant' | 'shunt' | 'points' | 'lock' | 'spare';
 export type LeverState = 'normal' | 'reverse';
 
 export interface Lock {
@@ -35,6 +36,8 @@ export interface LeverSpec {
   pointsNormal?: PointsSetting;
   /** How other levers must lie before this one can be reversed. */
   requires?: Lock[];
+  /** For a lock: why it can't be moved so just now, if it can't (the bridge it bolts not shut, say). */
+  held?: (to: LeverState) => string | null;
 }
 
 export interface Lever extends LeverSpec {
@@ -140,6 +143,8 @@ export class SignalBox {
         if (!this.detected(needed)) return { ok: false, reason: `${needed.points} not detected: not lying as lever ${r.lever}` };
       }
     }
+    const held = l.held?.(to);
+    if (held) return { ok: false, reason: held };
     if (l.points && this.railway.pointsOccupied(l.points)) return { ok: false, reason: `${l.points} is occupied` };
     return { ok: true };
   }

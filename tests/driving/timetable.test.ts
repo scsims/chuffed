@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, Railway, Timetable, type RailwayEvent } from '../../src/sim';
-import { dayTimetable, generateNetwork } from '../../src/world';
+import { buildJunctionBox, buildYardBox, Railway, SwingBridge, Timetable, type RailwayEvent } from '../../src/sim';
+import { bookedPast, dayTimetable, generateNetwork, mulberry32, Shipping } from '../../src/world';
 
 const DT = 1 / 30;
 // The hour from 07.40: DB0815 goes out along the branch, UB0745 and UB0845 come back from it.
@@ -38,18 +38,22 @@ describe('the day timetable', () => {
     }
   });
 
-  // (Seed 4's line climbs to a great bridge.)
+  // (Seed 4's line climbs to a great bridge, its swing span opened between the trains for the ships.)
   it.each([1930, 42, 4])('runs an hour of the morning to time, safely, never leaving early (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const railway = new Railway(n.track);
     let timetable: Timetable | null = null;
-    const boxes = [
+    const boxes: Array<Pick<SwingBridge, 'box' | 'signalman'>> = [
       ...n.yards.map((y) => buildYardBox(railway, y.layout, y.name)),
       ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, { describe: (v) => timetable?.routeOf(v) })),
     ];
     // From just before the 07.35 branch train comes on.
     const start = 7 * 3600 + 30 * 60;
     const day = dayTimetable(n).filter((t) => t.enters.time >= start);
+    const great = n.river?.great;
+    const bridge = great ? new SwingBridge(railway, great.signals, 'Swing Bridge', { describe: (v) => timetable?.routeOf(v) }) : null;
+    const shipping = bridge && new Shipping(n, railway, bridge, bookedPast(n, dayTimetable(n), great!.swing.pivot), mulberry32(7), start);
+    if (bridge) boxes.push(bridge);
     timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: day });
     const trouble: string[] = [];
     const late: number[] = [];
@@ -67,6 +71,8 @@ describe('the day timetable', () => {
         if (r.train.route === 'branch') branchSeen.add(r.train.id + (/^Platform 1$/.test(where) ? ' out' : /^Up main$/.test(where) && r.train.id.startsWith('UB') ? ' back' : ''));
       }
       railway.step(DT);
+      bridge?.update(DT);
+      shipping?.update(DT, now, null);
       for (const b of boxes) {
         b.signalman.update(DT);
         for (const e of b.signalman.drainEvents()) if (e.type === 'spad') trouble.push(`SPAD ${e.signal.name}`);
@@ -86,6 +92,7 @@ describe('the day timetable', () => {
       }
     }
     expect(trouble).toEqual([]);
+    if (shipping) expect(shipping.passed).toBeGreaterThan(0);
     expect(arrivals).toBeGreaterThan(15);
     // Runs take the best part of an hour on the long line, so only a few finish and leave it within the hour.
     expect(gone).toBeGreaterThanOrEqual(1);
@@ -96,5 +103,5 @@ describe('the day timetable', () => {
     late.sort((a, b) => a - b);
     expect(late[Math.floor(late.length / 2)]!).toBeLessThan(120);
     expect(Math.max(...late)).toBeLessThan(600);
-  }, 240000);
+  }, 480000);
 });

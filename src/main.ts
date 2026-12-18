@@ -10,6 +10,7 @@ import {
   BOGIE_VAN,
   BRAKE_VAN_20T,
   buildJunctionBox,
+  SwingBridge,
   buildYardBox,
   CATTLE_WAGON,
   describeRunning,
@@ -61,6 +62,7 @@ import {
 } from './sim';
 import { createWorld } from './render/scene';
 import { createTrackMesh } from './render/trackMesh';
+import { ShipViews } from './render/shipMesh';
 import { CouplingViews, createVehicleView, engineFittings, disposeVehicleView, setStockEnvironment, setStockReflection, updateVehicleView, type VehicleView } from './render/vehicleMesh';
 import { clockText, wrapHours } from './render/daylight';
 import { describeSteamEvent, renderFootplate } from './ui/footplate';
@@ -75,7 +77,7 @@ import { CountryStreamer } from './render/countryMesh';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { CANAL, canalOutline, CrossingKeepers, Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, mineralSidingsSpec, worksPilotSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
+import { bookedPast, CANAL, canalOutline, Shipping, CrossingKeepers, Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, mineralSidingsSpec, worksPilotSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -95,7 +97,7 @@ import { createDocksMesh } from './render/dockMesh';
 import { createWater } from './render/waterMesh';
 import { createHarbourMesh } from './render/harbourMesh';
 import { createRiverBridge } from './render/riverBridgeMesh';
-import { createGreatBridge } from './render/greatBridgeMesh';
+import { createGreatBridge, turnSpan } from './render/greatBridgeMesh';
 import { createCanalFeatures } from './render/canalMesh';
 import { Cab } from './render/cab';
 import { CabCamera, CabInput, type ViewMode } from './render/cabView';
@@ -130,11 +132,15 @@ const mineralJunctions = network.minerals.map((m) => ({
   layout: m.layout,
   ...buildJunctionBox(railway, m.layout, m.junction, { describe: (v) => describeTrain(v), branch: m.description, staff: `the ${m.name} branch` }),
 }));
+/** The swing bridge over an estuary, if there is one, and its bridgeman. */
+const great = network.river?.great;
+const swingBridge = great ? new SwingBridge(railway, great.signals, 'Swing Bridge', { describe: (v) => describeTrain(v) }) : null;
 /** Every box on the line, its signalman, and where it stands. */
 const signalling = [
   ...yards.map((y) => ({ box: y.box, signalman: y.signalman, at: y.layout.box })),
   ...junctions.map((j) => ({ box: j.box, signalman: j.signalman, at: j.layout.box })),
   ...mineralJunctions.map((j) => ({ box: j.box, signalman: j.signalman, at: j.layout.box })),
+  ...(swingBridge ? [{ box: swingBridge.box, signalman: swingBridge.signalman, at: great!.signals.box }] : []),
 ];
 /** Every box on the line, for working points by their levers. */
 const boxes = signalling.map((s) => s.box);
@@ -455,7 +461,11 @@ const occlusion = createOcclusion(world.renderer, world.scene, world.camera);
 const STOCK_REFLECTION = 0.45;
 setStockEnvironment(world.environment, STOCK_REFLECTION);
 await stage(0.3, 'Ballasting the line…');
-const trackMesh = createTrackMesh(track, network.yards.map((y) => y.layout.frame));
+const trackMesh = createTrackMesh(
+  track,
+  network.yards.map((y) => y.layout.frame),
+  great ? { ...great.signals.box, half: (great.swing.c1 - great.swing.c0) / 2 } : null,
+);
 world.scene.add(freeze(trackMesh.group));
 /** The town and the line beyond the fog, not drawn. */
 const fogCull = new FogCull();
@@ -478,7 +488,13 @@ const waters = [network.docks, ...(network.harbour ? [network.harbour] : [])];
 const water = createWater(waters);
 world.scene.add(freeze(water.group), freeze(createDocksMesh(network.docks, seed)));
 if (network.harbour) world.scene.add(freeze(createHarbourMesh(network.harbour, seed)));
-if (network.river) world.scene.add(freeze((network.river.great ? createGreatBridge : createRiverBridge)(network.river, network.centreline)));
+if (network.river && !great) world.scene.add(freeze(createRiverBridge(network.river, network.centreline)));
+/** The great bridge, its span turned for the ships, the track on it turning too. */
+const greatBridge = great ? createGreatBridge(network.river!, network.centreline) : null;
+const spanParts = greatBridge ? [greatBridge.span, trackMesh.span].map((group) => ({ group, from: group.rotation.y })) : [];
+if (greatBridge) world.scene.add(freeze(greatBridge.group), greatBridge.span, trackMesh.span);
+const shipViews = great ? new ShipViews(seed, network.river!.waterLevel) : null;
+if (shipViews) world.scene.add(shipViews.group);
 const views = new Map<Vehicle, VehicleView>();
 function addView(v: Vehicle) {
   // A brake coach's van goes at the end away from the rest of its set.
@@ -632,7 +648,8 @@ const signalViews = signalling.map((y) => {
   world.scene.add(views.group);
   // A yard's box stands across the main from its yard, a junction's across from the branch: looking over the points it works.
   const at = y.at;
-  world.scene.add(freeze(createSignalBoxBuilding(y.box.name, at.x, at.z, radToDeg(Math.PI - at.heading), y.box.levers.length)));
+  // The bridgeman's cabin is drawn with his bridge.
+  if (y.box !== swingBridge?.box) world.scene.add(freeze(createSignalBoxBuilding(y.box.name, at.x, at.z, radToDeg(Math.PI - at.heading), y.box.levers.length)));
   return views;
 });
 
@@ -683,6 +700,8 @@ const citySmoke = new CitySmoke(particles, city.chimneys, city.vents);
  * ([ and ]), and T and Shift+T move it on or back an hour.
  */
 const gameClock = new GameClock(duty.bookOn);
+/** The coasters through the swing bridge, between the trains. */
+const shipping = swingBridge ? new Shipping(network, railway, swingBridge, bookedPast(network, day, great!.swing.pivot), mulberry32((seed ^ 0x5e1f) >>> 0), duty.bookOn) : null;
 
 /**
  * Each yard down the line has a pilot at the end of its headshunt, to put
@@ -1205,6 +1224,8 @@ if (import.meta.env.DEV)
       worldPicker,
       occlusion,
       crossingKeepers,
+      swingBridge,
+      shipping,
       /** Draw a vehicle put on the railway from the console. */
       addView,
       /** Follow a vehicle with the camera, as Tab does. */
@@ -1267,6 +1288,8 @@ world.renderer.setAnimationLoop(() => {
       const text = describe(e);
       if (text) note(text);
     }
+    swingBridge?.update(h);
+    shipping?.update(h, stepTime, world.camera.position);
     for (const y of signalling) {
       y.signalman.update(h);
       for (const e of y.signalman.drainEvents()) {
@@ -1305,6 +1328,8 @@ world.renderer.setAnimationLoop(() => {
   for (const v of signalViews) v.update(gameDt);
   crossingKeepers.update(gameDt, railway.vehicles.map((v) => ({ key: v, ...railway.bodyPose(v) })));
   crossingGates.forEach((g, i) => g.swing(crossingKeepers.open[i]!));
+  if (swingBridge) turnSpan(spanParts, swingBridge.turn);
+  if (shipping) shipViews!.update(shipping.ship, shipping.ship && shipping.pose(shipping.ship));
 
   for (const view of views.values()) updateVehicleView(view, railway);
   couplingViews.update(railway);

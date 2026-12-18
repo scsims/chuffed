@@ -237,6 +237,8 @@ export interface ShipSpec {
   draught: number;
   /** Engines and bridge aft (a coaster), rather than amidships. */
   aft: boolean;
+  /** Her masts' height over the deck, m, if not the usual. */
+  mast?: number;
 }
 
 /** Half-breadth at u (0 the stern, 1 the stem), as a fraction of the beam's half. */
@@ -312,7 +314,7 @@ export function hull(kit: Kit, m: THREE.Matrix4, s: ShipSpec): (u: number) => nu
   return deckAt;
 }
 
-function ship(kit: Kit, m: THREE.Matrix4, s: ShipSpec, rng: Rng): void {
+export function ship(kit: Kit, m: THREE.Matrix4, s: ShipSpec, rng: Rng): void {
   const deckAt = hull(kit, m, s);
   const xOf = (u: number) => (u - 0.5) * s.length;
   const B = s.beam;
@@ -351,7 +353,7 @@ function ship(kit: Kit, m: THREE.Matrix4, s: ShipSpec, rng: Rng): void {
   const hatches = s.aft ? [0.42, 0.6, 0.72] : [0.24, 0.34, 0.66, 0.74];
   for (const u of hatches) box(M.hatch, u - 0.035, u + 0.035, D(u), 0.9, B * 0.62);
   const masts = s.aft ? [0.52] : [0.29, 0.7];
-  const mastH = s.aft ? 9 : 15;
+  const mastH = s.mast ?? (s.aft ? 9 : 15);
   for (const u of masts) {
     const x = xOf(u);
     const y = D(u);

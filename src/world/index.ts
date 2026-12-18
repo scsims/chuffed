@@ -21,6 +21,7 @@ export * from './country';
 export * from './blocks';
 export * from './boundaries';
 export * from './levelCrossings';
+export * from './shipping';
 
 /** Points every `step` metres along every piece of track, to keep the city off the railway. */
 export function sampleTrack(track: Track, step = 5): Vec2[] {

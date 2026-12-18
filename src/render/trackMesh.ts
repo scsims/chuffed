@@ -264,10 +264,55 @@ function ballastGeometry(paths: Pose[][]): THREE.BufferGeometry {
  * the running lines; and for each yard (given by its frame) its own ground of
  * ash, in which its roads are laid instead.
  */
+/** A length of line that moves: a swing bridge's span, `half` m each way from its pivot. */
+export interface MovingSpan {
+  x: number;
+  z: number;
+  heading: number;
+  half: number;
+}
+
+/** How far along a moving span a spot is from its pivot, m; or null if it's off to the side. */
+function alongSpan(span: MovingSpan, p: { x: number; z: number }): number | null {
+  const dx = p.x - span.x;
+  const dz = p.z - span.z;
+  const cos = Math.cos(span.heading);
+  const sin = Math.sin(span.heading);
+  return Math.abs(dz * cos - dx * sin) < 6 ? dx * cos + dz * sin : null;
+}
+
+/** A path cut where it comes on to a moving span and goes off it. */
+function divide(path: Pose[], span: MovingSpan): { still: Pose[][]; moving: Pose[][] } {
+  const out = { still: [] as Pose[][], moving: [] as Pose[][] };
+  const emit = (run: Pose[]) => {
+    const [a, b] = [run[0]!, run.at(-1)!];
+    if (Math.hypot(b.x - a.x, b.z - a.z) < 1e-6) return;
+    const at = alongSpan(span, { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 });
+    (at !== null && Math.abs(at) < span.half ? out.moving : out.still).push(run);
+  };
+  let run = [path[0]!];
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1]!;
+    const b = path[i]!;
+    const [u, v] = [alongSpan(span, a), alongSpan(span, b)];
+    const cuts = u === null || v === null || u === v ? [] : [-span.half, span.half].map((e) => (e - u) / (v - u)).filter((t) => t > 0 && t < 1).sort((p, q) => p - q);
+    for (const t of cuts) {
+      const p = { ...a, x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t };
+      run.push(p);
+      emit(run);
+      run = [p];
+    }
+    run.push(b);
+  }
+  emit(run);
+  return out;
+}
+
 export function createTrackMesh(
   track: Track,
   yards: Array<SmallYard['frame']> = [],
-): { group: THREE.Group; update(camera: THREE.Vector3): void; /** Every material the track is drawn with. */ materials: THREE.Material[] } {
+  moves: MovingSpan | null = null,
+): { group: THREE.Group; /** The track on a moving span, about its pivot. */ span: THREE.Group; update(camera: THREE.Vector3): void; /** Every material the track is drawn with. */ materials: THREE.Material[] } {
   const group = new THREE.Group();
   group.name = 'track';
   const paths = track.segments.map((s) => samplePath(track, s.id));
@@ -277,9 +322,26 @@ export function createTrackMesh(
   };
   const inYard = paths.map(yardOf);
 
+  // The track on a moving span, drawn apart: in the world's terms, within a group about its pivot.
+  const span = new THREE.Group();
+  span.name = 'track on the span';
+  const spanParts = new THREE.Group();
+  if (moves) {
+    span.position.set(moves.x, 0, moves.z);
+    spanParts.position.set(-moves.x, 0, -moves.z);
+  }
+  span.add(spanParts);
+  const moving: Pose[][] = [];
+  const stillPaths = paths.map((path) => {
+    if (!moves) return [path];
+    const d = divide(path, moves);
+    moving.push(...d.moving);
+    return d.still;
+  });
+
   // The line in pieces of a block or less, so that each block's mesh covers
   // its own patch of ground and can be skipped when out of view or past the fog.
-  const pieces = paths.flatMap(cut);
+  const pieces = stillPaths.flat().flatMap(cut);
   const blockOf = (path: Pose[]) => {
     const mid = path[Math.floor(path.length / 2)]!;
     return `${Math.floor(mid.x / RAIL_BLOCK)},${Math.floor(mid.z / RAIL_BLOCK)}`;
@@ -296,11 +358,12 @@ export function createTrackMesh(
   };
 
   const ballastMaterial = createBallastMaterial();
-  for (const block of grouped(paths.filter((_, i) => inYard[i] === -1).flatMap(cut))) {
+  for (const block of grouped(stillPaths.filter((_, i) => inYard[i] === -1).flat().flatMap(cut))) {
     const mesh = new THREE.Mesh(ballastGeometry(block), ballastMaterial);
     mesh.name = 'ballast';
     group.add(mesh);
   }
+  if (moving.length > 0) spanParts.add(new THREE.Mesh(ballastGeometry(moving), ballastMaterial));
   yards.forEach((frame, y) => {
     group.add(createYardGround(frame, paths.filter((_, i) => inYard[i] === y), 0x9e3779b9 ^ (y * 7919)));
   });
@@ -311,7 +374,7 @@ export function createTrackMesh(
   // every rail on the line each frame.
   const halfGauge = STANDARD_GAUGE / 2 + RAIL_HEAD_WIDTH / 2;
   const railMaterials = railFinish();
-  for (const block of grouped(pieces)) {
+  for (const [into, block] of [...grouped(pieces).map((b) => [group, b] as const), ...(moving.length > 0 ? [[spanParts, moving] as const] : [])]) {
     for (const part of ['head', 'sides'] as const) {
       const g = buildGeometry((out) => {
         for (const path of block) for (const side of [-1, 1]) addRail(out, path, side * halfGauge, part);
@@ -319,28 +382,35 @@ export function createTrackMesh(
       g.computeBoundingSphere();
       const mesh = new THREE.Mesh(g, railMaterials[part]);
       mesh.name = `rails:${part}`;
-      group.add(mesh);
+      into.add(mesh);
     }
   }
 
   // Sleepers: one instanced box per sleeper, each weathered its own way.
   const placements: Pose[] = [];
+  const onSpan: Pose[] = [];
   for (const seg of track.segments) {
     const count = Math.floor(seg.length / SLEEPER.spacing);
-    for (let i = 0; i < count; i++) placements.push(poseAlong(seg.geometry, (i + 0.5) * SLEEPER.spacing));
+    for (let i = 0; i < count; i++) {
+      const p = poseAlong(seg.geometry, (i + 0.5) * SLEEPER.spacing);
+      const at = moves && alongSpan(moves, p);
+      (at !== null && Math.abs(at) < moves!.half ? onSpan : placements).push(p);
+    }
   }
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const rng = mulberry32(0x51ee9e);
-  const matrices = placements.map((p) => {
+  const lay = (p: Pose) => {
     q.setFromAxisAngle(up, -p.heading + range(rng, -0.015, 0.015));
     return new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y + SLEEPER_TOP - SLEEPER.depth / 2, p.z), q, new THREE.Vector3(1, 1, 1));
-  });
+  };
+  const matrices = placements.map(lay);
   // Fresh creosote nearly black; old sleepers silvered grey-brown.
-  const tints = placements.map(() => {
+  const weathered = () => {
     const age = rng();
     return new THREE.Color(0.2 + age * 0.3, 0.17 + age * 0.26, 0.14 + age * 0.22);
-  });
+  };
+  const tints = placements.map(weathered);
   // In chunks, so those out of view or lost in the smog aren't drawn.
   const sleeperGeometry = new THREE.BoxGeometry(SLEEPER.width, SLEEPER.depth, SLEEPER.length);
   const sleeperMaterial = createSleeperMaterial();
@@ -378,6 +448,20 @@ export function createTrackMesh(
     90,
   );
   group.add(chairs.group);
+  if (onSpan.length > 0) {
+    const ties = new THREE.InstancedMesh(sleeperGeometry, sleeperMaterial, onSpan.length);
+    const holds = new THREE.InstancedMesh(chairGeometry, chairMaterial, onSpan.length);
+    onSpan.forEach((p, i) => {
+      const m = lay(p);
+      ties.setMatrixAt(i, m);
+      ties.setColorAt(i, weathered());
+      holds.setMatrixAt(i, m);
+    });
+    for (const mesh of [ties, holds]) {
+      mesh.computeBoundingSphere();
+      spanParts.add(mesh);
+    }
+  }
 
   // Buffer stops at every end of the line.
   const beamMat = new THREE.MeshStandardNodeMaterial({ color: 0x8a2a1e, roughness: 0.8 });
@@ -403,7 +487,7 @@ export function createTrackMesh(
   group.traverse((o) => {
     if (o instanceof THREE.Mesh) materials.add(o.material as THREE.Material);
   });
-  return { group, update: (camera) => {
+  return { group, span, update: (camera) => {
       chairs.update(camera);
       sleepers.update(camera);
     }, materials: [...materials] };

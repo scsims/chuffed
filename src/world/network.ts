@@ -28,6 +28,7 @@ import {
   type Pose,
   type SegmentId,
   type SmallYard,
+  type SwingBridgeLayout,
   type TrackPosition,
   type WaterColumn,
 } from '../sim';
@@ -830,7 +831,30 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     siding,
     engineShed: { roads: [...t.shedRoads], x0: t.shedX[0], x1: t.shedX[1], coal: { ...t.coal } },
   };
-  const crossingRiver = riverCrossing && riverCourse(centreline, riverCrossing, mulberry32((seed ^ 0x21f3) >>> 0));
+  const crossingRiver = riverCrossing && riverCourse(centreline, riverCrossing, mulberry32((seed ^ 0x21f3) >>> 0), dockFeature.c0);
+  if (crossingRiver?.great) {
+    // Homes up on the level of the viaducts, just short of the trusses, so a goods held for a ship hasn't to start
+    // again with all its weight on the climb; still well short of the span. The distants the usual way out.
+    const { w0, w1 } = crossingRiver;
+    const plain = (line: LaidLine['at'], c: number, facing: Direction) => {
+      for (const d of [0, 20, -20, 40, -40, 60, -60, 80, -80, 100, -100]) {
+        try {
+          return line(c + d, facing);
+        } catch {
+          // Points there: try a little further.
+        }
+      }
+      throw new Error(`The swing bridge: no plain line near ${c.toFixed(0)}`);
+    };
+    const [down0, up0] = [w0 - 12, w1 + 12];
+    const out = JUNCTION_SIGNAL_OFFSETS.downHome - JUNCTION_SIGNAL_OFFSETS.downDistant;
+    const cabin = centreAt(plan.pieces, crossingRiver.great.swing.pivot);
+    crossingRiver.great.signals = {
+      sites: { downDistant: plain(down, down0 - out, 1), downHome: down(down0, 1), upHome: up(up0, -1), upDistant: plain(up, up0 + out, -1) },
+      between: up0 - down0,
+      box: { x: cabin.x, z: cabin.z, heading: cabin.heading },
+    };
+  }
   const dockPlan = planDocks({
     name: dockFeature.name,
     origin: dockOrigin,
@@ -1211,7 +1235,14 @@ export interface RiverCrossing {
    * swing span amid them for the ships, its two arms on a pivot pier. It's
    * `c0` to `c1`, the piers its ends rest on (both among `piers`).
    */
-  great?: { swing: { c0: number; c1: number; pivot: number } };
+  great?: {
+    swing: { c0: number; c1: number; pivot: number };
+    /** The ships' channel, from its head up the valley, through the span to one side of its pivot, and away down the big river; and which point of it is under the bridge. */
+    channel: Vec2[];
+    under: number;
+    /** The signals that guard it. */
+    signals: SwingBridgeLayout;
+  };
   /** How far south of the line the big river's south bank is at a chainage, m: opened out below an estuary. */
   southBank(c: number): number;
   waterLevel: number;
@@ -1221,7 +1252,7 @@ export interface RiverCrossing {
  * The river's course: straight across under the bridge from the big river's
  * north bank, then wandering off north into the hills.
  */
-function riverCourse(centreline: Network['centreline'], k: CrossingPlan, rng: Rng): RiverCrossing {
+function riverCourse(centreline: Network['centreline'], k: CrossingPlan, rng: Rng, docks: number): RiverCrossing {
   const mid = (k.w0 + k.w1) / 2;
   const width = k.w1 - k.w0;
   const at = centreline.reduce((a, p) => (Math.abs(p.chainage - mid) < Math.abs(a.chainage - mid) ? p : a));
@@ -1267,7 +1298,51 @@ function riverCourse(centreline: Network['centreline'], k: CrossingPlan, rng: Rn
   const spans = Math.max(1, Math.round(side / FIXED_SPAN));
   const west2 = Array.from({ length: spans }, (_, i) => k.w0 + ((i + 1) * side) / spans);
   const piers = [...west2, ...west2.map((c) => 2 * mid - c).reverse()];
-  return { ...course, piers, great: { swing }, southBank: (c) => south + ESTUARY.out * (1 - ease(ESTUARY.reach * 0.25, ESTUARY.reach, Math.abs(c - mid))) };
+  const channel = shipChannel(centreline, mid, west, east, docks);
+  // (Its signals are sited once the line's laid.)
+  return { ...course, piers, great: { swing, ...channel, signals: undefined as never }, southBank: (c) => south + ESTUARY.out * (1 - ease(ESTUARY.reach * 0.25, ESTUARY.reach, Math.abs(c - mid))) };
+}
+
+/** How far east of the pivot ships pass, m: midway between it and the span's end. */
+const CHANNEL_OFF = 19;
+
+/**
+ * The way ships take: down the middle of the estuary, through the swing
+ * span's eastern side, out into the big river and along it towards the docks.
+ */
+function shipChannel(centreline: Network['centreline'], mid: number, west: Vec2[], east: Vec2[], docks: number): { channel: Vec2[]; under: number } {
+  const line = (c: number, t: number): Vec2 => {
+    const p = centreline.reduce((a, q) => (Math.abs(q.chainage - c) < Math.abs(a.chainage - c) ? q : a));
+    const d = c - p.chainage;
+    return { x: p.x + Math.cos(p.heading) * d - Math.sin(p.heading) * t, z: p.z + Math.sin(p.heading) * d + Math.cos(p.heading) * t };
+  };
+  const way = docks < mid ? -1 : 1;
+  // Points well apart, and a smooth curve through them.
+  const knots: Vec2[] = [];
+  for (let s = 1200; s >= 300; s -= 100) {
+    const k = Math.round((s + DOCK.river.north) / 20);
+    knots.push({ x: (west[k]!.x + east[k]!.x) / 2, z: (west[k]!.z + east[k]!.z) / 2 });
+  }
+  for (const t of [-200, -100]) knots.push(line(mid + CHANNEL_OFF, t));
+  const at = knots.length;
+  for (const t of [0, 100, 200]) knots.push(line(mid + CHANNEL_OFF, t));
+  for (const [a, t] of [[60, 310], [190, 390], [350, 410], [520, 380], [700, 320], [900, 265], [1100, 230], [1300, 210], [1500, 205]] as const) knots.push(line(mid + way * a, t));
+  const channel: Vec2[] = [];
+  let under = 0;
+  for (let i = 0; i < knots.length - 1; i++) {
+    if (i === at) under = channel.length;
+    const p = [knots[Math.max(0, i - 1)]!, knots[i]!, knots[i + 1]!, knots[Math.min(knots.length - 1, i + 2)]!];
+    for (let j = 0; j < 10; j++) {
+      const u = j / 10;
+      const f = (k: 'x' | 'z') => {
+        const [a, b, c, d] = p.map((q) => q[k]) as [number, number, number, number];
+        return b + 0.5 * u * (c - a + u * (2 * a - 5 * b + 4 * c - d + u * (3 * (b - c) + d - a)));
+      };
+      channel.push({ x: f('x'), z: f('z') });
+    }
+  }
+  channel.push(knots.at(-1)!);
+  return { channel, under };
 }
 
 /** The big river where it's opened out below an estuary, bank to bank. */
