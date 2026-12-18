@@ -1,6 +1,7 @@
 import { chance, intRange, mulberry32, pick, range, weighted, type Rng } from './random';
 import { PointField } from './PointField';
 import { bridgeClearance, type Bridge } from './bridges';
+import type { TownKind } from './network';
 
 /**
  * A fictional northern industrial city, laid out from a seed.
@@ -274,6 +275,8 @@ export interface CityOptions {
   station?: Vec2 & { angle: number };
   /** The fronts of the smaller stations out in the suburbs, which villas are built round. */
   suburbs?: Vec2[];
+  /** What the town is: it sets the mix of its districts and what its works are. Left out, a city. */
+  kind?: TownKind;
 }
 
 /** Nothing built closer than this to a track centre line, m. */
@@ -338,6 +341,7 @@ export interface TownPlan {
   centre: District;
   /** The power line from the power station, if the town has one. */
   powerLine: PowerLine | null;
+  kind: TownKind;
 }
 
 /** Every part of the town contents a tile holds. */
@@ -384,7 +388,8 @@ export function planTown(options: CityOptions): TownPlan {
     for (const q of bridgeClearance(bridge, 6, 6)) bridgeField.add(q.x, q.z);
   }
 
-  const districts = placeDistricts(options.seed, rng, bounds, rail, canalField, line, canal, options.station, options.suburbs ?? []);
+  const town = options.kind ?? 'city';
+  const districts = placeDistricts(options.seed, rng, bounds, rail, canalField, line, canal, options.station, options.suburbs ?? [], town);
 
   // Each centre lies within its own cell, jittered by at most 0.3 of it, so
   // the nearest to any point in the town is in its cell or one within two
@@ -569,8 +574,10 @@ export function planTown(options: CityOptions): TownPlan {
     'pumpingStation',
   );
 
-  worksAndStreets(options.seed, districts, frames, special, rail, canalField);
-  graveyardAndTips(districts, frames, special, centreDistrict);
+  // Each district's works first; then the cemetery and tips out at the edge; then the works's streets round what's left.
+  worksAndStreets(options.seed, districts, frames, special, rail, canalField, 'works', town);
+  graveyardAndTips(districts, frames, special, centreDistrict, town === 'steel' ? 2 : 1);
+  worksAndStreets(options.seed, districts, frames, special, rail, canalField, 'streets', town);
 
   // The grid carried out from the power station, the way it faces from the
   // centre: planned now, so each tile can keep its own stretch clear.
@@ -578,7 +585,7 @@ export function planTown(options: CityOptions): TownPlan {
     ? planPowerLine({ x: power.x, z: power.z, radius: Math.hypot(power.length, power.depth) / 2 - 10 }, centreDistrict, bounds, rail, canalField)
     : null;
 
-  return { seed: options.seed, bounds, districts, canal, bridges, special, frames, rail, canalField, centre: centreDistrict, powerLine };
+  return { seed: options.seed, bounds, districts, canal, bridges, special, frames, rail, canalField, centre: centreDistrict, powerLine, kind: town };
 }
 
 /**
@@ -645,7 +652,7 @@ export function generateCityTile(plan: TownPlan, tx: number, tz: number): CityTi
       pumpingStation(rng, f, d, city);
       break;
     case 'principal':
-      principalWorks(rng, f, near, city);
+      principalWorks(rng, f, near, city, plan.kind);
       break;
     case 'cemetery':
       cemetery(rng, f, city);
@@ -770,8 +777,19 @@ function clearOfRail(canal: Canal, rail: PointField): Canal {
  * among them. The works by the line are left as they were: firms of all
  * kinds.
  */
-function worksAndStreets(seed: number, districts: District[], frames: Frame[], special: Map<string, Special>, rail: PointField, canal: PointField): void {
+function worksAndStreets(seed: number, districts: District[], frames: Frame[], special: Map<string, Special>, rail: PointField, canal: PointField, part: 'works' | 'streets', town: TownKind): void {
   const fromLine = (f: Frame) => Math.min(rail.distance(f.x, f.z, 600), canal.distance(f.x, f.z, 600));
+  if (part === 'works' && town === 'steel') {
+    // (After the districts' works are chosen, below.) In a steel town, a few of them by the line are blast
+    // furnaces, where the ore and coke come in; the rest are its rolling mills and engineering works.
+    worksAndStreets(seed, districts, frames, special, rail, canal, 'works', 'city');
+    const furnaces = frames
+      .filter((f) => special.get(f.id) === 'principal' && fromLine(f) < FURNACES_WITHIN && f.length >= 100 && f.depth >= 66)
+      .sort((a, b) => fromLine(a) - fromLine(b));
+    const xs = frames.map((f) => f.x);
+    for (const f of furnaces.slice(0, Math.max(2, Math.round((Math.max(...xs) - Math.min(...xs)) / 1500)))) special.set(f.id, 'ironworks');
+    return;
+  }
   districts.forEach((d, di) => {
     if (d.kind !== 'industrial') return;
     const own = frames.filter((f) => f.district === di && !special.has(f.id));
@@ -781,9 +799,9 @@ function worksAndStreets(seed: number, districts: District[], frames: Frame[], s
     const big = own.filter((f) => f.length >= 100 && f.depth >= 60);
     const fit = own.filter((f) => f.length >= 70 && f.depth >= 50);
     const works = big.length > 0 ? big.reduce((a, f) => (fromLine(f) < fromLine(a) ? f : a)) : fit.reduce<Frame | undefined>((a, f) => (!a || f.length * f.depth > a.length * a.depth ? f : a), undefined);
-    if (works) {
-      special.set(works.id, 'principal');
-      own.splice(own.indexOf(works), 1);
+    if (part === 'works') {
+      if (works) special.set(works.id, 'principal');
+      return;
     }
     // The streets: the blocks furthest out, near half of them, each cut in two along a back street if it's deep enough.
     const out = own.filter((f) => f.length >= 50 && f.depth >= 2 * HOUSE_ROWS && fromLine(f) > HOUSING_FROM).sort((a, b) => fromLine(b) - fromLine(a));
@@ -811,7 +829,7 @@ function worksAndStreets(seed: number, districts: District[], frames: Frame[], s
  * as far from the centre as can be; and a tip or two, on works blocks out
  * at the edge: ash, cinders and rubbish, tipped where nobody would build.
  */
-function graveyardAndTips(districts: District[], frames: Frame[], special: Map<string, Special>, centre: District): void {
+function graveyardAndTips(districts: District[], frames: Frame[], special: Map<string, Special>, centre: District, tipping: number): void {
   const away = (f: Frame) => Math.hypot(f.x - centre.x, f.z - centre.z);
   const free = (f: Frame) => !special.has(f.id) && f.length >= 90 && f.depth >= 55;
   // Furthest first, each well apart from the last, none near the centre.
@@ -826,11 +844,13 @@ function graveyardAndTips(districts: District[], frames: Frame[], special: Map<s
   };
   const xs = frames.map((f) => f.x);
   const across = Math.max(...xs) - Math.min(...xs);
-  // A cemetery to every few kilometres of town: a city had several.
-  spread(frames.filter((f) => free(f) && ['terraces', 'tenements', 'villas'].includes(districts[f.district]!.kind)), Math.max(1, Math.round(across / 4000)), 2500, 'cemetery');
-  spread(frames.filter((f) => free(f) && districts[f.district]!.kind === 'industrial'), Math.max(1, Math.round(districts.filter((d) => d.kind === 'industrial').length / 12)), 1500, 'tip');
+  // A cemetery to every few kilometres of town: a city had several. (A terrace block's shallow, but long enough.)
+  spread(frames.filter((f) => !special.has(f.id) && f.length >= 90 && f.depth >= 36 && ['terraces', 'tenements', 'villas'].includes(districts[f.district]!.kind)), Math.max(1, Math.round(across / 4000)), 2500, 'cemetery');
+  spread(frames.filter((f) => free(f) && districts[f.district]!.kind === 'industrial'), Math.max(tipping, Math.round((tipping * districts.filter((d) => d.kind === 'industrial').length) / 12)), 1500 / tipping, 'tip');
 }
 
+/** A steel town's blast furnaces are on blocks within this of the line, m. */
+const FURNACES_WITHIN = 120;
 /** A terrace block's rows want this depth each, house and yard, m. */
 const HOUSE_ROWS = 15;
 /** The works's streets begin this far from the line and the canal, m. */
@@ -854,6 +874,7 @@ function placeDistricts(
   canalLine: Canal,
   station: (Vec2 & { angle: number }) | undefined,
   suburbs: Vec2[],
+  town: TownKind,
 ): District[] {
   // One centre in each cell the town touches, jittered from its own stream,
   // so a district's place doesn't hang on how big the town is.
@@ -885,6 +906,7 @@ function placeDistricts(
     .reduce((a, s) => ((s.x - centre.x) ** 2 + (s.z - centre.z) ** 2 < (a.x - centre.x) ** 2 + (a.z - centre.z) ** 2 ? s : a));
   const centres = new Set([centre, ...(Math.hypot(second.x - centre.x, second.z - centre.z) < 480 ? [second] : [])]);
 
+  const works = town === 'mill' || town === 'steel';
   return seeds.map((s) => {
     const rng = s.rng;
     const byLine = Math.min(rail.distance(s.x, s.z, 600), canal.distance(s.x, s.z, 600));
@@ -896,6 +918,19 @@ function placeDistricts(
     if (centres.has(s)) kind = 'centre';
     // Round a station out in the suburbs, the villas of those who went in to town by train.
     else if (suburbs.some((p) => Math.hypot(p.x - s.x, p.z - s.z) < SUBURB_REACH)) kind = 'villas';
+    // A mill or steel town: works along the line and well back from it, close terraces everywhere else, and
+    // hardly a villa.
+    else if (works) {
+      if (byLine < 300 ? chance(rng, 0.92) : byLine < 650 && chance(rng, 0.45)) kind = 'industrial';
+      else if (byLine > 600 && fromCentre > 700 && east < 0.3 && chance(rng, 0.3)) kind = 'villas';
+      else kind = 'terraces';
+    }
+    // A market town: a few works by the line, more villas, and its own streets.
+    else if (town === 'market') {
+      if (byLine < 220 && chance(rng, 0.5)) kind = 'industrial';
+      else if (byLine > 300 && fromCentre > 400 && chance(rng, 0.55)) kind = 'villas';
+      else kind = chance(rng, 0.3) ? 'tenements' : 'terraces';
+    }
     // Industry along the railway and canal, and spreading further from them downwind.
     else if (byLine < 260 && chance(rng, 0.85)) kind = 'industrial';
     else if (byLine < 420 && east > 0.6 && chance(rng, 0.5)) kind = 'industrial';
@@ -1465,8 +1500,9 @@ function mill(rng: Rng, f: Frame, city: City): void {
  * its lantern, machine shops in north-light sheds, the office range on the
  * street and a tall chimney over the boilers.
  */
-function principalWorks(rng: Rng, f: Frame, byCanal: boolean, city: City): void {
-  if (chance(rng, byCanal ? 0.6 : 0.4)) {
+function principalWorks(rng: Rng, f: Frame, byCanal: boolean, city: City, town: TownKind): void {
+  // A mill town's are mills; a steel town's, back from the line, its engineering works.
+  if (town === 'mill' || (town !== 'steel' && chance(rng, byCanal ? 0.6 : 0.4))) {
     mill(rng, f, city);
     return;
   }

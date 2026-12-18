@@ -79,6 +79,7 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
       // Nobody builds on the hills.
       open: open.filter(inside),
       station: main,
+      kind: t.kind,
       // The smaller stations well out from the main one, which the better-off settled round.
       suburbs: townStations(network, k)
         .map((p) => stationFront(network, p))

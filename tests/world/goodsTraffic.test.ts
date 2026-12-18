@@ -15,12 +15,11 @@ describe('the goods yards', () => {
       const toe = n.places.find((p) => p.name === `${y.name} Sidings`)!.chainage;
       return n.towns.find((t) => toe >= t.c0 && toe <= (t.c1 || Infinity));
     };
-    // The city's depot first; a small town's yard a country yard; in a large town, a coal yard and a town yard.
+    // The city's depot first; a market town's yard a country yard; a mill or steel town's first, a town yard for its
+    // works; in the city or a through town, a coal yard and a town yard.
     expect(n.yards[0]!.kind).toBe('depot');
-    for (const y of n.yards.slice(1)) expect(y.kind === 'country').toBe(town(y)?.size === 'small');
-    const kinds = new Set(n.yards.map((y) => y.kind));
-    expect(kinds.has('coal')).toBe(true);
-    expect(kinds.has('country')).toBe(true);
+    for (const y of n.yards.slice(1)) expect(y.kind === 'country').toBe(town(y)?.kind === 'market');
+    expect(new Set(n.yards.map((y) => y.kind)).has('coal')).toBe(true);
     // A town yard serves a works on its private siding, a road of the yard's place.
     for (const y of n.yards) {
       expect(y.works !== undefined).toBe(y.kind === 'town');
@@ -43,7 +42,9 @@ describe('the goods traffic', () => {
     }
     // Out: nothing empty but a cattle wagon going back to the farms; coal in the owners' wagons, loaded.
     expect(out.filter((c) => c.load === 0).every((c) => c.spec.kind === 'cattle-wagon')).toBe(true);
-    const coalOut = out.filter((c) => c.cargo === 'coal');
+    // (Not a foundry's coke, which comes in the company's wagons.)
+    const foundries = new Set(n.yards.filter((y) => y.works?.kind === 'foundry').map((y) => n.places.find((p) => p.name === `${y.name} Sidings`)!.id));
+    const coalOut = out.filter((c) => c.cargo === 'coal' && !foundries.has(c.for!));
     expect(coalOut.length).toBeGreaterThan(0);
     expect(coalOut.every((c) => c.load > 0 && !c.label.startsWith('LMS'))).toBe(true);
     // Back: the merchants' empties, and loads of more than one kind.

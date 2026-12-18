@@ -203,12 +203,15 @@ describe('city generator', () => {
   it.each([1930, 42])("builds each industrial district round its principal works, with its hands' streets and a chapel (seed %i)", (seed) => {
     const network = generateNetwork(seed);
     const options = townOptions(network, seed, [...sampleTrack(network.track), ...network.reserved]);
-    for (const o of options) {
+    // (A mill or steel town is all works and terraces: its hands live in the terrace districts.)
+    for (const o of options.filter((o) => o.kind === 'city' || o.kind === 'through' || o.kind === 'market')) {
       const plan = planTown(o);
       const of = (di: number, what: string) => plan.frames.filter((f) => f.district === di && plan.special.get(f.id) === what);
       // (Not the strips along the railway, cut into small blocks to fit: those are all warehouses and works.)
       const sizeable = plan.districts.map((d, di) => ({ d, di })).filter(({ d, di }) => d.kind === 'industrial' && plan.frames.filter((f) => f.district === di && f.length >= 100 && f.depth >= 60).length >= 2);
-      const whole = sizeable.filter(({ di }) => of(di, 'principal').length === 1 && of(di, 'housing').length >= 2);
+      // Its works: its principal works, or the town's heavy industry, where that took its big blocks.
+      const heavy = ['principal', 'gasworks', 'powerStation', 'ironworks', 'colliery'];
+      const whole = sizeable.filter(({ di }) => heavy.some((w) => of(di, w).length > 0) && of(di, 'housing').length >= 2);
       expect(whole.length / sizeable.length).toBeGreaterThan(0.8);
       expect(whole.filter(({ di }) => of(di, 'chapel').length === 1).length / whole.length).toBeGreaterThan(0.6);
       // The streets further from the line than the works.
@@ -216,15 +219,11 @@ describe('city generator', () => {
       for (const p of o.rail) rail.add(p.x, p.z);
       for (const { di } of whole) for (const h of of(di, 'housing')) expect(rail.distance(h.x, h.z, 2000)).toBeGreaterThan(RAIL_CLEARANCE);
     }
-    // Built, a small town's works have their terraces close about them.
+    // Built, a small town's works, each under its tall chimney, have their terraces close about them.
     const town = generateCity(options[1]!);
     const chimneys = town.chimneys.filter((c) => c.height >= 48);
-    const works = town.buildings.filter((b) => b.kind === 'foundry' && b.height >= 14);
-    expect(works.length).toBeGreaterThan(2);
-    for (const w of works) {
-      expect(chimneys.some((c) => Math.hypot(c.x - w.x, c.z - w.z) < 90)).toBe(true);
-      expect(town.buildings.filter((b) => b.kind === 'terrace' && Math.hypot(b.x - w.x, b.z - w.z) < 400).length).toBeGreaterThan(10);
-    }
+    expect(chimneys.length).toBeGreaterThan(2);
+    for (const c of chimneys) expect(town.buildings.filter((b) => b.kind === 'terrace' && Math.hypot(b.x - c.x, b.z - c.z) < 400).length).toBeGreaterThan(10);
   }, 60_000);
 
   it.each([1930, 42])('builds villas round the suburban stations, a cemetery and a tip out from the centre, the colliery at the edge, and leaves little ground bare (seed %i)', (seed) => {
@@ -262,6 +261,40 @@ describe('city generator', () => {
         }
       }
       expect(rough / all).toBeLessThan(0.13);
+    }
+  }, 120_000);
+
+  it('makes each town a kind of its own, chosen by the seed, and builds it to suit', () => {
+    const seen = new Set<string>();
+    for (let seed = 1; seed <= 12; seed++) {
+      const network = generateNetwork(seed);
+      const [city, ...rest] = network.towns;
+      expect(city!.kind).toBe('city');
+      for (const t of rest) {
+        seen.add(t.kind!);
+        if (t.size === 'small') expect(['market', 'mill', 'steel']).toContain(t.kind);
+        else expect(['through', 'mill', 'steel']).toContain(t.kind);
+        // A works town's first yard serves its works; a market town's is a country yard.
+        const yards = network.yards.filter((y) => y.kind !== 'marshalling' && network.places.find((p) => p.kind === 'yard' && p.name.startsWith(y.name) && p.chainage >= t.c0 && p.chainage <= (t.c1 || Infinity)));
+        if (t.kind === 'market') expect(yards.map((y) => y.kind)).toEqual(['country']);
+        if (t.kind === 'mill' || t.kind === 'steel') {
+          const works = yards.find((y) => y.kind === 'town');
+          expect(works?.works?.kind).toBe(t.kind === 'mill' ? 'mill' : 'foundry');
+        }
+      }
+    }
+    expect([...seen].sort()).toEqual(['market', 'mill', 'steel', 'through']);
+    // Built: a steel town's works are blast furnaces, a mill town's mills, and either is mostly works and terraces.
+    for (const [seed, kind] of [[2, 'steel'], [1, 'mill']] as const) {
+      const network = generateNetwork(seed);
+      const k = network.towns.findIndex((t) => t.kind === kind);
+      const o = townOptions(network, seed, [...sampleTrack(network.track), ...network.reserved])[k]!;
+      const plan = planTown(o);
+      const share = plan.districts.filter((d) => d.kind === 'industrial' || d.kind === 'terraces').length / plan.districts.length;
+      expect(share).toBeGreaterThan(0.85);
+      const town = generateCity(o);
+      if (kind === 'steel') expect(town.structures.filter((s) => s.kind === 'blastFurnace').length).toBeGreaterThan(6);
+      else expect(town.buildings.filter((b) => b.kind === 'mill').length).toBeGreaterThan(10);
     }
   }, 120_000);
 

@@ -298,12 +298,35 @@ type Feature =
   | { kind: 'docks'; c0: number; name: string }
   | { kind: 'junction'; c0: number; toe: number; name: string };
 
+/**
+ * What a town is: the city with its terminus; a market town, a small place
+ * with a station and a country yard; a through town, a large town on the
+ * main line; or a mill town or a steel town, mostly works and the houses of
+ * those who worked in them.
+ */
+export type TownKind = 'city' | 'market' | 'through' | 'mill' | 'steel';
+
 /** A town along the line: the stretch of it between open country, chainage. */
 export interface Town {
   name: string;
   size: 'large' | 'small';
   c0: number;
   c1: number;
+  /** Chosen for each seed when the line is laid. */
+  kind?: TownKind;
+}
+
+/**
+ * Each town's kind, from a stream of its own: the first is the city; a small
+ * town is a market town, a mill town or a steel town; a large one a through
+ * town, a mill town or a steel town.
+ */
+export function chooseTownKinds(seed: number, towns: Town[]): void {
+  const rng = mulberry32((seed ^ 0x70a1c3) >>> 0);
+  towns.forEach((t, i) => {
+    const r = rng();
+    t.kind = i === 0 ? 'city' : t.size === 'small' ? (r < 0.4 ? 'market' : r < 0.72 ? 'mill' : 'steel') : r < 0.45 ? 'through' : r < 0.75 ? 'mill' : 'steel';
+  });
 }
 
 export interface Plan {
@@ -407,6 +430,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
 
   // The Down line, laid from the east, with each yard's junction on the way.
   const laid: Array<{ name: string; yard: ReturnType<typeof layYard>['yard'] }> = [];
+  chooseTownKinds(seed, plan.towns);
   const yards = plan.features.filter((f): f is Extract<Feature, { kind: 'yard' }> => f.kind === 'yard');
   // Each yard's kind, by its town, west to east: the city's first is its depot; a small town's is a country yard;
   // the rest are coal yards and town yards, one of each in a large town with two. A town yard has a works's siding.
@@ -421,7 +445,14 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
       }
       const town = townOf(f.toe);
       const earlier = yards.slice(1, i).find((o) => townOf(o.toe) === town && !o.marshalling);
-      const kind: YardKind = i === 0 ? 'depot' : town?.size === 'small' ? 'country' : earlier ? (yardKinds.get(earlier.name) === 'coal' ? 'town' : 'coal') : kindRng() < 0.5 ? 'coal' : 'town';
+      // A mill or steel town's first yard serves its works; a market town's is a country yard.
+      const works = town?.kind === 'mill' || town?.kind === 'steel';
+      let kind: YardKind;
+      if (i === 0) kind = 'depot';
+      else if (town?.kind === 'market') kind = 'country';
+      else if (earlier) kind = yardKinds.get(earlier.name) === 'coal' ? 'town' : 'coal';
+      else if (works) kind = 'town';
+      else kind = kindRng() < 0.5 ? 'coal' : 'town';
       yardKinds.set(f.name, kind);
     });
   }
@@ -883,9 +914,12 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
       starter: up(toe + UP_SIGNAL_OFFSETS.starter, -1),
     };
     const kind = yardKinds.get(l.name)!;
+    const townKind = plan.towns.find((t) => toe >= t.c0 && toe <= (t.c1 || Infinity))?.kind;
     const works: PrivateWorks | undefined = layout.works
       ? (() => {
-          const k = (['mill', 'foundry', 'gasWorks', 'brewery'] as const)[Math.floor(worksRng() * 4)]!;
+          // A mill town's works is a mill, a steel town's a foundry; elsewhere any of them.
+          const any = (['mill', 'foundry', 'gasWorks', 'brewery'] as const)[Math.floor(worksRng() * 4)]!;
+          const k = townKind === 'mill' ? 'mill' : townKind === 'steel' ? 'foundry' : any;
           return { kind: k, name: `${l.name} ${PRIVATE_WORKS_NAME[k]}` };
         })()
       : undefined;

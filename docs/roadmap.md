@@ -893,6 +893,33 @@ Each seed picks what each town is, rather than every one being alike:
   and exports through the docks.
 - **Tests:** each kind is generated on several seeds; a port has its quays
   reached by rail, and its traffic in the day's timetable.
+- *Split:* **13a.** each town a kind, chosen by the seed: the city keeps
+  its terminus; the small town is a market town, a mill town or a steel
+  town; the large one a through town, a mill town or a steel town, each
+  built to suit, its yard serving its works; **13b.** the through town's
+  large station; **13c.** a port on the coast, or a fishing port, and the
+  traffic each sends inland.
+- *13a done:* the kinds of town (`TownKind`, `chooseTownKinds`).
+  - Chosen from a stream of the seed's own, so the line itself is
+    unchanged. Over thirty seeds each kind turns up nine to eleven times.
+  - A **market town** has a few works by the line, more villas, and its
+    country yard.
+  - A **mill town** or a **steel town** is all works and close terraces,
+    with hardly a villa. Works line the railway and spread well back from
+    it, and every other district is terraces.
+    - Its first yard is a town yard serving its works: a mill in a mill
+      town, a foundry in a steel town.
+    - A mill town's principal works are all mills.
+    - In a steel town, the works nearest the line are blast furnaces with
+      their stoves, where the ore and coke come in. There's one to every
+      1.5 km of town and at least two, besides the town's own ironworks,
+      which makes 9 to 15 furnaces. The rest are rolling mills and engineering works, and
+      it has twice the tips.
+  - A **through town** is built as the large towns were.
+  - The cemetery and tips are now chosen after each district's works and
+    before its streets, so a small district's one big block goes to its
+    works. A cemetery may take a long terrace block, since a works town
+    has no other kind.
 
 ## Step 14 (W): Bridges over water
 
