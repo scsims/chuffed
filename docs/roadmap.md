@@ -1010,6 +1010,23 @@ Each seed picks what each town is, rather than every one being alike:
     its cabin aft in its owner's colours, and its hold either sheeted over
     when laden or riding high when empty. They are kept clear of the
     bridges and the bends.
+- *14c done:* the great bridge (`RiverCrossing.great`, `GREAT_CROSSING`,
+  greatBridgeMesh.ts).
+  - On about one seed in seven (4, 9, 25, 26, 32 and 39 of the first 40),
+    the river is an estuary, 250–330 m wide under the bridge. It narrows
+    up the valley, and the big river opens out below it.
+  - The rails are 13 m over the valley floor, 14.6 m over the water. The
+    line climbs to them for 936 m either side at 1 in 72.
+  - Tall stone arches cross the banks, with towers at the water's edge.
+    Hog-backed steel trusses cross the water, and the trains run through
+    them. Amid them is a 72 m swing span on a round pivot pier, with the
+    bridgeman's cabin on top and a timber jetty up and down stream.
+  - The swing span is always shut to ships: it doesn't open yet. That
+    needs ships to open for, and locking with the signals either side.
+  - At every river bridge the embankments now stop at its ends, in a
+    sloping face, so its approach arches stand clear.
+  - A crossing that would leave fewer than two mineral branches is given
+    up, the estuary for an ordinary river first (seed 1066 has none).
 
 ## Step 15 (W + T): A much larger network, out into the hills
 

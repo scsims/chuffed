@@ -270,6 +270,8 @@ export class Terrain {
   private readonly reach: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
   /** Where the line is raised in open country, on an earth embankment rather than a viaduct: chainage spans. */
   readonly embankments: Array<[number, number]> = [];
+  /** Where it's carried over a river on a bridge, the banks beneath open: chainage spans. */
+  private readonly bridged: Array<[number, number]> = [];
 
   constructor(
     readonly hills: Hill[],
@@ -456,6 +458,8 @@ export class Terrain {
     const bank = this.embankment(f.c, f.t);
     if (h <= 0 && bank <= 0) return 0;
     if (this.canal && h > 0) h *= smoothstep(14, 70, this.nearestCanal(x, z));
+    // Under a bridge the valley floor's open.
+    if (h > 0 && this.bridged.some(([c0, c1]) => f.c > c0 && f.c < c1)) h = Math.min(h, Math.max(0, Math.abs(f.t) - 15) * 0.35);
     h = Math.max(h, bank);
     // The cutting, except over the tunnels.
     if (!this.inTunnel(f.c)) {
@@ -523,6 +527,16 @@ export class Terrain {
     return this.span(k.c0 + COUNTRY_FADE[0], k.c1 - COUNTRY_FADE[0], -COUNTRY_REACH, COUNTRY_REACH);
   }
 
+  /** Carry the line on a bridge between two chainages: the embankments stop at its ends, sloping down under it. */
+  addBridge(c0: number, c1: number): void {
+    this.bridged.push([c0, c1]);
+    const cut = this.embankments.flatMap(([a, b]): Array<[number, number]> => {
+      if (b <= c0 || a >= c1) return [[a, b]];
+      return [...(a < c0 ? [[a, c0] as [number, number]] : []), ...(b > c1 ? [[c1, b] as [number, number]] : [])];
+    });
+    this.embankments.splice(0, this.embankments.length, ...cut);
+  }
+
   /** Whether the line is on an embankment at a chainage. */
   embanked(c: number): boolean {
     return this.embankments.some(([c0, c1]) => c >= c0 && c <= c1);
@@ -530,8 +544,10 @@ export class Terrain {
 
   /** An embankment's height at c along the line and t off it, or 0. */
   private embankment(c: number, t: number): number {
-    if (!this.embanked(c)) return 0;
-    const top = this.at(c).y - 0.3;
+    // Past its end at a bridge, its face slopes down as its sides do.
+    const bridge = this.bridged.find(([c0, c1]) => c > c0 && c < c1);
+    if (!bridge && !this.embanked(c)) return 0;
+    const top = this.at(c).y - 0.3 - (bridge ? Math.min(c - bridge[0], bridge[1] - c) / EMBANKMENT_SLOPE : 0);
     return Math.max(0, top - Math.max(0, Math.abs(t) - EMBANKMENT_HALF_WIDTH) / EMBANKMENT_SLOPE);
   }
 

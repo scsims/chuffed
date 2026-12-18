@@ -55,4 +55,50 @@ describe('the river across the country', () => {
       for (const run of fences.runs) for (const p of run.points) expect(signedDistance(p, outline)).toBeGreaterThan(1);
     }
   }, 120_000);
+
+  it('is rarely an estuary, under a great bridge with a swing span for the ships', () => {
+    const great = Array.from({ length: 40 }, (_, i) => i + 1).map((s) => networks.get(s) ?? generateNetwork(s)).filter((n) => n.river?.great);
+    expect(great.length).toBeGreaterThanOrEqual(2);
+    expect(great.length).toBeLessThanOrEqual(10);
+    for (const n of great) {
+      const r = n.river!;
+      const { swing } = r.great!;
+      expect(r.w1 - r.w0).toBeGreaterThanOrEqual(250);
+      expect(r.height - r.waterLevel).toBeGreaterThanOrEqual(14);
+      // The swing span's ends rest on piers, and its pivot's midway; no fixed pier stands under it.
+      expect(r.piers).toContain(swing.c0);
+      expect(r.piers).toContain(swing.c1);
+      expect(swing.pivot).toBeCloseTo((swing.c0 + swing.c1) / 2, 6);
+      expect(r.piers.some((c) => c > swing.c0 && c < swing.c1)).toBe(false);
+      // The fixed spans, bank to bank, none too long for a truss.
+      const ends = [r.w0, ...r.piers, r.w1];
+      for (let i = 1; i < ends.length; i++) expect(ends[i]! - ends[i - 1]!).toBeGreaterThan(30);
+      for (let i = 1; i < ends.length; i++) expect(ends[i]! - ends[i - 1]!).toBeLessThan(90);
+      // The estuary opens out on its way down, and the big river below it.
+      const width = (k: number) => Math.hypot(r.east[k]!.x - r.west[k]!.x, r.east[k]!.z - r.west[k]!.z);
+      expect(width(0)).toBeGreaterThan(1.2 * (r.w1 - r.w0));
+      expect(width(r.west.length - 1)).toBeLessThan(0.3 * (r.w1 - r.w0));
+      expect(r.southBank(swing.pivot)).toBeGreaterThan(r.southBank(swing.pivot + 3000) + 300);
+      for (const t of [100, 200, 400, 600]) {
+        const p = n.terrain.at(swing.pivot);
+        const q = { x: p.x - Math.sin(p.heading) * t, z: p.z + Math.cos(p.heading) * t };
+        expect(inPolygon(q, n.docks.water)).toBe(true);
+        expect(n.terrain.heightAt(q.x, q.z)).toBeLessThanOrEqual(0);
+      }
+    }
+  });
+
+  it('is crossed clear of the ground, the embankments stopping at the bridge, and leaves room for the mineral branches', () => {
+    for (const n of [...networks.values(), generateNetwork(1066)]) {
+      expect(n.minerals.length).toBeGreaterThanOrEqual(2);
+      const r = n.river;
+      if (!r) continue;
+      for (const [a, b] of n.terrain.embankments) expect(b <= r.c0 + 1e-6 || a >= r.c1 - 1e-6).toBe(true);
+      // Up to the rails just off its ends; its face sloped away beneath the first arches.
+      const ground = (c: number) => n.terrain.heightAt(n.terrain.at(c).x, n.terrain.at(c).z);
+      expect(ground(r.c0 - 8)).toBeGreaterThan(r.height - 1);
+      expect(ground(r.c1 + 8)).toBeGreaterThan(r.height - 1);
+      for (const c of [r.c0 + r.height * 1.5 + 1, r.w0 - 3, r.w1 + 3, r.c1 - r.height * 1.5 - 1]) expect(ground(c)).toBeLessThan(0.3);
+    }
+  });
 });

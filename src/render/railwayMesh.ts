@@ -40,7 +40,9 @@ export function createRailwayMesh(network: Network): THREE.Group {
   // Where the line crosses a river in the country: arches over the banks, whatever the embankment, and nothing over the
   // water, where the girders are.
   const r = network.river;
-  addViaducts(b, network.centreline, (c) => (r && c >= r.c0 && c <= r.c1 ? c > r.w0 - 2 && c < r.w1 + 2 : network.terrain.embanked(c)));
+  // (A great bridge's tall approach arches are drawn with it.)
+  const bridged = r && (r.great ? [r.c0, r.c1] : [r.w0 - 2, r.w1 + 2]);
+  addViaducts(b, network.centreline, (c) => (bridged && c > bridged[0]! && c < bridged[1]!) || network.terrain.embanked(c));
   const group = new THREE.Group();
   group.name = 'railway';
   for (const s of [...network.stations, ...network.branches.map((x) => x.terminus)]) {

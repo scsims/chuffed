@@ -38,7 +38,8 @@ describe('the day timetable', () => {
     }
   });
 
-  it.each([1930, 42])('runs an hour of the morning to time, safely, never leaving early (seed %i)', (seed) => {
+  // (Seed 4's line climbs to a great bridge.)
+  it.each([1930, 42, 4])('runs an hour of the morning to time, safely, never leaving early (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const railway = new Railway(n.track);
     let timetable: Timetable | null = null;

@@ -121,7 +121,8 @@ describe('the railway network', () => {
     for (const s of n.track.segments) {
       expect(Math.abs(s.geometry.grade)).toBeLessThanOrEqual(1 / 70 + 1e-9);
       expect(s.geometry.start.y).toBeGreaterThanOrEqual(-1e-9);
-      expect(s.geometry.start.y).toBeLessThanOrEqual(VIADUCT_HEIGHT + 1e-9);
+      // (But for a great bridge over an estuary.)
+      expect(s.geometry.start.y).toBeLessThanOrEqual((n.river?.great ? n.river.height : VIADUCT_HEIGHT) + 1e-9);
     }
     for (const y of n.yards) {
       const t = n.track;

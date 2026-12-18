@@ -88,8 +88,12 @@ export function planDocks(o: {
   /** The main line's centre line, west to east, every few metres. */
   centreline: Array<Pose & { chainage: number }>;
   rng: Rng;
-  /** A river coming in from the north across the line, between two chainages: each bank out from the river's north bank. */
-  tributary?: { c0: number; c1: number; west: Vec2[]; east: Vec2[] };
+  /**
+   * A river coming in from the north across the line, between two
+   * chainages: each bank out from the river's north bank, and how far
+   * south the river's own south bank is along there.
+   */
+  tributary?: { m0: number; m1: number; west: Vec2[]; east: Vec2[]; southBank(c: number): number };
 }): DockPlan {
   const x0 = o.basinX0;
   const x1 = x0 + DOCK.basinLength;
@@ -117,8 +121,8 @@ export function planDocks(o: {
   let joined = false;
   for (const p of path) {
     // Up the river that comes in from the north, round its far end, and back down to the big one.
-    if (trib && p.chainage > trib.c0 && p.chainage < trib.c1) continue;
-    if (trib && p.chainage >= trib.c1 && !joined) {
+    if (trib && p.chainage > trib.m0 && p.chainage < trib.m1) continue;
+    if (trib && p.chainage >= trib.m1 && !joined) {
       joined = true;
       water.push(...trib.west, ...[...trib.east].reverse());
     }
@@ -130,7 +134,7 @@ export function planDocks(o: {
     }
     water.push(bank(p, DOCK.river.north));
   }
-  for (let i = path.length - 1; i >= 0; i--) water.push(bank(path[i]!, DOCK.river.south));
+  for (let i = path.length - 1; i >= 0; i--) water.push(bank(path[i]!, trib?.southBank(path[i]!.chainage) ?? DOCK.river.south));
 
   // The city keeps off the dock estate and the river.
   const reserved: Vec2[] = [];
