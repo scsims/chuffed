@@ -6,7 +6,7 @@ import { MeshBuilder, type V3 } from './cityMesh';
 /**
  * The railway's own structures: brick viaducts carrying the raised lines
  * across the streets, and the stations' platforms with their canopies and
- * nameboards.
+ * nameboards, and a large station's overall roof.
  *
  * Viaduct walls are textured in world units along the line, so the arches
  * keep step from one piece of wall to the next. Low walls (the ramps up)
@@ -26,7 +26,7 @@ const ARCH_SPAN = 11;
 /** The texture tile's height, m. */
 const TILE_HEIGHT = 8;
 
-type Key = 'arched' | 'brick' | 'deck' | 'flags' | 'coping' | 'canopy' | 'paint';
+type Key = 'arched' | 'brick' | 'deck' | 'flags' | 'coping' | 'canopy' | 'paint' | 'glass';
 
 export function createRailwayMesh(network: Network): THREE.Group {
   const builders = new Map<Key, MeshBuilder>();
@@ -42,6 +42,7 @@ export function createRailwayMesh(network: Network): THREE.Group {
   group.name = 'railway';
   for (const s of [...network.stations, ...network.branches.map((x) => x.terminus)]) {
     addPlatforms(b, s);
+    if ('large' in s && s.large) addTrainShed(b, s);
     for (const board of nameboards(s)) group.add(board);
   }
 
@@ -59,6 +60,8 @@ export function createRailwayMesh(network: Network): THREE.Group {
     coping: () => plain(0xc4bdac),
     canopy: () => plain(0x3a3d42, 0.8),
     paint: () => plain(0x34473a, 0.6),
+    // Sooty glazing: pale with the daylight through it, a little of it showing below.
+    glass: () => new THREE.MeshStandardMaterial({ color: 0x8e979b, emissive: 0x4a4f50, vertexColors: true, roughness: 0.4, side: THREE.DoubleSide }),
   };
   for (const [key, builder] of builders) {
     if (builder.empty) continue;
@@ -140,6 +143,7 @@ function addPlatforms(b: (k: Key) => MeshBuilder, station: Station): void {
     for (const p of [path[0]!, path[path.length - 1]!]) {
       b('brick').quad(across(p, edge, 0), across(p, back, 0), across(p, back, top), across(p, edge, top), [0, 0, PLATFORM_WIDTH / ARCH_SPAN, top / TILE_HEIGHT], 1);
     }
+    if (station.large) continue;
     // A canopy over the middle of the platform, on columns.
     const first = Math.floor(path.length * 0.25);
     const last = Math.ceil(path.length * 0.75);
@@ -161,6 +165,63 @@ function addPlatforms(b: (k: Key) => MeshBuilder, station: Station): void {
     }
   }
 }
+
+/**
+ * A large station's overall roof: an iron and glass arch over both lines and
+ * both platforms, springing from brick side walls along the platforms' backs,
+ * an iron rib every 10 m, the crown slated, and arched ends open
+ * below a glazed screen.
+ */
+function addTrainShed(b: (k: Key) => MeshBuilder, station: Station): void {
+  const path = station.path;
+  const top = station.height + PLATFORM_HEIGHT;
+  const W = HALF + PLATFORM_EDGE + PLATFORM_WIDTH;
+  const spring = top + SHED.spring;
+  const N = 14;
+  const arc = Array.from({ length: N + 1 }, (_, k) => {
+    const l = W * ((2 * k) / N - 1);
+    return { l, y: spring + SHED.rise * Math.sqrt(Math.max(0, 1 - (l / W) ** 2)) };
+  });
+  const quad = (m: MeshBuilder, p: Pose, q: Pose, l0: number, y0: number, l1: number, y1: number) =>
+    m.quad(across(p, l0, y0), across(q, l0, y0), across(q, l1, y1), across(p, l1, y1), [0, 0, 1, 1], 1);
+  for (let i = 0; i < path.length - 1; i++) {
+    const p = path[i]!;
+    const q = path[i + 1]!;
+    const u: [number, number] = [i * 5, (i + 1) * 5];
+    // The side walls, up from the parapets to the springing.
+    for (const side of [-1, 1]) wall(b('brick'), p, q, side * W, [top + PARAPET.height, top + PARAPET.height], [spring, spring], u);
+    for (let k = 0; k < N; k++) {
+      const a = arc[k]!;
+      const c = arc[k + 1]!;
+      // Glazed, but slated at the haunches and along the crown, where the smoke vent is.
+      const crown = k === N / 2 - 1 || k === N / 2;
+      const haunch = k === 0 || k === N - 1;
+      quad(b(crown || haunch ? 'canopy' : 'glass'), p, q, a.l, a.y, c.l, c.y);
+    }
+  }
+  // Ribs every 10 m, and at the ends: an arched iron girder, the glazed screen above the open end.
+  path.forEach((p, i) => {
+    const end = i === 0 || i === path.length - 1;
+    if (i % 2 !== 0 && !end) return;
+    const ahead = path[Math.min(i + 1, path.length - 1)]!;
+    const back = path[Math.max(i - 1, 0)]!;
+    const f = { x: ahead.x - back.x, z: ahead.z - back.z };
+    const len = Math.hypot(f.x, f.z) || 1;
+    const shift = (d: number): Pose => ({ ...p, x: p.x + (f.x / len) * d, z: p.z + (f.z / len) * d });
+    const [a0, a1] = [shift(-0.15), shift(0.15)];
+    for (let k = 0; k < N; k++) {
+      const a = arc[k]!;
+      const c = arc[k + 1]!;
+      quad(b('paint'), a0, a1, a.l, a.y - 0.05, c.l, c.y - 0.05);
+      // The rib's depth below the glazing.
+      b('paint').quad(across(p, a.l, a.y - 0.05), across(p, c.l, c.y - 0.05), across(p, c.l, c.y - (end ? 1.6 : 0.7)), across(p, a.l, a.y - (end ? 1.6 : 0.7)), [0, 0, 1, 1], 1);
+      if (end) b('glass').quad(across(p, a.l, a.y - 1.6), across(p, c.l, c.y - 1.6), across(p, c.l, spring), across(p, a.l, spring), [0, 0, 1, 1], 1);
+    }
+  });
+}
+
+/** The overall roof's springing above the platforms, and the arch's rise above that, m. */
+const SHED = { spring: 6, rise: 7.5 };
 
 /** Nameboards on posts, one on each platform, facing the line. */
 function nameboards(station: Station): THREE.Object3D[] {

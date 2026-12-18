@@ -264,6 +264,32 @@ describe('city generator', () => {
     }
   }, 120_000);
 
+  it.each([1930, 1, 4])('gives a through town a large station, its building on the front and clear of the town (seed %i)', (seed) => {
+    const network = generateNetwork(seed);
+    const through = network.towns.find((t) => t.kind === 'through')!;
+    const large = network.stations.filter((s) => s.large);
+    expect(large.length).toBe(1);
+    const s = large[0]!;
+    expect(s.name.startsWith(through.name) || network.stations.filter((x) => x.from >= through.c0 && x.from <= through.c1).length === 1).toBe(true);
+    // Its building, the grand one with a clock tower, behind the Down platform.
+    const mid = s.path[Math.floor(s.path.length / 2)]!;
+    const building = network.buildings.filter((b) => b.kind === 'station').reduce((a, b) => (Math.hypot(b.x - mid.x, b.z - mid.z) < Math.hypot(a.x - mid.x, a.z - mid.z) ? b : a));
+    expect(building.length).toBeGreaterThanOrEqual(60);
+    expect(building.tower).toBeDefined();
+    // Nothing of the town's on its ground.
+    const k = network.towns.indexOf(through);
+    const city = generateCity(townOptions(network, seed, [...sampleTrack(network.track), ...network.reserved])[k]!);
+    const cos = Math.cos(building.angle);
+    const sin = Math.sin(building.angle);
+    for (const b of city.buildings) {
+      const dx = b.x - building.x;
+      const dz = b.z - building.z;
+      const along = dx * cos + dz * sin;
+      const across = -dx * sin + dz * cos;
+      expect(Math.abs(along) < building.length / 2 && Math.abs(across) < building.depth / 2).toBe(false);
+    }
+  }, 60_000);
+
   it('makes each town a kind of its own, chosen by the seed, and builds it to suit', () => {
     const seen = new Set<string>();
     for (let seed = 1; seed <= 12; seed++) {

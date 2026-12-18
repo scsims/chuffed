@@ -140,7 +140,9 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
               : ''
           }`
         : t.kind === 'express'
-          ? `Non-stop the length of the line, ${length} km, through ${network.towns.slice(1).map((x) => x.name).join(' and ')}.`
+          ? stops.some((n) => n !== network.terminus.name)
+            ? `Calls only at ${stops.filter((n) => n !== network.terminus.name).join(' and ')}, the large station on the way, ${length} km in all, through ${network.towns.slice(1).map((x) => x.name).join(' and ')}.`
+            : `Non-stop the length of the line, ${length} km, through ${network.towns.slice(1).map((x) => x.name).join(' and ')}.`
           : stops.length > 1
             ? `Calls at ${stops.slice(0, -1).join(', ')} and ${stops.at(-1)}.`
             : 'Non-stop.';

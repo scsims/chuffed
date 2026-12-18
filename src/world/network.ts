@@ -99,6 +99,8 @@ const YARD_STRAIGHT = YARD_LENGTH_BEFORE_TOE + 70;
 /** A marshalling yard's straight, likewise. */
 const MARSHALLING_STRAIGHT = yardLengthBeforeToe(MARSHALLING_YARD) + 70;
 const STATION_STRAIGHT = 260;
+/** A large station's building on its front, m. */
+const LARGE_STATION = { length: 64, depth: 16 };
 export const PLATFORM_LENGTH = 180;
 /** From a running line's centre to its platform's edge, and the platform's width, m. */
 export const PLATFORM_EDGE = 1.55;
@@ -203,6 +205,11 @@ export interface Station {
   path: Pose[];
   /** Where a stopping train's front comes to rest on each line, facing the way it runs. */
   stops: { down: TrackPosition; up: TrackPosition };
+  /**
+   * A through town's main station: its platforms under an overall roof, a
+   * grand building on its front, and the expresses call.
+   */
+  large?: boolean;
 }
 
 /**
@@ -731,12 +738,18 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
 
   const stations: Station[] = [];
   const buildings: Building[] = [];
+  /** A large station's building and forecourt, kept clear of the town. */
+  const stationGround: Vec2[] = [];
   for (const f of plan.features) {
     if (f.kind !== 'station') continue;
     const from = f.c0 + (STATION_STRAIGHT - PLATFORM_LENGTH) / 2;
     const to = from + PLATFORM_LENGTH;
     const path: Pose[] = [];
     for (let c = from; c <= to + 1e-6; c += 5) path.push({ ...centreAt(plan.pieces, c), y: f.height });
+    // A through town's own station, named for it (or its first), is its large one.
+    const town = plan.towns.find((t) => f.c0 >= t.c0 && f.c0 <= (t.c1 || Infinity));
+    const inTown = plan.features.filter((g): g is Extract<Feature, { kind: 'station' }> => g.kind === 'station' && town !== undefined && g.c0 >= town.c0 && g.c0 <= (town.c1 || Infinity));
+    const large = town?.kind === 'through' && f === (inTown.find((g) => g.name.startsWith(town.name)) ?? inTown[0]);
     stations.push({
       name: f.name,
       from,
@@ -745,24 +758,36 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
       path,
       // Trains draw up to the far end of the platform: east on the Down, west on the Up.
       stops: { down: down(to - STOP_SHORT, 1), up: up(from + STOP_SHORT, -1) },
+      ...(large ? { large: true } : {}),
     });
-    // The booking office at street level, behind the Down platform.
+    // The booking office at street level, behind the Down platform; a large station's, a grand building with a
+    // clock tower over its entrance.
     const mid = centreAt(plan.pieces, (from + to) / 2);
     const r = rightOf(mid.heading);
-    const out = -(HALF + PLATFORM_EDGE + PLATFORM_WIDTH + 5);
+    const depth = large ? LARGE_STATION.depth : 9;
+    const out = -(HALF + PLATFORM_EDGE + PLATFORM_WIDTH + 0.5 + depth / 2);
+    const material = chance(rng, 0.5) ? 'stone' : 'redBrick';
+    const tint = rng();
     buildings.push({
       kind: 'station',
       x: mid.x + r.x * out,
       z: mid.z + r.z * out,
-      length: 32,
-      depth: 9,
+      length: large ? LARGE_STATION.length : 32,
+      depth,
       angle: mid.heading,
-      height: 8,
-      storeys: 2,
+      height: large ? 13 : 8,
+      storeys: large ? 3 : 2,
       roof: 'hipped',
-      material: chance(rng, 0.5) ? 'stone' : 'redBrick',
-      tint: rng(),
+      material: large ? (material === 'stone' ? 'blondSandstone' : 'redSandstone') : material,
+      tint,
+      ...(large ? { tower: { offset: 0, size: 7, height: 30, spire: false } } : {}),
     });
+    if (large) {
+      const f0 = { x: Math.cos(mid.heading), z: Math.sin(mid.heading) };
+      for (let a = -LARGE_STATION.length / 2 - 4; a <= LARGE_STATION.length / 2 + 4; a += 4) {
+        for (let b = out - depth / 2 - 2; b <= out + depth / 2; b += 4) stationGround.push({ x: mid.x + f0.x * a + r.x * b, z: mid.z + f0.z * a + r.z * b });
+      }
+    }
   }
 
   const t = TERMINUS;
@@ -785,7 +810,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
   };
   const dockPlan = planDocks({ name: dockFeature.name, origin: dockOrigin, chainage: dockFeature.c0, basinX0, quays, centreline, rng });
   const docks: Docks = dockPlan.docks;
-  const reserved: Network['reserved'] = [...dockPlan.reserved, ...branchReserved];
+  const reserved: Network['reserved'] = [...dockPlan.reserved, ...branchReserved, ...stationGround];
   buildings.push(...dockPlan.buildings, ...branchBuildings, ...mineralBuildings);
   const f = { x: Math.cos(origin.heading), z: Math.sin(origin.heading) };
   const r = rightOf(origin.heading);

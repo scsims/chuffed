@@ -301,6 +301,9 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
   const pattern = planPattern(network.seed);
   const terminus = network.places.find((p) => p.kind === 'terminus' && !p.branch)!;
   const stations = network.places.filter((p) => p.kind === 'station' && !p.branch);
+  // The expresses call at a through town's large station, and nowhere else between the terminus and the east.
+  const large = new Set(network.stations.filter((s) => s.large).map((s) => stations.find((p) => p.name === s.name)?.id));
+  const expressStops = (p: Place) => large.has(p.id);
   // The pick-up goods call at the goods yards; they run by the marshalling yard, whose traffic is the through goods's.
   const marshalling = new Set(network.yards.filter((y) => y.kind === 'marshalling').map((y) => `${y.name} Sidings`));
   const yards = network.places.filter((p) => p.kind === 'yard' && !marshalling.has(p.name));
@@ -381,12 +384,14 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     } else if (line === 'Up') {
       t += runningTime(terminus.chainage - c, v, stopped, true);
       calls.push({ place: terminus.id, name: terminus.name, at: roadOf(terminus, 'Up platform').at, arrive: minute(t), work: [] });
-    } else {
-      // The last station it stops at is where it's going; it runs on off the line after.
+    } else if (kind !== 'express') {
+      // The last station it stops at is where it's going; it runs on off the line after. (An express runs on to
+      // the east, whatever it calls at.)
       const last = [...calls].reverse().find((x) => x.arrive !== undefined);
       if (last) delete last.depart;
     }
-    const end = line === 'Down' ? [...calls].reverse().find((x) => x.arrive !== undefined)?.name ?? 'the east' : goods ? into.name : terminus.name;
+    const end =
+      line === 'Down' ? (kind === 'express' ? 'the east' : ([...calls].reverse().find((x) => x.arrive !== undefined)?.name ?? 'the east')) : goods ? into.name : terminus.name;
     const startName = origin ? origin.place.name : line === 'Down' ? terminus.name : 'the east';
     const what = kind === 'stopping' ? '' : ` ${kind}`;
     const train: TimetabledTrain = {
@@ -421,6 +426,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
    */
   const behind = (line: 'Down' | 'Up') => {
     const s = times(add('stopping', line, 0, [], all, false));
+    // (Run non-stop: a call at a large station only slows it, which keeps it further behind.)
     const e = times(add('express', line, 0, [], none, false));
     let gap = 0;
     for (const [place, at] of s) gap = Math.max(gap, at - (e.get(place) ?? at));
@@ -435,8 +441,8 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     for (const m of half ? [0, 30] : [0]) add('stopping', 'Up', h * 3600 + (up + m) * 60, stoppingTrain(nth('stopping')), all);
     if (h >= 7 && h <= 21) {
       if (pattern.express === 'hourly' || PEAK(h) || h % 2 === 0) {
-        add('express', 'Down', h * 3600 + (down + downExpress) * 60, expressTrain(nth('express')), none);
-        add('express', 'Up', h * 3600 + (up + upExpress) * 60, expressTrain(nth('express')), none);
+        add('express', 'Down', h * 3600 + (down + downExpress) * 60, expressTrain(nth('express')), expressStops);
+        add('express', 'Up', h * 3600 + (up + upExpress) * 60, expressTrain(nth('express')), expressStops);
       }
     } else if (h % 2 === 0) {
       // The parcels at night, out of the expresses' way.

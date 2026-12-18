@@ -920,6 +920,15 @@ Each seed picks what each town is, rather than every one being alike:
     before its streets, so a small district's one big block goes to its
     works. A cemetery may take a long terrace block, since a works town
     has no other kind.
+- *13b done:* the through town's large station (`Station.large`), the one
+  named for it.
+  - Its two platforms are under an overall roof: an iron and glass arch on
+    brick side walls, with an iron rib every 10 m, the crown and haunches
+    slated, and a glazed screen over each open end.
+  - Its building on the front is a grand one, 64 m long, in sandstone, with
+    a clock tower. Its ground is kept clear of the town.
+  - The expresses call there, Down and Up, and nowhere else between the
+    terminus and the east. The express turn says so.
 
 ## Step 14 (W): Bridges over water
 
