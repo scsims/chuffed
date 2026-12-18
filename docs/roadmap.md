@@ -860,6 +860,23 @@ things: its centre, and its works.
     warehouses and works.
   - More than four in five industrial districts with big blocks have both their works
     and their streets.
+- *12c done:* suburbs, cemeteries and tips.
+  - A station more than 1.5 km from the town's main one serves a suburb.
+    The districts centred within 420 m of its front are villas, semis and
+    the odd detached house.
+  - A cemetery to every 4 km or so of town (one in a small town, three in
+    the city), on a big block among the houses, as far from the centre as
+    can be and well apart. It has a stone chapel by the gate and grey
+    headstones in rows, with a taller monument here and there, behind
+    railings.
+  - Ash tips on works blocks out at the edge, about one for every twelve
+    industrial districts, each 1.5 km from the next. Neither cemetery nor
+    tip comes within 800 m of the centre.
+  - The collieries were already where they should be: at the foot of the
+    hills, or out at the edge where there are none. A test now holds them
+    there.
+  - Rough ground, ground that isn't block, street, railway, canal or hill,
+    stays under 13% of each town (it was 8–11% before).
 
 ## Step 13 (W): Different kinds of town
 

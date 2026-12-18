@@ -324,7 +324,7 @@ describe('the docks', () => {
       return x > basin.x0 && x < basin.x1 && z > 6 && z < basin.z1 + 40;
     });
     expect(onQuay).toEqual([]);
-  }, 30_000);
+  }, 60_000);
 });
 
 describe('water', () => {

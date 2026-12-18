@@ -227,6 +227,44 @@ describe('city generator', () => {
     }
   }, 60_000);
 
+  it.each([1930, 42])('builds villas round the suburban stations, a cemetery and a tip out from the centre, the colliery at the edge, and leaves little ground bare (seed %i)', (seed) => {
+    const network = generateNetwork(seed);
+    const options = townOptions(network, seed, [...sampleTrack(network.track), ...network.reserved]);
+    expect(options.some((o) => (o.suburbs ?? []).length > 0)).toBe(true);
+    for (const o of options) {
+      const plan = planTown(o);
+      const b = plan.bounds;
+      for (const s of o.suburbs ?? []) expect(plan.districts.some((d) => d.kind === 'villas' && Math.hypot(d.x - s.x, d.z - s.z) < 420)).toBe(true);
+      const of = (what: string) => plan.frames.filter((f) => plan.special.get(f.id) === what);
+      const fromCentre = (f: Vec2) => Math.hypot(f.x - plan.centre.x, f.z - plan.centre.z);
+      expect(of('cemetery').length).toBeGreaterThan(0);
+      expect(of('tip').length).toBeGreaterThan(0);
+      for (const f of [...of('cemetery'), ...of('tip')]) expect(fromCentre(f)).toBeGreaterThan(800);
+      // The colliery at the foot of the hills, or out at the town's edge.
+      const hills = new PointField(50);
+      for (const p of o.open ?? []) hills.add(p.x, p.z);
+      const pit = of('colliery')[0]!;
+      const edge = Math.min(pit.x - b.minX, b.maxX - pit.x, pit.z - b.minZ, b.maxZ - pit.z);
+      expect(Math.min(edge, hills.distance(pit.x, pit.z, 3000))).toBeLessThan(350);
+      // Rough ground: not built on, nor street, railway, canal or hill.
+      const built = new PointField(20);
+      for (const f of plan.frames) {
+        const C = Math.cos(f.angle);
+        const S = Math.sin(f.angle);
+        for (let a = -f.length / 2; a <= f.length / 2; a += 5) for (let d = -f.depth / 2; d <= f.depth / 2; d += 5) built.add(f.x + a * C - d * S, f.z + a * S + d * C);
+      }
+      let rough = 0;
+      let all = 0;
+      for (let x = b.minX; x < b.maxX; x += 20) {
+        for (let z = b.minZ; z < b.maxZ; z += 20) {
+          all++;
+          if (!built.near(x, z, 14) && !plan.rail.near(x, z, 20) && !plan.canalField.near(x, z, 15) && !hills.near(x, z, 25)) rough++;
+        }
+      }
+      expect(rough / all).toBeLessThan(0.13);
+    }
+  }, 120_000);
+
   it('lays a road round every block, clear of the railway', () => {
     const city = cityFor(1930);
     const railField = new PointField(20);

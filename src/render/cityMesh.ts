@@ -324,7 +324,7 @@ export function facadeMaterial(material: Material, windows: boolean, lit: boolea
 
 // ---- Building the meshes -----------------------------------------------------
 
-type Part = 'slate' | 'flatRoof' | 'glass' | 'pavement' | 'gasholder' | 'tank' | 'water' | 'towpath' | 'setts' | 'sign' | 'grass' | 'allotment' | 'shed' | 'railings' | 'bandstand';
+type Part = 'slate' | 'flatRoof' | 'glass' | 'pavement' | 'gasholder' | 'tank' | 'water' | 'towpath' | 'setts' | 'sign' | 'grass' | 'allotment' | 'shed' | 'railings' | 'bandstand' | 'headstone';
 type Key = `${Material}` | `${Material}:plain` | `${Material}:works` | Part;
 
 const PART_COLOURS: Record<Part, number> = {
@@ -343,6 +343,8 @@ const PART_COLOURS: Record<Part, number> = {
   tank: 0x5a4334,
   water: 0x27302b,
   towpath: 0x5e584d,
+  // Weathered grey stone, sooted.
+  headstone: 0x77756e,
 };
 
 const ROOF_PITCH = Math.tan((35 * Math.PI) / 180);
@@ -1059,6 +1061,10 @@ function addPark(b: (k: Key) => MeshBuilder, park: Park): void {
     addSquare(b, park);
     return;
   }
+  if (park.cemetery) {
+    addCemetery(b, park);
+    return;
+  }
   const ring = insetGround(park.corners, 0.8, 0.14);
   b('grass').quad(ring[0], ring[3], ring[2], ring[1], [0, 0, 1, 1], 1);
   const P = blockFramer(park.corners, park.angle);
@@ -1085,6 +1091,39 @@ function addPark(b: (k: Key) => MeshBuilder, park: Park): void {
     col.dispose();
   }
   for (const g of [plinth, roof, finial]) g.dispose();
+  fence(b('railings'), ring, 1.2, 0.25);
+}
+
+/**
+ * A cemetery: grass behind railings, a gravel path down the middle from
+ * the gate, and headstones in rows either side, clear of the chapel by the
+ * gate; here and there a taller monument.
+ */
+function addCemetery(b: (k: Key) => MeshBuilder, park: Park): void {
+  const ring = insetGround(park.corners, 0.8, 0.14);
+  b('grass').quad(ring[0], ring[3], ring[2], ring[1], [0, 0, 1, 1], 1);
+  const P = blockFramer(park.corners, park.angle);
+  const along = Math.hypot(ring[1][0] - ring[0][0], ring[1][2] - ring[0][2]) / 2;
+  const across = Math.hypot(ring[3][0] - ring[0][0], ring[3][2] - ring[0][2]) / 2;
+  b('towpath').quad(P(-along, 0.16, -1.5), P(-along, 0.16, 1.5), P(along, 0.16, 1.5), P(along, 0.16, -1.5), [0, 0, 1, 1], 1);
+  const stone = new THREE.BoxGeometry(0.55, 0.7, 0.1);
+  const tall = new THREE.BoxGeometry(0.5, 1.8, 0.5);
+  let n = 0;
+  for (let x = -along + 26; x < along - 3; x += 3) {
+    for (const side of [-1, 1]) {
+      for (let z = 4; z < across - 2.5; z += 2.2) {
+        n++;
+        // A grave every so often left empty, or long since sunk.
+        if ((n * 2654435761) % 7 === 0) continue;
+        const [px, , pz] = P(x, 0, side * z);
+        const big = (n * 40503) % 23 === 0;
+        const m = new THREE.Matrix4().makeTranslation(px, big ? 1.04 : 0.49, pz).multiply(new THREE.Matrix4().makeRotationY(-park.angle + Math.PI / 2 + ((n % 5) - 2) * 0.03));
+        b('headstone').add(big ? tall : stone, m, 0.8 + ((n * 7) % 10) / 40);
+      }
+    }
+  }
+  stone.dispose();
+  tall.dispose();
   fence(b('railings'), ring, 1.2, 0.25);
 }
 

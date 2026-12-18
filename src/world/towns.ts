@@ -5,6 +5,8 @@ import type { Network } from './network';
 const TOWN_REACH = 400;
 /** And either side of the line, m. */
 const TOWN_BREADTH = 1000;
+/** A station further than this from the main one serves a suburb, m. */
+const SUBURB_OUT = 1500;
 /** How far the first town reaches back behind its terminus, m: the city's centre stands before it. */
 const BEHIND_TERMINUS = 1100;
 
@@ -22,10 +24,20 @@ export function mainStation(network: Network, k: number): (Vec2 & { angle: numbe
     const z = (shed.z0 + shed.z1) / 2;
     return { x: origin.x + f.x * headhouse.x0 + r.x * z, z: origin.z + f.z * headhouse.x0 + r.z * z, angle: origin.heading + Math.PI };
   }
-  const stations = network.places.filter((p) => p.kind === 'station' && !p.branch && p.chainage >= t.c0 && p.chainage <= (t.c1 || Infinity)).sort((a, b) => a.chainage - b.chainage);
+  const stations = townStations(network, k);
   const main = stations.find((p) => p.name.startsWith(t.name)) ?? stations[0];
-  if (!main) return undefined;
-  const at = network.centreline.reduce((a, c) => (Math.abs(c.chainage - main.chainage) < Math.abs(a.chainage - main.chainage) ? c : a));
+  return main && stationFront(network, main);
+}
+
+/** The town's stations on the main line, west to east. */
+function townStations(network: Network, k: number): Network['places'] {
+  const t = network.towns[k]!;
+  return network.places.filter((p) => p.kind === 'station' && !p.branch && p.chainage >= t.c0 && p.chainage <= (t.c1 || Infinity)).sort((a, b) => a.chainage - b.chainage);
+}
+
+/** A through station's front: its booking office, behind the Down platform, and the way it faces out from the line. */
+function stationFront(network: Network, station: Network['places'][number]): (Vec2 & { angle: number }) | undefined {
+  const at = network.centreline.reduce((a, c) => (Math.abs(c.chainage - station.chainage) < Math.abs(a.chainage - station.chainage) ? c : a));
   const office = network.buildings
     .filter((b) => b.kind === 'station')
     .reduce<{ b: (typeof network.buildings)[number]; d: number } | null>((best, b) => {
@@ -57,6 +69,7 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
       minZ: Math.min(...zs) - TOWN_BREADTH,
       maxZ: Math.max(...zs) + TOWN_BREADTH,
     };
+    const main = mainStation(network, k);
     const inside = (p: Vec2) => p.x > bounds.minX - 60 && p.x < bounds.maxX + 60 && p.z > bounds.minZ - 60 && p.z < bounds.maxZ + 60;
     return {
       seed: k === 0 ? seed : (seed ^ Math.imul(k, 0x9e3779b1)) >>> 0,
@@ -65,7 +78,11 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
       bounds,
       // Nobody builds on the hills.
       open: open.filter(inside),
-      station: mainStation(network, k),
+      station: main,
+      // The smaller stations well out from the main one, which the better-off settled round.
+      suburbs: townStations(network, k)
+        .map((p) => stationFront(network, p))
+        .filter((f): f is Vec2 & { angle: number } => f !== undefined && (!main || Math.hypot(f.x - main.x, f.z - main.z) > SUBURB_OUT)),
     };
   });
 }

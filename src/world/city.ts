@@ -219,6 +219,8 @@ export interface Park {
   bandstand: Vec2;
   /** A paved square in the centre, not a recreation ground: a monument where the bandstand would be. */
   paved?: boolean;
+  /** A cemetery: headstones in rows either side of the path, its chapel at the gate (drawn with the buildings). */
+  cemetery?: boolean;
 }
 
 export interface Canal {
@@ -270,6 +272,8 @@ export interface CityOptions {
    * out on to the street. The centre is laid out before it.
    */
   station?: Vec2 & { angle: number };
+  /** The fronts of the smaller stations out in the suburbs, which villas are built round. */
+  suburbs?: Vec2[];
 }
 
 /** Nothing built closer than this to a track centre line, m. */
@@ -294,7 +298,7 @@ const STYLES: Record<DistrictKind, Style> = {
   villas: { blockLength: 130, blockDepth: 64, street: 10 },
 };
 
-type Special = 'church' | 'townHall' | 'square' | 'principal' | 'housing' | 'gasworks' | 'powerStation' | 'ironworks' | 'colliery' | 'pumpingStation' | 'allotments' | 'park' | 'baths' | 'cinema' | 'chapel' | 'club';
+type Special = 'church' | 'townHall' | 'square' | 'principal' | 'housing' | 'cemetery' | 'tip' | 'gasworks' | 'powerStation' | 'ironworks' | 'colliery' | 'pumpingStation' | 'allotments' | 'park' | 'baths' | 'cinema' | 'chapel' | 'club';
 
 /** How many names each kind of painted front has to choose from (the renderer's atlas holds this many). */
 export const SIGN_VARIANTS: Record<SignKind, number> = { shop: 12, pub: 8, cinema: 4, club: 4, baths: 4 };
@@ -380,7 +384,7 @@ export function planTown(options: CityOptions): TownPlan {
     for (const q of bridgeClearance(bridge, 6, 6)) bridgeField.add(q.x, q.z);
   }
 
-  const districts = placeDistricts(options.seed, rng, bounds, rail, canalField, line, canal, options.station);
+  const districts = placeDistricts(options.seed, rng, bounds, rail, canalField, line, canal, options.station, options.suburbs ?? []);
 
   // Each centre lies within its own cell, jittered by at most 0.3 of it, so
   // the nearest to any point in the town is in its cell or one within two
@@ -566,6 +570,7 @@ export function planTown(options: CityOptions): TownPlan {
   );
 
   worksAndStreets(options.seed, districts, frames, special, rail, canalField);
+  graveyardAndTips(districts, frames, special, centreDistrict);
 
   // The grid carried out from the power station, the way it faces from the
   // centre: planned now, so each tile can keep its own stretch clear.
@@ -642,6 +647,18 @@ export function generateCityTile(plan: TownPlan, tx: number, tz: number): CityTi
     case 'principal':
       principalWorks(rng, f, near, city);
       break;
+    case 'cemetery':
+      cemetery(rng, f, city);
+      break;
+    case 'tip': {
+      // Two or three heaps of ash and cinders, grassing over at the edges.
+      const n = f.length > 110 ? 3 : 2;
+      for (let k = 0; k < n; k++) {
+        const r = Math.min(f.depth / 2 - 6, (f.length / n) / 2 - 4) * range(rng, 0.7, 1);
+        structure(city, f, -f.length / 2 + (k + 0.5) * (f.length / n), range(rng, -4, 4), 'spoilHeap', r * range(rng, 0.25, 0.4), r);
+      }
+      break;
+    }
     case 'housing':
       terraces(rng, f, city);
       break;
@@ -789,6 +806,31 @@ function worksAndStreets(seed: number, districts: District[], frames: Frame[], s
   });
 }
 
+/**
+ * The town's cemetery, on a big block out towards its edge among the houses,
+ * as far from the centre as can be; and a tip or two, on works blocks out
+ * at the edge: ash, cinders and rubbish, tipped where nobody would build.
+ */
+function graveyardAndTips(districts: District[], frames: Frame[], special: Map<string, Special>, centre: District): void {
+  const away = (f: Frame) => Math.hypot(f.x - centre.x, f.z - centre.z);
+  const free = (f: Frame) => !special.has(f.id) && f.length >= 90 && f.depth >= 55;
+  // Furthest first, each well apart from the last, none near the centre.
+  const spread = (list: Frame[], wanted: number, apart: number, what: Special) => {
+    const taken: Frame[] = [];
+    for (const f of list.filter((f) => away(f) > 800).sort((a, b) => away(b) - away(a))) {
+      if (taken.length >= wanted) break;
+      if (taken.some((t) => Math.hypot(t.x - f.x, t.z - f.z) < apart)) continue;
+      taken.push(f);
+      special.set(f.id, what);
+    }
+  };
+  const xs = frames.map((f) => f.x);
+  const across = Math.max(...xs) - Math.min(...xs);
+  // A cemetery to every few kilometres of town: a city had several.
+  spread(frames.filter((f) => free(f) && ['terraces', 'tenements', 'villas'].includes(districts[f.district]!.kind)), Math.max(1, Math.round(across / 4000)), 2500, 'cemetery');
+  spread(frames.filter((f) => free(f) && districts[f.district]!.kind === 'industrial'), Math.max(1, Math.round(districts.filter((d) => d.kind === 'industrial').length / 12)), 1500, 'tip');
+}
+
 /** A terrace block's rows want this depth each, house and yard, m. */
 const HOUSE_ROWS = 15;
 /** The works's streets begin this far from the line and the canal, m. */
@@ -797,6 +839,8 @@ const HOUSING_FROM = 40;
 const HOUSING_SHARE = 0.45;
 
 const DISTRICT_CELL = { x: 370, z: 400 };
+/** Districts centred within this of a suburban station are its villas, m. */
+const SUBURB_REACH = 420;
 /** How far out from the main station's front the centre district is centred, m. */
 const CENTRE_OUT = 200;
 
@@ -808,7 +852,8 @@ function placeDistricts(
   canal: PointField,
   line: Vec2[] | null,
   canalLine: Canal,
-  station?: Vec2 & { angle: number },
+  station: (Vec2 & { angle: number }) | undefined,
+  suburbs: Vec2[],
 ): District[] {
   // One centre in each cell the town touches, jittered from its own stream,
   // so a district's place doesn't hang on how big the town is.
@@ -849,6 +894,8 @@ function placeDistricts(
     const east = (s.x - b.minX) / (b.maxX - b.minX);
     let kind: DistrictKind;
     if (centres.has(s)) kind = 'centre';
+    // Round a station out in the suburbs, the villas of those who went in to town by train.
+    else if (suburbs.some((p) => Math.hypot(p.x - s.x, p.z - s.z) < SUBURB_REACH)) kind = 'villas';
     // Industry along the railway and canal, and spreading further from them downwind.
     else if (byLine < 260 && chance(rng, 0.85)) kind = 'industrial';
     else if (byLine < 420 && east > 0.6 && chance(rng, 0.5)) kind = 'industrial';
@@ -1191,6 +1238,22 @@ function allotments(rng: Rng, f: Frame, city: City): void {
     }
   }
   city.allotments.push({ corners: blockCorners(f), sheds, angle: f.angle + Math.PI / 2 });
+}
+
+/** A cemetery: its chapel by the gate at one end, the graves beyond (drawn with the parks). */
+function cemetery(rng: Rng, f: Frame, city: City): void {
+  put(city, f, -f.length / 2 + 12, f.depth / 2 - 10, {
+    kind: 'chapel',
+    length: 16,
+    depth: 9,
+    height: 7,
+    storeys: 1,
+    roof: 'pitched',
+    material: 'stone',
+    tint: rng(),
+    tower: { offset: -5, size: 3.5, height: 13, spire: true },
+  });
+  city.parks.push({ corners: blockCorners(f), angle: f.angle, bandstand: { x: f.x, z: f.z }, cemetery: true });
 }
 
 /** A recreation ground: grass, paths across, a bandstand in the middle. */
