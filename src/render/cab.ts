@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { PSI, type Vehicle } from '../sim';
-import { JINTY_CAB, cabSide, footplateOf, tenderFrontOf, type CabSpec } from './vehicleMesh';
+import { JINTY_CAB, cabSide, footplateOf, lookoutOutline, tenderFrontOf, type CabSpec, type Lookout } from './vehicleMesh';
 import { backheadFinish, cabFloor, cabPaint, cabRoof, enclosed, fittingShade, worn, type BackheadBox } from './cabFinish';
 
 /**
@@ -837,7 +837,7 @@ function cabLining(c: CabSpec, backhead: BackheadBox, coalAt: number): THREE.Gro
   const R = (under * under + c.rise * c.rise) / (2 * c.rise);
   const roofY = (z: number) => c.eaves + c.rise - R + Math.sqrt(R * R - z * z);
   // Across the cab (z) from one side to the other, floor to roof, with holes.
-  const across = (bottom: number, holes: Array<{ z: number; y: number; r: number }>, x: number) => {
+  const across = (bottom: number, look: Lookout, x: number) => {
     const s = new THREE.Shape();
     s.moveTo(-inner, bottom);
     s.lineTo(inner, bottom);
@@ -846,19 +846,14 @@ function cabLining(c: CabSpec, backhead: BackheadBox, coalAt: number): THREE.Gro
       s.lineTo(z, roofY(z) - 0.015);
     }
     s.closePath();
-    for (const h of holes) {
-      const p = new THREE.Path();
-      p.absarc(h.z, h.y, h.r + 0.01, 0, Math.PI * 2, true);
-      s.holes.push(p);
-    }
+    for (const side of [-1, 1]) s.holes.push(lookoutOutline(new THREE.Path(), look, side, 0.01));
     const geometry = new THREE.ShapeGeometry(s, 24).rotateY(-Math.PI / 2).translate(x, 0, 0);
     g.add(new THREE.Mesh(geometry, paint));
   };
-  const look = c.lookout;
-  across(c.floor, [look, { ...look, z: -look.z }], c.front - 0.035);
+  across(c.floor, c.lookout, c.front - 0.035);
   if (!c.openBack) {
     const y = (c.backSheet + c.eaves) / 2 + 0.05;
-    across(c.backSheet, [{ z: 0.62, y, r: 0.16 }, { z: -0.62, y, r: 0.16 }], c.back + 0.035);
+    across(c.backSheet, { z: 0.62, y, r: 0.16 }, c.back + 0.035);
   }
   // The sides, round their openings.
   const length = c.front - c.back;

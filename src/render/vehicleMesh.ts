@@ -1231,6 +1231,42 @@ function sandboxes(g: THREE.Group, x: number, y: number, z: number): void {
   }
 }
 
+/**
+ * A window in a cab's front or back sheet, z across from the centreline
+ * (one each side) and y up, its middle where a man looks through it:
+ * round, of radius r, or a tall pane. A pane has a level sill, upright
+ * sides and rounded corners, its top `outer` high at the side nearest the
+ * cab's side and `inner` at the side nearest the boiler, so that it can
+ * slope with the roof.
+ */
+export interface Lookout {
+  z: number;
+  y: number;
+  r?: number;
+  pane?: { half: number; sill: number; outer: number; inner: number; corner: number };
+}
+
+/** A lookout's outline, across (x) and up, on one side (±1), `grow` bigger all round. */
+export function lookoutOutline<T extends THREE.Path>(path: T, l: Lookout, side: number, grow = 0): T {
+  if (!l.pane) {
+    path.absarc(side * l.z, l.y, (l.r ?? 0.2) + grow, 0, Math.PI * 2, true);
+    return path;
+  }
+  const { half, sill, outer, inner, corner } = l.pane;
+  const [a, b] = [side * (l.z - half - grow), side * (l.z + half + grow)];
+  const points = [[a, sill - grow], [b, sill - grow], [b, outer + grow], [a, inner + grow]].map(([x, y]) => new THREE.Vector2(x, y));
+  points.forEach((p, i) => {
+    const towards = (q: THREE.Vector2) => p.clone().add(q.clone().sub(p).setLength(corner + grow));
+    const from = towards(points[(i + 3) % 4]!);
+    const to = towards(points[(i + 1) % 4]!);
+    if (i === 0) path.moveTo(from.x, from.y);
+    else path.lineTo(from.x, from.y);
+    path.quadraticCurveTo(p.x, p.y, to.x, to.y);
+  });
+  path.closePath();
+  return path;
+}
+
 /** A cab's shape: as `JINTY_CAB`, plus the side opening (from the back, along, and up). */
 export interface CabSpec {
   front: number;
@@ -1238,7 +1274,7 @@ export interface CabSpec {
   halfWidth: number;
   floor: number;
   eaves: number;
-  lookout: { z: number; y: number; r: number };
+  lookout: Lookout;
   rise: number;
   opening: { x0: number; x1: number; y0: number; y1: number };
   /** The back sheet's height: low over a bunker, or full. */
@@ -1315,7 +1351,7 @@ function wheelCovers(g: THREE.Group, spec: VehicleSpec, c: CabSpec): void {
 
 /**
  * The Jinty's cab, hollow so it can be stood in: the spectacle plate at the
- * front with its round lookouts, side sheets with their big openings, the
+ * front with its tall lookouts, side sheets with their big openings, the
  * back sheet against the bunker, and a roof curved across. Dimensions are in
  * `JINTY_CAB`; the fittings inside belong to the footplate (render/cab.ts).
  */
@@ -1325,8 +1361,8 @@ export const JINTY_CAB = {
   halfWidth: 1.3,
   floor: 1.34,
   eaves: 3.62,
-  /** Centre of each spectacle lookout. */
-  lookout: { z: 0.92, y: 3.2, r: 0.21 },
+  /** The spectacle plate's lookouts: tall, with rounded corners, above the tanks. */
+  lookout: { z: 0.94, y: 3.2, pane: { half: 0.15, sill: 2.94, outer: 3.48, inner: 3.48, corner: 0.1 } },
 };
 
 const SHEET = 0.05;
@@ -1338,7 +1374,7 @@ cabGlass.depthWrite = false;
 cabGlass.side = THREE.DoubleSide;
 
 /**
- * A plate in the vehicle's yz plane (across the engine) with round holes, at
+ * A plate in the vehicle's yz plane (across the engine) with a lookout each side, at
  * `x`. With `roof` its top follows the curved roof up to the crown, so it
  * meets the roof all the way across.
  */
@@ -1346,7 +1382,7 @@ function crossPlate(
   width: number,
   bottom: number,
   top: number,
-  holes: Array<{ z: number; y: number; r: number }>,
+  look: Lookout,
   x: number,
   m: THREE.Material,
   roof?: { halfWidth: number; rise: number },
@@ -1366,11 +1402,7 @@ function crossPlate(
     s.lineTo(-width, top);
   }
   s.closePath();
-  for (const h of holes) {
-    const p = new THREE.Path();
-    p.absarc(h.z, h.y, h.r, 0, Math.PI * 2, true);
-    s.holes.push(p);
-  }
+  for (const side of [-1, 1]) s.holes.push(lookoutOutline(new THREE.Path(), look, side));
   const g = scaleShapeUVs(slab(s, SHEET, 24), PLATE_TILE);
   // Shape x is across the engine: turning it about y puts it on -z, which suits a symmetrical plate.
   g.rotateY(Math.PI / 2);
@@ -1392,7 +1424,7 @@ function curvedRoof(length: number, halfWidth: number, eaves: number, rise: numb
 
 /**
  * A cab, hollow so it can be stood in: the spectacle plate at the front with
- * its round lookouts, side sheets with their big openings, the back sheet
+ * its lookouts, side sheets with their big openings, the back sheet
  * against the bunker, a roof curved across with a rain strip and a
  * ventilator, and a boarded floor.
  */
@@ -1402,9 +1434,19 @@ function cabShell(c: CabSpec): THREE.Group {
   // Spectacle plate, cut round the firebox (the backhead fills the gap below).
   // The roof's underside, which the front and back sheets rise to meet.
   const under = { halfWidth: c.halfWidth + 0.1, rise: c.rise };
-  g.add(crossPlate(c.halfWidth, c.floor, c.eaves, [look, { ...look, z: -look.z }], c.front, paint.plate, under));
+  g.add(crossPlate(c.halfWidth, c.floor, c.eaves, look, c.front, paint.plate, under));
+  if (look.pane) {
+    // The frames of its windows, through the plate and the lining inside.
+    for (const side of [-1, 1]) {
+      const frame = lookoutOutline(new THREE.Shape(), look, side, 0.022);
+      frame.holes.push(lookoutOutline(new THREE.Path(), look, side, -0.008));
+      const mesh = new THREE.Mesh(slab(frame, 0.1, 6).rotateY(Math.PI / 2), MATERIALS.black);
+      mesh.position.x = c.front - 0.01;
+      g.add(mesh);
+    }
+  }
   // Back sheet, with lookouts over the bunker.
-  if (!c.openBack) g.add(crossPlate(c.halfWidth, c.backSheet, c.eaves, [{ z: 0.62, y: (c.backSheet + c.eaves) / 2 + 0.05, r: 0.16 }, { z: -0.62, y: (c.backSheet + c.eaves) / 2 + 0.05, r: 0.16 }], c.back, paint.plate, under));
+  if (!c.openBack) g.add(crossPlate(c.halfWidth, c.backSheet, c.eaves, { z: 0.62, y: (c.backSheet + c.eaves) / 2 + 0.05, r: 0.16 }, c.back, paint.plate, under));
   const length = c.front - c.back;
   for (const side of [-1, 1]) {
     const { x0, x1, y0, y1 } = c.opening;
@@ -1454,7 +1496,8 @@ const FOWLER_4P_CAB: CabSpec = {
   halfWidth: 1.37,
   floor: 1.46,
   eaves: 3.62,
-  lookout: { z: 0.95, y: 3.25, r: 0.22 },
+  // Above the side tanks, beside the firebox.
+  lookout: { z: 0.99, y: 3.32, pane: { half: 0.16, sill: 3.22, outer: 3.66, inner: 3.66, corner: 0.09 } },
   rise: 0.34,
   opening: { x0: 0.25, x1: 1.45, y0: 2.5, y1: 3.4 },
   backSheet: 3.0,
@@ -1702,6 +1745,13 @@ interface TenderEngineDesign {
   smokeDeflectors?: { x0: number; x1: number; y0: number; y1: number };
 }
 
+/** A front window beside the firebox: level at the sill, upright at the sides, its top sloping with the roof. */
+const slopedLookout = (halfWidth: number, eaves: number): Lookout => ({
+  z: halfWidth - 0.28,
+  y: eaves - 0.3,
+  pane: { half: 0.13, sill: eaves - 0.82, outer: eaves - 0.17, inner: eaves + 0.03, corner: 0.04 },
+});
+
 /**
  * A tender engine's cab, open at the back to the tender. Side-on
  * photographs set where they stand: the cab front well behind the rear
@@ -1710,7 +1760,7 @@ interface TenderEngineDesign {
  */
 const tenderCab = (c: Pick<CabSpec, 'front' | 'back' | 'floor' | 'eaves' | 'opening'> & Partial<CabSpec>): CabSpec => ({
   halfWidth: 1.28,
-  lookout: { z: 0.9, y: c.eaves - 0.3, r: 0.2 },
+  lookout: slopedLookout(c.halfWidth ?? 1.28, c.eaves),
   rise: 0.34,
   backSheet: c.eaves,
   openBack: true,
@@ -1742,7 +1792,7 @@ const TENDER_ENGINES: Record<string, TenderEngineDesign> = {
     dome: { x: 1.15, r: 0.36, height: 0.58 },
     safetyValves: -1.75,
     whistle: { x: -3.0, hooter: false },
-    cab: tenderCab({ front: -3.15, back: -4.5, floor: 1.25, eaves: 3.45, rise: 0.3, opening: { x0: 0, x1: 0.55, y0: 2.4, y1: 3.3 }, cutaway: true }),
+    cab: tenderCab({ front: -3.15, back: -4.5, floor: 1.25, eaves: 3.45, rise: 0.3, lookout: { z: 0.96, y: 3.15, pane: { half: 0.14, sill: 2.66, outer: 3.4, inner: 3.4, corner: 0.12 } }, opening: { x0: 0, x1: 0.55, y0: 2.4, y1: 3.3 }, cutaway: true }),
     cylinders: { x: 3.4, y: 0.75, r: 0.3, outside: false },
     paint: 'black',
     lining: null,
