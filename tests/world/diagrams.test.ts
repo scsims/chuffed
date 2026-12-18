@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { depotOf, generateNetwork, workingDay } from '../../src/world';
+import { depotOf, generateNetwork, marshallingRoads, workingDay } from '../../src/world';
 
 describe('the generated day', () => {
   it.each([1930, 42, 7])('is the same each time from the same seed, in one of the patterns (seed %i)', (seed) => {
@@ -26,18 +26,33 @@ describe('the generated day', () => {
     const marshalling = new Set(n.yards.filter((y) => y.kind === 'marshalling').map((y) => `${y.name} Sidings`));
     const goodsYards = n.places.filter((p) => p.kind === 'yard' && !marshalling.has(p.name)).map((p) => p.id);
     const depot = depotOf(n).place;
+    const sorting = n.places.find((p) => marshalling.has(p.name))!;
+    const roads = marshallingRoads(n);
     for (const g of goods) {
+      const through = g.id.startsWith('UT');
       // Into a yard on the way out of the way: not the depot it's made up in, or goes into at the end.
       const refuge = (c: (typeof g.calls)[number]) => c.work.some((w) => w.type === 'refuge') && c.arrive !== undefined && c.depart !== undefined;
       // It starts in the depot, the yard beside the terminus, or goes into it at the end, over the crossover.
+      // A through goods goes into the marshalling yard at the end, to leave its train there for sorting.
       if (g.id[0] === 'D') expect(g.calls[0]).toMatchObject({ place: depot.id, work: [{ type: 'refuge', start: true }] });
-      else {
+      else if (through) {
+        expect(g.calls.at(-1)).toMatchObject({ place: sorting.id, work: [{ type: 'refuge', over: {}, receive: true }] });
+        expect(g.calls.at(-1)!.depart).toBeUndefined();
+      } else {
         expect(g.calls.at(-1)).toMatchObject({ place: depot.id, work: [{ type: 'refuge', over: {} }] });
         expect(g.calls.at(-1)!.depart).toBeUndefined();
       }
-      expect(g.calls.filter((c) => c.place === depot.id)).toHaveLength(1);
-      const calls = g.calls.filter((c) => c.arrive !== undefined && yards.includes(c.place) && c.place !== depot.id && !refuge(c));
-      if (g.id[0] === 'U') {
+      expect(g.calls.filter((c) => c.place === (through ? sorting.id : depot.id))).toHaveLength(1);
+      // Nobody waits in the marshalling yard's neck.
+      expect(g.calls.some((c) => c.place === sorting.id && refuge(c))).toBe(false);
+      const calls = g.calls.filter((c) => c.arrive !== undefined && yards.includes(c.place) && c.place !== depot.id && c.place !== sorting.id && !refuge(c));
+      if (through) {
+        // Wagons for every goods yard, mixed, each labelled with its road in the marshalling yard; the van for the vans' road.
+        expect(calls).toEqual([]);
+        expect(new Set(g.formation.filter((v) => v.for).map((v) => v.for))).toEqual(new Set(goodsYards));
+        for (const v of g.formation.filter((v) => v.for)) expect(v.sortTo).toBe(roads.place.get(v.for!) ?? roads.other);
+        expect(g.formation[0]).toMatchObject({ spec: { kind: 'brake-van' }, sortTo: roads.vans });
+      } else if (g.id[0] === 'U') {
         // The yards all lie off the Down main: an Up goods stops at one only to refuge, and brings traffic for the depot.
         expect(calls).toEqual([]);
         expect(g.formation.filter((v) => v.for).every((v) => v.for === depot.id)).toBe(true);
@@ -66,12 +81,13 @@ describe('the generated day', () => {
         if (g.id[0] === 'D') expect(g.calls[at - 1]!.place).toBe(r.place);
         expect(r.depart! - r.arrive!).toBeGreaterThan(0);
       }
-      // Never within four minutes of another train on its line at any place they share, nor passing one but in a refuge.
+      // Never within four minutes of another train on its line at any place they share, nor passing one but in a refuge
+      // (its own, or the other's).
       const line = g.id[0];
       for (const o of trains.filter((t) => t !== g && t.id[0] === line)) {
         let order = 0;
         for (const c of g.calls) {
-          if (refuge(c)) {
+          if (refuge(c) || o.calls.some((x) => x.place === c.place && refuge(x))) {
             order = 0;
             continue;
           }

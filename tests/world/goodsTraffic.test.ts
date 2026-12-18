@@ -34,8 +34,9 @@ describe('the goods traffic', () => {
     const n = generateNetwork(seed);
     const { trains } = workingDay(n);
     const terminus = n.places.find((p) => p.kind === 'terminus' && !p.branch)!;
-    const wagons = (line: string) => trains.filter((t) => t.kind === 'goods' && t.id[0] === line).flatMap((t) => t.formation.filter((c) => c.for));
-    const [out, back] = [wagons('D'), wagons('U')];
+    // Out to the yards: the Down goods's, and the through goods's in from the rest of the railway; back, the Up goods's to the depot.
+    const wagons = (of: (id: string) => boolean) => trains.filter((t) => t.kind === 'goods' && of(t.id)).flatMap((t) => t.formation.filter((c) => c.for));
+    const [out, back] = [wagons((id) => id[0] === 'D' || id.startsWith('UT')), wagons((id) => id.startsWith('UG'))];
     for (const t of trains.filter((x) => x.kind === 'goods' || x.kind === 'mineral')) {
       expect(t.calls.some((c) => c.place === terminus.id)).toBe(false);
       expect(t.formation.some((c) => c.for === terminus.id)).toBe(false);

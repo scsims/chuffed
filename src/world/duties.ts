@@ -194,7 +194,8 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   // the crossover and engine first, which the signalman only works for the timetable's own drivers: not offered.
   const refuges = (t: TimetabledTrain) => t.calls.some((c) => c.work.some((w) => w.type === 'refuge') && c.arrive !== undefined && c.depart !== undefined);
   const goods = day
-    .filter((t) => t.kind === 'goods' && atNight(t.enters.time) && !(t.id.startsWith('U') && refuges(t)) && !trains.some((d) => d.id === t.id))
+    // Nor a through goods: in to the marshalling yard, it's put on a reception road and its engine off by the computer's moves.
+    .filter((t) => t.kind === 'goods' && atNight(t.enters.time) && !(t.id.startsWith('U') && refuges(t)) && !t.id.startsWith('UT') && !trains.some((d) => d.id === t.id))
     .sort((a, b) => ((a.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)) - ((b.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)))
     .map((t) => ({ ...turn(t, true), night: true }));
   return [pilot, ...trains, ...tripTurns, nightPilot, ...goods];

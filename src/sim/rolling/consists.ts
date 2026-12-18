@@ -17,6 +17,8 @@ export interface ConsistItem {
   cargo?: Cargo;
   /** The road it's for there, when not just the yard: a works's private siding. */
   siding?: string;
+  /** In a marshalling yard, the road (from 1) it's sorted on to, for where it's going. */
+  sortTo?: number;
 }
 
 /** Names of the Royal Scots, as carried in the late 1930s. */

@@ -1,4 +1,4 @@
-import { SMALL_YARD, yardGround, yardToWorld, YARD_ROAD_SPACING, type SmallYard } from '../sim';
+import { ENGINE_SIDING, SMALL_YARD, yardGround, yardToWorld, YARD_ROAD_SPACING, type SmallYard } from '../sim';
 import type { City, Vec2 } from './city';
 import { PointField } from './PointField';
 import { chance, range, type Rng } from './random';
@@ -212,6 +212,7 @@ export function planVegetation({ city, rail, reserved, yards, rng, ground }: Veg
     const end = -size.neck;
     for (let i = 0; i < 25; i++) out.grass.push(plant(rng, at(range(rng, end - 6, end + 6), range(rng, -1.5, 1.5)), range(rng, 0.6, 1.2)));
     out.bushes.push(plant(rng, at(end - 5, 1.5), 1.2));
+    if (size.roads > 4) for (let i = 0; i < 8; i++) out.grass.push(plant(rng, at(range(rng, ENGINE_SIDING.end - 1, ENGINE_SIDING.end + 4), ENGINE_SIDING.z + range(rng, -1.2, 1.2)), range(rng, 0.6, 1.2)));
     for (let k = 0; k < size.roads; k++) for (let i = 0; i < 8; i++) out.grass.push(plant(rng, at(range(rng, size.roadsEnd - 2, size.roadsEnd + 6), k * YARD_ROAD_SPACING + range(rng, -1.5, 1.5)), range(rng, 0.6, 1.2)));
   }
   if (ground) {

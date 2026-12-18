@@ -52,6 +52,15 @@ export interface YardSize {
 }
 export const SMALL_YARD: YardSize = { roads: 4, roadsEnd: 260, neck: 100 };
 export const MARSHALLING_YARD: YardSize = { roads: 10, roadsEnd: 840, neck: 420 };
+/** A marshalling yard's roads kept for trains coming in, Road 1 on: the rest are the fan it sorts them into. */
+export const RECEPTION_ROADS = 2;
+/**
+ * A marshalling yard's engine siding, where a train engine goes once it's
+ * left its train on a reception road: off the yard exit by points E1 (toe
+ * at `pointsX`, facing a move out of the yard), between the exit and the
+ * ladder, out to its buffer stop at `end`.
+ */
+export const ENGINE_SIDING = { pointsX: 130, z: -YARD_ROAD_SPACING, end: 400 } as const;
 
 /** Where P5's toe is in the yard's frame. */
 export const yardJunctionX = (size: YardSize) => size.roadsEnd + 40;
@@ -131,6 +140,8 @@ export interface SmallYard {
   roadSegments: SegmentId[];
   /** A works's private siding off Road 4's approach, where there is one: its hand points, and its dead end. */
   works?: { points: string; siding: SegmentId };
+  /** A marshalling yard's engine siding (`ENGINE_SIDING`): its hand points, and its dead end. */
+  engineSiding?: { points: string; siding: SegmentId };
   /** Where the signal box stands, and the heading of the line it faces (the direction of traffic). */
   box: { x: number; z: number; heading: number };
   /**
@@ -219,7 +230,17 @@ export function layYard(main: TrackCursor, options: YardOptions = {}): { main: T
   // P0: the yard exit, diverging towards the main.
   const p0 = headshunt.points(id('P0'), { hand: 'right', ...YARD_TURNOUT });
   const exit = p0.reverse.straight(diagonalFor(-EXIT_Z), { name: 'Yard exit' }).curve(radius, mirror(angleDeg), { name: 'Yard exit' });
-  const beforeTrap = exit.straight(TRAP_X - xOf(exit.pose), { name: 'Yard exit' });
+  // A marshalling yard's engine siding off the exit, between it and the ladder.
+  let engineSiding: SmallYard['engineSiding'];
+  let toTrap = exit;
+  if (size.roads > 4) {
+    const e1 = exit.straight(ENGINE_SIDING.pointsX - xOf(exit.pose), { name: 'Yard exit' }).points(id('E1'), { hand: 'left', ...YARD_TURNOUT });
+    const siding = { name: 'Engine siding' };
+    const parallel = e1.reverse.straight(diagonalFor(ENGINE_SIDING.z - EXIT_Z), siding).curve(radius, mirror(-angleDeg), siding);
+    engineSiding = { points: id('E1'), siding: parallel.straight(ENGINE_SIDING.end - xOf(parallel.pose), siding).openEnd!.seg };
+    toTrap = e1.normal;
+  }
+  const beforeTrap = toTrap.straight(TRAP_X - xOf(toTrap.pose), { name: 'Yard exit' });
   // Trap points: normally lying for the short trap siding, so anything
   // running away from the yard is derailed clear of the main.
   const t6 = beforeTrap.points(id('T6'), { hand: 'left', ...YARD_TURNOUT, setting: 'reverse' });
@@ -290,6 +311,7 @@ export function layYard(main: TrackCursor, options: YardOptions = {}): { main: T
       headshunt: headshunt.openEnd!.seg,
       roadSegments,
       ...(works ? { works } : {}),
+      ...(engineSiding ? { engineSiding } : {}),
       box: { ...boxAt, heading: traffic },
       frame: { ...world(0, 0), y: toe.y, heading: traffic, size },
       toe: toePosition,

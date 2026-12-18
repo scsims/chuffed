@@ -251,7 +251,8 @@ function standEngine(rearOf: { seg: number; s: number; dir: 1 | -1 }, spec: Vehi
  * clear for what's coming in, and on the sorting roads, cuts put together
  * for where they're going, some roads nearly made up, others just begun:
  * coal in the merchants' and collieries' wagons, vans of merchandise, and
- * the odd flat, cattle wagon or brake van.
+ * the odd flat or cattle wagon. The last road's the brake vans', waiting
+ * to go out on the back of a train.
  */
 function marshallingStock(yard: Yard): void {
   const rng = mulberry32(seed ^ 0x3a77);
@@ -267,7 +268,10 @@ function marshallingStock(yard: Yard): void {
     for (const k of kinds) if ((r -= k[2]) <= 0) return k;
     return kinds[0]!;
   };
-  for (let n = 3; n <= yard.layout.roadSegments.length; n++) {
+  const vans = yard.layout.roadSegments.length;
+  const van = (): [VehicleSpec, string] => [[MIDLAND_BRAKE_VAN, LNWR_BRAKE_VAN, BRAKE_VAN_20T][Math.floor(rng() * 3)]!, `LMS brake van ${357000 + Math.floor(rng() * 900)}`];
+  railway.placeRake({ seg: road(yard, vans), s: track.segment(road(yard, vans)).length - 70, dir: 1 }, Array.from({ length: 4 + Math.floor(rng() * 6) }, van)).forEach((v) => (v.handBrakeOn = true));
+  for (let n = 3; n < vans; n++) {
     const length = Math.floor(6 + rng() * 34);
     const rake: Array<[VehicleSpec, string]> = [];
     // Each road's cut is mostly of a kind: the merchants' coal for one place, vans for another.
@@ -276,7 +280,6 @@ function marshallingStock(yard: Yard): void {
       const k = rng() < 0.7 ? main : pick();
       rake.push([k[0], k[1]()]);
     }
-    if (rng() < 0.4) rake.push([MIDLAND_BRAKE_VAN, `LMS brake van ${357000 + Math.floor(rng() * 900)}`]);
     const seg = road(yard, n);
     const laid = rake.reduce((m, [spec]) => m + spec.lengthOverBuffers + spec.couplingSlack, 0);
     railway.placeRake({ seg, s: Math.max(5, track.segment(seg).length - 4 - laid), dir: 1 }, rake).forEach((v) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSmallYard, MARSHALLING_YARD, YARD_ROAD_SPACING, type Track } from '../../src/sim';
+import { buildSmallYard, ENGINE_SIDING, MARSHALLING_YARD, YARD_ROAD_SPACING, type Track } from '../../src/sim';
 
 const segNamed = (t: Track, name: string) => {
   const s = t.segments.find((x) => x.name === name);
@@ -37,5 +37,25 @@ describe('marshalling yard', () => {
       const end = track.poseAt(r.position);
       expect(end.z, `Road ${n}`).toBeCloseTo(-(n - 1) * YARD_ROAD_SPACING, 3);
     }
+  });
+
+  it('has an engine siding off the yard exit, between it and the ladder, for the train engines', () => {
+    const { track } = yard;
+    const siding = yard.engineSiding!;
+    expect(siding.points).toBe('E1');
+    // From the neck out over P0 on to the exit, and over E1 into the siding, up to its buffers.
+    track.setPoints('P0', 'reverse');
+    track.setPoints('E1', 'reverse');
+    const r = track.move({ seg: segNamed(track, 'Shunting neck').id, s: 50, dir: 1 }, 3000);
+    expect(r.blocked).toBe(true);
+    expect(r.position.seg).toBe(siding.siding);
+    expect(r.events.some((e) => e.type === 'points-run-through')).toBe(false);
+    // Parallel, halfway between the exit and Road 1, and room for several engines.
+    const end = track.poseAt(r.position);
+    expect(end.z).toBeCloseTo(-ENGINE_SIDING.z, 3);
+    expect(track.segment(siding.siding).length).toBeGreaterThan(150);
+    // The exit runs on past E1 to the main as before.
+    track.setPoints('E1', 'normal');
+    expect(track.segment(track.move({ seg: segNamed(track, 'Shunting neck').id, s: 50, dir: 1 }, 500).position.seg).name).toBe('Yard exit');
   });
 });

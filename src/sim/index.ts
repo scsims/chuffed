@@ -23,6 +23,7 @@ export * from './steam/AutoCocks';
 export * from './steam/cylinders';
 export * from './driving/Driver';
 export * from './driving/Refuge';
+export * from './driving/Reception';
 export * from './driving/Guard';
 export * from './driving/PutOff';
 export * from './driving/Exchange';

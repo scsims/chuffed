@@ -725,6 +725,32 @@ traffic it really would:
   - It has lamps along its length and is fenced. There is no cart road, and
     so no level crossing.
   - For now the pick-up goods run past it.
+- *11c, second part, done:* through goods in, and sorted.
+  - Two through goods a day and one at night come in from the east
+    (`UT…`, `marshallingRoads`). Each brings 30-odd wagons for the line's
+    goods yards, picked up in cuts of one to four and mixed, each labelled
+    with the road it's sorted on to (`sortTo`).
+  - The planner gives such a train the yard to itself for two and a half
+    hours. Nobody else waits in its neck.
+  - It goes over the crossover and in engine first (`Refuge`). Then
+    (`Reception`) it runs on over the neck clear of the ladder and sets
+    back on to whichever reception road is clear, van leading. The guard
+    screws his brake down and the engine comes off.
+  - The engine runs light back on to the neck, then sets back over new
+    points E1 into an engine siding between the exit and the ladder. It goes
+    on shed once nobody's looking.
+  - The pilot (`YardPilot.receive`) fetches the train, draws it back over the
+    neck, and pushes it back into the fan. Each time, he leaves the cut at
+    the far end on the road for its yard and draws the rest back. The roads
+    are: Road 3 on for the yards from the depot outwards, Road 9 for
+    anything else, and Road 10 for the vans. A train of thirty wagons takes
+    him about an hour and a half.
+  - He parks just inside a road of the fan when a train's coming in, never
+    on a reception road. He sets the ladder for himself before going home.
+  - A move not done in 15 minutes is given up, and everything is put
+    straight where it would have ended up.
+  - Through goods aren't offered as turns: their moves in the yard are the
+    computer's.
 - **Tests:** no turn or timetabled goods carries traffic its ends wouldn't
   send or take; each yard kind is laid out and worked without a stuck move.
 

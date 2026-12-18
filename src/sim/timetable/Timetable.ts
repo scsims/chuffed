@@ -5,6 +5,7 @@ import type { SignalBox } from '../signalling/SignalBox';
 import type { Direction, TrackPosition } from '../track/Track';
 import { Driver, type Stop } from '../driving/Driver';
 import { Refuge } from '../driving/Refuge';
+import { Reception } from '../driving/Reception';
 import { PutOff } from '../driving/PutOff';
 import { Exchange, type MineralSidings } from '../driving/Exchange';
 import type { YardPilot } from '../driving/YardPilot';
@@ -36,6 +37,8 @@ export interface RunningTrain {
   guard?: Guard;
   /** A mineral trip swapping its wagons at a works: the driver waits meanwhile. */
   exchange?: Exchange;
+  /** In to a marshalling yard at the end of its run: its train left on a reception road, its engine off to the engine siding. */
+  reception?: Reception;
   /** Its run's over: gone inside a yard at its last call (or given up getting in). It's taken off once out of sight. */
   ended?: boolean;
 }
@@ -170,13 +173,19 @@ export class Timetable {
         r.exchange.update(dt);
         r.driver.passTime(dt);
         if (r.exchange.done) this.awayFromExchange(r, now);
+      } else if (r.reception) {
+        r.reception.update(dt);
+        if (r.reception.done) this.received(r);
       } else if (r.ended) {
         // Done with: stood where it finished.
         r.refuge?.update(dt, now);
       } else if (r.refuge) {
         r.refuge.update(dt, now);
+        const pilot = r.refuge.pilot;
+        // In to a marshalling yard: on to a reception road, and the engine off.
+        if (r.refuge.final && r.refuge.phase === 'inside' && r.refuge.work.receive && pilot) r.reception = new Reception(this.railway, r.vehicles, pilot);
         // Inside at the end of its run.
-        if (r.refuge.final && (r.refuge.phase === 'inside' || r.refuge.done)) r.ended = true;
+        else if (r.refuge.final && (r.refuge.phase === 'inside' || r.refuge.done)) r.ended = true;
         else if (r.refuge.done) {
           r.refuge.pilot?.release(r.refuge);
           r.refuge = undefined;
@@ -213,6 +222,25 @@ export class Timetable {
         this.events.push({ type: 'gone', train: r });
       }
     }
+  }
+
+  /**
+   * A through goods's train left on a reception road: the pilot's to sort
+   * it, each wagon to the road for where it's going. Its engine, in the
+   * engine siding, is all that's left of it, and goes on shed once nobody's
+   * looking.
+   */
+  private received(r: RunningTrain): void {
+    const reception = r.reception!;
+    const roads = new Map(r.train.formation.filter((c) => c.sortTo !== undefined).map((c) => [c.label, c.sortTo!]));
+    if (reception.left.length) reception.pilot.receive(reception.left, (v) => roads.get(v.label));
+    r.refuge?.pilot?.release(r.refuge);
+    const gone = new Set(reception.left);
+    r.vehicles = r.vehicles.filter((v) => !gone.has(v) && this.railway.vehicles.includes(v));
+    r.reception = undefined;
+    // The guard's off home: his van's the yard's now, its brake left on.
+    r.guard = undefined;
+    r.ended = true;
   }
 
   /**

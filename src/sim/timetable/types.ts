@@ -65,6 +65,12 @@ export type Work =
       points: string;
       over?: { disc: TrackPosition; back: TrackPosition };
       start?: true;
+      /**
+       * In to a marshalling yard at the end of its run (`Reception`): on to a
+       * reception road, the engine off to the engine siding, and the train
+       * left for the yard's pilot to sort.
+       */
+      receive?: true;
     };
 
 export interface Call {

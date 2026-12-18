@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { SMALL_YARD, yardJunctionX, YARD_ROAD_SPACING, type SmallYard } from '../sim';
+import { ENGINE_SIDING, SMALL_YARD, yardJunctionX, YARD_ROAD_SPACING, type SmallYard } from '../sim';
 import { CART_Z, CROSSING_DECK, CROSSING_RAMP, crossingToWorld, PLATFORM_HEIGHT, TRACK_SPACING, STAITHE_BAY, STAITHES, WEIGHBRIDGE, type LevelCrossing, type Material, type Terminus, type YardDressing } from '../world';
 import { FACADES, facadeMaterial, MeshBuilder, type V3 } from './cityMesh';
 import { createLamps, GASLIGHT, glowAtNight, OIL, type Lamp } from './lighting';
@@ -879,7 +879,9 @@ export function createYardLamps(frame: SmallYard['frame'], dressing: YardDressin
   const size = frame.size ?? SMALL_YARD;
   const J = yardJunctionX(size);
   // None over the trap siding, which angles across this row from T6.
-  for (let x = 5 - size.neck; x <= J + 20; x += YARD_LAMP.spacing) if (x < J - 150 || x > J - 85) post(x, -6.75);
+  // None between the exit and a marshalling yard's engine siding, either: there's no room.
+  const siding = (x: number) => size.roads > 4 && x > ENGINE_SIDING.pointsX - 5 && x < ENGINE_SIDING.end + 5;
+  for (let x = 5 - size.neck; x <= J + 20; x += YARD_LAMP.spacing) if ((x < J - 150 || x > J - 85) && !siding(x)) post(x, -6.75);
   if (size.roads > 4) {
     // A marshalling yard: tall lamps along its far side, and among the roads beyond the ladder, where the shunters work at night.
     const far = (size.roads - 1) * YARD_ROAD_SPACING + 3.4;
