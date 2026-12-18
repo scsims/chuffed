@@ -2,6 +2,7 @@ import { yardToWorld, type SmallYard } from '../sim';
 import type { City, DistrictKind, Vec2 } from './city';
 import { dockToWorld, type Docks } from './docks';
 import { chance, intRange, range, weighted, type Rng } from './random';
+import { CART_Z, type YardDressing } from './yardKinds';
 
 /**
  * Road vehicles of the period, standing about: horses and carts, drays,
@@ -103,17 +104,24 @@ export function parkInStreets(city: City, rng: Rng, share = 0.22): RoadVehicle[]
 }
 
 /** The coal merchants' carts and lorries on a goods yard's cart road, loading from Road 4. */
-export function yardVehicles(frame: SmallYard['frame'], rng: Rng): RoadVehicle[] {
+export function yardVehicles(frame: SmallYard['frame'], dressing: YardDressing, rng: Rng): RoadVehicle[] {
   const out: RoadVehicle[] = [];
+  // Coal carts loading at the staithes; at a goods shed or a country yard, lorries, drays and steam wagons too.
+  const coal = !dressing.goodsShed;
+  const byStaithes = (x: number) => dressing.staithes.some(([a, b]) => x > a - 3 && x < b + 3);
   // In the yard's frame z is to the left; a vehicle facing along +x has heading `frame.heading`.
-  for (let x = 30; x < 180; x += range(rng, 9, 22)) {
+  const [x0, x1] = dressing.carts;
+  for (let x = x0 + 4; x < x1; x += range(rng, 9, 22)) {
     const kind = weighted(rng, [
-      ['coalCart', 0.6],
-      ['lorry', 0.25],
-      ['steamWagon', 0.15],
+      ['coalCart', coal ? 0.85 : 0.5],
+      ['lorry', coal ? 0.1 : 0.2],
+      ['steamWagon', coal ? 0.05 : 0.12],
+      ['dray', coal ? 0 : 0.18],
     ] as const);
+    if (dressing.crane !== null && Math.abs(x - dressing.crane) < 6) continue;
     const forward = chance(rng, 0.5);
-    out.push(vehicle(rng, kind, yardToWorld(frame, x, range(rng, 17.8, 18.6)), frame.heading + (forward ? 0 : Math.PI)));
+    const [z0, z1] = byStaithes(x) ? CART_Z.byStaithes : CART_Z.open;
+    out.push(vehicle(rng, kind, yardToWorld(frame, x, range(rng, z0, z1)), frame.heading + (forward ? 0 : Math.PI)));
   }
   return out;
 }

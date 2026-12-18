@@ -73,7 +73,7 @@ import { CountryStreamer } from './render/countryMesh';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, mineralSidingsSpec, worksPilotSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardVehicles } from './world';
+import { Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, mineralSidingsSpec, worksPilotSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -86,7 +86,7 @@ import { SignalViews } from './render/signalMesh';
 import { pointsHitBoxes, WorldPicker } from './render/worldPick';
 import { createRailwayMesh } from './render/railwayMesh';
 import { createBoundaries } from './render/boundaryMesh';
-import { createGoodsShedMesh, createSignalBoxBuilding, createTerminusMesh, createWaterTower, createYardLamps } from './render/railwayBuildings';
+import { createGoodsShedMesh, createSignalBoxBuilding, createTerminusMesh, createWaterTower, createYardDressingMesh, createYardLamps } from './render/railwayBuildings';
 import { createWaterColumns } from './render/waterColumnMesh';
 import { RAIL_TOP } from './render/trackMesh';
 import { createDocksMesh } from './render/dockMesh';
@@ -112,7 +112,7 @@ const network = generateNetwork(seed);
 const { track } = network;
 const railway = new Railway(track);
 /** Each yard with its signal box and signalman, west to east. */
-const yards = network.yards.map((y) => ({ name: y.name, layout: y.layout, ...buildYardBox(railway, y.layout, `${y.name} Sidings`, { describe: (v) => describeTrain(v) }) }));
+const yards = network.yards.map((y) => ({ name: y.name, kind: y.kind, layout: y.layout, ...buildYardBox(railway, y.layout, `${y.name} Sidings`, { describe: (v) => describeTrain(v) }) }));
 /**
  * Each junction with its box. Its signalman routes each train by its
  * description: the timetable's, or for the player's own, the duty's.
@@ -246,7 +246,8 @@ function standEngine(rearOf: { seg: number; s: number; dir: 1 | -1 }, spec: Vehi
 
 // Empties waiting to be fetched from the next yard along the line; there, a
 // 4F stands with a goods ready to go; flats with a container and a load of
-// rails, and vans at the goods shed.
+// rails; and on Road 4, as the yard's kind has it, vans at the goods shed,
+// merchants' coal at the staithes, or a cattle wagon at the dock.
 for (const other of yards.slice(1)) {
   railway.placeRake({ seg: road(other, 1), s: 80, dir: 1 }, [
     [OPEN_WAGON_12T, `${other.name} Colliery 18`],
@@ -271,11 +272,27 @@ for (const other of yards.slice(1)) {
     ])
     .slice(0, 3)
     .forEach((v) => (v.load = v.spec.capacity * 0.6));
-  railway.placeRake({ seg: road(other, 4), s: 40, dir: 1 }, [
-    [COVERED_VAN, 'LMS 509420'],
-    [COVERED_VAN, 'LMS 511986'],
-    [COVERED_VAN, 'LMS 513577'],
-  ]);
+  if (other.kind === 'coal') {
+    railway.placeRake({ seg: road(other, 4), s: 30, dir: 1 }, [
+      [OPEN_WAGON_12T, 'Wardle Bros. 214'],
+      [OPEN_WAGON_12T, 'Ashworth Coal Co. 87'],
+      [OPEN_WAGON_12T, 'Wardle Bros. 330'],
+      [OPEN_WAGON_12T, 'Hulme & Pryce 45'],
+      [OPEN_WAGON_12T, 'Kirkby Coal Co. 162'],
+    ]).forEach((v, i) => (v.load = i === 2 ? 0 : 12 * LONG_TON * (0.5 + 0.1 * i)));
+  } else if (other.kind === 'country') {
+    railway.placeRake({ seg: road(other, 4), s: 40, dir: 1 }, [
+      [COVERED_VAN, 'LMS 509420'],
+      [OPEN_WAGON_12T, 'Kirkby Coal Co. 58'],
+      [CATTLE_WAGON, 'LMS 14211'],
+    ]).forEach((v, i) => i === 1 && loaded(v));
+  } else {
+    railway.placeRake({ seg: road(other, 4), s: 40, dir: 1 }, [
+      [COVERED_VAN, 'LMS 509420'],
+      [COVERED_VAN, 'LMS 511986'],
+      [COVERED_VAN, 'LMS 513577'],
+    ]);
+  }
 }
 
 // On shed at the terminus: the express engines and the mixed-traffic ones,
@@ -361,7 +378,12 @@ world.scene.add(freeze(createRailwayMesh(network)));
 world.scene.add(freeze(createTerminusMesh(network.terminus)));
 const waterColumns = createWaterColumns(network.waterColumns);
 world.scene.add(waterColumns.group, freeze(createWaterTower(network.waterTower)));
-for (const y of network.yards) world.scene.add(freeze(createGoodsShedMesh(y.layout.frame)), freeze(createYardLamps(y.layout.frame)));
+for (const y of network.yards) {
+  // What stands in the yard follows from its kind: a goods shed, staithes, a crane, a cattle dock.
+  const dressing = yardDressing(y.kind);
+  if (dressing.goodsShed === 'large') world.scene.add(freeze(createGoodsShedMesh(y.layout.frame)));
+  world.scene.add(freeze(createYardDressingMesh(y.layout.frame, dressing)), freeze(createYardLamps(y.layout.frame, dressing)));
+}
 // The river and the docks, let down into the ground.
 world.cutGround(network.docks.water);
 const water = createWater(network.docks);
@@ -497,7 +519,7 @@ const scattered = [
   ),
   (() => {
     const rng = mulberry32(seed ^ 0x5ca1e);
-    return createRoadVehicles([...parkInStreets(city, rng), ...yards.flatMap((y) => yardVehicles(y.layout.frame, rng)), ...dockVehicles(network.docks, rng)]);
+    return createRoadVehicles([...parkInStreets(city, rng), ...network.yards.flatMap((y) => yardVehicles(y.layout.frame, yardDressing(y.kind), rng)), ...dockVehicles(network.docks, rng)]);
   })(),  // The railway's boundary: fences and walls keeping the public off the line.
   createBoundaries(planBoundaries(network, city)),
 ];

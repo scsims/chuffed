@@ -11,6 +11,7 @@ export * from './dayTimetable';
 export * from './diagrams';
 export * from './duties';
 export * from './docks';
+export * from './yardKinds';
 export * from './roadVehicles';
 export * from './vegetation';
 export * from './bridges';

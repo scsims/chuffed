@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { SmallYard } from '../sim';
-import { PLATFORM_HEIGHT, type Material, type Terminus } from '../world';
+import { CART_Z, PLATFORM_HEIGHT, STAITHE_BAY, STAITHES, WEIGHBRIDGE, type Material, type Terminus, type YardDressing } from '../world';
 import { FACADES, facadeMaterial, MeshBuilder, type V3 } from './cityMesh';
 import { createLamps, GASLIGHT, glowAtNight, OIL, type Lamp } from './lighting';
 
@@ -14,8 +14,11 @@ import { createLamps, GASLIGHT, glowAtNight, OIL, type Lamp } from './lighting';
  *   hung with a timber valance;
  * - its engine shed (three roads under a triple-pitched roof with smoke
  *   vents) and coaling stage;
- * - a goods shed in each yard, over Road 4, with its loading platform and
- *   a canopy over the cart road;
+ * - a goods shed over Road 4 in a depot or town yard, with its loading
+ *   platform and a canopy over the cart road, or a lock-up shed on a dock
+ *   in a country yard;
+ * - the rest of a yard, as its kind has it (`yardDressing`): coal staithes,
+ *   the weighbridge and its office, a yard crane, a cattle dock and pens;
  * - the signal boxes.
  */
 
@@ -689,6 +692,134 @@ export function createGoodsShedMesh(frame: SmallYard['frame']): THREE.Group {
   return group;
 }
 
+// ---- The rest of a yard, by its kind -------------------------------------------------
+
+/** A country yard's lock-up shed, on a short dock beside Road 4. */
+const LOCKUP = { x0: 196, x1: 214, dock: { z0: 15.0, z1: 19.4 }, shed: { x0: 198, x1: 212, z0: 15.7, z1: 19.0 } } as const;
+/** Wagon-floor height, for docks. */
+const DOCK_HEIGHT = 1.05;
+
+/** Everything in a yard but its track, its goods shed and its lamps, as its kind has it. */
+export function createYardDressingMesh(frame: SmallYard['frame'], d: YardDressing): THREE.Group {
+  const group = placed(frame, 'yard dressing');
+  const p = new Parts();
+  const Z = (z: number) => -z;
+  // A little unevenness to each bay's heap, the same every time.
+  const jitter = (i: number) => 0.5 + 0.5 * Math.sin(i * 12.9898 + frame.x * 0.01);
+
+  // Coal staithes: walls of old sleepers, low on the rail side to shovel over, open to the cart road;
+  // every fourth bay a merchant's hut.
+  const zm = (STAITHES.z0 + STAITHES.z1) / 2;
+  const depth = STAITHES.z1 - STAITHES.z0;
+  let bay = 0;
+  for (const [x0, x1] of d.staithes) {
+    const n = Math.floor((x1 - x0) / STAITHE_BAY);
+    p.box('timber', [x0 + (n * STAITHE_BAY) / 2, STAITHES.back / 2, Z(STAITHES.z0)], [n * STAITHE_BAY, STAITHES.back, 0.25]);
+    for (let i = 0; i <= n; i++) p.box('timber', [x0 + i * STAITHE_BAY, STAITHES.sides / 2, Z(zm)], [0.25, STAITHES.sides, depth]);
+    for (let i = 0; i < n; i++, bay++) {
+      const xc = x0 + (i + 0.5) * STAITHE_BAY;
+      if (bay % 4 === 3) {
+        // The merchant's hut: boarded, a pent roof falling to the rail side, a door on the cart road.
+        p.box('boarding', [xc, 1.25, Z(zm)], [STAITHE_BAY - 0.8, 2.5, depth - 0.5]);
+        p.b('slate').quad([xc - 2.0, 2.85, Z(STAITHES.z1 - 0.05)], [xc + 2.0, 2.85, Z(STAITHES.z1 - 0.05)], [xc + 2.0, 2.45, Z(STAITHES.z0 + 0.05)], [xc - 2.0, 2.45, Z(STAITHES.z0 + 0.05)], [0, 0, 1, 1], 1);
+        p.box('boxBrown', [xc + 0.6, 1.0, Z(STAITHES.z1 - 0.22)], [0.8, 1.9, 0.06]);
+        continue;
+      }
+      const h = 0.35 + 0.9 * jitter(bay);
+      if (jitter(bay + 0.37) < 0.15) continue; // sold out
+      p.box('coal', [xc, h / 2, Z(zm - 0.1)], [STAITHE_BAY - 0.5, h, depth - 0.4]);
+      p.box('coal', [xc + (jitter(bay + 3) - 0.5), h + 0.2, Z(zm - 0.3)], [STAITHE_BAY - 1.6, 0.45, depth - 1.2], jitter(bay + 5) * 0.4);
+    }
+  }
+
+  // The weighbridge at the cart road's gate: its iron table, and the weigh office with its window on to it.
+  {
+    const { x0, x1, z0, z1, office: o } = WEIGHBRIDGE;
+    p.box('iron', [(x0 + x1) / 2, 0.03, Z((z0 + z1) / 2)], [x1 - x0, 0.06, z1 - z0]);
+    p.box('coping', [(x0 + x1) / 2, 0.04, Z((z0 + z1) / 2)], [x1 - x0 + 0.5, 0.05, z1 - z0 + 0.5]);
+    const H = 2.7;
+    p.wall('sootyPlain', [o.x1, Z(o.z0)], [o.x1, Z(o.z1)], 0, H, 0.3, [{ u0: 1.0, u1: 2.4, v0: 1.0, v1: 2.1 }]);
+    p.wall('sootyPlain', [o.x0, Z(o.z0)], [o.x0, Z(o.z1)], 0, H, 0.3);
+    p.wall('sootyPlain', [o.x0, Z(o.z0)], [o.x1, Z(o.z0)], 0, H, 0.3, [{ u0: 2.2, u1: 3.2, v0: 0, v1: 2.1 }]);
+    p.wall('sootyPlain', [o.x0, Z(o.z1)], [o.x1, Z(o.z1)], 0, H, 0.3, [{ u0: 2.0, u1: 3.6, v0: 1.0, v1: 2.1 }]);
+    p.b('slate').quad([o.x0 - 0.3, H + 1.0, Z((o.z0 + o.z1) / 2)], [o.x1 + 0.3, H + 1.0, Z((o.z0 + o.z1) / 2)], [o.x1 + 0.3, H - 0.1, Z(o.z0 - 0.3)], [o.x0 - 0.3, H - 0.1, Z(o.z0 - 0.3)], [0, 0, 1, 1], 1);
+    p.b('slate').quad([o.x0 - 0.3, H + 1.0, Z((o.z0 + o.z1) / 2)], [o.x1 + 0.3, H + 1.0, Z((o.z0 + o.z1) / 2)], [o.x1 + 0.3, H - 0.1, Z(o.z1 + 0.3)], [o.x0 - 0.3, H - 0.1, Z(o.z1 + 0.3)], [0, 0, 1, 1], 1);
+    p.box('pane', [o.x1 + 0.16, 1.55, Z(o.z0 + 1.7)], [0.04, 1.1, 1.4]);
+    p.box('sootyPlain', [o.x0 + 1.0, H + 1.2, Z((o.z0 + o.z1) / 2)], [0.5, 1.0, 0.5]);
+    p.lantern([o.x1 + 0.45, 2.6, Z(o.z0 + 1.7)], 0.05, 5);
+  }
+
+  // A yard crane on its stone base, between Road 4 and the cart road: an iron post, a timber jib over the road,
+  // the tie from the post's head to the jib's end, the chain and hook, and the winch.
+  if (d.crane !== null) {
+    const x = d.crane;
+    const zc = 16.4;
+    p.box('coping', [x, 0.3, Z(zc)], [1.8, 0.6, 1.8]);
+    p.box('iron', [x, 2.4, Z(zc)], [0.4, 3.6, 0.4]);
+    const tip: V3 = [x, 7.2, Z(12.4)];
+    p.bar('timber', [x, 1.2, Z(zc - 0.25)], tip, 0.3);
+    p.bar('iron', [x, 4.3, Z(zc)], tip, 0.08);
+    p.bar('iron', tip, [x, 4.2, Z(12.4)], 0.04);
+    p.box('iron', [x, 4.05, Z(12.4)], [0.2, 0.3, 0.06]);
+    p.box('iron', [x + 0.45, 1.5, Z(zc)], [0.5, 0.6, 0.7]);
+    p.bar('iron', [x + 0.75, 1.5, Z(zc - 0.3)], [x + 0.75, 1.2, Z(zc - 0.75)], 0.05);
+  }
+
+  // A cattle dock: a brick dock at wagon-floor height with a stone edge and a ramp down at its far end,
+  // and limewashed rail pens behind it, gated on to the dock.
+  if (d.cattleDock) {
+    const [x0, x1] = d.cattleDock;
+    const z0 = 15.0;
+    const z1 = 17.2;
+    p.box('platformWall', [(x0 + x1) / 2, DOCK_HEIGHT / 2, Z((z0 + z1) / 2)], [x1 - x0, DOCK_HEIGHT, z1 - z0]);
+    p.box('flags', [(x0 + x1) / 2, DOCK_HEIGHT + 0.02, Z((z0 + z1) / 2)], [x1 - x0, 0.04, z1 - z0]);
+    p.box('coping', [(x0 + x1) / 2, DOCK_HEIGHT + 0.04, Z(z0 + 0.25)], [x1 - x0, 0.08, 0.5]);
+    p.b('flags').quad([x1, DOCK_HEIGHT + 0.04, Z(z0)], [x1 + 6, 0.02, Z(z0)], [x1 + 6, 0.02, Z(z1)], [x1, DOCK_HEIGHT + 0.04, Z(z1)], [0, 0, 1, 1], 1);
+    const RAILS = [0.45, 0.85, 1.25];
+    const rails = (a: [number, number], b: [number, number], y0: number) => {
+      for (const h of RAILS) p.bar('white', [a[0], y0 + h, Z(a[1])], [b[0], y0 + h, Z(b[1])], 0.1, 0.05);
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      for (let u = 0; u <= len + 0.01; u += 2) {
+        const t = u / len;
+        p.box('white', [a[0] + (b[0] - a[0]) * t, y0 + 0.7, Z(a[1] + (b[1] - a[1]) * t)], [0.14, 1.4, 0.14]);
+      }
+    };
+    // Along the dock's edge on the cart side, with a gate into each pen.
+    const PEN = 8;
+    const z2 = 21.0;
+    for (let x = x0; x < x1 - 0.1; x += PEN) {
+      const xe = Math.min(x + PEN, x1);
+      rails([x, z1], [x + (xe - x) / 2 - 1, z1], DOCK_HEIGHT);
+      rails([x + (xe - x) / 2 + 1, z1], [xe, z1], DOCK_HEIGHT);
+      rails([x, z2], [xe, z2], 0);
+      rails([x, z1], [x, z2], 0);
+    }
+    rails([x1, z1], [x1, z2], 0);
+    p.lantern([x0 + 1, 3.4, Z(z1 + 0.2)], DOCK_HEIGHT, 6);
+    p.box('iron', [x0 + 1, 1.7, Z(z1 + 0.2)], [0.12, 3.4, 0.12]);
+  }
+
+  // A country yard's lock-up shed: boarded, on its own short dock beside Road 4, a sliding door to the wagons.
+  if (d.goodsShed === 'lockup') {
+    const { x0, x1, dock, shed } = LOCKUP;
+    p.box('platformWall', [(x0 + x1) / 2, DOCK_HEIGHT / 2, Z((dock.z0 + dock.z1) / 2)], [x1 - x0, DOCK_HEIGHT, dock.z1 - dock.z0]);
+    p.box('coping', [(x0 + x1) / 2, DOCK_HEIGHT + 0.04, Z(dock.z0 + 0.25)], [x1 - x0, 0.08, 0.5]);
+    const H = 3.4;
+    p.box('boarding', [(shed.x0 + shed.x1) / 2, DOCK_HEIGHT + H / 2, Z((shed.z0 + shed.z1) / 2)], [shed.x1 - shed.x0, H, shed.z1 - shed.z0]);
+    const top = DOCK_HEIGHT + H;
+    const zc = (shed.z0 + shed.z1) / 2;
+    for (const z of [shed.z0 - 0.5, shed.z1 + 0.5]) p.b('slate').quad([shed.x0 - 0.4, top + 1.3, Z(zc)], [shed.x1 + 0.4, top + 1.3, Z(zc)], [shed.x1 + 0.4, top - 0.1, Z(z)], [shed.x0 - 0.4, top - 0.1, Z(z)], [0, 0, 1, 1], 1);
+    for (const x of [shed.x0, shed.x1]) p.b('boarding').quad([x, top, Z(shed.z0)], [x, top, Z(shed.z1)], [x, top + 1.3, Z(zc)], [x, top + 1.3, Z(zc)], [0, 0, 1, 1], 1);
+    p.box('boxBrown', [(shed.x0 + shed.x1) / 2 - 1.5, DOCK_HEIGHT + 1.2, Z(shed.z0 - 0.04)], [2.6, 2.4, 0.06]);
+    p.box('iron', [(shed.x0 + shed.x1) / 2 - 1, DOCK_HEIGHT + 2.5, Z(shed.z0 - 0.08)], [4.2, 0.08, 0.06]);
+    p.box('boxBrown', [(shed.x0 + shed.x1) / 2 + 2, DOCK_HEIGHT + 1.2, Z(shed.z1 + 0.04)], [2.6, 2.4, 0.06]);
+    p.lantern([(shed.x0 + shed.x1) / 2 - 1.5, DOCK_HEIGHT + 2.9, Z(shed.z0 - 0.3)], DOCK_HEIGHT, 5);
+  }
+
+  p.build(group);
+  return group;
+}
+
 /** Lamp posts round a yard, so shunting can go on after dark. */
 const YARD_LAMP = { height: 6.2, spacing: 45 };
 
@@ -729,7 +860,7 @@ export function createWaterTower(t: { x: number; y: number; z: number; heading: 
   return group;
 }
 
-export function createYardLamps(frame: SmallYard['frame']): THREE.Group {
+export function createYardLamps(frame: SmallYard['frame'], dressing: YardDressing): THREE.Group {
   const group = placed(frame, 'yard lamps');
   const p = new Parts();
   const Z = (z: number) => -z;
@@ -741,7 +872,7 @@ export function createYardLamps(frame: SmallYard['frame']): THREE.Group {
   // None over the trap siding, which angles across this row from T6.
   for (let x = -95; x <= 320; x += YARD_LAMP.spacing) if (x < 150 || x > 215) post(x, -6.75);
   for (let x = 20; x <= 262; x += YARD_LAMP.spacing) {
-    if (x > GOODS_SHED.x0 - 6 && x < GOODS_SHED.x1 + 6) continue;
+    if (dressing.goodsShed === 'large' && x > GOODS_SHED.x0 - 6 && x < GOODS_SHED.x1 + 6) continue;
     post(x, 21.6);
   }
   p.build(group);

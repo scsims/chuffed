@@ -116,8 +116,21 @@ const JUNCTION_LINK = 900;
  */
 const BRANCH_TERMINUS = { throat: 20, platformFrom: 90, platformTo: 240, release: 250, buffers: 340 } as const;
 
+/**
+ * What a goods yard is for, which shapes what's built in it and what traffic
+ * it takes:
+ * - `depot`: the city's goods depot beside the terminus, its goods made up
+ *   and broken up there: a goods shed, coal staithes and a yard crane;
+ * - `town`: a town's yard: a goods shed, and coal staithes for its merchants;
+ * - `coal`: a coal yard, its cart road lined with merchants' staithes;
+ * - `country`: a small town's yard: a cattle dock and pens, a lock-up goods
+ *   shed, and a little coal.
+ */
+export type YardKind = 'depot' | 'town' | 'coal' | 'country';
+
 export interface NetworkYard {
   name: string;
+  kind: YardKind;
   layout: SmallYard;
 }
 
@@ -839,7 +852,16 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
       home: up(toe + UP_SIGNAL_OFFSETS.home, -1),
       starter: up(toe + UP_SIGNAL_OFFSETS.starter, -1),
     };
-    return { name: l.name, layout };
+    return { name: l.name, kind: 'town' as YardKind, layout };
+  });
+  // Each yard's kind, by its town: the city's first is its depot; a small town's is a country yard; the rest
+  // are town yards and coal yards, at least one of each in a large town with two.
+  const kindRng = mulberry32(seed ^ 0x7a2d);
+  networkYards.forEach((y, i) => {
+    const at = yards.find((f) => f.name === y.name)!.toe;
+    const town = plan.towns.find((t) => at >= t.c0 && at <= (t.c1 || Infinity));
+    const others = networkYards.filter((o, j) => j < i && o.kind !== 'depot' && plan.towns.find((t) => t === town && yards.find((f) => f.name === o.name)!.toe >= t.c0));
+    y.kind = i === 0 ? 'depot' : town?.size === 'small' ? 'country' : others.length ? (others[0]!.kind === 'coal' ? 'town' : 'coal') : kindRng() < 0.5 ? 'coal' : 'town';
   });
 
   const places: Place[] = [

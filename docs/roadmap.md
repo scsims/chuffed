@@ -667,6 +667,22 @@ traffic it really would:
   - The trips carry their works's coal, stone or bricks.
   - Open wagons show what they carry: coal; a sheet roped over a ridge;
     stacked timber; bricks; heaped stone; or scrap.
+- *11b, first part, done:* each yard has a kind (`YardKind`, set by its
+  town) and is dressed to suit (`yardDressing`). The track is the same four
+  roads in each, so the pilots and refuges work every kind alike.
+  - **The depot** (the city's, beside the terminus): the goods shed, coal
+    staithes and a yard crane.
+  - **A town yard:** the goods shed and a longer run of staithes.
+  - **A coal yard:** no goods shed; staithes the length of the cart road,
+    with merchants' huts among them, and mostly coal carts.
+  - **A country yard** (the small town's): a cattle dock with limewashed
+    pens, a lock-up shed on its own dock, a crane and a few staithes.
+  - Every yard has a weighbridge and its office at the cart road's gate.
+  - A Down goods's wagons for each yard suit its kind: mostly the merchants'
+    coal for a coal yard; vans, coal, feed and empty cattle wagons for a
+    country yard. What stands on Road 4 at the start does too.
+  - Still to do: a works's private sidings, with a track layout of their
+    own.
 - **Tests:** no turn or timetabled goods carries traffic its ends wouldn't
   send or take; each yard kind is laid out and worked without a stuck move.
 

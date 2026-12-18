@@ -167,6 +167,29 @@ const OUTWARD: WagonKind[] = [
   { spec: CATTLE_WAGON, often: 0.06, load: 0 },
   { spec: BOGIE_BOLSTER, often: 0.03, load: 0.7 },
 ];
+/** Out to a coal yard: the merchants' coal, mostly, and a little else. */
+const TO_COAL_YARD: WagonKind[] = [
+  { spec: OPEN_WAGON_12T, often: 0.72, load: 0.9, cargo: 'coal', owner: true },
+  { spec: COVERED_VAN, often: 0.14, load: 0.6 },
+  { spec: OPEN_WAGON_12T, often: 0.08, load: 0.5, cargo: 'merchandise' },
+  { spec: CONFLAT, often: 0.06, load: 0.6 },
+];
+/**
+ * Out to a country yard: the shop's and the farms' goods in vans, the coal
+ * merchant's coal, feed and fertiliser under sheets, empty cattle wagons for
+ * the market, and a little timber.
+ */
+const TO_COUNTRY_YARD: WagonKind[] = [
+  { spec: COVERED_VAN, often: 0.3, load: 0.5 },
+  { spec: OPEN_WAGON_12T, often: 0.25, load: 0.9, cargo: 'coal', owner: true },
+  { spec: OPEN_WAGON_12T, often: 0.17, load: 0.6, cargo: 'merchandise' },
+  { spec: CATTLE_WAGON, often: 0.2, load: 0 },
+  { spec: OPEN_WAGON_12T, often: 0.05, load: 0.7, cargo: 'timber' },
+  { spec: CONFLAT, often: 0.03, load: 0.6 },
+];
+/** What a yard takes, by its kind: a town's yard takes a bit of everything. */
+export type YardTraffic = 'town' | 'coal' | 'country';
+const OUTWARD_TO: Record<YardTraffic, WagonKind[]> = { town: OUTWARD, coal: TO_COAL_YARD, country: TO_COUNTRY_YARD };
 const INWARD: WagonKind[] = [
   { spec: COVERED_VAN, often: 0.25, load: 0.6 },
   { spec: OPEN_WAGON_12T, often: 0.2, load: 0, cargo: 'coal', owner: true },
@@ -185,14 +208,14 @@ const COAL_OWNERS = ['Ashworth Coal Co.', 'Bradshaw & Sons', 'Moss Hall Colliery
  * The `n`th goods train, rear first: the brake van, then the wagons for each
  * place it calls at, those for the first call next to the engine (so they
  * come off first, behind her), and the engine. `drops` are the calls in
- * order and how many wagons are for each; `inward`, it's bound for the
- * city's depot rather than out of it.
+ * order, how many wagons are for each and what traffic its yard takes;
+ * `inward`, it's bound for the city's depot rather than out of it.
  */
-export function goodsTrain(n: number, drops: Array<{ place: string; count: number }>, inward = false): ConsistItem[] {
+export function goodsTrain(n: number, drops: Array<{ place: string; count: number; traffic?: YardTraffic }>, inward = false): ConsistItem[] {
   const engine = GOODS_TURNS[n % GOODS_TURNS.length]!;
-  const kinds = inward ? INWARD : OUTWARD;
   let k = 0;
-  const wagon = (place: string): ConsistItem => {
+  const wagon = (place: string, traffic: YardTraffic = 'town'): ConsistItem => {
+    const kinds = inward ? INWARD : OUTWARD_TO[traffic];
     k++;
     // A fixed scatter of kinds, from the train and the wagon's place in it.
     const r = (((n * 97 + k * 31) * 2654435761) >>> 0) / 4294967296;
@@ -206,6 +229,6 @@ export function goodsTrain(n: number, drops: Array<{ place: string; count: numbe
     return { spec, label, load: kind.load, for: place, ...(kind.cargo ? { cargo: kind.cargo } : {}) };
   };
   // Front first, then turned rear first.
-  const front = drops.flatMap((d) => Array.from({ length: d.count }, () => wagon(d.place)));
+  const front = drops.flatMap((d) => Array.from({ length: d.count }, () => wagon(d.place, d.traffic)));
   return [{ spec: BRAKE_VAN_20T, label: `LMS ${730000 + n * 13}`, load: 0 }, ...front.reverse(), ...engineAtFront(engine, engineLabel(engine, n + 17))];
 }

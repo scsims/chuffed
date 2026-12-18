@@ -8,6 +8,22 @@ import { generateNetwork, workingDay } from '../../src/world';
  * wagons; back come merchandise, the merchants' empties, stone, timber and
  * the rest; and the mineral trips carry what their works sends or burns.
  */
+describe('the goods yards', () => {
+  it.each([1930, 42, 7, 5])('are of kinds that suit their towns (seed %i)', (seed) => {
+    const n = generateNetwork(seed);
+    const town = (y: (typeof n.yards)[number]) => {
+      const toe = n.places.find((p) => p.name === `${y.name} Sidings`)!.chainage;
+      return n.towns.find((t) => toe >= t.c0 && toe <= (t.c1 || Infinity));
+    };
+    // The city's depot first; a small town's yard a country yard; in a large town, a coal yard and a town yard.
+    expect(n.yards[0]!.kind).toBe('depot');
+    for (const y of n.yards.slice(1)) expect(y.kind === 'country').toBe(town(y)?.size === 'small');
+    const kinds = new Set(n.yards.map((y) => y.kind));
+    expect(kinds.has('coal')).toBe(true);
+    expect(kinds.has('country')).toBe(true);
+  });
+});
+
 describe('the goods traffic', () => {
   it.each([1930, 42, 7])('suits where each goods runs from and to (seed %i)', (seed) => {
     const n = generateNetwork(seed);
@@ -31,6 +47,17 @@ describe('the goods traffic', () => {
     for (const w of [out, back]) {
       expect(w.some((c) => c.spec.kind === 'covered-van')).toBe(true);
       expect(w.some((c) => c.cargo === 'merchandise')).toBe(true);
+    }
+    // Each yard gets what its kind takes: a coal yard, mostly the merchants' coal; a country yard, empty cattle
+    // wagons for the market and none of the steel; a town yard, a bit of everything.
+    const ofKind = (kind: string) => out.filter((c) => n.yards.find((y) => y.kind === kind && n.places.find((p) => p.id === c.for)?.name === `${y.name} Sidings`));
+    const coal = ofKind('coal');
+    const country = ofKind('country');
+    expect(coal.length + country.length).toBeGreaterThan(0);
+    if (coal.length) expect(coal.filter((c) => c.cargo === 'coal').length / coal.length).toBeGreaterThan(0.5);
+    if (country.length) {
+      expect(country.some((c) => c.spec.kind === 'cattle-wagon' || c.spec.kind === 'covered-van')).toBe(true);
+      expect(country.some((c) => c.label.startsWith('LMS 72'))).toBe(false); // no steel on a bolster
     }
     // The trips carry what their works sends, or burns.
     const kinds = { colliery: 'coal', powerStation: 'coal', quarry: 'stone', brickworks: 'bricks' } as const;
