@@ -263,6 +263,8 @@ export interface Network {
   docks: Docks;
   /** On some seeds, the branch runs out to a fishing harbour on the coast. */
   harbour?: Harbour;
+  /** A river across the open country, and the bridge carrying the line over it. */
+  river?: RiverCrossing;
   /** Road bridges over the river. */
   bridges: Bridge[];
   /** A level crossing short of each goods yard, west to east: the road its carts come by. */
@@ -428,6 +430,8 @@ export function generateNetwork(seed: number): Network {
 function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Network {
   const terminusName = plan.terminus;
   if (!terminusName) throw new Error('The line needs a terminus at its start');
+  // A river across the open country, the line raised to bridge it: before anything's laid to the line's levels.
+  const riverCrossing = planCrossing(plan, mulberry32((seed ^ 0x7e1d9a) >>> 0));
   const sections = splitAtGrades(plan);
   const track = new Track();
   const heightAt = profileFunction(plan.profile);
@@ -436,7 +440,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
   const frame = new LineFrame(centreline);
   // The open country's lie, known before the line's laid: the mineral branches are sited where they'll cut least into it.
   const country = planCountry(plan.country, mulberry32(seed ^ 0xc0a7));
-  const mineralSites = planMinerals(plan, new Terrain([], frame, country), mulberry32((seed ^ 0x6d1e7a) >>> 0), used);
+  const mineralSites = planMinerals(plan, new Terrain([], frame, country), mulberry32((seed ^ 0x6d1e7a) >>> 0), used, riverCrossing);
 
   // The Down line, laid from the east, with each yard's junction on the way.
   const laid: Array<{ name: string; yard: ReturnType<typeof layYard>['yard'] }> = [];
@@ -811,7 +815,17 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     siding,
     engineShed: { roads: [...t.shedRoads], x0: t.shedX[0], x1: t.shedX[1], coal: { ...t.coal } },
   };
-  const dockPlan = planDocks({ name: dockFeature.name, origin: dockOrigin, chainage: dockFeature.c0, basinX0, quays, centreline, rng });
+  const crossingRiver = riverCrossing && riverCourse(centreline, riverCrossing, mulberry32((seed ^ 0x21f3) >>> 0));
+  const dockPlan = planDocks({
+    name: dockFeature.name,
+    origin: dockOrigin,
+    chainage: dockFeature.c0,
+    basinX0,
+    quays,
+    centreline,
+    rng,
+    ...(crossingRiver ? { tributary: { c0: crossingRiver.w0, c1: crossingRiver.w1, west: crossingRiver.west, east: crossingRiver.east } } : {}),
+  });
   const docks: Docks = dockPlan.docks;
   const reserved: Network['reserved'] = [...dockPlan.reserved, ...branchReserved, ...stationGround];
   buildings.push(...dockPlan.buildings, ...branchBuildings, ...mineralBuildings);
@@ -902,6 +916,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
   // the river's needs the ground level.
   // The country stays plain valley floor for now: the hills are the towns'.
   const busy: Array<[number, number]> = [[0, TERMINUS.straight + 150], [plan.length - 120, plan.length], ...plan.country];
+  if (crossingRiver) busy.push([crossingRiver.c0 - 1500, crossingRiver.c1 + 1500]);
   for (const f of plan.features) {
     if (f.kind === 'yard') busy.push([f.c0 - 350, f.c0 + (f.marshalling ? MARSHALLING_STRAIGHT : YARD_STRAIGHT) + 150]);
     else if (f.kind === 'station') busy.push([f.c0 - 200, f.c0 + STATION_STRAIGHT + 200]);
@@ -921,7 +936,8 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     busy.push([near.chainage - 90, near.chainage + 90]);
   }
   const terrain = new Terrain(planHills(busy, plan.length, mulberry32(seed ^ 0x51ab)), frame, country);
-  if (fishing) terrain.setSea(fishing.harbour.water);
+  if (fishing) terrain.addWater(fishing.harbour.water);
+  if (crossingRiver) terrain.addWater([...crossingRiver.west, ...[...crossingRiver.east].reverse()]);
   terrain.addCuts(cuts);
   for (const k of knolls) terrain.addKnoll(k);
   for (const c of worksCuts) terrain.addDetail(c);
@@ -1019,6 +1035,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     waterTower,
     docks,
     ...(fishing ? { harbour: fishing.harbour } : {}),
+    ...(crossingRiver ? { river: crossingRiver } : {}),
     reserved,
     yards: networkYards,
     junctions,
@@ -1078,6 +1095,109 @@ function fishingHarbour(seed: number, branch: NetworkBranch | undefined, main: N
   return null;
 }
 
+// ---- The river crossing ---------------------------------------------------------
+
+/** The river's water, its course from the big river's bank out north, and the bridge's length on the level, m. */
+const CROSSING = {
+  width: [36, 56] as const,
+  /** The line's raised this far above the valley floor over it, as on the towns' viaducts, m: room under the girders at high water. */
+  height: VIADUCT_HEIGHT,
+  /** From the water's edge to where the embankment stands at full height: the viaduct's arches over the banks, m. */
+  banks: 40,
+  /** How far it runs north, wandering, m: well into the fog. */
+  north: 3200,
+  /** Kept clear of the stretch's ends, m. */
+  fromEnds: 1500,
+  chance: 0.7,
+};
+
+interface CrossingPlan {
+  /** The bridge, viaduct and girders, on the level: chainages. */
+  c0: number;
+  c1: number;
+  /** The water's edges under it. */
+  w0: number;
+  w1: number;
+  height: number;
+  /** The climb up to it either side, m along the line. */
+  ramp: number;
+}
+
+/**
+ * Where a river from the hills crosses the open country to join the big one:
+ * on a straight in the longer stretch of country, well clear of its ends.
+ * The line's raised over it, climbing at its ruling gradient to a viaduct
+ * across the banks, iron girders over the water.
+ */
+function planCrossing(plan: Plan, rng: Rng): CrossingPlan | null {
+  const width = range(rng, CROSSING.width[0], CROSSING.width[1]);
+  const half = width / 2 + CROSSING.banks;
+  const height = CROSSING.height;
+  const ramp = height * RAMP;
+  const candidates: number[] = [];
+  for (const [k0, k1] of plan.country) {
+    for (let c = k0 + CROSSING.fromEnds + ramp; c <= k1 - CROSSING.fromEnds - ramp; c += 50) {
+      if (plan.pieces.some((p) => p.curvature === 0 && p.c0 <= c - half - 30 && p.c0 + p.length >= c + half + 30)) candidates.push(c);
+    }
+  }
+  // Now and then: not every line crosses a river.
+  if (!candidates.length || rng() > CROSSING.chance) return null;
+  const c = candidates[Math.floor(rng() * candidates.length)]!;
+  const crossing = { c0: c - half, c1: c + half, w0: c - width / 2, w1: c + width / 2, height, ramp };
+  // Up from the valley floor, level across, and down again.
+  plan.profile.push({ c: crossing.c0 - ramp, h: 0 }, { c: crossing.c0, h: height }, { c: crossing.c1, h: height }, { c: crossing.c1 + ramp, h: 0 });
+  return crossing;
+}
+
+export interface RiverCrossing {
+  /** The bridge: brick arches over the banks from c0 to c1, iron girders over the water from w0 to w1, by chainage. */
+  c0: number;
+  c1: number;
+  w0: number;
+  w1: number;
+  /** The rails' height there above the valley floor, m. */
+  height: number;
+  /** Where the girders' piers stand in the water, by chainage. */
+  piers: number[];
+  /** The river's banks, from the big river's north bank out north. */
+  west: Vec2[];
+  east: Vec2[];
+  waterLevel: number;
+}
+
+/**
+ * The river's course: straight across under the bridge from the big river's
+ * north bank, then wandering off north into the hills.
+ */
+function riverCourse(centreline: Network['centreline'], k: CrossingPlan, rng: Rng): RiverCrossing {
+  const mid = (k.w0 + k.w1) / 2;
+  const width = k.w1 - k.w0;
+  const at = centreline.reduce((a, p) => (Math.abs(p.chainage - mid) < Math.abs(a.chainage - mid) ? p : a));
+  const f = { x: Math.cos(at.heading), z: Math.sin(at.heading) };
+  // North: left of the line looking east.
+  const n = { x: Math.sin(at.heading), z: -Math.cos(at.heading) };
+  const [a1, a2] = [range(rng, 80, 140), range(rng, 30, 60)];
+  const [l1, l2] = [range(rng, 320, 480), range(rng, 120, 180)];
+  const [p1, p2] = [range(rng, 0, Math.PI * 2), range(rng, 0, Math.PI * 2)];
+  const west: Vec2[] = [];
+  const east: Vec2[] = [];
+  for (let s = -DOCK.river.north; s <= CROSSING.north; s += 20) {
+    const t = Math.min(1, Math.max(0, (s - 250) / 550));
+    const w = t * t * (3 - 2 * t);
+    const u = s - 250;
+    const wander = w * (a1 * (Math.sin(u / l1 + p1) - Math.sin(p1)) + a2 * (Math.sin(u / l2 + p2) - Math.sin(p2)));
+    // A little wider as it comes down to the big river.
+    const half = (width / 2) * (1 + 0.15 * (1 - w));
+    const c = { x: at.x + n.x * s + f.x * wander, z: at.z + n.z * s + f.z * wander };
+    west.push({ x: c.x - f.x * half, z: c.z - f.z * half });
+    east.push({ x: c.x + f.x * half, z: c.z + f.z * half });
+  }
+  // Iron spans of 15–20 m between piers in the water.
+  const spans = Math.max(2, Math.round(width / 18));
+  const piers = Array.from({ length: spans - 1 }, (_, i) => k.w0 + ((i + 1) * width) / spans);
+  return { c0: k.c0, c1: k.c1, w0: k.w0, w1: k.w1, height: k.height, piers, west, east, waterLevel: DOCK.waterLevel };
+}
+
 // ---- Mineral branches ---------------------------------------------------------
 
 /** A mineral branch as planned, before it's laid. */
@@ -1121,7 +1241,7 @@ const WORKS_LENGTH = MINERAL.loopTo + 27 + MINERAL.siding + 30;
  * the north (the valley side, the river being south) cuts least into the
  * hills, and clear of the others. Each serves a different kind of works.
  */
-function planMinerals(plan: Plan, probe: Terrain, rng: Rng, used: Set<string>): MineralSite[] {
+function planMinerals(plan: Plan, probe: Terrain, rng: Rng, used: Set<string>, crossing: CrossingPlan | null): MineralSite[] {
   const count = chance(rng, 0.5) ? 3 : 2;
   const candidates: Array<{ toe: number; along: number; offset: number; cost: number }> = [];
   const lean = Math.tan(BRANCH_ANGLE);
@@ -1131,6 +1251,8 @@ function planMinerals(plan: Plan, probe: Terrain, rng: Rng, used: Set<string>): 
     for (let toe = k0 + MINERAL.fromEnds; toe + along + WORKS_LENGTH < k1 - MINERAL.fromEnds; toe += MINERAL.step) {
       const straight = plan.pieces.some((p) => p.curvature === 0 && p.c0 <= toe - MINERAL.straightBefore && p.c0 + p.length >= toe + MINERAL.straightAfter);
       if (!straight) continue;
+      // Not across the river's course, nor with its junction on the climb to the bridge.
+      if (crossing && toe - 400 < crossing.c1 + crossing.ramp && toe + along + WORKS_LENGTH + 300 > crossing.c0 - crossing.ramp) continue;
       // None of the junction's points in a tunnel (its signals may be).
       let tunnel = false;
       for (let c = toe - 150; c <= toe + 350 && !tunnel; c += 25) tunnel = probe.inTunnel(c);

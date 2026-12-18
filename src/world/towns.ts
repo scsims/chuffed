@@ -94,7 +94,7 @@ function seaWithin(network: Network, b: { minX: number; maxX: number; minZ: numb
   const out: Vec2[] = [];
   const step = 12;
   for (let x = Math.floor(b.minX / step) * step; x <= b.maxX; x += step) {
-    for (let z = Math.floor(b.minZ / step) * step; z <= b.maxZ; z += step) if (network.terrain.fromSea(x, z) < 6) out.push({ x, z });
+    for (let z = Math.floor(b.minZ / step) * step; z <= b.maxZ; z += step) if (network.terrain.fromWater(x, z) < 6) out.push({ x, z });
   }
   return out;
 }

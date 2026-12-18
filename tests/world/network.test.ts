@@ -296,8 +296,10 @@ describe('the docks', () => {
   });
 
   it.each(SEEDS)('keeps the water clear of the track, and the basin and river where they belong (seed %i)', (seed) => {
-    const { track, docks } = generateNetwork(seed);
-    for (const p of sampleTrack(track, 2)) expect(inside(docks.water, p)).toBe(false);
+    const { track, docks, river } = generateNetwork(seed);
+    // (But for the bridge over the river across the country.)
+    const bridged = river ? [...river.west, ...[...river.east].reverse()] : [];
+    for (const p of sampleTrack(track, 2)) if (!(river && inside(bridged, p))) expect(inside(docks.water, p)).toBe(false);
     const { basin, channel } = docks;
     const mid = (a: number, b: number) => (a + b) / 2;
     expect(inside(docks.water, dockToWorld(docks, mid(basin.x0, basin.x1), mid(basin.z0, basin.z1)))).toBe(true);

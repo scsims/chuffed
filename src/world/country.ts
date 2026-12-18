@@ -117,7 +117,7 @@ export class Countryside {
   farmland(x: number, z: number): boolean {
     if (!this.within(x, z)) return false;
     // Not out on the sea, nor right down on the shore.
-    if (this.terrain.fromSea(x, z) < 25) return false;
+    if (this.terrain.fromWater(x, z) < 25) return false;
     const f = this.terrain.line.locate(x, z);
     if (!f) return false;
     if (Math.abs(f.t) < LINESIDE || Math.abs(f.t) > COUNTRY_REACH - 40) return false;

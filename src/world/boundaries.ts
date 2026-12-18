@@ -285,13 +285,20 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
       // In a cutting, out to its top: where the ground stops climbing so steeply.
       const ground = (t: number) => terrain.heightAt(line.x + Math.sin(line.heading) * t * side, line.z - Math.cos(line.heading) * t * side);
       // Along an embankment, out to its foot.
-      if (terrain.embanked(c)) for (let k = 0; k < 30 && ground(offset) > 0.2; k++) offset += 1;
+      // (Or to where it meets the country rising, out in the open.)
+      if (terrain.embanked(c)) for (let k = 0; k < 60 && ground(offset) > 0.2 && ground(offset + 1) < ground(offset) - 0.01; k++) offset += 1;
       // The floor runs level a little way past the track before the bank rises.
       if (ground(offset + 14) - ground(offset) > 1.5) {
         for (let k = 0; k < 14 && ground(offset + 1) - ground(offset) < 0.15; k++) offset += 1;
         for (let k = 0; k < 60 && ground(offset + 2) - ground(offset) > 0.3; k++) offset += 1;
       }
       const p = { x: line.x + Math.sin(line.heading) * offset * side, z: line.z - Math.cos(line.heading) * offset * side };
+      // Down to a river's bank, and on again beyond it: not across the water.
+      if (terrain.fromWater(p.x, p.z) < 3) {
+        end();
+        passing = null;
+        continue;
+      }
       const y = ground(offset);
       // Beyond a crossing: from the gate post along the kerb, and on the yard's side, the yard's gate on to the lane.
       if (passing) {

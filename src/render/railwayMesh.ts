@@ -37,7 +37,10 @@ export function createRailwayMesh(network: Network): THREE.Group {
   };
 
   // Brick viaducts in the towns; in the country the line's raised on earth, which the terrain makes.
-  addViaducts(b, network.centreline, (c) => network.terrain.embanked(c));
+  // Where the line crosses a river in the country: arches over the banks, whatever the embankment, and nothing over the
+  // water, where the girders are.
+  const r = network.river;
+  addViaducts(b, network.centreline, (c) => (r && c >= r.c0 && c <= r.c1 ? c > r.w0 - 2 && c < r.w1 + 2 : network.terrain.embanked(c)));
   const group = new THREE.Group();
   group.name = 'railway';
   for (const s of [...network.stations, ...network.branches.map((x) => x.terminus)]) {

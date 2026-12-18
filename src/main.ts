@@ -94,6 +94,7 @@ import { RAIL_TOP } from './render/trackMesh';
 import { createDocksMesh } from './render/dockMesh';
 import { createWater } from './render/waterMesh';
 import { createHarbourMesh } from './render/harbourMesh';
+import { createRiverBridge } from './render/riverBridgeMesh';
 import { Cab } from './render/cab';
 import { CabCamera, CabInput, type ViewMode } from './render/cabView';
 
@@ -476,6 +477,7 @@ world.cutGround(waters.map((w) => w.water));
 const water = createWater(waters);
 world.scene.add(freeze(water.group), freeze(createDocksMesh(network.docks, seed)));
 if (network.harbour) world.scene.add(freeze(createHarbourMesh(network.harbour, seed)));
+if (network.river) world.scene.add(freeze(createRiverBridge(network.river, network.centreline)));
 const views = new Map<Vehicle, VehicleView>();
 function addView(v: Vehicle) {
   // A brake coach's van goes at the end away from the rest of its set.

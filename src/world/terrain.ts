@@ -312,22 +312,25 @@ export class Terrain {
     }
   }
 
-  /** The sea off a fishing harbour, if there is one, and its outline's box with the shore round it. */
-  private sea: { outline: Vec2[]; minX: number; maxX: number; minZ: number; maxZ: number } | null = null;
+  /** Water in the open country: the sea off a fishing harbour, a river crossing it; each outline's box with the shore round it. */
+  private readonly waters: Array<{ outline: Vec2[]; minX: number; maxX: number; minZ: number; maxZ: number }> = [];
 
-  /** Lay the sea: the ground falls to it, and nothing's farmed or planted on it. */
-  setSea(outline: Vec2[]): void {
+  /** Lay a stretch of water: the ground falls to it, and nothing's farmed or planted on it. */
+  addWater(outline: Vec2[]): void {
     const xs = outline.map((p) => p.x);
     const zs = outline.map((p) => p.z);
     const m = SHORE;
-    this.sea = { outline, minX: Math.min(...xs) - m, maxX: Math.max(...xs) + m, minZ: Math.min(...zs) - m, maxZ: Math.max(...zs) + m };
+    this.waters.push({ outline, minX: Math.min(...xs) - m, maxX: Math.max(...xs) + m, minZ: Math.min(...zs) - m, maxZ: Math.max(...zs) + m });
   }
 
-  /** How far a point is from the sea, m (negative out on it); Infinity with no sea near. */
-  fromSea(x: number, z: number): number {
-    const s = this.sea;
-    if (!s || x < s.minX || x > s.maxX || z < s.minZ || z > s.maxZ) return Infinity;
-    return signedDistance({ x, z }, s.outline);
+  /** How far a point is from that water, m (negative out on it); Infinity with none near. */
+  fromWater(x: number, z: number): number {
+    let best = Infinity;
+    for (const w of this.waters) {
+      if (x < w.minX || x > w.maxX || z < w.minZ || z > w.maxZ) continue;
+      best = Math.min(best, signedDistance({ x, z }, w.outline));
+    }
+    return best;
   }
 
   /** Keep the canal's valley open: the hills fall to its towpaths. */
@@ -420,9 +423,9 @@ export class Terrain {
       const low = this.lowest(x, z);
       if (h > 0 || low < -0.31) h = Math.min(h, low);
     }
-    // Down to the sea: the hills end in a slope to the shore, nothing above the water out on it.
-    if (h > 0 && this.sea) {
-      const d = this.fromSea(x, z);
+    // Down to the water: the hills end in a slope to the shore or the river's banks, nothing above the water out on it.
+    if (h > 0 && this.waters.length) {
+      const d = this.fromWater(x, z);
       if (d < SHORE) h = Math.min(h, Math.max(0, (d - 15) * 0.35));
     }
     return h;

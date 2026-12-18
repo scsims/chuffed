@@ -69,7 +69,13 @@ describe('railway boundary', () => {
       expect(terrain.inTunnel(f.c)).toBe(false);
       const near = network.centreline.reduce((m, q) => (Math.abs(q.chainage - f.c) < Math.abs(m.chainage - f.c) ? q : m));
       // Along an embankment, down at its foot, not up beside the track.
-      if (terrain.embanked(f.c)) expect(p.y).toBeLessThan(Math.max(0.3, near.y / 2));
+      if (terrain.embanked(f.c)) {
+        // (Or where its slope meets the country rising, out in the open: the ground falls no further beyond.)
+        const l = terrain.at(f.c);
+        const d = Math.hypot(p.x - l.x, p.z - l.z);
+        const out = { x: p.x + ((p.x - l.x) / d) * 2, z: p.z + ((p.z - l.z) / d) * 2 };
+        if (p.y >= Math.max(0.3, near.y / 2)) expect(terrain.heightAt(out.x, out.z)).toBeGreaterThan(p.y - 0.1);
+      }
       else expect(near.y).toBeLessThan(0.5);
     }
   });

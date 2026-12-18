@@ -88,6 +88,8 @@ export function planDocks(o: {
   /** The main line's centre line, west to east, every few metres. */
   centreline: Array<Pose & { chainage: number }>;
   rng: Rng;
+  /** A river coming in from the north across the line, between two chainages: each bank out from the river's north bank. */
+  tributary?: { c0: number; c1: number; west: Vec2[]; east: Vec2[] };
 }): DockPlan {
   const x0 = o.basinX0;
   const x1 = x0 + DOCK.basinLength;
@@ -111,7 +113,15 @@ export function planDocks(o: {
   const c0 = o.chainage;
   const water: Vec2[] = [];
   let notched = false;
+  const trib = o.tributary;
+  let joined = false;
   for (const p of path) {
+    // Up the river that comes in from the north, round its far end, and back down to the big one.
+    if (trib && p.chainage > trib.c0 && p.chainage < trib.c1) continue;
+    if (trib && p.chainage >= trib.c1 && !joined) {
+      joined = true;
+      water.push(...trib.west, ...[...trib.east].reverse());
+    }
     const x = p.chainage - c0;
     if (x >= channel.x0 && x <= channel.x1) continue;
     if (x > channel.x1 && !notched) {

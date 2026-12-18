@@ -98,9 +98,11 @@ describe('terrain', () => {
 
   // Seeds whose city's last station stands on a viaduct.
   it.each([1930, 2])('carries the line down off a town viaduct on an embankment, soon after the town (seed %i)', (seed) => {
-    const { terrain } = generateNetwork(seed);
+    const { terrain, river } = generateNetwork(seed);
     expect(terrain.embankments.length).toBeGreaterThan(0);
     for (const [c0, c1] of terrain.embankments) {
+      // (The line's climb to the river bridge out in the country is the river test's.)
+      if (river && c0 < river.c1 + river.height * 72 + 20 && c1 > river.c0 - river.height * 72 - 20) continue;
       const k = terrain.country.find((x) => c0 >= x.c0 && c1 <= x.c1)!;
       expect(k).toBeDefined();
       // Down within a ramp's length of the town, not halfway across the country.

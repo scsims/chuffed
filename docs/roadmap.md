@@ -971,6 +971,28 @@ Each seed picks what each town is, rather than every one being alike:
   to the sea).
 - **Tests:** every crossing is clear of the water by the right headroom;
   the gradients on the approaches stay within the line's ruling gradient.
+- *Split:* **14a.** a river across the open country, bridged; **14b.**
+  canal bridges, the canals passing under the branches rather than
+  stopping short of them, and narrow boats; **14c.** rarely, a great
+  bridge over an estuary, with an opening span.
+- *14a done:* the river crossing (`Network.river`, `planCrossing`,
+  riverBridgeMesh.ts).
+  - On about seven seeds in ten, a river comes down from the hills to the
+    north across the longer open stretch to join the big one, and the line
+    crosses it.
+  - The crossing is put on a straight, at least 1.5 km from the
+    stretch's ends. The line climbs to it on embankments at its ruling
+    gradient (1 in 72), level at 6.5 m over the valley floor, as on the
+    towns' viaducts: 8 m above the water.
+  - Across the banks it runs on brick arches. Over the water, wrought-iron
+    lattice girders span 15–20 m between stone piers with cutwaters,
+    with a stone abutment at each bank.
+  - The river is 36–56 m wide. It runs straight under the bridge, then
+    wanders off north 3 km into the fog, and its water is one with the big
+    river's. Its banks cut down through the embankment and the hills, with
+    no field on it.
+  - The mineral branches keep clear of its course, and of the climb to
+    the bridge. The lineside fence stops at each bank.
 
 ## Step 15 (W + T): A much larger network, out into the hills
 
