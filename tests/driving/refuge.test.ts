@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildJunctionBox, buildYardBox, DutyRun, Railway, Timetable, yardPilots, type RailwayEvent, type SignallingEvent, type TrackPosition } from '../../src/sim';
-import { generateNetwork, playerDuties, workingDay } from '../../src/world';
+import { depotOf, generateNetwork, playerDuties, workingDay } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -15,6 +15,7 @@ describe('a goods refuging in a yard', () => {
     const n = generateNetwork(seed);
     const { trains } = workingDay(n);
     // The trains that overtake a goods: on its line, behind it at the start and ahead at the end, and not from a branch on the way.
+    const city = new Set([n.places.find((p) => p.kind === 'terminus' && !p.branch)!.id, depotOf(n).place.id]);
     const end = (t: (typeof trains)[number]) => {
       const c = t.calls.at(-1)!;
       return c.arrive ?? c.pass!;
@@ -26,11 +27,14 @@ describe('a goods refuging in a yard', () => {
           t !== g &&
           t.enters.time > g.enters.time &&
           end(t) < end(g) &&
-          (line === 'D' ? t.calls[0]!.place === g.calls[0]!.place : !t.enters.place && t.calls.at(-1)!.place === g.calls.at(-1)!.place),
+          // From the city end (the terminus, or the goods depot beside it), or to it.
+          (line === 'D' ? t.enters.place !== undefined : !t.enters.place && city.has(t.calls.at(-1)!.place)),
       );
-    const goods = trains.find((t) => t.id.startsWith(`${line}G`) && t.calls.some((c) => c.work.some((w) => w.type === 'refuge')) && overtakers(t).length > 0)!;
+    // A refuge on the way: not the depot a goods is made up in, or goes into at the end.
+    const onTheWay = (c: (typeof trains)[number]['calls'][number]) => c.work.some((w) => w.type === 'refuge') && c.arrive !== undefined && c.depart !== undefined;
+    const goods = trains.find((t) => t.id.startsWith(`${line}G`) && t.calls.some(onTheWay) && overtakers(t).length > 0)!;
     expect(goods).toBeDefined();
-    const refuge = goods.calls.find((c) => c.work.some((w) => w.type === 'refuge'))!;
+    const refuge = goods.calls.find(onTheWay)!;
     const work = refuge.work.find((w) => w.type === 'refuge')!;
     expect(work.type === 'refuge' && work.over !== undefined).toBe(line === 'U');
     const disc = (work as { disc: TrackPosition }).disc;

@@ -1,5 +1,5 @@
 import type { Railway } from '../rolling/Railway';
-import type { Vehicle, VehicleSpec } from '../rolling/Vehicle';
+import type { Cargo, Vehicle, VehicleSpec } from '../rolling/Vehicle';
 import type { Work } from '../timetable/types';
 import type { PointsId, SegmentId, Track, TrackPosition } from '../track/Track';
 import { beyond, easing, ShuntingHands } from './shunting';
@@ -169,6 +169,8 @@ export interface MineralSidingsSpec {
   waiting: Array<{ spec: VehicleSpec; label: string }>;
   /** How full what goes away is, as a fraction of what each wagon carries. */
   load: number;
+  /** What the works's wagons carry. */
+  cargo: Cargo;
 }
 
 /**
@@ -194,6 +196,7 @@ export class MineralSidings {
     const placed = railway.placeRake(rearOf, spec.waiting.map((w) => [w.spec, w.label]));
     for (const v of placed) {
       v.load = v.spec.capacity * spec.load;
+      v.cargo = spec.cargo;
       if (v.spec.kind === 'brake-van') v.handBrakeOn = true;
     }
   }
@@ -222,8 +225,10 @@ export class MineralSidings {
     r.teleport(order, { ...rearOf, dir: this.spec.road3Stand.dir });
     for (let i = 0; i < order.length - 1; i++) r.couple(order[i]!, 'front');
     for (const v of order) {
-      if (!vans.includes(v)) v.load = v.spec.capacity * this.spec.load;
-      else v.handBrakeOn = true;
+      if (!vans.includes(v)) {
+        v.load = v.spec.capacity * this.spec.load;
+        v.cargo = this.spec.cargo;
+      } else v.handBrakeOn = true;
     }
     for (const p of Object.values(this.spec.points)) r.track.setPoints(p, 'normal');
     return true;

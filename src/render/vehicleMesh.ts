@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { float, Fn, materialColor, materialEmissive, materialReference, materialRoughness, min, mix, mx_noise_float, normalWorld, positionLocal, positionWorld, smoothstep, vec3, vec4 } from 'three/tsl';
-import { BARCLAY_0_4_0ST, FOOT, INCH, parseWorksEngine, type Railway, type Vehicle, type VehicleEnd, type VehicleSpec } from '../sim';
+import { BARCLAY_0_4_0ST, FOOT, INCH, parseWorksEngine, type Cargo, type Railway, type Vehicle, type VehicleEnd, type VehicleSpec } from '../sim';
 import { RAIL_TOP } from './trackMesh';
 import { glowAtNight, haloSprite, lampLight, OIL } from './lighting';
 import { tenderPlate } from './cabFinish';
@@ -113,6 +113,12 @@ const MATERIALS = {
   tyre: mat(0x8d877e, 0.35, 0.8),
   bufferHead: mat(0x9a948a, 0.4, 0.7),
   coal: mat(0x0c0b0b, 0.95),
+  /** A wagon sheet: tarred canvas, roped down. */
+  sheet: mat(0x24271f, 0.8),
+  timber: mat(0x9a7b55, 0.85),
+  bricks: mat(0x8a3e2c, 0.95),
+  stone: mat(0x7a766e, 0.95),
+  scrap: mat(0x5b3b28, 0.7, 0.4),
   van: mat(0x55524d, 0.9),
   roof: mat(0x3b3936, 0.9),
   bufferBeam: mat(0x8c2218, 0.7),
@@ -523,10 +529,65 @@ function openWagon(v: Vehicle): { body: THREE.Group; load: THREE.Object3D } {
     g.add(wall);
   }
   g.add(box(headstocks, 0.06, 2.4, mat(colour), 0, floorY, 0));
-  const load = box(headstocks - 0.2, 0.9, 2.3, MATERIALS.coal, 0, floorY + 0.65, 0);
+  const load = openLoads(headstocks, floorY, bodyHeight);
   g.add(load);
   buffers(g, v.halfLength, false);
   return { body: g, load };
+}
+
+/**
+ * An open wagon's load, one for each cargo, only that carried shown
+ * (`showLoad`): coal heaped to the top of the sides; merchandise under a
+ * sheet, roped, standing above them; timber in lengths, stacked high;
+ * bricks and stone lower, being heavier; and a jumble of scrap.
+ */
+function openLoads(length: number, floorY: number, sides: number): THREE.Group {
+  const loads = new THREE.Group();
+  const add = (cargo: Cargo, ...parts: THREE.Object3D[]) => {
+    const part = new THREE.Group();
+    part.add(...parts);
+    part.userData.cargo = cargo;
+    loads.add(part);
+  };
+  const inside = length - 0.2;
+  add('coal', box(inside, 0.9, 2.3, MATERIALS.coal, 0, floorY + 0.65, 0));
+  // The sheet over a ridge, tied down at the sides.
+  const top = floorY + sides + 0.3;
+  const sheet = box(inside, sides + 0.3, 2.34, MATERIALS.sheet, 0, floorY + (sides + 0.3) / 2, 0);
+  const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, inside, 10, 1, false, 0, Math.PI), MATERIALS.sheet);
+  ridge.rotation.set(0, 0, Math.PI / 2);
+  ridge.scale.set(1, 1, 0.6);
+  ridge.position.set(0, top - 0.02, 0);
+  const ropes = [-0.35, 0, 0.35].map((f) => box(0.03, 0.04, 2.4, MATERIALS.coupling, f * inside, top + 0.29, 0));
+  add('merchandise', sheet, ridge, ...ropes);
+  // Planks in two stacks, up to a little over the sides.
+  const planks: THREE.Object3D[] = [];
+  for (let layer = 0; layer < 9; layer++) for (const z of [-0.55, 0.55]) planks.push(box(inside - 0.1 - (layer % 2) * 0.3, 0.13, 1.0, MATERIALS.timber, 0, floorY + 0.1 + layer * 0.15, z));
+  add('timber', ...planks);
+  // Bricks stacked in blocks, with gaps between.
+  add('bricks', ...[-0.33, 0, 0.33].map((f) => box(inside / 3 - 0.15, 0.7, 2.2, MATERIALS.bricks, f * inside, floorY + 0.38, 0)));
+  // Roadstone, heaped: a bed of it, and lumps on the top.
+  const lumps: THREE.Object3D[] = [box(inside, 0.65, 2.3, MATERIALS.stone, 0, floorY + 0.5, 0)];
+  for (let i = 0; i < 18; i++) {
+    const lump = box(0.35 + (i % 3) * 0.15, 0.25, 0.3 + (i % 4) * 0.1, MATERIALS.stone, ((i * 0.43) % 1 - 0.5) * (inside - 0.6), floorY + 0.85 + (i % 2) * 0.06, ((i * 0.71) % 1 - 0.5) * 1.8);
+    lump.rotation.set(i * 0.9, i * 1.7, i * 0.5);
+    lumps.push(lump);
+  }
+  add('stone', ...lumps);
+  // Scrap: odd pieces at all angles.
+  const scrap: THREE.Object3D[] = [];
+  for (let i = 0; i < 14; i++) {
+    const piece = box(0.4 + (i % 4) * 0.35, 0.12 + (i % 3) * 0.1, 0.25 + (i % 5) * 0.12, MATERIALS.scrap, ((i * 0.37) % 1 - 0.5) * (inside - 1), floorY + 0.3 + (i % 4) * 0.18, ((i * 0.61) % 1 - 0.5) * 1.6);
+    piece.rotation.set(i * 0.7, i * 1.3, i * 0.4);
+    scrap.push(piece);
+  }
+  add('scrap', ...scrap);
+  return loads;
+}
+
+/** Shows the part of an open wagon's load for what it carries. */
+function showLoad(load: THREE.Object3D, cargo: Cargo): void {
+  for (const part of load.children) if (part.userData.cargo) part.visible = part.userData.cargo === cargo;
 }
 
 /**
@@ -2399,7 +2460,10 @@ export function updateVehicleView(view: VehicleView, railway: Railway): void {
   const angle = -v.wheelTravel / (v.spec.wheelDiameter / 2);
   view.wheelsets.forEach((ws, i) => (ws.rotation.z = angle * (view.wheelScale[i] ?? 1)));
   view.motion?.(angle);
-  if (view.load) view.load.visible = v.load > 0;
+  if (view.load) {
+    view.load.visible = v.load > 0;
+    if (view.load.visible) showLoad(view.load, v.cargo);
+  }
 }
 
 /** World position of the middle of a vehicle's buffer beam at one end. */

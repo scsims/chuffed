@@ -1,5 +1,5 @@
-import { BLACK_FIVE, BOGIE_VAN, BRAKE_VAN_20T, CATTLE_WAGON, CONFLAT, COVERED_VAN, CRAB, FISH_VAN, FOWLER_4F, FOWLER_4P_TANK, JUBILEE, LMS_BRAKE_THIRD, LMS_THIRD, OPEN_WAGON_12T, ROYAL_SCOT, SIX_WHEEL_VAN } from './stock';
-import type { VehicleSpec } from './Vehicle';
+import { BLACK_FIVE, BOGIE_BOLSTER, BOGIE_VAN, BRAKE_VAN_20T, CATTLE_WAGON, CONFLAT, COVERED_VAN, CRAB, FISH_VAN, FOWLER_4F, FOWLER_4P_TANK, JUBILEE, LMS_BRAKE_THIRD, LMS_THIRD, OPEN_WAGON_12T, ROYAL_SCOT, SIX_WHEEL_VAN } from './stock';
+import type { Cargo, VehicleSpec } from './Vehicle';
 
 /**
  * Trains made up of the stock: which engine works which turn, the
@@ -13,6 +13,8 @@ export interface ConsistItem {
   load: number;
   /** The place (by id) it's to be detached at, as on a wagon label. */
   for?: string;
+  /** What it carries, for an open wagon (coal if not said). */
+  cargo?: Cargo;
 }
 
 /** Names of the Royal Scots, as carried in the late 1930s. */
@@ -138,31 +140,70 @@ export function parcelsTrain(n: number): ConsistItem[] {
 
 /** Which engine works the `n`th goods: the 4Fs, and a Crab now and then. */
 const GOODS_TURNS: VehicleSpec[] = [FOWLER_4F, FOWLER_4F, CRAB];
-/** What a pick-up goods carries, by how often: coal and minerals in opens, merchandise in vans, a cattle wagon, a container on a flat. */
-const GOODS_WAGONS: Array<[VehicleSpec, number]> = [
-  [OPEN_WAGON_12T, 0.6],
-  [COVERED_VAN, 0.25],
-  [CATTLE_WAGON, 0.07],
-  [CONFLAT, 0.08],
+/**
+ * What a goods carries, wagon by wagon, by how often. Out of the city's
+ * goods depot to the towns: merchandise in vans and sheeted opens,
+ * containers, coal for the coal merchants in the owners' wagons, timber,
+ * bricks, steel on a bolster, and an empty cattle wagon going back. In to
+ * the depot: merchandise again, the coal owners' empties going home,
+ * roadstone, timber, bricks, scrap for the works, and cattle for market.
+ */
+interface WagonKind {
+  spec: VehicleSpec;
+  often: number;
+  /** As a fraction of what it carries. */
+  load: number;
+  cargo?: Cargo;
+  /** Owned by a coal merchant or colliery, not the company. */
+  owner?: boolean;
+}
+const OUTWARD: WagonKind[] = [
+  { spec: COVERED_VAN, often: 0.32, load: 0.6 },
+  { spec: OPEN_WAGON_12T, often: 0.24, load: 0.9, cargo: 'coal', owner: true },
+  { spec: OPEN_WAGON_12T, often: 0.15, load: 0.5, cargo: 'merchandise' },
+  { spec: OPEN_WAGON_12T, often: 0.05, load: 0.7, cargo: 'timber' },
+  { spec: OPEN_WAGON_12T, often: 0.03, load: 0.9, cargo: 'bricks' },
+  { spec: CONFLAT, often: 0.12, load: 0.6 },
+  { spec: CATTLE_WAGON, often: 0.06, load: 0 },
+  { spec: BOGIE_BOLSTER, often: 0.03, load: 0.7 },
 ];
+const INWARD: WagonKind[] = [
+  { spec: COVERED_VAN, often: 0.25, load: 0.6 },
+  { spec: OPEN_WAGON_12T, often: 0.2, load: 0, cargo: 'coal', owner: true },
+  { spec: OPEN_WAGON_12T, often: 0.12, load: 0.5, cargo: 'merchandise' },
+  { spec: OPEN_WAGON_12T, often: 0.08, load: 0.95, cargo: 'stone' },
+  { spec: OPEN_WAGON_12T, often: 0.07, load: 0.7, cargo: 'timber' },
+  { spec: OPEN_WAGON_12T, often: 0.05, load: 0.9, cargo: 'bricks' },
+  { spec: OPEN_WAGON_12T, often: 0.05, load: 0.6, cargo: 'scrap' },
+  { spec: CONFLAT, often: 0.1, load: 0.6 },
+  { spec: CATTLE_WAGON, often: 0.08, load: 0.3 },
+];
+/** Coal merchants' and collieries' own wagons. */
+const COAL_OWNERS = ['Ashworth Coal Co.', 'Bradshaw & Sons', 'Moss Hall Colliery', 'Thornley Collieries', 'Hulme & Pryce', 'Kirkby Coal Co.', 'Blackrod Colliery', 'Wardle Bros.'];
 
 /**
  * The `n`th goods train, rear first: the brake van, then the wagons for each
  * place it calls at, those for the first call next to the engine (so they
  * come off first, behind her), and the engine. `drops` are the calls in
- * order and how many wagons are for each.
+ * order and how many wagons are for each; `inward`, it's bound for the
+ * city's depot rather than out of it.
  */
-export function goodsTrain(n: number, drops: Array<{ place: string; count: number }>): ConsistItem[] {
+export function goodsTrain(n: number, drops: Array<{ place: string; count: number }>, inward = false): ConsistItem[] {
   const engine = GOODS_TURNS[n % GOODS_TURNS.length]!;
+  const kinds = inward ? INWARD : OUTWARD;
   let k = 0;
   const wagon = (place: string): ConsistItem => {
     k++;
     // A fixed scatter of kinds, from the train and the wagon's place in it.
     const r = (((n * 97 + k * 31) * 2654435761) >>> 0) / 4294967296;
     let acc = 0;
-    const spec = GOODS_WAGONS.find(([, w]) => (acc += w) > r)?.[0] ?? OPEN_WAGON_12T;
-    const base = spec === OPEN_WAGON_12T ? 300000 : spec === COVERED_VAN ? 500000 : spec === CATTLE_WAGON ? 14000 : 35000;
-    return { spec, label: `LMS ${base + ((n * 211 + k * 7) % (spec === CATTLE_WAGON ? 900 : 9000))}`, load: spec === CATTLE_WAGON ? 0.3 : 0.75, for: place };
+    const kind = kinds.find((w) => (acc += w.often) > r) ?? kinds[0]!;
+    const { spec } = kind;
+    const number = (n * 211 + k * 7) % (spec === CATTLE_WAGON ? 900 : 9000);
+    const label = kind.owner
+      ? `${COAL_OWNERS[(n * 7 + k * 3) % COAL_OWNERS.length]} ${10 + (number % 490)}`
+      : `LMS ${(spec === OPEN_WAGON_12T ? 300000 : spec === COVERED_VAN ? 500000 : spec === CATTLE_WAGON ? 14000 : spec === BOGIE_BOLSTER ? 720000 : 35000) + number}`;
+    return { spec, label, load: kind.load, for: place, ...(kind.cargo ? { cargo: kind.cargo } : {}) };
   };
   // Front first, then turned rear first.
   const front = drops.flatMap((d) => Array.from({ length: d.count }, () => wagon(d.place)));

@@ -24,6 +24,12 @@ export type VehicleKind =
 export type VehicleEnd = 'front' | 'rear';
 
 /**
+ * What an open wagon carries, as it's seen: coal; merchandise under a
+ * sheet; timber, bricks, stone or scrap.
+ */
+export type Cargo = 'coal' | 'merchandise' | 'timber' | 'bricks' | 'stone' | 'scrap';
+
+/**
  * An engine's whistle. Fowler's engines kept the Midland's shrill brass
  * bell; Stanier's carried the Caledonian hooter, deep and hollow.
  */
@@ -97,6 +103,8 @@ export class Vehicle {
   velocity = 0;
   /** Payload carried, kg. */
   load = 0;
+  /** What the load is, for an open wagon. */
+  cargo: Cargo = 'coal';
   handBrakeOn = false;
   /** Total distance moved along the track, m (signed). */
   odometer = 0;

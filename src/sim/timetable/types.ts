@@ -52,6 +52,10 @@ export type Work =
    * main by the Up disc (`over.disc`), then runs forward into the yard by
    * the disc, engine first; and at its time sets back out on to the Down
    * main beyond the crossover's disc (`over.back`), and over on to the Up.
+   *
+   * At the train's first call, with `start`, it's made up there: it comes
+   * on standing inside, engine at the exit signal, and only comes out. At
+   * its last call (no departure), it goes inside and its run ends there.
    */
   | {
       type: 'refuge';
@@ -60,6 +64,7 @@ export type Work =
       headshunt: SegmentId;
       points: string;
       over?: { disc: TrackPosition; back: TrackPosition };
+      start?: true;
     };
 
 export interface Call {

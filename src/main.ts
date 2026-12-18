@@ -157,8 +157,14 @@ const road = (yard: Yard, n: number) => yard.layout.roadSegments[n - 1]!;
 const loco = (() => {
   const t = duty.train;
   if (!t) return railway.addVehicle(JINTY, { seg: home.layout.headshunt, s: 40, dir: 1 }, 'LMS 7456');
+  // Made up in the depot's headshunt: its hand points set for the way out, under the train.
+  const made = t.calls[0]?.work.find((w) => w.type === 'refuge' && w.start);
+  if (made?.type === 'refuge') railway.track.setPoints(made.points, 'reverse');
   const placed = railway.placeRake(t.enters.at, t.formation.map((c) => [c.spec, c.label]));
-  placed.forEach((v, i) => (v.load = v.spec.capacity * t.formation[i]!.load));
+  placed.forEach((v, i) => {
+    v.load = v.spec.capacity * t.formation[i]!.load;
+    v.cargo = t.formation[i]!.cargo ?? v.cargo;
+  });
   return placed.find((v) => v.engine)!;
 })();
 const engine = loco.engine!;

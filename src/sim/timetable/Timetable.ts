@@ -36,6 +36,8 @@ export interface RunningTrain {
   guard?: Guard;
   /** A mineral trip swapping its wagons at a works: the driver waits meanwhile. */
   exchange?: Exchange;
+  /** Its run's over: gone inside a yard at its last call (or given up getting in). It's taken off once out of sight. */
+  ended?: boolean;
 }
 
 export type TimetableEvent =
@@ -129,7 +131,7 @@ export class Timetable {
         this.events.push({ type: 'cancelled', train: t });
         continue;
       }
-      if (unseen(this.railway.track.poseAt(t.enters.at)) && this.clear(t.enters.at) && !this.engineBusy(t)) {
+      if (unseen(this.railway.track.poseAt(t.enters.at)) && this.clearToStart(t) && !this.engineBusy(t)) {
         this.waiting.splice(this.waiting.indexOf(t), 1);
         this.start(t);
       }
@@ -161,9 +163,14 @@ export class Timetable {
         r.exchange.update(dt);
         r.driver.passTime(dt);
         if (r.exchange.done) this.awayFromExchange(r, now);
+      } else if (r.ended) {
+        // Done with: stood where it finished.
+        r.refuge?.update(dt, now);
       } else if (r.refuge) {
         r.refuge.update(dt, now);
-        if (r.refuge.done) {
+        // Inside at the end of its run.
+        if (r.refuge.final && (r.refuge.phase === 'inside' || r.refuge.done)) r.ended = true;
+        else if (r.refuge.done) {
           r.refuge.pilot?.release(r.refuge);
           r.refuge = undefined;
           r.driver.leaveNow();
@@ -179,7 +186,7 @@ export class Timetable {
         else entry.departed = now;
         // Into the yard, if he's to wait there.
         const refuge = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'refuge') : undefined;
-        if (refuge?.type === 'refuge') r.refuge = new Refuge(this.railway, r.vehicles, refuge, entry.call.depart ?? now, this.options.boxes, this.options.pilots?.get(refuge.headshunt));
+        if (refuge?.type === 'refuge') r.refuge = new Refuge(this.railway, r.vehicles, refuge, entry.call.depart ?? Infinity, this.options.boxes, this.options.pilots?.get(refuge.headshunt), entry.call.arrive);
         // At a works's exchange sidings, the swap.
         const exchange = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'exchange') : undefined;
         if (exchange?.type === 'exchange') r.exchange = new Exchange(this.railway, r.vehicles, exchange);
@@ -193,7 +200,7 @@ export class Timetable {
       }
       const link = this.railway.neighbourAt(r.vehicles[0]!, r.driver.backwards ? 'rear' : 'front', END_OF_RUN);
       const atEnd = link !== undefined && link.b === null && link.gap < END_OF_RUN;
-      if (atEnd && r.driver.nextStop === null && r.vehicles.every((v) => unseen(this.railway.bodyPose(v)))) {
+      if ((r.ended || (atEnd && r.driver.nextStop === null)) && r.vehicles.every((v) => unseen(this.railway.bodyPose(v)))) {
         this.railway.removeVehicles(r.vehicles);
         this.running.splice(this.running.indexOf(r), 1);
         this.events.push({ type: 'gone', train: r });
@@ -242,9 +249,34 @@ export class Timetable {
     if (due === undefined || now >= due - PILOT_OUT_AHEAD) pilots.get(refuge.headshunt)?.sendOut();
   }
 
+  /** Where it's made up in a yard: the work there, if so. */
+  private madeUpIn(t: TimetabledTrain): Extract<Call['work'][number], { type: 'refuge' }> | undefined {
+    const first = t.calls[0];
+    const w = first && t.enters.place === first.place ? first.work.find((x) => x.type === 'refuge') : undefined;
+    return w?.type === 'refuge' && w.start ? w : undefined;
+  }
+
+  /**
+   * Room for it to come on: nothing near where it starts; or, made up in a
+   * yard, nothing on the stretch it stands on, and the hand points into the
+   * headshunt free to set.
+   */
+  private clearToStart(t: TimetabledTrain): boolean {
+    const yard = this.madeUpIn(t);
+    if (!yard) return this.clear(t.enters.at);
+    const r = this.railway;
+    if (r.pointsOccupied(yard.points)) return false;
+    const length = t.formation.reduce((s, c) => s + c.spec.lengthOverBuffers + c.spec.couplingSlack / 2, 0);
+    if (r.track.points(yard.points).setting !== 'reverse') r.track.setPoints(yard.points, 'reverse');
+    return r.clearFor(t.enters.at, length + 10) && this.clear(t.enters.at);
+  }
+
   private start(t: TimetabledTrain): void {
     const placed = this.railway.placeRake(t.enters.at, t.formation.map((c) => [c.spec, c.label]));
-    placed.forEach((v, i) => (v.load = v.spec.capacity * t.formation[i]!.load));
+    placed.forEach((v, i) => {
+      v.load = v.spec.capacity * t.formation[i]!.load;
+      v.cargo = t.formation[i]!.cargo ?? v.cargo;
+    });
     const vehicles = placed.reverse();
     const engine = vehicles.find((v) => v.engine)!;
     engine.autoFireman = new AutoFireman();
@@ -268,6 +300,9 @@ export class Timetable {
       guard: t.kind === 'goods' ? new Guard(this.railway, vehicles.at(-1)!) : undefined,
       record: calls.map((call, i) => ({ call: { ...call, at: stops[i]!.at } })),
     };
+    // Made up in a yard: it stands inside till its time, then whistles to come out.
+    const yard = this.madeUpIn(t);
+    if (yard) r.refuge = new Refuge(this.railway, vehicles, yard, t.calls[0]!.depart!, this.options.boxes, this.options.pilots?.get(yard.headshunt));
     this.running.push(r);
     this.events.push({ type: 'appeared', train: r });
   }

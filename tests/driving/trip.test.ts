@@ -26,11 +26,14 @@ describe('the mineral trips', () => {
     }
   });
 
-  it.each([1930, 42, 7])('runs out to the works, swaps its wagons and brings the others back to the terminus (seed %i)', (seed) => {
+  it.each([1930, 42, 7])('runs out to the works, swaps its wagons, and brings the others back into the goods depot (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const { trains } = workingDay(n);
     const m = n.minerals[0]!;
-    const trip = trains.find((t) => t.kind === 'mineral' && t.route === m.description)!;
+    // The player's turn on it, kept as the timetable's driver works it: the jobs are the ones he does.
+    const duty = playerDuties(n, trains).find((d) => d.train?.route === m.description) ?? null;
+    // The trip that's a turn, if one is; else the works's first.
+    const trip = trains.find((t) => t.id === duty?.train?.id) ?? trains.find((t) => t.kind === 'mineral' && t.route === m.description)!;
     const railway = new Railway(n.track);
     let timetable: Timetable | null = null;
     const describe = { describe: (v: Parameters<Timetable['routeOf']>[0]) => timetable?.routeOf(v) };
@@ -41,8 +44,6 @@ describe('the mineral trips', () => {
     ];
     const junction = boxes[n.yards.length + n.junctions.length]!.signalman;
     const intoBranch = junction.routes.find((r) => r.staff === 'give')!;
-    // The player's turn on it, kept as the timetable's driver works it: the jobs are the ones he does.
-    const duty = playerDuties(n, trains).find((d) => d.train?.route === m.description) ?? null;
     let run: DutyRun | null = null;
     let engine: Vehicle | null = null;
     let staffOut = false;
@@ -58,6 +59,8 @@ describe('the mineral trips', () => {
     const end = trip.calls.at(-1)!.arrive! + 20 * 60;
     let snapped = false;
     let backwards = false;
+    /** How it got into the depot at the end: by itself, or put there. */
+    let inDepot: string | null | undefined;
     for (let now = trip.enters.time - 60; now < end; now += DT) {
       timetable.update(DT, now, null);
       railway.step(DT);
@@ -76,18 +79,25 @@ describe('the mineral trips', () => {
       const r = timetable.running[0];
       if (r?.exchange?.snapped) snapped = true;
       if (r?.driver.backwards) backwards = true;
-      if (events.some((e) => e.type === 'gone')) break;
+
+      const gone = events.find((e) => e.type === 'gone');
+      if (gone?.type === 'gone') {
+        if (gone.train.ended) inDepot = gone.train.refuge?.snapped ?? null;
+        break;
+      }
     }
     const log = events.map((e) => `${e.type} ${'call' in e ? e.call.name : ''} ${'late' in e ? Math.round(e.late) : ''}`).join('\n');
     expect(snapped, log).toBe(false);
     expect(backwards).toBe(true);
-    // At the works on time, away on time, and in to the terminus not much behind.
+    // Over the crossover and into the depot's headshunt at the end, tender first, by itself.
+    expect(inDepot, log).toBe(null);
+    // At the works on time, away on time, and in to the depot not much behind.
     const at = (type: string, name: string) => events.find((e) => e.type === type && 'call' in e && e.call.name === name) as { late: number } | undefined;
     expect(at('arrived', m.name)?.late, log).toBeLessThan(5 * 60);
     expect(at('departed', m.name)?.late, log).toBeLessThan(60);
     expect(at('arrived', trip.calls.at(-1)!.name)?.late, log).toBeLessThan(10 * 60);
     expect(rail.filter((e) => e.type === 'coupling-broken'), log).toEqual([]);
-    // It took the waiting wagons away (gone with it at the terminus); what it brought stands on Road 1.
+    // It took the waiting wagons away (gone with it from the depot); what it brought stands on Road 1.
     expect(railway.vehicles.some((v) => waiting.has(v.label))).toBe(false);
     const road1 = n.track.segment(spec.road1).name;
     const left = railway.vehicles.filter((v) => brought.has(v.label));

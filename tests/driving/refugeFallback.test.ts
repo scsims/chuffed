@@ -19,8 +19,10 @@ describe('a refuge that gets stuck', () => {
   ] as const)('is finished at a stroke (seed %i, %s goods, stuck going %s)', (seed, line, stuck) => {
     const n = generateNetwork(seed);
     const { trains } = workingDay(n);
-    const goods = trains.find((t) => t.id.startsWith(`${line}G`) && t.calls.some((c) => c.work.some((w) => w.type === 'refuge')))!;
-    const call = goods.calls.find((c) => c.work.some((w) => w.type === 'refuge'))!;
+    // A refuge on the way: not the depot the goods is made up in, or goes into at the end.
+    const onTheWay = (c: (typeof trains)[number]['calls'][number]) => c.work.some((w) => w.type === 'refuge') && c.arrive !== undefined && c.depart !== undefined;
+    const goods = trains.find((t) => t.id.startsWith(`${line}G`) && t.calls.some(onTheWay))!;
+    const call = goods.calls.find(onTheWay)!;
     const yard = n.yards.find((y) => call.name.startsWith(`${y.name} Sidings`))!;
     const railway = new Railway(n.track);
     let timetable: Timetable | null = null;

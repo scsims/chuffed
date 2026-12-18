@@ -67,6 +67,8 @@ export class Refuge {
   private stalled = 0;
   private time = 0;
   private pointsSet = false;
+  /** 1 if the engine faces the way the train runs, -1 if she's tender first. */
+  private facing: 1 | -1;
   /** Given up and put straight where it should be, going in or coming out. */
   snapped: 'in' | 'out' | 'abandoned' | null = null;
   /** The train's leading end where it stood on the main to go in, facing the way it runs. */
@@ -81,8 +83,12 @@ export class Refuge {
     boxes: SignalBox[],
     /** The yard's pilot, if it has one: it must be out of the headshunt before he goes in. */
     readonly pilot?: YardPilot,
+    /** An Up goods doesn't cross the Down main before this, its booked time: in early, it waits on the Up main. */
+    readonly notBefore = -Infinity,
   ) {
     this.engine = train.find((v) => v.engine)!;
+    // Running tender first (a mineral trip coming back), forward for the train is backward for her.
+    this.facing = this.facesFront() ? 1 : -1;
     this.standAt = railway.track.move(train[0]!.position, train[0]!.halfLength).position;
     const find = (at: TrackPosition | undefined) => {
       if (!at) return null;
@@ -96,7 +102,14 @@ export class Refuge {
     this.exit = find(work.exit);
     this.overDisc = find(work.over?.disc);
     this.back = find(work.over?.back);
-    this.phase = work.over ? 'over' : 'in';
+    this.phase = work.start ? 'inside' : work.over ? 'over' : 'in';
+    // Made up inside: the hand points were set for it before it was put there.
+    if (work.start) this.pointsSet = true;
+  }
+
+  /** Going inside at the end of the train's run, not to come out. */
+  get final(): boolean {
+    return this.depart === Infinity;
   }
 
   get done(): boolean {
@@ -107,6 +120,8 @@ export class Refuge {
   private yardReady(): boolean {
     if (this.pointsSet) return true;
     if (this.pilot && !this.pilot.claim(this, false)) return false;
+    // No pilot of the timetable's to send out of the way (the yard's pilot may be someone's turn): the headshunt must be empty.
+    if (!this.pilot && this.railway.vehicles.some((v) => v.position.seg === this.work.headshunt && !this.train.includes(v))) return false;
     if (this.railway.track.points(this.work.points).setting !== 'reverse') {
       if (this.railway.pointsOccupied(this.work.points)) return false;
       this.railway.track.setPoints(this.work.points, 'reverse');
@@ -129,13 +144,18 @@ export class Refuge {
       this.snapIn();
       return;
     }
-    if (this.phase !== 'done' && !goingIn && now > this.depart + REFUGE_LIMIT) {
+    if (this.phase !== 'done' && !goingIn && !this.final && now > this.depart + REFUGE_LIMIT) {
       this.snapOut();
       return;
     }
     switch (this.phase) {
       case 'over':
         this.stand();
+        if (now < this.notBefore) {
+          // Waiting for its time doesn't count against getting in.
+          this.time = 0;
+          return;
+        }
         if (this.off(this.overDisc)) this.phase = 'crossing';
         else this.ask();
         return;
@@ -156,8 +176,8 @@ export class Refuge {
         // Into the headshunt: a Down goods setting back, an Up goods engine first, till the last vehicle in is well past the exit signal.
         const last = up ? this.train.at(-1)! : this.engine;
         const left = this.inPast(last);
-        const lead = up ? this.engine : this.train.at(-1)!;
-        const room = this.railway.neighbourAt(lead, up ? 'front' : 'rear', 40)?.gap ?? Infinity;
+        const lead = up ? this.train[0]! : this.train.at(-1)!;
+        const room = this.railway.neighbourAt(lead, this.outer(lead), 40)?.gap ?? Infinity;
         if (left <= 0 || room < SHORT_OF) this.stopThen('inside');
         else this.drive((up ? 1 : -1) * this.easing(Math.min(left, room - SHORT_OF)));
         return;
@@ -215,6 +235,8 @@ export class Refuge {
     const rearOf = up ? { ...lead, dir: inward.dir } : { ...track.move(inward, SNAP_INSIDE + length).position, dir: exit.dir };
     if (!r.clearFor(rearOf, length, new Set(this.train))) return this.abandon();
     r.teleport([...this.train].reverse(), rearOf);
+    // Laid afresh, every vehicle facing the way the train runs.
+    this.facing = this.facesFront() ? 1 : -1;
     this.stand0();
     this.snapped = 'in';
     this.phase = 'inside';
@@ -230,6 +252,8 @@ export class Refuge {
     if (!r.clearFor(rearOf, length, new Set(this.train))) return;
     this.giveUpRoutes();
     r.teleport([...this.train].reverse(), rearOf);
+    // Laid afresh, every vehicle facing the way the train runs.
+    this.facing = this.facesFront() ? 1 : -1;
     this.stand0();
     this.pilot?.release(this);
     this.snapped = 'out';
@@ -257,7 +281,8 @@ export class Refuge {
 
   /** Room behind the train setting back, short of anything there, m. */
   private roomBehind(): number {
-    return (this.railway.neighbourAt(this.train.at(-1)!, 'rear', 60)?.gap ?? Infinity) - SHORT_OF;
+    const last = this.train.at(-1)!;
+    return (this.railway.neighbourAt(last, this.outer(last), 60)?.gap ?? Infinity) - SHORT_OF;
   }
 
   /** Slow for the last few metres, creeping the last two. */
@@ -270,6 +295,27 @@ export class Refuge {
     if (Math.abs(this.engine.velocity) < 0.05) this.phase = next;
   }
 
+  /** Whether the engine faces the front of the train (or is the train alone). */
+  private facesFront(): boolean {
+    const i = this.train.indexOf(this.engine);
+    const ahead = this.train[i - 1];
+    const behind = this.train[i + 1];
+    const at = (end: 'front' | 'rear') => {
+      const c = this.railway.couplingAt(this.engine, end);
+      return c ? (c.a === this.engine ? c.b : c.a) : undefined;
+    };
+    if (ahead) return at('front') === ahead;
+    if (behind) return at('rear') === behind;
+    return true;
+  }
+
+  /** A vehicle at an end of the train: its end that's away from the rest. */
+  private outer(v: Vehicle): 'front' | 'rear' {
+    const c = this.railway.couplingAt(v, 'front');
+    const other = c ? (c.a === v ? c.b : c.a) : undefined;
+    return other && this.train.includes(other) ? 'rear' : 'front';
+  }
+
   /** How far a signal's along-line coordinate of a point is: positive beyond it (the way it faces), m. */
   private along(s: Placed, at: TrackPosition): number {
     const e = this.railway.track.poseAt(s.signal.at);
@@ -280,7 +326,8 @@ export class Refuge {
   /** How far the engine's leading end is beyond a signal, m. */
   private frontPast(s: Placed | null): number {
     if (!s) return 0;
-    return this.along(s, this.engine.position) + this.engine.halfLength;
+    const lead = this.train[0]!;
+    return this.along(s, lead.position) + lead.halfLength;
   }
 
   /** How much further a vehicle has to go to be past the exit signal by enough, inwards, m. */
@@ -311,12 +358,13 @@ export class Refuge {
   /** Regulator and reverser for a speed along the engine's front (negative: setting back), or the brake. */
   private drive(speed: number): void {
     const c = this.engine.controls!;
-    const v = this.engine.velocity;
+    // In the train's terms: forward is the way it runs.
+    const v = this.engine.velocity * this.facing;
     const short = Math.sign(speed) * (speed - v);
     const open = short > ShuntingHands.short(v);
     this.stalled = Math.abs(v) < 0.1 && open ? this.stalled + 1 / 30 : 0;
     // Full gear and more regulator to get a heavy train on the move.
-    c.reverser = Math.sign(speed) * (this.stalled > 0 || Math.abs(v) < 0.5 ? 1 : 0.75);
+    c.reverser = Math.sign(speed) * this.facing * (this.stalled > 0 || Math.abs(v) < 0.5 ? 1 : 0.75);
     c.regulator = open ? Math.min(1, Math.min(0.5, 0.15 + short * 0.2) + this.stalled * 0.05) : 0;
     c.brake = short < -0.4 ? Math.min(1, 0.3 + Math.abs(v) * 0.3) : 0;
   }

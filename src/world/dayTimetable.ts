@@ -1,5 +1,6 @@
 import {
   BRAKE_VAN_20T,
+  type Cargo,
   engineAtFront,
   engineLabel,
   expressTrain,
@@ -16,6 +17,7 @@ import {
   type MineralSidingsSpec,
   type TimetabledTrain,
   type TrainKind,
+  type TrackPosition,
   type Work,
   type WorksPilotSpec,
 } from '../sim';
@@ -38,18 +40,63 @@ import { roadOf, type Place } from './places';
  * little recovery time, and rounded to the minute as the railway did.
  *
  * Down trains start from the terminus; Up trains come on from the east, as
- * if from the rest of the railway, and run in to the terminus.
+ * if from the rest of the railway, and run in to the terminus. The goods
+ * don't use the terminus, a passenger station: the yard beside it is the
+ * city's goods depot (`depotOf`). Down goods are made up there, and leave
+ * by its exit signal; Up goods cross over and go into it at the end of their
+ * run.
  *
  * Each branch has a train each way every hour: down the main from the
  * terminus, calling at the stations short of the junction, and out along
  * the branch to its terminus; and back, from the branch terminus to the
  * main's.
  *
- * Each mineral branch has two trips a day from the terminus: down the main,
- * up the branch to the works's exchange sidings, where it leaves the wagons
- * it brought and takes the ones waiting, and back up the main to the
- * terminus, each way in a path clear of the other trains.
+ * Each mineral branch has two trips a day from the goods depot: down the
+ * main, up the branch to the works's exchange sidings, where it leaves the
+ * wagons it brought and takes the ones waiting, and back up the main into
+ * the depot, each way in a path clear of the other trains.
  */
+
+/** A goods train's length as it's laid, m: each vehicle and half the slack each side. */
+const laidLength = (formation: ConsistItem[]) => formation.reduce((s, c) => s + c.spec.lengthOverBuffers + c.spec.couplingSlack / 2, 0);
+/** Made up in the depot, the train's leading end stands this far in from the exit signal, m. */
+const DEPOT_IN = 15;
+
+/**
+ * The city's goods depot: the yard beside the terminus, where its goods
+ * and the mineral trips are made up, and come back to.
+ */
+export function depotOf(network: Network) {
+  const place = network.places.filter((p) => p.kind === 'yard' && !p.branch).sort((a, b) => a.chainage - b.chainage)[0]!;
+  const layout = network.yards.find((y) => `${y.name} Sidings` === place.name)!.layout;
+  const work = (over: boolean): Extract<Work, { type: 'refuge' }> => ({
+    type: 'refuge',
+    disc: layout.sites.mainToYard,
+    exit: layout.sites.yardExit,
+    headshunt: layout.headshunt,
+    points: layout.junction.points.replace(/P5$/, 'P0'),
+    ...(over ? { over: { disc: layout.sites.crossover!.up!.disc, back: layout.sites.crossover!.disc } } : {}),
+  });
+  return {
+    place,
+    layout,
+    /** Made up inside to leave at `depart`: where it comes on (its rear), and its first call. */
+    start(formation: ConsistItem[], depart: GameTime): { rearOf: TrackPosition; call: Call } {
+      const exit = layout.sites.yardExit;
+      const inward = { ...exit, dir: (-exit.dir) as 1 | -1 };
+      const track = network.track;
+      const front = { ...track.move(inward, DEPOT_IN).position, dir: exit.dir };
+      const rearOf = { ...track.move(inward, DEPOT_IN + laidLength(formation)).position, dir: exit.dir };
+      return { rearOf, call: { place: place.id, name: place.name, at: front, depart, work: [{ ...work(false), start: true }] } };
+    },
+    /** Its last call, coming in off the Up main: standing short of the crossover to go over it and in. */
+    end(formation: ConsistItem[], arrive: GameTime): Call {
+      const up = layout.sites.crossover!.up!.disc;
+      const at = network.track.move({ ...up, dir: (-up.dir) as 1 | -1 }, UP_REFUGE_SHORT + laidLength(formation)).position;
+      return { place: place.id, name: `${place.name} (into the yard)`, at, arrive, work: [work(true)] };
+    },
+  };
+}
 
 /** The shape of the day's service, chosen from the seed. */
 export interface Pattern {
@@ -175,6 +222,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
   const terminus = network.places.find((p) => p.kind === 'terminus' && !p.branch)!;
   const stations = network.places.filter((p) => p.kind === 'station' && !p.branch);
   const yards = network.places.filter((p) => p.kind === 'yard');
+  const depot = depotOf(network);
   const trains: TimetabledTrain[] = [];
   const counts = new Map<TrainKind, number>();
   const nth = (k: TrainKind) => {
@@ -201,7 +249,14 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     let t = time;
     let c: number;
     let stopped: boolean;
-    if (line === 'Down') {
+    // A goods starts from, or runs in to, the depot.
+    const goods = kind === 'goods';
+    const made = goods && line === 'Down' ? depot.start(formation, time) : null;
+    if (made) {
+      calls.push(made.call);
+      c = depot.place.chainage;
+      stopped = true;
+    } else if (line === 'Down') {
       calls.push({ place: terminus.id, name: terminus.name, at: roadOf(terminus, 'Down platform').at, depart: time, work: [] });
       c = terminus.chainage;
       stopped = true;
@@ -210,7 +265,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       stopped = false;
     }
     // A goods runs by the stations and calls at the yards; passenger trains don't look at the yards.
-    const along = kind === 'goods' ? [...stations, ...yards].sort((a, b) => a.chainage - b.chainage) : stations;
+    const along = goods ? [...stations, ...yards].filter((p) => p.chainage > depot.place.chainage).sort((a, b) => a.chainage - b.chainage) : stations;
     const route = line === 'Down' ? along : [...along].reverse();
     for (const p of route) {
       const stop = stops(p);
@@ -229,7 +284,10 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
         calls.push({ place: p.id, name: p.name, at: roadOf(p, road).at, pass: minute(t), work: [] });
       }
     }
-    if (line === 'Up') {
+    if (line === 'Up' && goods) {
+      t += runningTime(c - depot.place.chainage, v, stopped, true);
+      calls.push(depot.end(formation, minute(t)));
+    } else if (line === 'Up') {
       t += runningTime(terminus.chainage - c, v, stopped, true);
       calls.push({ place: terminus.id, name: terminus.name, at: roadOf(terminus, 'Up platform').at, arrive: minute(t), work: [] });
     } else {
@@ -237,14 +295,18 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       const last = [...calls].reverse().find((x) => x.arrive !== undefined);
       if (last) delete last.depart;
     }
-    const end = line === 'Down' ? [...calls].reverse().find((x) => x.arrive !== undefined)?.name ?? 'the east' : terminus.name;
-    const origin = line === 'Down' ? terminus.name : 'the east';
+    const end = line === 'Down' ? [...calls].reverse().find((x) => x.arrive !== undefined)?.name ?? 'the east' : goods ? depot.place.name : terminus.name;
+    const origin = made ? depot.place.name : line === 'Down' ? terminus.name : 'the east';
     const what = kind === 'stopping' ? '' : ` ${kind}`;
     const train: TimetabledTrain = {
       id: `${line[0]}${kind[0]!.toUpperCase()}${railwayTime(time).replace('.', '')}`,
       name: `${railwayTime(time)} ${origin} to ${end}${what}`,
       kind,
-      enters: line === 'Down' ? { at: network.starts.down, time: time - READY_BEFORE, place: terminus.id } : { at: network.starts.up, time },
+      enters: made
+        ? { at: made.rearOf, time: time - READY_BEFORE, place: depot.place.id }
+        : line === 'Down'
+          ? { at: network.starts.down, time: time - READY_BEFORE, place: terminus.id }
+          : { at: network.starts.up, time },
       formation,
       calls,
       lineSpeed: v,
@@ -370,16 +432,16 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
   const runGoods = (hour: number, i: number, night: boolean) => {
     for (const line of ['Down', 'Up'] as const) {
       const n = nth('goods');
-      // A Down goods starts beyond the first yard, beside the terminus (it's the home yard, where its train was made up),
-      // and calls at the rest with two to four wagons for each, in the order it calls. The yards all lie off the Down
-      // main, where an Up goods can't put wagons in without running round: it brings traffic for the terminus, and
-      // only stops at a yard to go inside out of the way.
-      const calls = line === 'Down' ? yards.slice(1) : [];
+      // A Down goods is made up in the depot, the yard beside the terminus, and calls at the rest with two to four
+      // wagons for each, in the order it calls. The yards all lie off the Down main, where an Up goods can't put wagons
+      // in without running round: it brings traffic for the depot, and only stops at a yard on the way to go inside
+      // out of the way.
+      const calls = line === 'Down' ? yards.filter((p) => p !== depot.place) : [];
       const drops =
         line === 'Down'
           ? calls.map((p, k) => ({ place: p.id, count: 2 + ((n * 5 + k * 3 + i) % 3) }))
-          : [{ place: terminus.id, count: yards.reduce((sum, _, k) => sum + 2 + ((n * 5 + k * 3 + i) % 3), 0) }];
-      const formation = goodsTrain(n, drops);
+          : [{ place: depot.place.id, count: yards.reduce((sum, _, k) => sum + 2 + ((n * 5 + k * 3 + i) % 3), 0) }];
+      const formation = goodsTrain(n, drops, line === 'Up');
       const preferred = Math.round(hour * 3600) + (line === 'Down' ? down : up) * 60;
       let others = trains.filter((t) => lineOf(t) === line).map((t) => withRunBy(passing(t), t, network));
       // Round midnight: the trains of the day before, and the day after.
@@ -411,7 +473,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     }
   };
   pattern.goods.forEach((hour, i) => runGoods(hour, i, false));
-  planTrips(network, trains, pattern);
+  planTrips(network, trains, pattern, yardUse, downMainUse);
   // The night's, after everything else has its path.
   pattern.nightGoods.forEach((hour, i) => runGoods(hour, pattern.goods.length + i, true));
   trains.sort((a, b) => a.enters.time - b.enters.time);
@@ -437,6 +499,9 @@ const UP_REFUGE_SHORT = 10;
 /** Clear of a Down train by the yard while an Up goods is on the Down main, s: time enough to put the crossover back before its signals come off. */
 const CROSSING_CLEAR = 2 * 60;
 
+/** A goods in to the depot at the end of its run has it to itself this long, s: over the crossover and in, and then a few minutes for the pilot to clear the headshunt. */
+const DEPOT_STAND = 16 * 60;
+
 /** The last night goods starts by now: after this the morning's trains are about. */
 const NIGHT_GOODS_OVER = 5.5 * 3600;
 /** And the last of the day's. */
@@ -459,6 +524,8 @@ interface RunPoint {
   place: string;
   /** A place it passes without stopping, or the east end. */
   pass?: boolean;
+  /** Made up in the depot and away from it; or in to it at the end, over the crossover. */
+  depot?: 'start' | 'end';
 }
 
 interface PathingContext {
@@ -506,9 +573,10 @@ function pathGoods(network: Network, base: TimetabledTrain, ctx: PathingContext)
     if (c.pass !== undefined && !atYard) {
       points.push({ key: c.place, t: c.pass, after: yards, place: c.place, pass: true });
     } else if (!atYard) {
-      // Its start, or its end.
-      if (c.depart !== undefined && i === 0) points.push({ key: `${c.place}<`, t: c.depart, after: 0, place: c.place });
-      if (c.arrive !== undefined) points.push({ key: `${c.place}>`, t: c.arrive, after: yards, place: c.place });
+      // Its start, or its end: in the depot, if it's made up or goes in there.
+      const depot = c.work.some((w) => w.type === 'refuge');
+      if (c.depart !== undefined && i === 0) points.push({ key: `${c.place}<`, t: c.depart, after: 0, place: c.place, ...(depot ? { depot: 'start' as const } : {}) });
+      if (c.arrive !== undefined) points.push({ key: `${c.place}>`, t: c.arrive, after: yards, place: c.place, ...(depot ? { depot: 'end' as const } : {}) });
     } else {
       yardIds.push(c.place);
       canLeave.push(c.depart !== undefined || c.pass !== undefined);
@@ -518,11 +586,12 @@ function pathGoods(network: Network, base: TimetabledTrain, ctx: PathingContext)
     }
   });
 
-  /** The Down trains' times by each yard, s. */
+  /** The Down trains' times by each yard, s: where an Up goods crosses the Down main to go inside. */
   const downBy = new Map<string, number[]>();
   if (line === 'Up') {
     const chainage = new Map(network.places.map((p) => [p.id, p.chainage]));
-    for (const id of yardIds) downBy.set(id, ctx.down.map((t) => timeAt(t, chainage, chainage.get(id)!)).filter((x): x is number => x !== null).flatMap((x) => [x - DAY, x, x + DAY]));
+    const ends = points.filter((p) => p.depot === 'end').map((p) => p.place);
+    for (const id of [...yardIds, ...ends]) downBy.set(id, ctx.down.map((t) => timeAt(t, chainage, chainage.get(id)!)).filter((x): x is number => x !== null).flatMap((x) => [x - DAY, x, x + DAY]));
   }
 
   /** For a start at `t0` and refuge departures, up to `upto` yards on: the stretches between refuges, as `passing` maps, and what it does at the yards. */
@@ -545,6 +614,20 @@ function pathGoods(network: Network, base: TimetabledTrain, ctx: PathingContext)
           leg.set(`${p.key}<`, t);
         }
         if (line === 'Down' && yardPlaces.has(p.place)) byYards.push([p.place, t]);
+        continue;
+      }
+      if (p.depot === 'start') {
+        // Made up inside, and out on to the main.
+        leg.set(p.key, t);
+        inYard.push([p.place, t - READY_BEFORE - 60, t + moves.out]);
+        continue;
+      }
+      if (p.depot === 'end') {
+        // Over the crossover and in: off the main by then, and the yard's till it's been dealt with.
+        leg.set(p.key, t);
+        leg.set(`${p.place}<`, t + moves.move + moves.in);
+        inYard.push([p.place, t, t + DEPOT_STAND]);
+        onDownMain.push([p.place, t + moves.move, t + moves.move + moves.in]);
         continue;
       }
       if (p.yard === undefined || p.key.endsWith('>')) {
@@ -708,6 +791,10 @@ function withRefuges(network: Network, base: TimetabledTrain, line: 'Down' | 'Up
 /** A mineral trip's speed, m/s; and the time allowed at the works for the swap, s. */
 const TRIP_SPEED = 25 * MPH;
 const EXCHANGE_TIME = 20 * 60;
+/** No trip out of the depot before this, s. */
+const TRIP_EARLIEST = 5 * 3600;
+/** How long it may wait at the works for a path back, s. */
+const TRIP_WAIT = 3 * 3600;
 /** Trips run out of the terminus between these hours. */
 const TRIP_HOURS = [6.5, 13];
 /** Wagons on a trip, by the kind of works. */
@@ -718,20 +805,21 @@ const TRIP_WAGONS: Record<NetworkMineral['kind'], number> = { colliery: 14, powe
  * carries: empties out to a colliery, quarry or brickworks and loads back;
  * coal out to a power station and its empties back.
  */
-const TRIP_LOADS: Record<NetworkMineral['kind'], { out: number; back: number }> = {
-  colliery: { out: 0, back: 1 },
-  quarry: { out: 0, back: 1 },
-  brickworks: { out: 0, back: 0.8 },
-  powerStation: { out: 1, back: 0 },
+const TRIP_LOADS: Record<NetworkMineral['kind'], { out: number; back: number; cargo: Cargo }> = {
+  colliery: { out: 0, back: 1, cargo: 'coal' },
+  quarry: { out: 0, back: 1, cargo: 'stone' },
+  brickworks: { out: 0, back: 0.8, cargo: 'bricks' },
+  powerStation: { out: 1, back: 0, cargo: 'coal' },
 };
 
 /** A trip's or the works's wagons, along the train from the engine: owners' wagons from a colliery or quarry, the company's opens else. */
-function tripWagons(m: NetworkMineral, n: number): Array<{ spec: typeof OPEN_WAGON_12T; label: string }> {
+function tripWagons(m: NetworkMineral, n: number): Array<{ spec: typeof OPEN_WAGON_12T; label: string; cargo: Cargo }> {
   const own = m.kind === 'colliery' || m.kind === 'quarry';
   const base = m.name.split(' ')[0]!;
   return Array.from({ length: TRIP_WAGONS[m.kind] }, (_, k) => ({
     spec: OPEN_WAGON_12T,
     label: own ? `${base} ${100 + ((n * 37 + k * 11) % 400)}` : `LMS ${300000 + ((n * 409 + k * 23) % 9000)}`,
+    cargo: TRIP_LOADS[m.kind].cargo,
   }));
 }
 
@@ -746,6 +834,7 @@ export function mineralSidingsSpec(network: Network, m: NetworkMineral): Mineral
     road3Stand: roadOf(works, 'Road 3').at,
     waiting: [...tripWagons(m, 1000 + i), { spec: BRAKE_VAN_20T, label: `LMS ${731000 + i * 7}` }],
     load: TRIP_LOADS[m.kind].back,
+    cargo: TRIP_LOADS[m.kind].cargo,
   };
 }
 
@@ -768,9 +857,13 @@ export function worksPilotSpec(network: Network, m: NetworkMineral): WorksPilotS
  * main, out and back. One engine in steam: a works's second trip doesn't go
  * up the branch till its first is off it.
  */
-function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern): void {
-  const terminus = network.places.find((p) => p.kind === 'terminus' && !p.branch)!;
-  const along = network.places.filter((p) => (p.kind === 'station' || p.kind === 'yard') && !p.branch).sort((a, b) => a.chainage - b.chainage);
+function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern, yardUse: Uses, downMainUse: Uses): void {
+  const depot = depotOf(network);
+  const home = depot.place;
+  const along = network.places.filter((p) => (p.kind === 'station' || p.kind === 'yard') && !p.branch && p.chainage > home.chainage).sort((a, b) => a.chainage - b.chainage);
+  const chainage = new Map(network.places.map((p) => [p.id, p.chainage]));
+  /** The Down trains by the depot: a trip back crosses the Down main to go in. */
+  const downByDepot = trains.filter((t) => t.id[0] === 'D').map((t) => timeAt(t, chainage, home.chainage)).filter((x): x is number => x !== null).flatMap((x) => [x - DAY, x, x + DAY]);
   const lineOf = (t: TimetabledTrain) => (t.id[0] === 'D' ? 'Down' : 'Up');
   const others = {
     Down: trains.filter((t) => t.kind !== 'mineral' && lineOf(t) === 'Down').map((t) => withRunBy(passing(t), t, network)),
@@ -783,11 +876,12 @@ function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern
     const short = along.filter((p) => p.chainage < junction.chainage);
     const road = (p: Place, line: 'Down' | 'Up') => roadOf(p, p.kind === 'yard' ? `${line} main` : `${line} platform`).at;
     const v = TRIP_SPEED;
-    /** Out from the terminus at `t0`: its calls to the works, and when it's there. */
-    const out = (t0: number) => {
-      const calls: Call[] = [{ place: terminus.id, name: terminus.name, at: roadOf(terminus, 'Down platform').at, depart: t0, work: [] }];
+    /** Out from the depot at `t0`: its calls to the works, and when it's there. */
+    const out = (t0: number, formation: ConsistItem[]) => {
+      const made = depot.start(formation, t0);
+      const calls: Call[] = [made.call];
       let t = t0;
-      let c = terminus.chainage;
+      let c = home.chainage;
       let first = true;
       for (const p of [...short, junction]) {
         t += runningTime(p.chainage - c, v, first, false);
@@ -796,10 +890,10 @@ function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern
         calls.push({ place: p.id, name: p.name, at: p === junction ? roadOf(junction, 'Down main').at : road(p, 'Down'), pass: minute(t), work: [] });
       }
       t += runningTime(m.length, v, false, true);
-      return { calls, arrive: minute(t) };
+      return { calls, arrive: minute(t), rearOf: made.rearOf };
     };
-    /** Back from the works at `d`: its calls to the terminus. */
-    const back = (d: number) => {
+    /** Back from the works at `d`: its calls to the depot, where it goes in over the crossover. */
+    const back = (d: number, formation: ConsistItem[]) => {
       const calls: Call[] = [];
       let t = d + runningTime(m.length, v, true, false);
       calls.push({ place: junction.id, name: junction.name, at: roadOf(junction, 'Branch').at, pass: minute(t), work: [] });
@@ -809,39 +903,52 @@ function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern
         c = p.chainage;
         calls.push({ place: p.id, name: p.name, at: road(p, 'Up'), pass: minute(t), work: [] });
       }
-      t += runningTime(terminus.chainage - c, v, false, true);
-      calls.push({ place: terminus.id, name: terminus.name, at: roadOf(terminus, 'Up platform').at, arrive: minute(t), work: [] });
+      t += runningTime(c - home.chainage, v, false, true);
+      calls.push(depot.end(formation, minute(t)));
       return calls;
     };
-    const legs = (calls: Call[]) => passing({ calls, enters: { place: terminus.id } } as TimetabledTrain);
+    const legs = (calls: Call[]) => passing({ calls, enters: { place: home.id } } as TimetabledTrain);
+    const moves = REFUGE.Up;
     /** Off the branch: a later trip to the same works can't go up it before. */
     let offBranch = 0;
     for (const hour of TRIP_HOURS) {
       const preferred = Math.round(hour * 3600 + (pattern.down + 15 + 25 * i) * 60);
+      // Made up the same whichever path it gets.
+      const loads = TRIP_LOADS[m.kind];
+      const wagons = tripWagons(m, n);
+      const formation: ConsistItem[] = [
+        { spec: BRAKE_VAN_20T, label: `LMS ${732000 + n * 11}`, load: 0 },
+        ...[...wagons].reverse().map((w) => ({ ...w, load: loads.out, for: works.id })),
+        ...engineAtFront(FOWLER_4F, engineLabel(FOWLER_4F, n + 40)),
+      ];
       let found: TimetabledTrain | null = null;
-      for (let k = 0; k < 90 && !found; k++) {
+      // From the time it would like, later; failing that, a little earlier.
+      const tries = [...Array.from({ length: 90 }, (_, k) => k), ...Array.from({ length: 22 }, (_, k) => -1 - k)];
+      for (const k of tries) {
+        if (found) break;
         const t0 = preferred + k * 240;
-        const o = out(t0);
+        if (t0 < offBranch || t0 < TRIP_EARLIEST) continue;
+        // Out of the depot: made up inside while nothing else is there.
+        if (!free(yardUse, home.id, t0 - READY_BEFORE - 60, t0 + REFUGE.Down.out)) continue;
+        const o = out(t0, formation);
         const down = legs(o.calls);
         if (!others.Down.every((x) => clear(down, x))) continue;
-        if (t0 < offBranch) continue;
-        for (let d = o.arrive + EXCHANGE_TIME; d <= o.arrive + EXCHANGE_TIME + 3 * 3600; d += 240) {
-          const b = back(d);
+        for (let d = o.arrive + EXCHANGE_TIME; d <= o.arrive + EXCHANGE_TIME + TRIP_WAIT; d += 240) {
+          const b = back(d, formation);
           const up = legs(b);
           if (!others.Up.every((x) => clear(up, x))) continue;
+          // Back into the depot: over the Down main between its trains, and the yard to itself a while.
+          const home_ = b.at(-1)!.arrive!;
+          const [x0, x1] = [home_ + moves.move, home_ + moves.move + moves.in];
+          if (!downByDepot.every((x) => x + CROSSING_CLEAR <= x0 || x >= x1 + CROSSING_CLEAR)) continue;
+          if (!free(yardUse, home.id, home_, home_ + DEPOT_STAND)) continue;
+          if (!free(downMainUse, home.id, x0, x1, CROSSING_CLEAR)) continue;
           const id = `MT${railwayTime(t0).replace('.', '')}${i}`;
-          const loads = TRIP_LOADS[m.kind];
-          const wagons = tripWagons(m, n);
-          const formation: ConsistItem[] = [
-            { spec: BRAKE_VAN_20T, label: `LMS ${732000 + n * 11}`, load: 0 },
-            ...[...wagons].reverse().map((w) => ({ ...w, load: loads.out, for: works.id })),
-            ...engineAtFront(FOWLER_4F, engineLabel(FOWLER_4F, n + 40)),
-          ];
           found = {
             id,
-            name: `${railwayTime(t0)} ${terminus.name} to ${m.name} and back`,
+            name: `${railwayTime(t0)} ${home.name} to ${m.name} and back`,
             kind: 'mineral',
-            enters: { at: network.starts.down, time: t0 - READY_BEFORE, place: terminus.id },
+            enters: { at: o.rearOf, time: t0 - READY_BEFORE, place: home.id },
             formation,
             calls: [
               ...o.calls,
@@ -852,6 +959,9 @@ function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern
             crew: 'ai',
             route: m.description,
           };
+          use(yardUse, home.id, t0 - READY_BEFORE - 60, t0 + REFUGE.Down.out);
+          use(yardUse, home.id, home_, home_ + DEPOT_STAND);
+          use(downMainUse, home.id, x0, x1);
           others.Down.push(down);
           others.Up.push(up);
           offBranch = b[0]!.pass!;

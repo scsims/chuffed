@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateNetwork, workingDay } from '../../src/world';
+import { depotOf, generateNetwork, workingDay } from '../../src/world';
 
 describe('the generated day', () => {
   it.each([1930, 42, 7])('is the same each time from the same seed, in one of the patterns (seed %i)', (seed) => {
@@ -16,23 +16,31 @@ describe('the generated day', () => {
     expect(new Set(days.map((p) => JSON.stringify(p))).size).toBeGreaterThan(1);
   }, 30000);
 
-  it.each([1930, 42, 7])('paths each goods clear of every other train between refuges: a Down goods calling at the yards with wagons labelled for each, an Up goods with traffic for the terminus (seed %i)', (seed) => {
+  it.each([1930, 42, 7])('paths each goods clear of every other train between refuges: a Down goods calling at the yards with wagons labelled for each, an Up goods with traffic for the depot (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const { trains } = workingDay(n);
     const goods = trains.filter((t) => t.kind === 'goods');
     expect(goods.length).toBeGreaterThanOrEqual(4);
     const yards = n.places.filter((p) => p.kind === 'yard').map((p) => p.id);
-    const terminus = n.places.find((p) => p.kind === 'terminus' && !p.branch)!;
+    const depot = depotOf(n).place;
     for (const g of goods) {
-      const refuge = (c: (typeof g.calls)[number]) => c.work.some((w) => w.type === 'refuge');
-      const calls = g.calls.filter((c) => c.arrive !== undefined && yards.includes(c.place) && !refuge(c));
+      // Into a yard on the way out of the way: not the depot it's made up in, or goes into at the end.
+      const refuge = (c: (typeof g.calls)[number]) => c.work.some((w) => w.type === 'refuge') && c.arrive !== undefined && c.depart !== undefined;
+      // It starts in the depot, the yard beside the terminus, or goes into it at the end, over the crossover.
+      if (g.id[0] === 'D') expect(g.calls[0]).toMatchObject({ place: depot.id, work: [{ type: 'refuge', start: true }] });
+      else {
+        expect(g.calls.at(-1)).toMatchObject({ place: depot.id, work: [{ type: 'refuge', over: {} }] });
+        expect(g.calls.at(-1)!.depart).toBeUndefined();
+      }
+      expect(g.calls.filter((c) => c.place === depot.id)).toHaveLength(1);
+      const calls = g.calls.filter((c) => c.arrive !== undefined && yards.includes(c.place) && c.place !== depot.id && !refuge(c));
       if (g.id[0] === 'U') {
-        // The yards all lie off the Down main: an Up goods stops at one only to refuge, and brings traffic for the terminus.
+        // The yards all lie off the Down main: an Up goods stops at one only to refuge, and brings traffic for the depot.
         expect(calls).toEqual([]);
-        expect(g.formation.filter((v) => v.for).every((v) => v.for === terminus.id)).toBe(true);
+        expect(g.formation.filter((v) => v.for).every((v) => v.for === depot.id)).toBe(true);
         expect(g.formation.filter((v) => v.for).length).toBeGreaterThanOrEqual(2 * yards.length);
       } else {
-        // A Down goods starts beyond the home yard by the terminus.
+        // A Down goods calls at every yard but the depot.
         expect(calls.length).toBe(yards.length - 1);
         for (const c of calls) {
           const count = g.formation.filter((v) => v.for === c.place).length;

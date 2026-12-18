@@ -41,10 +41,27 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   const road = (n: number) => home.layout.roadSegments[n - 1]!;
   const road3 = ['Hulme Gas Works 9', 'Irwell Chemical 33', 'Pendlebury Coal 270'];
   const cattle = ['LMS 14402', 'LMS 14517'];
+  /** The depot's own trains during a pilot turn, which use its headshunt: the pilot keeps out of their way. */
+  const depotTrains = (from: GameTime, to: GameTime) => {
+    const times = day.flatMap((t) => {
+      const first = t.calls[0];
+      const last = t.calls.at(-1);
+      const out = first && t.enters.place === first.place && first.work.some((w) => w.type === 'refuge') ? [[first.depart!, `the ${railwayTime(first.depart!)} away`] as const] : [];
+      const back = last && last.depart === undefined && last.work.some((w) => w.type === 'refuge') ? [[last.arrive!, `the ${t.name.split(' ')[0]} in about ${railwayTime(last.arrive!)}`] as const] : [];
+      return [...out, ...back];
+    });
+    return times.filter(([t]) => t >= from && t < to).sort((a, b) => a[0] - b[0]).map(([, x]) => x);
+  };
+  const keepClear = (from: GameTime) => {
+    const due = depotTrains(from, from + 3 * 3600);
+    return due.length
+      ? ` The yard's the city's goods depot: its goods are made up in the headshunt and leave by the exit signal, and come back in over the crossover into it. Keep the headshunt clear for ${due.slice(0, -1).join(', ')}${due.length > 1 ? ' and ' : ''}${due.at(-1)}.`
+      : '';
+  };
   const pilot: Duty = {
     id: 'pilot',
     title: `${yardName} pilot`,
-    summary: `Jinty LMS 7456, on the headshunt. Put Road 3's three wagons with the coal on Road 2 (one has its brake pinned down), then get the two cattle wagons out of Road 1 and stand them on Road 3.`,
+    summary: `Jinty LMS 7456, on the headshunt. Put Road 3's three wagons with the coal on Road 2 (one has its brake pinned down), then get the two cattle wagons out of Road 1 and stand them on Road 3.${keepClear(13 * 3600)}`,
     bookOn: 13 * 3600,
     engine: 'LMS 7456',
     tasks: [
@@ -54,13 +71,21 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     destinations: Object.fromEntries([...road3.map((l) => [l, `${yardName}, Road 2`]), ...cattle.map((l) => [l, `${yardName}, Road 3`])]),
   };
 
-  const nightPilot: Duty = { ...pilot, id: 'pilot-night', title: `${yardName} night pilot`, summary: `The yard pilot's work in the dark, by the yard lamps. ${pilot.summary}`, bookOn: 22 * 3600, night: true };
+  const nightPilot: Duty = {
+    ...pilot,
+    id: 'pilot-night',
+    title: `${yardName} night pilot`,
+    summary: `The yard pilot's work in the dark, by the yard lamps. ${pilot.summary.replace(keepClear(13 * 3600), '')}${keepClear(22 * 3600)}`,
+    bookOn: 22 * 3600,
+    night: true,
+  };
 
   /** A train as a turn; `brief` leaves out how the yards are worked, told once for the day's goods. */
   const turn = (t: TimetabledTrain, brief = false): Duty => {
     const engine = t.formation.find((c) => c.spec.traction)!;
     const first = t.calls.find((c) => c.depart !== undefined);
-    const isRefuge = (c: (typeof t.calls)[number]) => c.work.some((w) => w.type === 'refuge');
+    // Into a yard on the way, out of the way of faster trains (not the depot it starts in or goes into at the end).
+    const isRefuge = (c: (typeof t.calls)[number]) => c.work.some((w) => w.type === 'refuge') && c.arrive !== undefined && c.depart !== undefined;
     const stops = t.calls.filter((c) => c.arrive !== undefined && !isRefuge(c) && !(t.enters.place && c === t.calls[0])).map((c) => c.name);
     const refuges = t.calls.filter(isRefuge).map((c) => `${c.name.replace(/ \(into the yard\)$/, '')} (${railwayTime(c.arrive!)} to ${railwayTime(c.depart!)})`);
     const length = Math.round(network.length / 100) / 10;
@@ -78,14 +103,19 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
         for (const w of wagons) destinations[w] = c.name;
       }
     }
-    const starts = t.enters.place ? `in the platform at ${t.calls[0]!.name}` : 'coming on from the east';
+    const fromDepot = t.enters.place && t.calls[0]!.work.some((w) => w.type === 'refuge');
+    const starts = fromDepot
+      ? `made up in the headshunt at ${t.calls[0]!.name}, the goods depot, the engine at the exit signal: whistle there for the road out`
+      : t.enters.place
+        ? `in the platform at ${t.calls[0]!.name}`
+        : 'coming on from the east';
     // A branch train's route is the signalman's business: he'll set it from the description.
     const junction = t.route === 'branch' ? t.calls.find((c) => c.pass !== undefined) : undefined;
     const via = junction ? ` Over ${junction.name} on to the branch.` : '';
     const wagons = t.formation.filter((v) => v.for).length;
     const what =
       t.kind === 'goods' && !tasks.length
-        ? `${wagons} wagons for ${t.calls.at(-1)!.name}, straight through past the yards.`
+        ? `${wagons} wagons for ${t.calls.at(-1)!.name.replace(/ \(into the yard\)$/, '')}, the goods depot, straight through past the yards. Stand on the Up main there short of the crossover: the yard's pilot takes them in from there.`
         : t.kind === 'goods' && brief
           ? `Calls at ${stops.slice(0, -1).join(', ')} and ${stops.at(-1)} to put off ${wagons} wagons, worked as the pick-up goods is by day.${refuges.length ? ` Booked into the yard out of the way at ${refuges.join(' and ')}.` : ''}`
           : t.kind === 'goods'
@@ -120,7 +150,8 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     const base = turn(t);
     const m = network.minerals.find((x) => x.description === t.route)!;
     const works = network.places.find((p) => p.kind === 'works' && p.branch === m.name)!;
-    const terminus = t.calls[0]!.name;
+    const depot = t.calls[0]!.name;
+    const back = t.calls.at(-1)!;
     const brought = t.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender')).map((c) => c.label);
     const waiting = mineralSidingsSpec(network, m).waiting.map((w) => w.label);
     const wagons = brought.length - 1;
@@ -131,17 +162,17 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     return {
       ...base,
       summary:
-        `${engine.label} (${engine.spec.name}), ${wagons} ${loaded ? 'wagons of coal' : 'empties'} and a van in the platform at ${terminus}. ` +
+        `${engine.label} (${engine.spec.name}), ${wagons} ${loaded ? 'wagons of coal' : 'empties'} and a van made up in the headshunt at ${depot}, the goods depot. Whistle at the exit signal for the road out. ` +
         `Out along the main to ${m.junction}, where the signalman hands you the staff for the branch, and up it to ${m.name}: due ${railwayTime(x.arrive!)}. ` +
         `Stand on Road 1 of the exchange sidings and uncouple behind the engine. Run forward on to the works line clear of the far points, and throw them (${east}, key 3). ` +
         `Come back along Road 2, with ${road3} normal (key 2) and ${west} reversed (key 1), out on to the single line clear of ${west}. ` +
         `Then reverse ${road3} (key 2) and go forward into Road 3 on to the ${waiting.length - 1} wagons waiting. ` +
-        `Couple up, and at ${railwayTime(x.depart!)} bring them back to ${terminus} tender first, giving up the staff at the junction.`,
+        `Couple up, and at ${railwayTime(x.depart!)} bring them back tender first, giving up the staff at the junction, to stand on the Up main at ${depot} short of the crossover, due ${railwayTime(back.arrive!)}: the yard's pilot takes them in from there.`,
       tasks: [
         { text: `Leave your wagons and van on Road 1 at ${m.name}`, check: { type: 'stand', labels: brought, segments: [roadOf(works, 'Road 1').at.seg], detached: true }, call: works.id },
         { text: `Couple on to the wagons waiting in Road 3`, check: { type: 'coupled', labels: waiting }, call: works.id },
       ],
-      destinations: Object.fromEntries([...brought.map((l) => [l, `${m.name}, Road 1`]), ...waiting.map((l) => [l, terminus])]),
+      destinations: Object.fromEntries([...brought.map((l) => [l, `${m.name}, Road 1`]), ...waiting.map((l) => [l, depot])]),
       rearFrom: { [works.id]: waiting.at(-1)! },
     };
   };
@@ -153,7 +184,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   const trains = TRAIN_TURNS.flatMap(([kind, after]) => day.find((x) => x.id.startsWith(kind) && (x.calls[0]?.depart ?? x.enters.time) >= after) ?? []).map((t) => turn(t));
   // The night's goods, from the evening round past midnight. An Up goods that waits in a yard on the way goes in over
   // the crossover and engine first, which the signalman only works for the timetable's own drivers: not offered.
-  const refuges = (t: TimetabledTrain) => t.calls.some((c) => c.work.some((w) => w.type === 'refuge'));
+  const refuges = (t: TimetabledTrain) => t.calls.some((c) => c.work.some((w) => w.type === 'refuge') && c.arrive !== undefined && c.depart !== undefined);
   const goods = day
     .filter((t) => t.kind === 'goods' && atNight(t.enters.time) && !(t.id.startsWith('U') && refuges(t)) && !trains.some((d) => d.id === t.id))
     .sort((a, b) => ((a.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)) - ((b.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)))

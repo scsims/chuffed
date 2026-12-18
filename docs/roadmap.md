@@ -643,6 +643,30 @@ traffic it really would:
   flat-shunted fan, and departure roads, worked by its own pilots.
 - *Split:* **11a.** traffic by kind of place, with the duties and wagon
   labels to match; **11b.** the yard kinds; **11c.** the marshalling yard.
+- *11a, first part, done:* the terminus is a passenger station only. Its
+  parcels, fish and milk traffic already runs in vans on the stopping
+  trains and the night parcels.
+  - The yard beside the terminus is the city's goods depot (`depotOf`).
+  - Down goods and mineral trips are made up in its headshunt, the engine
+    at the exit signal, and whistle there for the road out.
+  - Up goods and trips coming back stand on the Up main short of the
+    crossover, then go over it and into the headshunt, where their run
+    ends. A trip does that tender first.
+  - The planner gives the depot to one train at a time, and crosses the
+    Down main between its trains.
+  - The pilot turns name the depot's trains due during the turn, for
+    which the headshunt must be kept clear.
+  - As a turn, an Up goods or a trip ends standing short of the crossover.
+- *11a, second part, done:* what the goods carry suits their direction
+  (`goodsTrain`, `Cargo`).
+  - Out of the depot to the towns: merchandise in vans and sheeted opens,
+    containers, coal for the towns' coal merchants in their own wagons,
+    timber, bricks, steel on a bolster, and empty cattle wagons going back.
+  - In to the depot: merchandise, the merchants' coal empties going home,
+    roadstone, timber, bricks, scrap, and cattle for market.
+  - The trips carry their works's coal, stone or bricks.
+  - Open wagons show what they carry: coal; a sheet roped over a ridge;
+    stacked timber; bricks; heaped stone; or scrap.
 - **Tests:** no turn or timetabled goods carries traffic its ends wouldn't
   send or take; each yard kind is laid out and worked without a stuck move.
 

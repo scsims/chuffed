@@ -281,7 +281,10 @@ export class WorksPilot {
   }
 
   private load(): void {
-    for (const w of this.wagons) w.load = w.spec.capacity * this.sidings.spec.load;
+    for (const w of this.wagons) {
+      w.load = w.spec.capacity * this.sidings.spec.load;
+      w.cargo = this.sidings.spec.cargo;
+    }
   }
 
   private home(): void {
