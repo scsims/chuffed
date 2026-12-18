@@ -21,6 +21,11 @@ describe('the goods yards', () => {
     const kinds = new Set(n.yards.map((y) => y.kind));
     expect(kinds.has('coal')).toBe(true);
     expect(kinds.has('country')).toBe(true);
+    // A town yard serves a works on its private siding, a road of the yard's place.
+    for (const y of n.yards) {
+      expect(y.works !== undefined).toBe(y.kind === 'town');
+      if (y.works) expect(n.places.find((p) => p.name === `${y.name} Sidings`)!.roads.some((r) => r.name === `${y.works!.name} siding`)).toBe(true);
+    }
   });
 });
 
@@ -58,6 +63,12 @@ describe('the goods traffic', () => {
     if (country.length) {
       expect(country.some((c) => c.spec.kind === 'cattle-wagon' || c.spec.kind === 'covered-van')).toBe(true);
       expect(country.some((c) => c.label.startsWith('LMS 72'))).toBe(false); // no steel on a bolster
+    }
+    // A town yard's works gets wagons of its own, marked for its siding.
+    for (const y of n.yards.filter((x) => x.works)) {
+      const forWorks = out.filter((c) => c.siding === `${y.works!.name} siding`);
+      expect(forWorks.length).toBeGreaterThan(0);
+      if (y.works!.kind === 'gasWorks') expect(forWorks.every((c) => c.cargo === 'coal' && c.label.startsWith(y.works!.name))).toBe(true);
     }
     // The trips carry what their works sends, or burns.
     const kinds = { colliery: 'coal', powerStation: 'coal', quarry: 'stone', brickworks: 'bricks' } as const;

@@ -272,6 +272,25 @@ for (const other of yards.slice(1)) {
     ])
     .slice(0, 3)
     .forEach((v) => (v.load = v.spec.capacity * 0.6));
+  // At the works along a town yard's private siding: what it's sent, waiting to be unloaded, and its empties.
+  const works = network.yards.find((y) => y.name === other.name)?.works;
+  if (works && other.layout.works) {
+    const seg = other.layout.works.siding;
+    const rakes: Record<string, Array<[VehicleSpec, string, number]>> = {
+      mill: [[OPEN_WAGON_12T, `${works.name} 4`, 1], [OPEN_WAGON_12T, `${works.name} 9`, 0.4], [COVERED_VAN, 'LMS 508812', 0.7], [COVERED_VAN, 'LMS 511340', 0]],
+      foundry: [[OPEN_WAGON_12T, 'LMS 302217', 0.9], [OPEN_WAGON_12T, 'LMS 305561', 0.6], [CONFLAT, 'LMS 300511', 0.6], [OPEN_WAGON_12T, 'LMS 301874', 0]],
+      gasWorks: [[OPEN_WAGON_12T, `${works.name} 21`, 1], [OPEN_WAGON_12T, `${works.name} 34`, 1], [OPEN_WAGON_12T, `${works.name} 8`, 0.6], [OPEN_WAGON_12T, `${works.name} 15`, 0], [OPEN_WAGON_12T, `${works.name} 40`, 0]],
+      brewery: [[COVERED_VAN, 'LMS 507114', 0.8], [COVERED_VAN, 'LMS 512065', 0.5], [OPEN_WAGON_12T, `${works.name} 3`, 1]],
+    };
+    const rake = rakes[works.kind]!;
+    railway
+      .placeRake({ seg, s: track.segment(seg).length - 2 - rake.reduce((s, [spec]) => s + spec.lengthOverBuffers, 0), dir: 1 }, rake.map(([spec, label]) => [spec, label]))
+      .forEach((v, i) => {
+        v.load = v.spec.capacity * rake[i]![2];
+        if (works.kind === 'foundry' && v.spec === OPEN_WAGON_12T) v.cargo = i === 0 ? 'scrap' : 'stone';
+        if (works.kind !== 'foundry' && v.spec === OPEN_WAGON_12T) v.cargo = 'coal';
+      });
+  }
   if (other.kind === 'coal') {
     railway.placeRake({ seg: road(other, 4), s: 30, dir: 1 }, [
       [OPEN_WAGON_12T, 'Wardle Bros. 214'],
@@ -738,14 +757,14 @@ function nearestYard(): Yard {
   return yards.reduce((a, b) => (d(b) < d(a) ? b : a));
 }
 /**
- * The hand points on the number keys: the nearest yard's ladder, or at a works the exchange sidings' (1 the near
- * end's, 2 Road 3's, 3 the far end's, 0 the works line's).
+ * The hand points on the number keys: the nearest yard's ladder (and 4, a town yard's works siding's), or at a
+ * works the exchange sidings' (1 the near end's, 2 Road 3's, 3 the far end's, 0 the works line's).
  */
 function handPoints(): string[] {
   const p = railway.bodyPose(loco);
   const yard = nearestYard();
   const works = network.minerals.reduce((a, b) => (Math.hypot(b.works.x - p.x, b.works.z - p.z) < Math.hypot(a.works.x - p.x, a.works.z - p.z) ? b : a));
-  if (Math.hypot(works.works.x - p.x, works.works.z - p.z) > Math.hypot(yard.layout.box.x - p.x, yard.layout.box.z - p.z)) return yard.layout.ladder;
+  if (Math.hypot(works.works.x - p.x, works.works.z - p.z) > Math.hypot(yard.layout.box.x - p.x, yard.layout.box.z - p.z)) return yard.layout.works ? [...yard.layout.ladder, yard.layout.works.points] : yard.layout.ladder;
   const { west, road3, east } = works.exchange;
   const fan = west.replace(/5$/, '7');
   return [track.allPoints.some((x) => x.id === fan) ? fan : '', west, road3, east];
@@ -1030,7 +1049,7 @@ function drawHud() {
     <div>rear: ${endState(s, 'rear')}</div>
     <div class="keys">
       W/S regulator · A/D reverser · Space steam brake · . (full stop) cylinder cocks<br>
-      0–3 throw hand points · Tab select vehicle<br>
+      0–4 throw hand points · Tab select vehicle<br>
       C/X couple or uncouple front/rear · H hand brake · L load<br>
       [ / ] run time slower or faster · T / Shift+T time of day ±1 hour · K weather<br>
       N take water at a column · Q whistle (at a signal: ask for the road) · M sound ${sound.muted ? 'off' : sound.started ? 'on' : '(press any key)'}<br>

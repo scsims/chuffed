@@ -229,6 +229,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     const kind = network.yards.find((y) => `${y.name} Sidings` === network.places.find((p) => p.id === id)?.name)?.kind;
     return kind === 'coal' || kind === 'country' ? kind : 'town';
   };
+  const worksAt = (id: string) => network.yards.find((y) => `${y.name} Sidings` === network.places.find((p) => p.id === id)?.name)?.works;
   const trains: TimetabledTrain[] = [];
   const counts = new Map<TrainKind, number>();
   const nth = (k: TrainKind) => {
@@ -445,7 +446,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       const calls = line === 'Down' ? yards.filter((p) => p !== depot.place) : [];
       const drops =
         line === 'Down'
-          ? calls.map((p, k) => ({ place: p.id, count: 2 + ((n * 5 + k * 3 + i) % 3), traffic: trafficOf(p.id) }))
+          ? calls.map((p, k) => ({ place: p.id, count: 2 + ((n * 5 + k * 3 + i) % 3), traffic: trafficOf(p.id), works: worksAt(p.id) }))
           : [{ place: depot.place.id, count: yards.reduce((sum, _, k) => sum + 2 + ((n * 5 + k * 3 + i) % 3), 0) }];
       const formation = goodsTrain(n, drops, line === 'Up');
       const preferred = Math.round(hour * 3600) + (line === 'Down' ? down : up) * 60;

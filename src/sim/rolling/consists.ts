@@ -15,6 +15,8 @@ export interface ConsistItem {
   for?: string;
   /** What it carries, for an open wagon (coal if not said). */
   cargo?: Cargo;
+  /** The road it's for there, when not just the yard: a works's private siding. */
+  siding?: string;
 }
 
 /** Names of the Royal Scots, as carried in the late 1930s. */
@@ -187,6 +189,29 @@ const TO_COUNTRY_YARD: WagonKind[] = [
   { spec: OPEN_WAGON_12T, often: 0.05, load: 0.7, cargo: 'timber' },
   { spec: CONFLAT, often: 0.03, load: 0.6 },
 ];
+/** What a works on a town yard's private siding is sent. */
+type WorksTraffic = 'mill' | 'foundry' | 'gasWorks' | 'brewery';
+const TO_WORKS: Record<WorksTraffic, WagonKind[]> = {
+  // Coal for the boilers, in the mill's own wagons; cotton bales in vans.
+  mill: [
+    { spec: OPEN_WAGON_12T, often: 0.55, load: 0.9, cargo: 'coal', owner: true },
+    { spec: COVERED_VAN, often: 0.45, load: 0.7 },
+  ],
+  // Pig iron and scrap to melt, coke, moulding sand.
+  foundry: [
+    { spec: OPEN_WAGON_12T, often: 0.4, load: 0.9, cargo: 'scrap' },
+    { spec: OPEN_WAGON_12T, often: 0.35, load: 0.9, cargo: 'coal' },
+    { spec: OPEN_WAGON_12T, often: 0.25, load: 0.9, cargo: 'stone' },
+  ],
+  // Coal, and nothing else, in its own wagons.
+  gasWorks: [{ spec: OPEN_WAGON_12T, often: 1, load: 0.95, cargo: 'coal', owner: true }],
+  // Malt and barley in vans; coal for the coppers.
+  brewery: [
+    { spec: COVERED_VAN, often: 0.65, load: 0.7 },
+    { spec: OPEN_WAGON_12T, often: 0.35, load: 0.9, cargo: 'coal', owner: true },
+  ],
+};
+
 /** What a yard takes, by its kind: a town's yard takes a bit of everything. */
 export type YardTraffic = 'town' | 'coal' | 'country';
 const OUTWARD_TO: Record<YardTraffic, WagonKind[]> = { town: OUTWARD, coal: TO_COAL_YARD, country: TO_COUNTRY_YARD };
@@ -211,11 +236,15 @@ const COAL_OWNERS = ['Ashworth Coal Co.', 'Bradshaw & Sons', 'Moss Hall Colliery
  * order, how many wagons are for each and what traffic its yard takes;
  * `inward`, it's bound for the city's depot rather than out of it.
  */
-export function goodsTrain(n: number, drops: Array<{ place: string; count: number; traffic?: YardTraffic }>, inward = false): ConsistItem[] {
+export function goodsTrain(
+  n: number,
+  drops: Array<{ place: string; count: number; traffic?: YardTraffic; works?: { name: string; kind: WorksTraffic } }>,
+  inward = false,
+): ConsistItem[] {
   const engine = GOODS_TURNS[n % GOODS_TURNS.length]!;
   let k = 0;
-  const wagon = (place: string, traffic: YardTraffic = 'town'): ConsistItem => {
-    const kinds = inward ? INWARD : OUTWARD_TO[traffic];
+  const wagon = (place: string, traffic: YardTraffic = 'town', works?: { name: string; kind: WorksTraffic }): ConsistItem => {
+    const kinds = inward ? INWARD : works ? TO_WORKS[works.kind] : OUTWARD_TO[traffic];
     k++;
     // A fixed scatter of kinds, from the train and the wagon's place in it.
     const r = (((n * 97 + k * 31) * 2654435761) >>> 0) / 4294967296;
@@ -224,11 +253,12 @@ export function goodsTrain(n: number, drops: Array<{ place: string; count: numbe
     const { spec } = kind;
     const number = (n * 211 + k * 7) % (spec === CATTLE_WAGON ? 900 : 9000);
     const label = kind.owner
-      ? `${COAL_OWNERS[(n * 7 + k * 3) % COAL_OWNERS.length]} ${10 + (number % 490)}`
+      ? `${works ? works.name : COAL_OWNERS[(n * 7 + k * 3) % COAL_OWNERS.length]} ${10 + (number % 490)}`
       : `LMS ${(spec === OPEN_WAGON_12T ? 300000 : spec === COVERED_VAN ? 500000 : spec === CATTLE_WAGON ? 14000 : spec === BOGIE_BOLSTER ? 720000 : 35000) + number}`;
-    return { spec, label, load: kind.load, for: place, ...(kind.cargo ? { cargo: kind.cargo } : {}) };
+    return { spec, label, load: kind.load, for: place, ...(kind.cargo ? { cargo: kind.cargo } : {}), ...(works ? { siding: `${works.name} siding` } : {}) };
   };
   // Front first, then turned rear first.
-  const front = drops.flatMap((d) => Array.from({ length: d.count }, () => wagon(d.place, d.traffic)));
+  // Of a town yard's wagons, one or two are for the works on its private siding, the first to come off.
+  const front = drops.flatMap((d) => Array.from({ length: d.count }, (_, i) => wagon(d.place, d.traffic, d.works && i < 1 + (n % 2) ? d.works : undefined)));
   return [{ spec: BRAKE_VAN_20T, label: `LMS ${730000 + n * 13}`, load: 0 }, ...front.reverse(), ...engineAtFront(engine, engineLabel(engine, n + 17))];
 }

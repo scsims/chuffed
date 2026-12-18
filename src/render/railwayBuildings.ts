@@ -873,6 +873,7 @@ export function createYardLamps(frame: SmallYard['frame'], dressing: YardDressin
   for (let x = -95; x <= 320; x += YARD_LAMP.spacing) if (x < 150 || x > 215) post(x, -6.75);
   for (let x = 20; x <= 262; x += YARD_LAMP.spacing) {
     if (dressing.goodsShed === 'large' && x > GOODS_SHED.x0 - 6 && x < GOODS_SHED.x1 + 6) continue;
+    if (dressing.worksCrossing && x > dressing.worksCrossing[0] && x < dressing.worksCrossing[1]) continue;
     post(x, 21.6);
   }
   p.build(group);

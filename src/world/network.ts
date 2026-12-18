@@ -35,6 +35,7 @@ import { bridgeClearance, type Bridge } from './bridges';
 import { CUTTING_HALF_WIDTH, LineFrame, planCountry, planHills, Terrain, type Cut, type Knoll } from './terrain';
 import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
 import { planWorks, type WorksKind, type WorksSite } from './works';
+import { planPrivateWorks, PRIVATE_WORKS_NAME, type PrivateWorks } from './yardKinds';
 
 /**
  * The railway, laid out from a seed.
@@ -132,6 +133,8 @@ export interface NetworkYard {
   name: string;
   kind: YardKind;
   layout: SmallYard;
+  /** The works its private siding serves, in a town yard. */
+  works?: PrivateWorks;
 }
 
 export interface NetworkJunction {
@@ -396,11 +399,25 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
   // The Down line, laid from the east, with each yard's junction on the way.
   const laid: Array<{ name: string; yard: ReturnType<typeof layYard>['yard'] }> = [];
   const yards = plan.features.filter((f): f is Extract<Feature, { kind: 'yard' }> => f.kind === 'yard');
+  // Each yard's kind, by its town, west to east: the city's first is its depot; a small town's is a country yard;
+  // the rest are coal yards and town yards, one of each in a large town with two. A town yard has a works's siding.
+  const yardKinds = new Map<string, YardKind>();
+  {
+    const kindRng = mulberry32(seed ^ 0x7a2d);
+    const townOf = (c: number) => plan.towns.find((t) => c >= t.c0 && c <= (t.c1 || Infinity));
+    yards.forEach((f, i) => {
+      const town = townOf(f.toe);
+      const earlier = yards.slice(1, i).find((o) => townOf(o.toe) === town);
+      const kind: YardKind = i === 0 ? 'depot' : town?.size === 'small' ? 'country' : earlier ? (yardKinds.get(earlier.name) === 'coal' ? 'town' : 'coal') : kindRng() < 0.5 ? 'coal' : 'town';
+      yardKinds.set(f.name, kind);
+    });
+  }
+  const worksRng = mulberry32(seed ^ 0x3b17);
   const hooks: Hook[] = yards.map((y) => ({
     c: y.toe,
     consumed: YARD_TURNOUT.length,
     lay: (cursor) => {
-      const r = layYard(cursor, { prefix: `${initials(y.name)} `, boxOffset: TRACK_SPACING + 7 });
+      const r = layYard(cursor, { prefix: `${initials(y.name)} `, boxOffset: TRACK_SPACING + 7, works: yardKinds.get(y.name) === 'town' });
       laid.push({ name: y.name, yard: r.yard });
       return r.main;
     },
@@ -852,17 +869,26 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
       home: up(toe + UP_SIGNAL_OFFSETS.home, -1),
       starter: up(toe + UP_SIGNAL_OFFSETS.starter, -1),
     };
-    return { name: l.name, kind: 'town' as YardKind, layout };
+    const kind = yardKinds.get(l.name)!;
+    const works: PrivateWorks | undefined = layout.works
+      ? (() => {
+          const k = (['mill', 'foundry', 'gasWorks', 'brewery'] as const)[Math.floor(worksRng() * 4)]!;
+          return { kind: k, name: `${l.name} ${PRIVATE_WORKS_NAME[k]}` };
+        })()
+      : undefined;
+    return { name: l.name, kind, layout, ...(works ? { works } : {}) };
   });
-  // Each yard's kind, by its town: the city's first is its depot; a small town's is a country yard; the rest
-  // are town yards and coal yards, at least one of each in a large town with two.
-  const kindRng = mulberry32(seed ^ 0x7a2d);
-  networkYards.forEach((y, i) => {
-    const at = yards.find((f) => f.name === y.name)!.toe;
-    const town = plan.towns.find((t) => at >= t.c0 && at <= (t.c1 || Infinity));
-    const others = networkYards.filter((o, j) => j < i && o.kind !== 'depot' && plan.towns.find((t) => t === town && yards.find((f) => f.name === o.name)!.toe >= t.c0));
-    y.kind = i === 0 ? 'depot' : town?.size === 'small' ? 'country' : others.length ? (others[0]!.kind === 'coal' ? 'town' : 'coal') : kindRng() < 0.5 ? 'coal' : 'town';
-  });
+
+  // Each town yard's works, along its siding beyond the cart road, and its ground kept clear of the town.
+  for (const y of networkYards) {
+    if (!y.works) continue;
+    const f = y.layout.frame;
+    const at = (x: number, z: number) => ({ x: f.x + x * Math.cos(f.heading) + z * Math.sin(f.heading), z: f.z + x * Math.sin(f.heading) - z * Math.cos(f.heading) });
+    const site = planPrivateWorks(y.works.kind, at, f.heading, (seed % 97) / 97);
+    buildings.push(...site.buildings);
+    industry.chimneys.push(...site.chimneys);
+    for (let x = 150; x <= 320; x += 10) for (let z = 24; z <= 64; z += 8) reserved.push(at(x, z));
+  }
 
   const places: Place[] = [
     place(terminus.name, 'terminus', 0, [
@@ -879,6 +905,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     ])),
     ...networkYards.map((y) => place(`${y.name} Sidings`, 'yard', yards.find((f) => f.name === y.name)!.toe, [
       ...y.layout.roadSegments.map((seg, i) => ({ name: `Road ${i + 1}`, at: toBuffers(track, seg) })),
+      ...(y.layout.works && y.works ? [{ name: `${y.works.name} siding`, at: toBuffers(track, y.layout.works.siding) }] : []),
       { name: 'Headshunt', at: toBuffers(track, y.layout.headshunt) },
       // Where a goods calling on its way stands on the main: on the Down, short of the yard's points, which
       // trail, so the engine can draw the wagons next to her forward past them and set back into the yard.

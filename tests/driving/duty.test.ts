@@ -123,11 +123,16 @@ describe('turns of duty', () => {
     const yards = duty.train!.calls.filter((c) => c.arrive !== undefined && c.name.endsWith('Sidings'));
     // Every yard but the home one by the terminus, where it starts.
     expect(yards.length).toBe(n.yards.length - 1);
-    expect(duty.tasks.map((t) => t.call)).toEqual(yards.map((c) => c.place));
+    // At a town yard, a second job: the wagons for its works, into the works's siding.
+    const worksYard = n.yards.find((y) => y.works)!;
+    const worksPlace = yards.find((c) => c.name === `${worksYard.name} Sidings`)!.place;
+    expect(duty.tasks.map((t) => t.call)).toEqual(yards.flatMap((c) => (c.place === worksPlace ? [c.place, c.place] : [c.place])));
     for (const t of duty.tasks) {
       if (t.check.type !== 'stand') throw new Error('a stand check');
       expect(t.check.detached).toBe(true);
-      for (const l of t.check.labels) expect(duty.destinations[l]).toBe(yards.find((c) => c.place === t.call)!.name);
+      const intoSiding = t.text.includes('into its siding');
+      for (const l of t.check.labels) expect(duty.destinations[l]).toBe(intoSiding ? `${worksYard.works!.name} siding` : yards.find((c) => c.place === t.call)!.name);
+      if (intoSiding) expect(t.check.segments).toEqual([worksYard.layout.works!.siding]);
     }
     // A steady driver works it to the first yard and on (whistling up the starter), never putting anything off: it's never away from there.
     const railway = new Railway(n.track);

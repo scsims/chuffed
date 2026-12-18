@@ -170,8 +170,9 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
     const c0 = frame.locate(at(-100, 0).x, at(-100, 0).z)?.c ?? 0;
     const c1 = frame.locate(at(262, 0).x, at(262, 0).z)?.c ?? 0;
     yardSpans.push([Math.min(c0, c1), Math.max(c0, c1)]);
-    // The goods yard's gate, off the cart road near its far end.
-    const g = at(235, 22);
+    // The goods yard's gate, off the cart road near its far end; or, where a works's ground lies beyond the far
+    // end (the works's own, unfenced by the railway), near the weighbridge.
+    const g = at(y.works ? 30 : 235, 22);
     const gc = frame.locate(g.x, g.z);
     if (gc) gatesAt.push({ c: gc.c, side: gc.t >= 0 ? 1 : -1 });
   }

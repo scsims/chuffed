@@ -94,12 +94,20 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     const destinations: Record<string, string> = {};
     if (t.kind === 'goods') {
       for (const c of t.calls) {
-        const wagons = t.formation.filter((v) => v.for === c.place).map((v) => v.label);
         const yard = network.yards.find((y) => `${y.name} Sidings` === c.name);
-        if (!wagons.length || !yard) continue;
+        const forYard = t.formation.filter((v) => v.for === c.place);
+        if (!forYard.length || !yard) continue;
+        // Those for the works on a town yard's private siding go in there, by its hand points off Road 4's approach.
+        const siding = yard.works && yard.layout.works ? forYard.filter((v) => v.siding).map((v) => v.label) : [];
+        const wagons = forYard.filter((v) => !siding.includes(v.label)).map((v) => v.label);
         // On its headshunt or any road: the yard pilot sorts them.
         const segments = [...yard.layout.roadSegments, yard.layout.headshunt];
-        tasks.push({ text: `Put off the ${wagons.length} wagons for ${c.name} in the yard`, check: { type: 'stand', labels: wagons, segments, detached: true }, call: c.place });
+        if (wagons.length) tasks.push({ text: `Put off the ${wagons.length} wagons for ${c.name} in the yard`, check: { type: 'stand', labels: wagons, segments, detached: true }, call: c.place });
+        if (siding.length) {
+          const name = `${yard.works!.name} siding`;
+          tasks.push({ text: `Put the ${siding.length === 1 ? 'wagon' : `${siding.length} wagons`} for ${yard.works!.name} into its siding (hand points 4)`, check: { type: 'stand', labels: siding, segments: [yard.layout.works!.siding], detached: true }, call: c.place });
+          for (const w of siding) destinations[w] = name;
+        }
         for (const w of wagons) destinations[w] = c.name;
       }
     }

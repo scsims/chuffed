@@ -29,6 +29,34 @@ describe('small yard', () => {
     expect(r.events.some((e) => e.type === 'points-run-through')).toBe(false);
   });
 
+  describe("with a works's private siding", () => {
+    it('is geometrically continuous', () => {
+      expect(buildSmallYard({ works: true }).track.checkConnections()).toEqual([]);
+    });
+
+    it('runs from the headshunt into the siding by P4, and on to Road 4 past it', () => {
+      for (const [p4, road] of [['reverse', 'Works siding'], ['normal', 'Road 4']] as const) {
+        const { track, works } = buildSmallYard({ works: true });
+        track.setPoints('P1', 'reverse');
+        track.setPoints(works!.points, p4);
+        const r = track.move({ seg: segNamed(track, 'Headshunt').id, s: 50, dir: 1 }, 2000);
+        expect(r.blocked).toBe(true);
+        expect(track.segment(r.position.seg).name).toBe(road);
+        expect(r.events.some((e) => e.type === 'points-run-through')).toBe(false);
+      }
+    });
+
+    it('lays the siding beyond the cart road, parallel to the roads', () => {
+      const { track, works } = buildSmallYard({ works: true });
+      const end = track.endPoseOutward({ seg: works!.siding, end: 'B' });
+      expect(end.x).toBeCloseTo(300);
+      // Road 4 at z = -13.5 in this frame; the siding 13.5 m beyond, past the cart road.
+      expect(end.z).toBeCloseTo(-27);
+      expect(Math.cos(end.heading)).toBeCloseTo(1);
+      expect(track.segment(works!.siding).length).toBeGreaterThan(100);
+    });
+  });
+
   it('lays the roads parallel, evenly spaced, ending together', () => {
     const { track, roads } = buildSmallYard();
     roads.forEach((road, i) => {

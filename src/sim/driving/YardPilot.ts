@@ -22,6 +22,8 @@ export interface PilotYard {
   ladder: string[];
   /** Road 1 to Road 4, their dead-end segments, laid from the ladder end. */
   roadSegments: SegmentId[];
+  /** A works's private siding off Road 4's approach: he never goes in, and sets its points for Road 4. */
+  works?: { points: string };
 }
 
 /** He stands this far off the headshunt's buffers, m; and stops this short of wagons or buffers ahead on a road. */
@@ -332,6 +334,7 @@ export class YardPilot {
       else if (road === best + 1) settings.push([id, 'reverse']);
       else if (road > best + 1) settings.push([id, 'normal']);
     });
+    if (best === 3 && this.yard.works) settings.push([this.yard.works.points, 'normal']);
     if (settings.some(([id]) => r.pointsOccupied(id))) return false;
     for (const [id, s] of settings) track.setPoints(id, s);
     return true;

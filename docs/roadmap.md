@@ -681,8 +681,17 @@ traffic it really would:
   - A Down goods's wagons for each yard suit its kind: mostly the merchants'
     coal for a coal yard; vans, coal, feed and empty cattle wagons for a
     country yard. What stands on Road 4 at the start does too.
-  - Still to do: a works's private sidings, with a track layout of their
-    own.
+- *11b, second part, done:* a town yard serves a works on its own private
+  siding (`WORKS_SIDING`, `PrivateWorks`): a cotton mill, a foundry, a gas
+  works or a brewery, built along the siding beyond the cart road.
+  - Hand points P4 (key 4) on Road 4's approach; the works line crosses the
+    cart road on a sharp curve, then runs along the works's loading side.
+  - The works's wagons stand there at the start; each Down goods brings it
+    one or two of its own (coal for the boilers or retorts, bales, malt,
+    pig iron), and a player working it has a job to put them in.
+  - The yard pilot never goes in: he sets P4 for Road 4.
+  - Still to do: a computer goods or pilot working the siding; the works's
+    own wall and gate.
 - **Tests:** no turn or timetabled goods carries traffic its ends wouldn't
   send or take; each yard kind is laid out and worked without a stuck move.
 

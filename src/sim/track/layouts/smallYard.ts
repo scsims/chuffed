@@ -43,6 +43,14 @@ const MEET_X = 210; // where the exit line, laid from each end, joins up
 const TRAP_DIVERGE = 18; // m of trap siding angling away from the exit line
 const TRAP_RUN = 14; // m of it lying parallel, up to its buffer stop
 
+/**
+ * A works's private siding, where a yard has one: hand points P4 on Road
+ * 4's approach, the line out across the cart road through the works's gate
+ * on a sharp curve, as private sidings were laid, and the siding along the
+ * works's loading side, out to its buffer stop.
+ */
+export const WORKS_SIDING = { pointsX: 95, z: 27, radius: 100, angleDeg: 25, end: 300 } as const;
+
 /** Length of running line the yard stands beside, back from P5's toe, m. */
 export const YARD_LENGTH_BEFORE_TOE = JUNCTION_X + 120;
 
@@ -102,6 +110,8 @@ export interface SmallYard {
   headshunt: SegmentId;
   /** Road 1 to Road 4. */
   roadSegments: SegmentId[];
+  /** A works's private siding off Road 4's approach, where there is one: its hand points, and its dead end. */
+  works?: { points: string; siding: SegmentId };
   /** Where the signal box stands, and the heading of the line it faces (the direction of traffic). */
   box: { x: number; z: number; heading: number };
   /**
@@ -133,6 +143,8 @@ export interface YardOptions {
   prefix?: string;
   /** How far the box stands from the running line, on the side away from the yard, m. */
   boxOffset?: number;
+  /** Lay a works's private siding off Road 4's approach (`WORKS_SIDING`). */
+  works?: boolean;
 }
 
 /**
@@ -165,6 +177,8 @@ export function layYard(main: TrackCursor, options: YardOptions = {}): { main: T
   const at = (x: number, z: number, headingDeg = 0) =>
     new TrackCursor(track, { ...world(x, z), y: toe.y, heading: traffic - degToRad(headingDeg) }, null);
   const xOf = (p: Pose) => JUNCTION_X + (p.x - toe.x) * f.x + (p.z - toe.z) * f.z;
+  const zOf = (p: Pose) => MAIN_Z + (p.x - toe.x) * l.x + (p.z - toe.z) * l.z;
+  let works: SmallYard['works'];
   // The frame is the old right-hand layout mirrored: a turn towards +z (away from the main) is now a left turn.
   const mirror = (deg: number) => -deg;
 
@@ -206,7 +220,21 @@ export function layYard(main: TrackCursor, options: YardOptions = {}): { main: T
     const diagonal = (offset - lateralFromCurves) / Math.sin(alpha);
     const roadNumber = ladder.length - i + 1;
     const approach = { name: `Road ${roadNumber} approach` };
-    const parallel = t.reverse.straight(diagonal, approach).curve(radius, mirror(-angleDeg), approach);
+    let parallel: TrackCursor;
+    if (roadNumber === 4 && options.works) {
+      // P4 part way along the approach's diagonal: Road 4 straight on, the works's line off to the left.
+      const before = (WORKS_SIDING.pointsX - xOf(t.reverse.pose)) / Math.cos(alpha);
+      const p4 = t.reverse.straight(before, approach).points(id('P4'), { hand: 'left', ...YARD_TURNOUT });
+      parallel = p4.normal.straight(diagonal - before - length, approach).curve(radius, mirror(-angleDeg), approach);
+      const line = { name: 'Works line' };
+      const { radius: r, angleDeg: a } = WORKS_SIDING;
+      const out = p4.reverse.curve(r, mirror(a - 2 * angleDeg), line);
+      const across = (WORKS_SIDING.z - zOf(out.pose) - r * (1 - Math.cos(degToRad(a)))) / Math.sin(degToRad(a));
+      const along = out.straight(across, line).curve(r, mirror(-a), line);
+      works = { points: id('P4'), siding: along.straight(WORKS_SIDING.end - xOf(along.pose), { name: 'Works siding' }).openEnd!.seg };
+    } else {
+      parallel = t.reverse.straight(diagonal, approach).curve(radius, mirror(-angleDeg), approach);
+    }
     const road = parallel.straight(ROADS_END_X - xOf(parallel.pose), { name: `Road ${roadNumber}` });
     roadSegments[roadNumber - 1] = road.openEnd!.seg;
     ladderMain = i < ladder.length - 1 ? t.normal.straight(TURNOUT_PITCH - length, { name: 'Ladder' }) : t.normal;
@@ -228,6 +256,7 @@ export function layYard(main: TrackCursor, options: YardOptions = {}): { main: T
       junction: { points: id('P5'), trap: id('T6') },
       headshunt: headshunt.openEnd!.seg,
       roadSegments,
+      ...(works ? { works } : {}),
       box: { ...boxAt, heading: traffic },
       frame: { ...world(0, 0), y: toe.y, heading: traffic },
       toe: toePosition,
@@ -262,12 +291,12 @@ export function yardSignals(laid: LaidYard): SmallYard {
  * from x = -1000 to 1000), with P5 at x = 300; the roads lie to the north
  * (-z). Used by the tests.
  */
-export function buildSmallYard(): SmallYard {
+export function buildSmallYard(options: YardOptions = {}): SmallYard {
   const track = new Track();
   const mainZ = -MAIN_Z;
   // Laid from the east, against the traffic, so P5's toe comes first.
   const east = startAt(track, 1000, mainZ, 180).straight(1000 - JUNCTION_X, { name: 'Down main' });
-  const { main, yard } = layYard(east);
+  const { main, yard } = layYard(east, options);
   main.straight(main.pose.x + 1000, { name: 'Down main' });
   return yardSignals(yard);
 }
