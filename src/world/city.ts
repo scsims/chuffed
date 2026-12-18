@@ -188,6 +188,8 @@ export interface District extends Vec2 {
   angle: number;
   /** Stone for tenements and grand buildings in this district. */
   stone: Material;
+  /** The town's own centre (of its one or two centre districts), before the main station: the town hall's. */
+  main?: true;
 }
 
 export interface Block {
@@ -215,6 +217,8 @@ export interface Park {
   corners: [Vec2, Vec2, Vec2, Vec2];
   angle: number;
   bandstand: Vec2;
+  /** A paved square in the centre, not a recreation ground: a monument where the bandstand would be. */
+  paved?: boolean;
 }
 
 export interface Canal {
@@ -261,6 +265,11 @@ export interface CityOptions {
   bounds?: Bounds;
   /** Ground too steep or high to build on: the hills. */
   open?: Vec2[];
+  /**
+   * The town's main station: the middle of its front, and the way it faces
+   * out on to the street. The centre is laid out before it.
+   */
+  station?: Vec2 & { angle: number };
 }
 
 /** Nothing built closer than this to a track centre line, m. */
@@ -285,7 +294,7 @@ const STYLES: Record<DistrictKind, Style> = {
   villas: { blockLength: 130, blockDepth: 64, street: 10 },
 };
 
-type Special = 'church' | 'townHall' | 'gasworks' | 'powerStation' | 'ironworks' | 'colliery' | 'pumpingStation' | 'allotments' | 'park' | 'baths' | 'cinema' | 'chapel' | 'club';
+type Special = 'church' | 'townHall' | 'square' | 'gasworks' | 'powerStation' | 'ironworks' | 'colliery' | 'pumpingStation' | 'allotments' | 'park' | 'baths' | 'cinema' | 'chapel' | 'club';
 
 /** How many names each kind of painted front has to choose from (the renderer's atlas holds this many). */
 export const SIGN_VARIANTS: Record<SignKind, number> = { shop: 12, pub: 8, cinema: 4, club: 4, baths: 4 };
@@ -371,7 +380,7 @@ export function planTown(options: CityOptions): TownPlan {
     for (const q of bridgeClearance(bridge, 6, 6)) bridgeField.add(q.x, q.z);
   }
 
-  const districts = placeDistricts(options.seed, rng, bounds, rail, canalField, line, canal);
+  const districts = placeDistricts(options.seed, rng, bounds, rail, canalField, line, canal, options.station);
 
   // Each centre lies within its own cell, jittered by at most 0.3 of it, so
   // the nearest to any point in the town is in its cell or one within two
@@ -471,7 +480,22 @@ export function planTown(options: CityOptions): TownPlan {
     const drng = streamFor(options.seed, `district ${d.id}`);
     const nearest = own.reduce((a, b) => ((a.x - d.x) ** 2 + (a.z - d.z) ** 2 < (b.x - d.x) ** 2 + (b.z - d.z) ** 2 ? a : b));
     if (d.kind === 'terraces' || d.kind === 'tenements' || d.kind === 'villas') special.set(nearest.id, 'church');
-    if (d.kind === 'centre') special.set(nearest.id, 'townHall');
+    if (d.kind === 'centre') {
+      const station = options.station;
+      if (!d.main) {
+        // The rest of the centre: the parish church, the town's oldest.
+        special.set(nearest.id, 'church');
+      } else if (station) {
+        // Before the station, a square, and the town hall on the far side of it, facing the station across it.
+        const front = { x: station.x + Math.cos(station.angle) * 40, z: station.z + Math.sin(station.angle) * 40 };
+        const by = (p: Vec2) => (a: Frame, b: Frame) => (a.x - p.x) ** 2 + (a.z - p.z) ** 2 - ((b.x - p.x) ** 2 + (b.z - p.z) ** 2);
+        const square = [...own].sort(by(front))[0]!;
+        special.set(square.id, 'square');
+        const beyond = { x: square.x + Math.cos(station.angle) * 90, z: square.z + Math.sin(station.angle) * 90 };
+        const hall = own.filter((f) => f !== square && f.length >= 60 && f.depth >= 44).sort(by(beyond))[0];
+        if (hall) special.set(hall.id, 'townHall');
+      } else special.set(nearest.id, 'townHall');
+    }
     if (d.kind !== 'terraces' && d.kind !== 'tenements') return;
     // Where people lived: allotments (by the railway, on land nobody else
     // wanted), a recreation ground, and the baths, picture house, chapel and
@@ -512,7 +536,7 @@ export function planTown(options: CityOptions): TownPlan {
   // Heavy industry, one of each: a power station on the canal for its
   // cooling water, an ironworks on the railway, a colliery out at the edge
   // of the town, and a waterworks pumping station by the canal.
-  const centreDistrict = districts.find((d) => d.kind === 'centre') ?? districts[0]!;
+  const centreDistrict = districts.find((d) => d.main) ?? districts[0]!;
   const heavy = frames.filter((f) => districts[f.district]!.kind === 'industrial' && !special.has(f.id) && f.length >= 100 && f.depth >= 66);
   const takeBest = (list: Frame[], score: (f: Frame) => number, what: Special) => {
     if (list.length === 0) return;
@@ -584,6 +608,9 @@ export function generateCityTile(plan: TownPlan, tx: number, tz: number): CityTi
       break;
     case 'park':
       park(f, city);
+      break;
+    case 'square':
+      city.parks.push({ corners: blockCorners(f), angle: f.angle, bandstand: { x: f.x, z: f.z }, paved: true });
       break;
     case 'baths':
     case 'cinema':
@@ -711,8 +738,19 @@ function clearOfRail(canal: Canal, rail: PointField): Canal {
 
 /** The size of a cell of the grid the district centres are jittered from, m: fixed in the world, not fitted to the town. */
 const DISTRICT_CELL = { x: 370, z: 400 };
+/** How far out from the main station's front the centre district is centred, m. */
+const CENTRE_OUT = 200;
 
-function placeDistricts(seed: number, rng: Rng, b: Bounds, rail: PointField, canal: PointField, line: Vec2[] | null, canalLine: Canal): District[] {
+function placeDistricts(
+  seed: number,
+  rng: Rng,
+  b: Bounds,
+  rail: PointField,
+  canal: PointField,
+  line: Vec2[] | null,
+  canalLine: Canal,
+  station?: Vec2 & { angle: number },
+): District[] {
   // One centre in each cell the town touches, jittered from its own stream,
   // so a district's place doesn't hang on how big the town is.
   const seeds: Array<Vec2 & { id: string; rng: Rng }> = [];
@@ -723,10 +761,18 @@ function placeDistricts(seed: number, rng: Rng, b: Bounds, rail: PointField, can
       seeds.push({ id, rng: crng, x: (i + 0.5 + range(crng, -0.3, 0.3)) * DISTRICT_CELL.x, z: (j + 0.5 + range(crng, -0.3, 0.3)) * DISTRICT_CELL.z });
     }
   }
-  // The centre: a little west of the middle of the town, by the canal.
-  const tx = (b.minX + b.maxX) / 2 + range(rng, -800, -450);
-  const target = { x: tx, z: zAlong(canalLine.path, tx) - range(rng, 140, 300) };
-  const centre = seeds.reduce((a, s) => ((s.x - target.x) ** 2 + (s.z - target.z) ** 2 < (a.x - target.x) ** 2 + (a.z - target.z) ** 2 ? s : a));
+  // The centre: before the main station, out from its front; failing one, a little west of the middle of the town, by the canal.
+  let target: Vec2;
+  if (station) target = { x: station.x + Math.cos(station.angle) * CENTRE_OUT, z: station.z + Math.sin(station.angle) * CENTRE_OUT };
+  else {
+    const tx = (b.minX + b.maxX) / 2 + range(rng, -800, -450);
+    target = { x: tx, z: zAlong(canalLine.path, tx) - range(rng, 140, 300) };
+  }
+  // Before a station, the district of the cell it's in is drawn to the very spot (it stays within its own cell,
+  // so a district is still found near where it's looked for).
+  const cell = station ? seeds.find((s) => s.id === `${Math.floor(target.x / DISTRICT_CELL.x)},${Math.floor(target.z / DISTRICT_CELL.z)}`) : undefined;
+  if (cell) Object.assign(cell, target);
+  const centre = cell ?? seeds.reduce((a, s) => ((s.x - target.x) ** 2 + (s.z - target.z) ** 2 < (a.x - target.x) ** 2 + (a.z - target.z) ** 2 ? s : a));
 
   // A second district beside the centre, if one's close: the commercial
   // quarter spreads.
@@ -752,11 +798,11 @@ function placeDistricts(seed: number, rng: Rng, b: Bounds, rail: PointField, can
     // Glasgow to the east, Manchester to the west, with a little mixing.
     else if (s.x > 150 ? chance(rng, 0.8) : chance(rng, 0.12)) kind = 'tenements';
     else kind = 'terraces';
-    // Districts by the railway follow its line; others wander a little.
+    // Districts by the railway follow its line; others wander a little. The centre's streets are square to the station.
     const along = line ? headingAlong(line, s.x) : 0;
-    const angle = byLine < 260 ? along + range(rng, -0.06, 0.06) : range(rng, -0.4, 0.4);
+    const angle = s === centre && station ? station.angle + Math.PI / 2 : byLine < 260 ? along + range(rng, -0.06, 0.06) : range(rng, -0.4, 0.4);
     const stone: Material = kind === 'tenements' ? pick(rng, ['redSandstone', 'blondSandstone'] as const) : pick(rng, ['stone', 'redSandstone'] as const);
-    return { id: s.id, x: s.x, z: s.z, kind, angle, stone };
+    return { id: s.id, x: s.x, z: s.z, kind, angle, stone, ...(s === centre ? { main: true as const } : {}) };
   });
 }
 

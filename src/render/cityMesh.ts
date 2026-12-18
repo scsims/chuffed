@@ -1055,6 +1055,10 @@ function fence(m: MeshBuilder, ring: V3[], height: number, spacing: number): voi
 
 /** A recreation ground: grass with paths crossing, railings round, a bandstand in the middle. */
 function addPark(b: (k: Key) => MeshBuilder, park: Park): void {
+  if (park.paved) {
+    addSquare(b, park);
+    return;
+  }
   const ring = insetGround(park.corners, 0.8, 0.14);
   b('grass').quad(ring[0], ring[3], ring[2], ring[1], [0, 0, 1, 1], 1);
   const P = blockFramer(park.corners, park.angle);
@@ -1082,6 +1086,32 @@ function addPark(b: (k: Key) => MeshBuilder, park: Park): void {
   }
   for (const g of [plinth, roof, finial]) g.dispose();
   fence(b('railings'), ring, 1.2, 0.25);
+}
+
+/**
+ * A square before the station, flagged like the pavements round it: in the
+ * middle, a monument, a stepped base and a tall column with a figure on
+ * top, as every town put up to someone.
+ */
+function addSquare(b: (k: Key) => MeshBuilder, park: Park): void {
+  const at = new THREE.Matrix4().makeTranslation(park.bandstand.x, 0.12, park.bandstand.z).multiply(new THREE.Matrix4().makeRotationY(-park.angle));
+  const parts = [
+    new THREE.BoxGeometry(7, 0.5, 7).translate(0, 0.25, 0),
+    new THREE.BoxGeometry(5.4, 0.5, 5.4).translate(0, 0.75, 0),
+    new THREE.BoxGeometry(2.6, 3.2, 2.6).translate(0, 2.6, 0),
+    new THREE.BoxGeometry(3, 0.4, 3).translate(0, 4.4, 0),
+  ];
+  for (const g of parts) b('stone:plain').add(g, at, 0.95);
+  const shaft = new THREE.CylinderGeometry(0.75, 0.9, 11, 12).translate(0, 10.1, 0);
+  const capital = new THREE.BoxGeometry(2, 0.7, 2).translate(0, 15.95, 0);
+  b('blondSandstone:plain').add(shaft, at, 1);
+  b('blondSandstone:plain').add(capital, at, 1);
+  // The figure, in bronze long gone dark.
+  const body = new THREE.CylinderGeometry(0.42, 0.55, 2.2, 8).translate(0, 17.4, 0);
+  const head = new THREE.SphereGeometry(0.3, 8, 6).translate(0, 18.75, 0);
+  b('railings').add(body, at, 1);
+  b('railings').add(head, at, 1);
+  for (const g of [...parts, shaft, capital, body, head]) g.dispose();
 }
 
 /** A plot's worth of allotment, one 9 m tile: dug soil, rows of greens, a cinder path down one side. */

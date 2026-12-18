@@ -5,6 +5,38 @@ import type { Network } from './network';
 const TOWN_REACH = 400;
 /** And either side of the line, m. */
 const TOWN_BREADTH = 1000;
+/** How far the first town reaches back behind its terminus, m: the city's centre stands before it. */
+const BEHIND_TERMINUS = 1100;
+
+/**
+ * A town's main station, its front and the way it faces the street: the
+ * terminus's headhouse, or the booking office of the station named for the
+ * town (else its first), behind the Down platform.
+ */
+export function mainStation(network: Network, k: number): (Vec2 & { angle: number }) | undefined {
+  const t = network.towns[k]!;
+  if (k === 0 && network.terminus) {
+    const { origin, headhouse, shed } = network.terminus;
+    const f = { x: Math.cos(origin.heading), z: Math.sin(origin.heading) };
+    const r = { x: -f.z, z: f.x };
+    const z = (shed.z0 + shed.z1) / 2;
+    return { x: origin.x + f.x * headhouse.x0 + r.x * z, z: origin.z + f.z * headhouse.x0 + r.z * z, angle: origin.heading + Math.PI };
+  }
+  const stations = network.places.filter((p) => p.kind === 'station' && !p.branch && p.chainage >= t.c0 && p.chainage <= (t.c1 || Infinity)).sort((a, b) => a.chainage - b.chainage);
+  const main = stations.find((p) => p.name.startsWith(t.name)) ?? stations[0];
+  if (!main) return undefined;
+  const at = network.centreline.reduce((a, c) => (Math.abs(c.chainage - main.chainage) < Math.abs(a.chainage - main.chainage) ? c : a));
+  const office = network.buildings
+    .filter((b) => b.kind === 'station')
+    .reduce<{ b: (typeof network.buildings)[number]; d: number } | null>((best, b) => {
+      const d = Math.hypot(b.x - at.x, b.z - at.z);
+      return d < 300 && (!best || d < best.d) ? { b, d } : best;
+    }, null)?.b;
+  if (!office) return undefined;
+  // Facing out from the line beside it.
+  const by = network.centreline.reduce((a, c) => (Math.hypot(c.x - office.x, c.z - office.z) < Math.hypot(a.x - office.x, a.z - office.z) ? c : a));
+  return { x: office.x, z: office.z, angle: Math.atan2(office.z - by.z, office.x - by.x) };
+}
 
 /**
  * What each town along the line is to be built from: its stretch of the
@@ -13,8 +45,8 @@ const TOWN_BREADTH = 1000;
 export function townOptions(network: Network, seed: number, rail: Vec2[]): CityOptions[] {
   const open = network.terrain.ground();
   return network.towns.map((t, k) => {
-    // The first town reaches back past the terminus, so it stands in the streets.
-    const from = k === 0 ? -250 : t.c0 - TOWN_REACH;
+    // The first town reaches back past the terminus, so it stands in the streets, its centre before it.
+    const from = k === 0 ? -BEHIND_TERMINUS : t.c0 - TOWN_REACH;
     const to = k === network.towns.length - 1 ? t.c1 - 100 : t.c1 + TOWN_REACH;
     const line = network.centreline.filter((p) => p.chainage >= Math.max(0, from) && p.chainage <= to);
     const xs = line.map((p) => p.x);
@@ -33,6 +65,7 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
       bounds,
       // Nobody builds on the hills.
       open: open.filter(inside),
+      station: mainStation(network, k),
     };
   });
 }

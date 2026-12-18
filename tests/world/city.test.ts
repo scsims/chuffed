@@ -176,6 +176,30 @@ describe('city generator', () => {
     }
   });
 
+  it.each([1930, 42, 7])("lays each town's centre out before its main station, with a square and the town hall on it (seed %i)", (seed) => {
+    const network = generateNetwork(seed);
+    townOptions(network, seed, [...sampleTrack(network.track), ...network.reserved]).forEach((o, k) => {
+      const name = network.towns[k]!.name;
+      const station = o.station!;
+      expect(station, name).toBeDefined();
+      const plan = planTown(o);
+      const from = (p: Vec2) => Math.hypot(p.x - station.x, p.z - station.z);
+      // The centre's own district is out in front of the station, not behind it.
+      expect(plan.centre.kind, name).toBe('centre');
+      expect(from(plan.centre), name).toBeLessThan(260);
+      const out = (p: Vec2) => (p.x - station.x) * Math.cos(station.angle) + (p.z - station.z) * Math.sin(station.angle);
+      expect(out(plan.centre), name).toBeGreaterThan(100);
+      // One town hall, and a square between it and the station.
+      const of = (what: string) => plan.frames.filter((f) => plan.special.get(f.id) === what);
+      const [hall, ...more] = of('townHall');
+      expect(more, name).toEqual([]);
+      expect(from(hall!), name).toBeLessThan(300);
+      const square = of('square').find((f) => f.district === plan.districts.indexOf(plan.centre));
+      expect(from(square!), name).toBeLessThan(140);
+      expect(from(square!), name).toBeLessThan(from(hall!));
+    });
+  }, 60_000);
+
   it('lays a road round every block, clear of the railway', () => {
     const city = cityFor(1930);
     const railField = new PointField(20);

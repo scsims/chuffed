@@ -820,6 +820,31 @@ things: its centre, and its works.
 - **Tests:** the main station's district is the centre; each industrial
   district has its works and housing; the share of rough ground in town
   falls below a set level.
+- *Split:* **12a.** the centre at the main station: the town reaches back
+  past the terminus, the centre is laid out square to the station front,
+  with a square before it and the town hall on it; **12b.** works with their
+  own streets: each industrial district built round its principal works,
+  with close terraces, corner shops, chapels and pubs; **12c.** suburbs at
+  the smaller stations, the rough ground made allotments, recreation
+  grounds, cemeteries and tips, and the collieries out at the edge.
+  - Measured before starting: about 8–11% of each town is rough ground
+    already, most of it in the industrial districts. The centre was put
+    with no regard to the station, 560–760 m off in the smaller towns and
+    1.6 km off in the city, and every town has a town hall in each of its
+    two centre districts.
+- *12a done:* each town's centre is before its main station.
+  - The main station (`mainStation`) is the city's terminus, whose
+    headhouse faces west, or the station named for the town, whose booking
+    office stands behind the Down platform. The city now reaches 1.1 km back
+    behind its terminus, so there's a town in front of it.
+  - The district whose cell lies 200 m out from the station's front is drawn
+    to that spot and made the centre, its streets square to the station. A
+    neighbouring district may join it, as before.
+  - On the block nearest the station's front, a square: flagged, lined with
+    trees, a column and figure in the middle. The town hall takes a large
+    block on its far side, facing the station across it.
+  - There's one town hall to a town. A second centre district has the
+    parish church instead.
 
 ## Step 13 (W): Different kinds of town
 
