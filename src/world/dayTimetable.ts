@@ -11,6 +11,7 @@ import {
   MPH,
   OPEN_WAGON_12T,
   parcelsTrain,
+  fishTrain,
   railwayTime,
   RECEPTION_ROADS,
   stoppingTrain,
@@ -250,6 +251,8 @@ const NIGHT_GOODS_WITHIN = 4.5 * 3600;
 const GOODS_APART = 40 * 60;
 /** Before departure, when a train starting at the terminus is put in the platform, s. */
 const READY_BEFORE = 4 * 60;
+/** A fish train's got ready this far from any other train starting where it does, s. */
+const FISH_APART = 12 * 60;
 /**
  * Allowances on each run between stops. How fast a train gets away, m/s²,
  * averaged up to its speed: as the engines manage it with their booked
@@ -458,7 +461,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     const v = SPEED.stopping;
     const passengers: Call['work'] = [{ type: 'passengers' }];
     /** Calls along a way: where it starts, places it stops at, where it passes the junction, where it ends. */
-    const run = (time: GameTime, way: Array<{ p: Place; road: string; pass?: boolean }>): Call[] => {
+    const run = (time: GameTime, way: Array<{ p: Place; road: string; pass?: boolean }>, v = SPEED.stopping): Call[] => {
       const calls: Call[] = [];
       let t = time;
       way.forEach(({ p, road, pass }, i) => {
@@ -519,6 +522,64 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
           route: 'branch',
         },
       );
+    }
+    // A fishing harbour's fish train: the catch away inland every evening, straight up to the city, and the empties
+    // back in the morning; each in the first path from its time clear of the other trains on its line.
+    if (network.harbour?.name === branch.name) {
+      const fast = SPEED.parcels;
+      const fish = (line: 'Down' | 'Up', time: GameTime): TimetabledTrain =>
+        line === 'Up'
+          ? {
+              id: `UF${railwayTime(time).replace('.', '')}`,
+              name: `${railwayTime(time)} ${end.name} to ${terminus.name} fish`,
+              kind: 'parcels',
+              enters: { at: branch.start, time: time - READY_BEFORE, place: end.id },
+              formation: fishTrain(true),
+              calls: run(time, [
+                { p: end, road: 'Up platform' },
+                { p: junction, road: 'Branch Up', pass: true },
+                ...[...short].reverse().map((p) => ({ p, road: 'Up platform', pass: true })),
+                { p: terminus, road: 'Up platform' },
+              ], fast),
+              lineSpeed: fast,
+              crew: 'ai',
+              route: 'branch',
+            }
+          : {
+              id: `DF${railwayTime(time).replace('.', '')}`,
+              name: `${railwayTime(time)} ${terminus.name} to ${end.name} empty fish vans`,
+              kind: 'parcels',
+              enters: { at: network.starts.down, time: time - READY_BEFORE, place: terminus.id },
+              formation: fishTrain(false),
+              calls: run(time, [
+                { p: terminus, road: 'Down platform' },
+                ...short.map((p) => ({ p, road: 'Down platform', pass: true })),
+                { p: junction, road: 'Down main', pass: true },
+                { p: end, road: 'Down platform' },
+              ], fast),
+              lineSpeed: fast,
+              crew: 'ai',
+              route: 'branch',
+            };
+      for (const [line, from, until] of [
+        ['Down', 6 * 3600, 10 * 3600],
+        ['Up', 19 * 3600 + 30 * 60, 23 * 3600],
+      ] as const) {
+        const others = trains.filter((t) => (t.id[0] === 'D' ? 'Down' : 'Up') === line);
+        const across = trains.filter((t) => (t.id[0] === 'D' ? 'Down' : 'Up') !== line).map(passing);
+        for (let time = from; time <= until; time += 60) {
+          const f = fish(line, time);
+          const mine = passing(f);
+          const start = f.enters.place!;
+          // Nothing else being got ready where it's got ready, nor too close on its line; nor at the junction on the other.
+          if (trains.some((t) => t.enters.place === start && Math.abs(t.enters.time - f.enters.time) < FISH_APART)) continue;
+          if (!others.every((o) => clear(mine, passing(o)))) continue;
+          const at = (m: Map<string, number>) => m.get(`${junction.id}>`);
+          if (across.some((o) => at(o) !== undefined && Math.abs(at(o)! - at(mine)!) < HEADWAY)) continue;
+          trains.push(f);
+          break;
+        }
+      }
     }
   }
   // The goods, each in the first path at or after the time it would like that's clear of every other train.

@@ -76,8 +76,8 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
       rail: rail.filter(inside),
       line: network.centreline,
       bounds,
-      // Nobody builds on the hills.
-      open: open.filter(inside),
+      // Nobody builds on the hills, nor out on the sea.
+      open: [...open.filter(inside), ...seaWithin(network, bounds)],
       station: main,
       kind: t.kind,
       // The smaller stations well out from the main one, which the better-off settled round.
@@ -86,6 +86,17 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
         .filter((f): f is Vec2 & { angle: number } => f !== undefined && (!main || Math.hypot(f.x - main.x, f.z - main.z) > SUBURB_OUT)),
     };
   });
+}
+
+/** The sea within a town's bounds, every 12 m, if it reaches them. */
+function seaWithin(network: Network, b: { minX: number; maxX: number; minZ: number; maxZ: number }): Vec2[] {
+  if (!network.harbour) return [];
+  const out: Vec2[] = [];
+  const step = 12;
+  for (let x = Math.floor(b.minX / step) * step; x <= b.maxX; x += step) {
+    for (let z = Math.floor(b.minZ / step) * step; z <= b.maxZ; z += step) if (network.terrain.fromSea(x, z) < 6) out.push({ x, z });
+  }
+  return out;
 }
 
 /** Every town along the line, as one city. */

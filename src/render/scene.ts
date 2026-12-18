@@ -17,8 +17,8 @@ export interface World {
   environment: THREE.Texture;
   /** Change the light, fog and ground for the weather: 0 dry, 1 pouring. */
   setWetness(wetness: number): void;
-  /** Cut the river and docks (an outline in the ground plane) out of the ground. */
-  cutGround(water: Array<{ x: number; z: number }>): void;
+  /** Cut the river and docks, and any sea (each an outline in the ground plane), out of the ground. */
+  cutGround(water: Array<Array<{ x: number; z: number }>>): void;
   /** Move the sun (or the moon) and light the lamps for a time of day, hours 0–24. */
   setTimeOfDay(hours: number): Daylight;
 }
@@ -128,7 +128,7 @@ export async function createWorld(container: HTMLElement): Promise<World> {
     wetness = Math.min(Math.max(value, 0), 1);
     apply();
   };
-  const cutGround = (water: Array<{ x: number; z: number }>) => {
+  const cutGround = (water: Array<Array<{ x: number; z: number }>>) => {
     ground.geometry.dispose();
     ground.geometry = groundWithHole(water);
     ground.rotation.x = 0;

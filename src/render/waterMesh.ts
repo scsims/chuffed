@@ -17,17 +17,18 @@ const WALL_FOOT = 2.5;
 /** Size of one tile of ripples on the water, m. */
 const RIPPLE_TILE = 7;
 
-/** The ground: a great square with the water cut out of it. */
-export function groundWithHole(water: Vec2[]): THREE.BufferGeometry {
+/** The ground: a great square with the water (each outline of it) cut out of it. */
+export function groundWithHole(waters: Vec2[][]): THREE.BufferGeometry {
   // Out a good way past the water, which runs the length of the line.
   const H = GROUND_HALF;
+  const water = waters.flat();
   const x0 = Math.min(-H, ...water.map((p) => p.x - H / 2));
   const x1 = Math.max(H, ...water.map((p) => p.x + H / 2));
   const z0 = Math.min(-H, ...water.map((p) => p.z - H / 2));
   const z1 = Math.max(H, ...water.map((p) => p.z + H / 2));
   // Shape coordinates are (x, -z), so turning the shape flat puts it the right way round.
   const shape = new THREE.Shape([new THREE.Vector2(x0, -z0), new THREE.Vector2(x1, -z0), new THREE.Vector2(x1, -z1), new THREE.Vector2(x0, -z1)]);
-  shape.holes.push(new THREE.Path(water.map((p) => new THREE.Vector2(p.x, -p.z))));
+  for (const w of waters) shape.holes.push(new THREE.Path(w.map((p) => new THREE.Vector2(p.x, -p.z))));
   return new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
 }
 
@@ -65,16 +66,27 @@ export interface WaterView {
   update(dt: number): void;
 }
 
-export function createWater(docks: Docks): WaterView {
+/** The water: the river and docks, and the sea off a fishing harbour if there is one. */
+export function createWater(bodies: Array<Pick<Docks, 'water' | 'waterLevel'>>): WaterView {
   const group = new THREE.Group();
   group.name = 'water';
-  const level = docks.waterLevel;
-  const outline = docks.water;
+  const normals = ripples();
+  for (const b of bodies) addWater(group, b.water, b.waterLevel, normals);
+  let t = 0;
+  return {
+    group,
+    update(dt) {
+      t += dt;
+      normals.offset.set(t * 0.004, t * 0.0015);
+    },
+  };
+}
+
+function addWater(group: THREE.Group, outline: Vec2[], level: number, normals: THREE.Texture): void {
 
   // The surface: its UVs are the shape's coordinates, so metres.
   const shape = new THREE.Shape(outline.map((p) => new THREE.Vector2(p.x, -p.z)));
   const surfaceGeometry = new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
-  const normals = ripples();
   const surface = new THREE.Mesh(
     surfaceGeometry,
     reflectSky(
@@ -137,13 +149,4 @@ export function createWater(docks: Docks): WaterView {
   tide.renderOrder = 1;
   tide.name = 'tide line';
   group.add(tide);
-
-  let t = 0;
-  return {
-    group,
-    update(dt) {
-      t += dt;
-      normals.offset.set(t * 0.004, t * 0.0015);
-    },
-  };
 }

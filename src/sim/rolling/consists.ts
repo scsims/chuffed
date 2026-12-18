@@ -142,6 +142,19 @@ export function parcelsTrain(n: number): ConsistItem[] {
   return [...vans, ...engineAtFront(engine, engineLabel(engine, n + 11))];
 }
 
+/**
+ * The fish train, rear first: a passenger brake van, then the fish vans,
+ * iced and loaded at the harbour (or going back empty), behind a
+ * mixed-traffic engine. It runs fast, vacuum braked throughout.
+ */
+export function fishTrain(loaded: boolean, vans = 8): ConsistItem[] {
+  return [
+    { spec: SIX_WHEEL_VAN, label: 'LMS 32990', load: loaded ? 0.4 : 0.1 },
+    ...Array.from({ length: vans }, (_, i) => ({ spec: FISH_VAN, label: `LMS ${40900 + i}`, load: loaded ? 0.85 : 0 })),
+    ...engineAtFront(BLACK_FIVE, engineLabel(BLACK_FIVE, 21)),
+  ];
+}
+
 /** Which engine works the `n`th goods: the 4Fs, and a Crab now and then. */
 const GOODS_TURNS: VehicleSpec[] = [FOWLER_4F, FOWLER_4F, CRAB];
 /**

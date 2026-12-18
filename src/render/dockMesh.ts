@@ -21,7 +21,7 @@ type V3 = [number, number, number];
 const paint = (color: number, roughness = 0.75, metalness = 0, side: THREE.Side = THREE.FrontSide) =>
   new THREE.MeshStandardMaterial({ color, roughness, metalness, side });
 
-const M = {
+export const M = {
   crane: paint(0x2c2e30, 0.6, 0.35),
   craneHouse: paint(0x5c605f, 0.7, 0.2),
   iron: paint(0x24282a, 0.6, 0.3),
@@ -51,7 +51,7 @@ const FUNNELS: Array<[number, number | null, number]> = [
 ];
 
 /** Collects pieces by material, then merges each material's into one mesh. */
-class Kit {
+export class Kit {
   private readonly parts = new Map<THREE.Material, THREE.BufferGeometry[]>();
   readonly lamps: Lamp[] = [];
 
@@ -229,7 +229,7 @@ function crane(kit: Kit, x: number, z: number, half: number, slew: number, luff:
 
 // ---- Ships ------------------------------------------------------------------------
 
-interface ShipSpec {
+export interface ShipSpec {
   length: number;
   beam: number;
   /** Keel to deck at the side, amidships. */
@@ -256,7 +256,7 @@ function section(t: number): number {
  * A hull lofted from sections, in bands of paint: red below the waterline,
  * a pale boot-topping, black above. x along (stern −, bow +), y up from the keel.
  */
-function hull(kit: Kit, m: THREE.Matrix4, s: ShipSpec): (u: number) => number {
+export function hull(kit: Kit, m: THREE.Matrix4, s: ShipSpec): (u: number) => number {
   const N = 48;
   const deckAt = (u: number) => s.depth + 0.07 * s.depth * (2 * u - 1) ** 2 + (u > 0.85 ? (u - 0.85) * 4 : 0);
   const half = (u: number, y: number) => (s.beam / 2) * waterplane(u) * section(Math.min(1, y / s.depth));

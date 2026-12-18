@@ -1,4 +1,5 @@
 import type { Vec2 } from './city';
+import { signedDistance } from './harbour';
 
 /**
  * The lie of the land. The town stands on a valley floor beside its river,
@@ -102,6 +103,8 @@ const EMBANKED_FROM = 0.3;
 const BLUFF = -110;
 /** The country's ground is level with the valley floor within the first of these of a town, and fully risen by the second, m along the line. */
 const COUNTRY_FADE = [350, 1100] as const;
+/** How far from the sea the land's let down to it, m. */
+const SHORE = 160;
 /** How far off the line the country's ground is shaped, m: within the line frame's search. */
 export const COUNTRY_REACH = 1150;
 
@@ -309,6 +312,24 @@ export class Terrain {
     }
   }
 
+  /** The sea off a fishing harbour, if there is one, and its outline's box with the shore round it. */
+  private sea: { outline: Vec2[]; minX: number; maxX: number; minZ: number; maxZ: number } | null = null;
+
+  /** Lay the sea: the ground falls to it, and nothing's farmed or planted on it. */
+  setSea(outline: Vec2[]): void {
+    const xs = outline.map((p) => p.x);
+    const zs = outline.map((p) => p.z);
+    const m = SHORE;
+    this.sea = { outline, minX: Math.min(...xs) - m, maxX: Math.max(...xs) + m, minZ: Math.min(...zs) - m, maxZ: Math.max(...zs) + m };
+  }
+
+  /** How far a point is from the sea, m (negative out on it); Infinity with no sea near. */
+  fromSea(x: number, z: number): number {
+    const s = this.sea;
+    if (!s || x < s.minX || x > s.maxX || z < s.minZ || z > s.maxZ) return Infinity;
+    return signedDistance({ x, z }, s.outline);
+  }
+
   /** Keep the canal's valley open: the hills fall to its towpaths. */
   setCanals(paths: Vec2[][]): void {
     this.canal = new Map();
@@ -398,6 +419,11 @@ export class Terrain {
     if (this.cuts && this.nearCut(x, z)) {
       const low = this.lowest(x, z);
       if (h > 0 || low < -0.31) h = Math.min(h, low);
+    }
+    // Down to the sea: the hills end in a slope to the shore, nothing above the water out on it.
+    if (h > 0 && this.sea) {
+      const d = this.fromSea(x, z);
+      if (d < SHORE) h = Math.min(h, Math.max(0, (d - 15) * 0.35));
     }
     return h;
   }

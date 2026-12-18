@@ -93,6 +93,7 @@ import { createWaterColumns } from './render/waterColumnMesh';
 import { RAIL_TOP } from './render/trackMesh';
 import { createDocksMesh } from './render/dockMesh';
 import { createWater } from './render/waterMesh';
+import { createHarbourMesh } from './render/harbourMesh';
 import { Cab } from './render/cab';
 import { CabCamera, CabInput, type ViewMode } from './render/cabView';
 
@@ -469,9 +470,12 @@ for (const y of network.yards) {
   world.scene.add(freeze(createYardLamps(y.layout.frame, dressing)));
 }
 // The river and the docks, let down into the ground.
-world.cutGround(network.docks.water);
-const water = createWater(network.docks);
+// And the sea off the fishing harbour, with its piers and boats.
+const waters = [network.docks, ...(network.harbour ? [network.harbour] : [])];
+world.cutGround(waters.map((w) => w.water));
+const water = createWater(waters);
 world.scene.add(freeze(water.group), freeze(createDocksMesh(network.docks, seed)));
+if (network.harbour) world.scene.add(freeze(createHarbourMesh(network.harbour, seed)));
 const views = new Map<Vehicle, VehicleView>();
 function addView(v: Vehicle) {
   // A brake coach's van goes at the end away from the rest of its set.

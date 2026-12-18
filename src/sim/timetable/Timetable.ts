@@ -199,6 +199,8 @@ export class Timetable {
         r.refuge?.update(dt, now);
       } else if (r.refuge) {
         r.refuge.update(dt, now);
+        // Inside out of the way, and refuging again a yard or two on: that yard's pilot gets out in good time too.
+        if (!r.refuge.final) this.clearForRefuge(r, now);
         const pilot = r.refuge.pilot;
         // In to a marshalling yard: on to a reception road, and the engine off.
         if (r.refuge.final && r.refuge.phase === 'inside' && r.refuge.work.receive && pilot) r.reception = new Reception(this.railway, r.vehicles, pilot);

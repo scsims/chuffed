@@ -33,6 +33,7 @@ import {
 } from '../sim';
 import type { Building, City, Vec2 } from './city';
 import { DOCK, planDocks, type Docks } from './docks';
+import { planHarbour, signedDistance, type Harbour } from './harbour';
 import { deadEnd, place, placeId, roadOf, toBuffers, type Place } from './places';
 import { bridgeClearance, type Bridge } from './bridges';
 import { CUTTING_HALF_WIDTH, LineFrame, planCountry, planHills, Terrain, type Cut, type Knoll } from './terrain';
@@ -260,6 +261,8 @@ export interface Network {
   stations: Station[];
   terminus: Terminus;
   docks: Docks;
+  /** On some seeds, the branch runs out to a fishing harbour on the coast. */
+  harbour?: Harbour;
   /** Road bridges over the river. */
   bridges: Bridge[];
   /** A level crossing short of each goods yard, west to east: the road its carts come by. */
@@ -812,6 +815,12 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
   const docks: Docks = dockPlan.docks;
   const reserved: Network['reserved'] = [...dockPlan.reserved, ...branchReserved, ...stationGround];
   buildings.push(...dockPlan.buildings, ...branchBuildings, ...mineralBuildings);
+  // On some seeds the branch's terminus is a fishing port, if the coast can lie off its far side clear of everything.
+  const fishing = fishingHarbour(seed, branches[0], centreline, minerals, docks);
+  if (fishing) {
+    reserved.push(...fishing.reserved);
+    buildings.push(...fishing.buildings);
+  }
   const f = { x: Math.cos(origin.heading), z: Math.sin(origin.heading) };
   const r = rightOf(origin.heading);
   for (let x = t.headhouse.x0 - 6; x <= t.shed.x1; x += 8) {
@@ -912,6 +921,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     busy.push([near.chainage - 90, near.chainage + 90]);
   }
   const terrain = new Terrain(planHills(busy, plan.length, mulberry32(seed ^ 0x51ab)), frame, country);
+  if (fishing) terrain.setSea(fishing.harbour.water);
   terrain.addCuts(cuts);
   for (const k of knolls) terrain.addKnoll(k);
   for (const c of worksCuts) terrain.addDetail(c);
@@ -1008,6 +1018,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     waterColumns,
     waterTower,
     docks,
+    ...(fishing ? { harbour: fishing.harbour } : {}),
     reserved,
     yards: networkYards,
     junctions,
@@ -1024,6 +1035,47 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     towns: plan.towns,
     country: plan.country,
   };
+}
+
+// ---- The fishing harbour -------------------------------------------------------
+
+/** A fishing harbour's chance, on a seed where the coast can be laid out at all. */
+const FISHING_CHANCE = 0.5;
+
+/**
+ * The fishing harbour at the branch's end, if the seed has one: the sea off
+ * the terminus's far side from the main line (or failing that, the other),
+ * clear of the main line, the branch's own route, the mineral branches and
+ * their works, and the river.
+ */
+function fishingHarbour(seed: number, branch: NetworkBranch | undefined, main: Network['centreline'], minerals: NetworkMineral[], docks: Docks): ReturnType<typeof planHarbour> | null {
+  const rng = mulberry32((seed ^ 0xf15c0a) >>> 0);
+  if (!branch || rng() >= FISHING_CHANCE) return null;
+  const end = branch.terminus.from - BRANCH_TERMINUS.platformFrom;
+  // The route's end: back from the platforms' start along the terminus's straight.
+  const p0 = branch.terminus.path[0]!;
+  const origin = { x: p0.x - Math.cos(p0.heading) * BRANCH_TERMINUS.platformFrom, z: p0.z - Math.sin(p0.heading) * BRANCH_TERMINUS.platformFrom, heading: p0.heading };
+  const route = branch.centreline.filter((p) => p.chainage < end - 20);
+  const nearMain = (side: 1 | -1) => {
+    const p = { x: origin.x - Math.sin(origin.heading) * side * 500, z: origin.z + Math.cos(origin.heading) * side * 500 };
+    return Math.min(...main.map((q) => Math.hypot(q.x - p.x, q.z - p.z)));
+  };
+  const sides: Array<1 | -1> = nearMain(1) > nearMain(-1) ? [1, -1] : [-1, 1];
+  const every = <T>(xs: T[], n: number) => xs.filter((_, i) => i % n === 0);
+  for (const side of sides) {
+    const plan = planHarbour({ name: branch.name, origin: { ...origin, y: 0 }, side, rng });
+    const water = plan.harbour.water;
+    const clear = (pts: Vec2[], by: number) => pts.every((p) => signedDistance(p, water) > by);
+    if (!clear(every(main, 4), 500)) continue;
+    if (!clear(every(route, 2), 40)) continue;
+    if (!clear(minerals.flatMap((m) => [...every(m.centreline, 4), m.works]), 200)) continue;
+    if (!clear(every(docks.water, 2), 200)) continue;
+    // The cottages that would stand on the branch, left out.
+    const railway = [...every(route, 2), ...minerals.flatMap((m) => every(m.centreline, 2))];
+    plan.buildings = plan.buildings.filter((b) => railway.every((p) => Math.hypot(p.x - b.x, p.z - b.z) > 22 + Math.max(b.length, b.depth) / 2));
+    return plan;
+  }
+  return null;
 }
 
 // ---- Mineral branches ---------------------------------------------------------

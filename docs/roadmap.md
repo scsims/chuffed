@@ -929,6 +929,33 @@ Each seed picks what each town is, rather than every one being alike:
     a clock tower. Its ground is kept clear of the town.
   - The expresses call there, Down and Up, and nowhere else between the
     terminus and the east. The express turn says so.
+- *13c done:* the fishing harbour (`Network.harbour`, harbour.ts).
+  - On about half the seeds, the branch runs out to a fishing port on the
+    coast, if the sea can lie off the terminus's far side. It must stay
+    500 m off the main line, 200 m off the river and the mineral branches
+    and their works, and clear of the branch's own route. That's 7 of
+    seeds 1–14; not 1930 or 42.
+  - The terminus stands on the fish quay. Along the quay are the ice works
+    with its stack, the long fish market, four kipper houses louvred
+    along the ridge, and the pub, all on setts with bollards and lamps.
+  - The harbour lies before the quay between two stone piers with a light
+    on each head, its drifters moored bows out along the quay. The open
+    sea runs out beyond into the fog, behind a sea wall that falls back
+    either way along the coast. Fishermen's cottages and a chapel stand
+    up from it.
+  - The land falls to the shore, with no hill, field or wall out on the
+    sea, and the towns keep off it.
+  - The fish train takes eight loaded fish vans and a brake van straight
+    up to the city every evening, from 19.30 in the first clear path.
+    The empties come back in the morning behind the same engine, a Black
+    Five. Each van is loaded as its own train is, though the turn keeps
+    the same vans.
+  - The city's river docks remain the line's port for every seed. Their
+    imports and exports by rail are still to come.
+  - A goods that refuges at two yards running now gets the second yard's
+    pilot sent out of its headshunt ten minutes ahead, while it still
+    stands inside the first. Before, the pilot was only told as it left,
+    and the goods stood on the main waiting for him.
 
 ## Step 14 (W): Bridges over water
 

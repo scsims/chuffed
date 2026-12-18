@@ -78,7 +78,9 @@ export function planDiagrams(trains: TimetabledTrain[], network: Network): Diagr
     }
     d.trains.push(t.id);
     // A goods's (or a mineral trip's) wagons are its own: only the engine is the diagram's.
-    const set = t.kind === 'goods' || t.kind === 'mineral' ? t.formation.filter((c) => !engineEnd(c)) : [...d.set].reverse();
+    // (Loaded as this train is, though: the fish vans go back empty.)
+    const own = new Map(t.formation.map((c) => [c.label, c.load]));
+    const set = t.kind === 'goods' || t.kind === 'mineral' ? t.formation.filter((c) => !engineEnd(c)) : [...d.set].reverse().map((c) => (own.get(c.label) !== undefined ? { ...c, load: own.get(c.label)! } : c));
     t.formation = [...set, ...engineAtFront(d.spec, d.engine)];
     d.free = { at: endOf(t), from: freeAfter(t) };
   }
