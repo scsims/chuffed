@@ -56,6 +56,11 @@ function stationFront(network: Network, station: Network['places'][number]): (Ve
  */
 export function townOptions(network: Network, seed: number, rail: Vec2[]): CityOptions[] {
   const open = network.terrain.ground();
+  // The branches' running lines, which the canals pass under.
+  const through = network.track.segments
+    .filter((s) => s.name === 'Branch Down' || s.name === 'Branch Up')
+    .flatMap((s) => Array.from({ length: Math.ceil(s.length / 5) + 1 }, (_, i) => network.track.poseAt({ seg: s.id, s: Math.min(s.length, i * 5), dir: 1 })))
+    .map((p) => ({ x: p.x, z: p.z }));
   return network.towns.map((t, k) => {
     // The first town reaches back past the terminus, so it stands in the streets, its centre before it.
     const from = k === 0 ? -BEHIND_TERMINUS : t.c0 - TOWN_REACH;
@@ -74,6 +79,7 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
     return {
       seed: k === 0 ? seed : (seed ^ Math.imul(k, 0x9e3779b1)) >>> 0,
       rail: rail.filter(inside),
+      through: through.filter(inside),
       line: network.centreline,
       bounds,
       // Nobody builds on the hills, nor out on the sea.

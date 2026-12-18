@@ -59,7 +59,11 @@ function along(b: Bridge, top: (x: number) => number, y: number, from = -b.lengt
 type Arch = [number, number, number, number];
 
 function arches(b: Bridge, top: (x: number) => number): Arch[] {
-  if (b.kind === 'humpback') return [[0, b.span / 2, 0, 2.3]];
+  // Over a canal in its cutting: springing from the towpaths, the arch high enough to walk a horse under.
+  if (b.kind === 'humpback') {
+    const springing = Math.min(0, b.waterLevel + 0.6);
+    return [[0, b.span / 2, springing, 2.3 - springing]];
+  }
   if (b.kind === 'girder') return [];
   const n = 5;
   const pier = 3.5;
@@ -132,7 +136,7 @@ export function createBridges(bridges: readonly Bridge[]): THREE.Group {
     g.rotation.y = -b.angle;
     const top = deckProfile(b);
     const L = b.length / 2;
-    const foot = b.kind === 'humpback' ? -0.3 : b.waterLevel - 2;
+    const foot = b.kind === 'humpback' ? Math.min(-0.3, b.waterLevel - 1) : b.waterLevel - 2;
     const stone: THREE.BufferGeometry[] = [];
     const iron: THREE.BufferGeometry[] = [];
     if (b.kind === 'girder') {

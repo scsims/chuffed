@@ -75,7 +75,7 @@ import { CountryStreamer } from './render/countryMesh';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { CrossingKeepers, Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, mineralSidingsSpec, worksPilotSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
+import { CANAL, canalOutline, CrossingKeepers, Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, mineralSidingsSpec, worksPilotSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -95,6 +95,7 @@ import { createDocksMesh } from './render/dockMesh';
 import { createWater } from './render/waterMesh';
 import { createHarbourMesh } from './render/harbourMesh';
 import { createRiverBridge } from './render/riverBridgeMesh';
+import { createCanalFeatures } from './render/canalMesh';
 import { Cab } from './render/cab';
 import { CabCamera, CabInput, type ViewMode } from './render/cabView';
 
@@ -473,7 +474,6 @@ for (const y of network.yards) {
 // The river and the docks, let down into the ground.
 // And the sea off the fishing harbour, with its piers and boats.
 const waters = [network.docks, ...(network.harbour ? [network.harbour] : [])];
-world.cutGround(waters.map((w) => w.water));
 const water = createWater(waters);
 world.scene.add(freeze(water.group), freeze(createDocksMesh(network.docks, seed)));
 if (network.harbour) world.scene.add(freeze(createHarbourMesh(network.harbour, seed)));
@@ -571,6 +571,10 @@ world.scene.add(couplingViews.group);
 await stage(0.42, 'Raising the towns…');
 const city = generateTowns(network, seed, [...sampleTrack(track), ...network.reserved]);
 network.terrain.setCanals(city.canals.map((c) => c.path));
+// The canals, down in their cuttings, let into the ground with the river, docks and sea.
+const canalWater = createWater(city.canals.map((c) => ({ water: canalOutline(c), waterLevel: CANAL.level })));
+world.cutGround([...waters.map((w) => w.water), ...city.canals.map(canalOutline)]);
+world.scene.add(freeze(canalWater.group), freeze(createCanalFeatures(city.canals)));
 const groundAt = (x: number, z: number) => network.terrain.heightAt(x, z);
 const countryside = new Countryside(network.terrain, seed ^ 0xf1e1d);
 const terrainMesh = createTerrain(network.terrain, countryside);
@@ -1354,6 +1358,7 @@ world.renderer.setAnimationLoop(() => {
   const working = clock > 6 && clock < 20 ? 1 : clock > 5 && clock < 22 ? 0.6 : 0.25;
   sound.ambience(dt, places, working * (rainfall > 0.5 ? 0.7 : 1));
   water.update(dt);
+  canalWater.update(dt);
 
   const near = cabCamera.inCab || world.camera.position.distanceTo(locoRoot.position) < CAB_DETAIL_RANGE;
   cabDetail.visible = cab.tenderGroup.visible = near;

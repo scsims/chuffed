@@ -993,6 +993,23 @@ Each seed picks what each town is, rather than every one being alike:
     no field on it.
   - The mineral branches keep clear of its course, and of the climb to
     the bridge. The lineside fence stops at each bank.
+- *14b done:* canal bridges (`Canal.underRail`, `Canal.boats`, `CANAL`,
+  canalMesh.ts).
+  - The towns' canals lie in a cutting with stone walls, the water 4.2 m
+    below the streets, and a towpath along each side at the foot of the
+    walls. The water is let into the ground with the river's and the
+    docks'.
+  - A branch crossing a canal's course no longer cuts it short. The canal
+    bends to cross the line square, and the branch carries over it on
+    riveted plate girders, wall to wall. There's room for a laden boat
+    under the girders, and for a horse on the towpath. The canal still
+    ends short of yards and stations, as at a wharf.
+  - The humpback road bridges spring their arches from the towpaths.
+  - Narrow boats tie up along the towpath here and there, in pairs or
+    abreast, and now and then one is under way. Each has a tarred hull,
+    its cabin aft in its owner's colours, and its hold either sheeted over
+    when laden or riding high when empty. They are kept clear of the
+    bridges and the bends.
 
 ## Step 15 (W + T): A much larger network, out into the hills
 

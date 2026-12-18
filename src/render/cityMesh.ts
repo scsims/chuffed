@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import type { Allotments, Building, City, Material, Park, Vec2 } from '../world';
+import { CANAL, type Allotments, type Building, type City, type Material, type Park, type Vec2 } from '../world';
 import { signAtlas, signUV } from './signs';
 import { createLamps, GASLIGHT, glowAtNight, windowGlow, type Lamp } from './lighting';
 import { normalMap } from './surfaceDetail';
@@ -1236,29 +1236,32 @@ function addGasholder(b: (k: Key) => MeshBuilder, g: { x: number; z: number; rad
 }
 
 function addCanal(b: (k: Key) => MeshBuilder, path: Vec2[], width: number): void {
-  const water = b('water');
   const tow = b('towpath');
-  const ribbon = (m: MeshBuilder, from: number, to: number, y: number, tint: number) => {
-    for (let i = 0; i < path.length - 1; i++) {
-      const p = path[i]!;
-      const q = path[i + 1]!;
-      const dx = q.x - p.x;
-      const dz = q.z - p.z;
-      const len = Math.hypot(dx, dz);
-      // Right of the direction of travel: (-dz, dx)/len.
-      const rx = -dz / len;
-      const rz = dx / len;
-      m.quad(
-        [p.x + rx * to, y, p.z + rz * to],
-        [q.x + rx * to, y, q.z + rz * to],
-        [q.x + rx * from, y, q.z + rz * from],
-        [p.x + rx * from, y, p.z + rz * from],
-        [0, 0, 1, 1],
-        tint,
-      );
+  // Right of the way along at each point, mitred between its two lengths: (-dz, dx).
+  const right = path.map((_, i) => {
+    const a = path[Math.max(0, i - 1)]!;
+    const c = path[Math.min(path.length - 1, i + 1)]!;
+    const len = Math.hypot(c.x - a.x, c.z - a.z) || 1;
+    return { x: -(c.z - a.z) / len, z: (c.x - a.x) / len };
+  });
+  const at = (i: number, t: number, y: number): V3 => [path[i]!.x + right[i]!.x * t, y, path[i]!.z + right[i]!.z * t];
+  // The water's let into the ground with the docks' (its walls with it): here, the towpaths down at the foot of the
+  // walls, and their stone edges down into the water.
+  const top = CANAL.level + CANAL.towpathAbove;
+  const lo = CANAL.level - 1;
+  for (let i = 0; i < path.length - 1; i++) {
+    for (const [from, to] of [
+      [width / 2, width / 2 + CANAL.towpath],
+      [-width / 2 - CANAL.towpath, -width / 2],
+    ] as const) {
+      tow.quad(at(i, to, top), at(i + 1, to, top), at(i + 1, from, top), at(i, from, top), [0, 0, 1, 1], 1);
     }
-  };
-  ribbon(water, -width / 2, width / 2, 0.03, 1);
-  ribbon(tow, width / 2, width / 2 + 4, 0.1, 1);
-  ribbon(tow, -width / 2 - 4, -width / 2, 0.1, 1);
+    for (const side of [-1, 1]) {
+      const t = (side * width) / 2;
+      const quad: [V3, V3, V3, V3] = [at(i, t, lo), at(i + 1, t, lo), at(i + 1, t, top), at(i, t, top)];
+      // (Both faces: seen from the water, and from the far towpath.)
+      tow.quad(...quad, [0, 0, 1, 1], 0.7);
+      tow.quad(quad[1], quad[0], quad[3], quad[2], [0, 0, 1, 1], 0.7);
+    }
+  }
 }

@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest';
+import { CANAL, canalOutline, generateCity, generateNetwork, sampleTrack, townOptions, type Vec2 } from '../../src/world';
+
+/** How far a point is from a polyline. */
+function fromPath(p: Vec2, path: Vec2[]): number {
+  let best = Infinity;
+  for (let i = 0; i < path.length - 1; i++) {
+    const a = path[i]!;
+    const b = path[i + 1]!;
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz)));
+    best = Math.min(best, Math.hypot(p.x - a.x - dx * t, p.z - a.z - dz * t));
+  }
+  return best;
+}
+
+describe('the canal', () => {
+  const seeds = [1930, 1, 42];
+  const towns = seeds.map((seed) => {
+    const network = generateNetwork(seed);
+    const rail = [...sampleTrack(network.track), ...network.reserved];
+    return { seed, network, city: generateCity(townOptions(network, seed, rail)[0]!) };
+  });
+
+  it('passes under the branch in its cutting, with room for a boat and a horse on the towpath', () => {
+    for (const { network, city } of towns) {
+      const canal = city.canals[0]!;
+      expect(canal.underRail.length).toBeGreaterThanOrEqual(1);
+      for (const b of canal.underRail) {
+        // Carried on both sides of the bridge, not ended at it.
+        const i = canal.path.reduce((k, p, j) => (Math.hypot(p.x - b.x, p.z - b.z) < Math.hypot(canal.path[k]!.x - b.x, canal.path[k]!.z - b.z) ? j : k), 0);
+        expect(i).toBeGreaterThan(5);
+        expect(i).toBeLessThan(canal.path.length - 6);
+        // The rails there, and the room beneath the girders.
+        const poses = network.track.segments
+          .filter((s) => s.name === 'Branch Down' || s.name === 'Branch Up')
+          .flatMap((s) => Array.from({ length: Math.ceil(s.length / 2) + 1 }, (_, k) => network.track.poseAt({ seg: s.id, s: Math.min(s.length, k * 2), dir: 1 })))
+          .filter((p) => Math.hypot(p.x - b.x, p.z - b.z) < b.length / 2);
+        expect(poses.length).toBeGreaterThan(0);
+        for (const p of poses) {
+          const under = p.y - CANAL.railDeck;
+          expect(under - CANAL.level).toBeGreaterThanOrEqual(3);
+          expect(under - (CANAL.level + CANAL.towpathAbove)).toBeGreaterThanOrEqual(2.5);
+          // Spanning the whole cutting, both lines on it.
+          const across = Math.abs(-(p.x - b.x) * Math.sin(b.angle) + (p.z - b.z) * Math.cos(b.angle));
+          expect(across).toBeLessThan(b.width / 2);
+        }
+        // Wherever the tracks are, the cutting's walls are within the bridge's length: its abutments stand behind them.
+        const u = { x: Math.cos(b.angle), z: Math.sin(b.angle) };
+        // (Every metre of the walls, about the crossing.)
+        const walls = canalOutline(canal);
+        for (let k = 0; k < walls.length; k++) {
+          const w0 = walls[k]!;
+          const w1 = walls[(k + 1) % walls.length]!;
+          const n = Math.max(1, Math.ceil(Math.hypot(w1.x - w0.x, w1.z - w0.z)));
+          for (let m = 0; m <= n; m++) {
+            const dx = w0.x + ((w1.x - w0.x) * m) / n - b.x;
+            const dz = w0.z + ((w1.z - w0.z) * m) / n - b.z;
+            const along = Math.abs(dx * u.x + dz * u.z);
+            if (Math.abs(-dx * u.z + dz * u.x) < b.width / 2 && along < 50) expect(along).toBeLessThan(b.length / 2);
+          }
+        }
+      }
+      // The road bridges' arches spring from its towpaths.
+      for (const b of city.bridges.filter((x) => x.kind === 'humpback')) expect(b.waterLevel).toBe(CANAL.level);
+    }
+  });
+
+  it('has narrow boats on the water, tied up clear of the bridges and of each other', () => {
+    for (const { city } of towns) {
+      const canal = city.canals[0]!;
+      expect(canal.boats.length).toBeGreaterThan(3);
+      const bridges: Vec2[] = [...city.bridges, ...canal.underRail];
+      for (const b of canal.boats) {
+        const f = { x: Math.cos(b.angle), z: Math.sin(b.angle) };
+        const r = { x: -f.z, z: f.x };
+        for (const [u, v] of [
+          [b.length / 2, 1.05],
+          [b.length / 2, -1.05],
+          [-b.length / 2, 1.05],
+          [-b.length / 2, -1.05],
+        ] as const) {
+          const corner = { x: b.x + f.x * u + r.x * v, z: b.z + f.z * u + r.z * v };
+          expect(fromPath(corner, canal.path)).toBeLessThan(canal.width / 2 + 0.5);
+        }
+        for (const q of bridges) expect(Math.hypot(q.x - b.x, q.z - b.z)).toBeGreaterThan(30);
+      }
+      // No two in the same water: abreast a beam apart at least, or nose to tail.
+      for (let i = 0; i < canal.boats.length; i++) {
+        for (let j = i + 1; j < canal.boats.length; j++) {
+          const a = canal.boats[i]!;
+          const b = canal.boats[j]!;
+          const f = { x: Math.cos(a.angle), z: Math.sin(a.angle) };
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const along = Math.abs(dx * f.x + dz * f.z);
+          const across = Math.abs(-dx * f.z + dz * f.x);
+          expect(along > a.length || across > 2.1).toBe(true);
+        }
+      }
+    }
+  });
+}, 300_000);

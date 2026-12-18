@@ -228,6 +228,61 @@ export interface Canal {
   path: Vec2[];
   /** Water width, m; a towpath runs along each side. */
   width: number;
+  /** Where a branch railway crosses it, on a girder bridge with the towpaths under. */
+  underRail: CanalRailBridge[];
+  /** The narrow boats on it: tied up along the towpath, or under way down the middle. */
+  boats: NarrowBoat[];
+}
+
+/** A railway's bridge over the canal: at x, z, the rails running along `angle`, `length` along them and `width` across. */
+export interface CanalRailBridge extends Vec2 {
+  angle: number;
+  length: number;
+  width: number;
+}
+
+export interface NarrowBoat extends Vec2 {
+  angle: number;
+  length: number;
+  /** Its owner's colours, by index into the renderer's paints. */
+  livery: number;
+  /** Laden down to her gunwales, or riding high and empty. */
+  loaded: boolean;
+}
+
+/**
+ * The canal's cutting: the water let down below the streets, so the
+ * railways and roads cross it on bridges with room for a boat beneath, and
+ * a towpath along each side at the foot of the walls.
+ */
+export const CANAL = {
+  /** The water, m below the streets. */
+  level: -4.2,
+  /** The towpaths: their width, and how far they stand above the water, m. */
+  towpath: 3,
+  towpathAbove: 0.6,
+  /** A railway's bridge over it: from the rails down to the girders' bottom flanges, m. */
+  railDeck: 1.0,
+};
+
+/** The canal's cutting, wall to wall: its outline, anticlockwise, for letting it into the ground. */
+export function canalOutline(canal: Canal): Vec2[] {
+  const half = canal.width / 2 + CANAL.towpath;
+  const left: Vec2[] = [];
+  const right: Vec2[] = [];
+  const path = canal.path;
+  for (let i = 0; i < path.length; i++) {
+    const a = path[Math.max(0, i - 1)]!;
+    const b = path[Math.min(path.length - 1, i + 1)]!;
+    const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    // Right of the way along: (-dz, dx).
+    const rx = -(b.z - a.z) / len;
+    const rz = (b.x - a.x) / len;
+    const p = path[i]!;
+    right.push({ x: p.x + rx * half, z: p.z + rz * half });
+    left.push({ x: p.x - rx * half, z: p.z - rz * half });
+  }
+  return [...right, ...left.reverse()];
 }
 
 export interface Bounds {
@@ -277,6 +332,8 @@ export interface CityOptions {
   suburbs?: Vec2[];
   /** What the town is: it sets the mix of its districts and what its works are. Left out, a city. */
   kind?: TownKind;
+  /** Points along the running lines (every few metres) the canal may pass under, on a bridge: the branches. */
+  through?: Vec2[];
 }
 
 /** Nothing built closer than this to a track centre line, m. */
@@ -365,7 +422,7 @@ export function planTown(options: CityOptions): TownPlan {
   for (const p of options.open ?? []) open.add(p.x, p.z);
 
   const line = options.line && options.line.length > 1 ? options.line : null;
-  const canal = clearOfRail(layCanal(rng, bounds, line), rail);
+  const canal = clearOfRail(layCanal(rng, bounds, line), options.rail, options.through ?? []);
   const canalField = new PointField(20);
   for (let i = 0; i < canal.path.length - 1; i++) {
     const a = canal.path[i]!;
@@ -383,10 +440,11 @@ export function planTown(options: CityOptions): TownPlan {
     const b = canal.path[i + 1]!;
     const p = canal.path[i]!;
     if (!inBounds(p, bounds) || rail.near(p.x, p.z, 45)) continue;
-    const bridge: Bridge = { kind: 'humpback', x: p.x, z: p.z, angle: Math.atan2(b.z - a.z, b.x - a.x) + Math.PI / 2, length: CANAL_WIDTH + 26, width: 7, waterLevel: 0, span: CANAL_WIDTH + 8 };
+    const bridge: Bridge = { kind: 'humpback', x: p.x, z: p.z, angle: Math.atan2(b.z - a.z, b.x - a.x) + Math.PI / 2, length: CANAL_WIDTH + 26, width: 7, waterLevel: CANAL.level, span: CANAL_WIDTH + 2 * CANAL.towpath };
     bridges.push(bridge);
     for (const q of bridgeClearance(bridge, 6, 6)) bridgeField.add(q.x, q.z);
   }
+  canal.boats = mooredBoats(mulberry32((options.seed ^ 0xb0a7) >>> 0), canal, [...bridges, ...canal.underRail]);
 
   const town = options.kind ?? 'city';
   const districts = placeDistricts(options.seed, rng, bounds, rail, canalField, line, canal, options.station, options.suburbs ?? [], town);
@@ -605,7 +663,7 @@ export function generateCityTile(plan: TownPlan, tx: number, tz: number): CityTi
     if (f.x < x0 || f.x >= x0 + CITY_TILE || f.z < z0 || f.z >= z0 + CITY_TILE) continue;
     const rng = streamFor(plan.seed, f.id);
     const pts = samplePoints(f);
-    const clear = Math.min(...pts.map((p) => Math.min(rail.distance(p.x, p.z, 60) - 4.5, canalField.distance(p.x, p.z, 60) - CANAL_WIDTH / 2 - 1.5)));
+    const clear = Math.min(...pts.map((p) => Math.min(rail.distance(p.x, p.z, 60) - 4.5, canalField.distance(p.x, p.z, 60) - CANAL_WIDTH / 2 - CANAL.towpath - 0.5)));
     const street = STYLES[districts[f.district]!.kind].street;
     city.blocks.push({ corners: blockCorners(f), district: f.district, road: Math.max(0, Math.min(street / 2 + 0.5, clear)) });
     const d = districts[f.district]!;
@@ -747,25 +805,185 @@ function layCanal(rng: Rng, b: Bounds, line: Vec2[] | null): Canal {
     const railZ = line ? zAlong(line, x) : 0;
     path.push({ x, z: railZ + base + 50 * Math.sin(x / 260 + p1) + 22 * Math.sin(x / 97 + p2) });
   }
-  return { path, width: CANAL_WIDTH };
+  return { path, width: CANAL_WIDTH, underRail: [], boats: [] };
 }
 
 /**
- * The canal keeps beside the main line, but a branch going off across its
- * course would cross it on the level: there, it ends short of the rails, as
- * at a wharf. The longest stretch clear of the railway is kept.
+ * The canal keeps beside the main line. A branch going off across its
+ * course crosses it on a bridge, the canal down in its cutting beneath; but
+ * where it would run into a yard or a station, it ends short, as at a
+ * wharf. The longest stretch clear of those is kept.
  */
-function clearOfRail(canal: Canal, rail: PointField): Canal {
+function clearOfRail(canal: Canal, rail: Vec2[], through: Vec2[]): Canal {
+  const lines = new PointField(20);
+  for (const p of through) lines.add(p.x, p.z);
+  const others = new PointField(20);
+  for (const p of rail) if (lines.distance(p.x, p.z, 4) > 3) others.add(p.x, p.z);
+  const blocked = (p: Vec2) => others.near(p.x, p.z, RAIL_CLEARANCE + canal.width);
   const runs: Vec2[][] = [[]];
   for (const p of canal.path) {
-    if (rail.near(p.x, p.z, RAIL_CLEARANCE + canal.width)) {
+    if (blocked(p)) {
       if (runs.at(-1)!.length > 0) runs.push([]);
     } else {
       runs.at(-1)!.push(p);
     }
   }
   const longest = runs.reduce((a, b) => (b.length > a.length ? b : a));
-  return longest.length === canal.path.length ? canal : { ...canal, path: longest };
+  let path = longest.length === canal.path.length ? canal.path : longest;
+  // Square across each line, as the engineers bent it: a long skew bridge was dear. (Unless that brings it up against
+  // a yard.)
+  for (const i of crossings(path, lines).reverse()) {
+    const axis = railAxis(path[i]!, through);
+    if (!axis) continue;
+    const bent = squareAcross(path, i, axis);
+    if (!bent.some(blocked)) path = bent;
+  }
+  return { ...canal, path, underRail: crossings(path, lines).flatMap((i) => railBridge(path, i, canal.width, through)) };
+}
+
+/** Where the canal crosses the running lines: the nearest point of its course to them at each. */
+function crossings(path: Vec2[], lines: PointField): number[] {
+  const out: number[] = [];
+  let best: { i: number; d: number } | null = null;
+  path.forEach((p, i) => {
+    const d = lines.distance(p.x, p.z, 40);
+    if (d < 12) {
+      if (!best || d < best.d) best = { i, d };
+    } else if (best) {
+      out.push(best.i);
+      best = null;
+    }
+  });
+  if (best) out.push((best as { i: number }).i);
+  return out;
+}
+
+/** The rails' way about a point: the long axis of the running lines' points near it, and where it passes the point. */
+function railAxis(p: Vec2, through: Vec2[]): { angle: number; u: Vec2; c: Vec2; near: Vec2[] } | null {
+  const near = through.filter((q) => Math.hypot(q.x - p.x, q.z - p.z) < 30);
+  if (near.length < 4) return null;
+  const mx = near.reduce((a, q) => a + q.x, 0) / near.length;
+  const mz = near.reduce((a, q) => a + q.z, 0) / near.length;
+  let sxx = 0;
+  let sxz = 0;
+  let szz = 0;
+  for (const q of near) {
+    sxx += (q.x - mx) ** 2;
+    sxz += (q.x - mx) * (q.z - mz);
+    szz += (q.z - mz) ** 2;
+  }
+  const angle = 0.5 * Math.atan2(2 * sxz, sxx - szz);
+  const u = { x: Math.cos(angle), z: Math.sin(angle) };
+  const t = (p.x - mx) * u.x + (p.z - mz) * u.z;
+  return { angle, u, c: { x: mx + u.x * t, z: mz + u.z * t }, near };
+}
+
+/** The canal's course bent to cross the rails square at their axis: easing off its way and back on again either side. */
+function squareAcross(path: Vec2[], i: number, axis: { u: Vec2; c: Vec2 }): Vec2[] {
+  const W = 6;
+  const a = Math.max(0, i - W);
+  const b = Math.min(path.length - 1, i + W);
+  if (b - a < 4) return path;
+  const pa = path[a]!;
+  const pb = path[b]!;
+  // Across the rails, the way the canal goes.
+  let n = { x: -axis.u.z, z: axis.u.x };
+  if (n.x * (pb.x - pa.x) + n.z * (pb.z - pa.z) < 0) n = { x: -n.x, z: -n.z };
+  const dir = (k: number) => {
+    const p = path[Math.max(0, k - 1)]!;
+    const q = path[Math.min(path.length - 1, k + 1)]!;
+    const len = Math.hypot(q.x - p.x, q.z - p.z) || 1;
+    return { x: (q.x - p.x) / len, z: (q.z - p.z) / len };
+  };
+  const hermite = (p0: Vec2, t0: Vec2, p1: Vec2, t1: Vec2, steps: number): Vec2[] => {
+    const k = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+    return Array.from({ length: steps }, (_, j) => {
+      const t = j / steps;
+      const h00 = 2 * t ** 3 - 3 * t ** 2 + 1;
+      const h10 = t ** 3 - 2 * t ** 2 + t;
+      const h01 = -2 * t ** 3 + 3 * t ** 2;
+      const h11 = t ** 3 - t ** 2;
+      return { x: h00 * p0.x + h10 * k * t0.x + h01 * p1.x + h11 * k * t1.x, z: h00 * p0.z + h10 * k * t0.z + h01 * p1.z + h11 * k * t1.z };
+    });
+  };
+  const first = hermite(pa, dir(a), axis.c, n, 2 * (i - a));
+  const second = hermite(axis.c, n, pb, dir(b), 2 * (b - i));
+  return [...path.slice(0, a), ...first, ...second, ...path.slice(b)];
+}
+
+/** The bridge where the running lines cross the canal at a point of its course: square to the rails, over the water and both towpaths. */
+function railBridge(path: Vec2[], i: number, width: number, through: Vec2[]): CanalRailBridge[] {
+  const p = path[i]!;
+  const axis = railAxis(p, through);
+  if (!axis) return [];
+  const { u, near, angle } = axis;
+  // Across: out over every track there, and a little more.
+  const across = near.map((q) => -(q.x - p.x) * u.z + (q.z - p.z) * u.x);
+  const lo = Math.min(...across);
+  const hi = Math.max(...across);
+  const mid = (lo + hi) / 2;
+  const c = { x: p.x - u.z * mid, z: p.z + u.x * mid };
+  const span = hi - lo + 4;
+  // Along: from wall to wall of the cutting under the tracks, wherever they meet it, and the abutments behind.
+  let reach = 0;
+  const walls = canalOutline({ path: path.slice(Math.max(0, i - 12), i + 13), width, underRail: [], boats: [] });
+  for (let k = 0; k < walls.length; k++) {
+    const w0 = walls[k]!;
+    const w1 = walls[(k + 1) % walls.length]!;
+    const n = Math.max(1, Math.ceil(Math.hypot(w1.x - w0.x, w1.z - w0.z)));
+    for (let m = 0; m <= n; m++) {
+      const dx = w0.x + ((w1.x - w0.x) * m) / n - c.x;
+      const dz = w0.z + ((w1.z - w0.z) * m) / n - c.z;
+      if (Math.abs(-dx * u.z + dz * u.x) <= span / 2 + 0.5 && Math.abs(dx * u.x + dz * u.z) < 50) reach = Math.max(reach, Math.abs(dx * u.x + dz * u.z));
+    }
+  }
+  return [{ ...c, angle, length: 2 * reach + 3, width: span }];
+}
+
+/** The boats: a pair or a few tied up along the towpath here and there, now and then one under way, clear of the bridges. */
+function mooredBoats(rng: Rng, canal: Canal, bridges: Vec2[]): NarrowBoat[] {
+  const out: NarrowBoat[] = [];
+  const path = canal.path;
+  const LENGTH = 21;
+  const BEAM = 2.1;
+  // Along the canal by distance: each length's start.
+  const starts = [0];
+  for (let i = 1; i < path.length; i++) starts.push(starts[i - 1]! + Math.hypot(path[i]!.x - path[i - 1]!.x, path[i]!.z - path[i - 1]!.z));
+  const total = starts.at(-1)!;
+  const at = (d: number) => {
+    let i = 1;
+    while (i < path.length - 1 && starts[i]! < d) i++;
+    const a = path[i - 1]!;
+    const b = path[i]!;
+    const t = Math.max(0, Math.min(1, (d - starts[i - 1]!) / (starts[i]! - starts[i - 1]! || 1)));
+    return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, angle: Math.atan2(b.z - a.z, b.x - a.x) };
+  };
+  // A boat lies straight: on a bend, its ends would ride up on the towpath. Only where it keeps to the water.
+  const fits = (x: number, z: number, angle: number) => {
+    const f = { x: Math.cos(angle), z: Math.sin(angle) };
+    return [-1, 1].every((u) =>
+      [-1, 1].every((v) => {
+        const p = { x: x + f.x * u * (LENGTH / 2) - f.z * v * (BEAM / 2), z: z + f.z * u * (LENGTH / 2) + f.x * v * (BEAM / 2) };
+        return Math.min(...path.map((q) => Math.hypot(q.x - p.x, q.z - p.z))) < canal.width / 2 - 0.3;
+      }),
+    );
+  };
+  for (let d = range(rng, 60, 200); d < total - 60; d += range(rng, 150, 420)) {
+    const underWay = rng() < 0.2;
+    const side = rng() < 0.5 ? -1 : 1;
+    const count = underWay ? 1 : 1 + Math.floor(rng() * 3);
+    // Tied up nose to tail, the third abreast of the first; under way, in the middle, either way.
+    for (let k = 0; k < count; k++) {
+      const c = at(d + (underWay || k === 2 ? 0 : k * (LENGTH + 1.5)));
+      if (bridges.some((q) => Math.hypot(q.x - c.x, q.z - c.z) < 50)) continue;
+      const off = underWay ? side * 1.6 : side * (canal.width / 2 - 1.3 - (k === 2 ? BEAM + 0.15 : 0));
+      const x = c.x - Math.sin(c.angle) * off;
+      const z = c.z + Math.cos(c.angle) * off;
+      if (!fits(x, z, c.angle)) continue;
+      out.push({ x, z, angle: c.angle + (rng() < 0.5 ? 0 : Math.PI), length: LENGTH, livery: Math.floor(rng() * 4), loaded: rng() < 0.55 });
+    }
+  }
+  return out;
 }
 
 /** The size of a cell of the grid the district centres are jittered from, m: fixed in the world, not fitted to the town. */
