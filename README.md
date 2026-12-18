@@ -198,7 +198,9 @@ quay.
   fireboxes, flared chimneys, domes and pop safety valves, dished smokebox
   doors on saddles, side tanks with rounded (or, on the 2-6-4T, sloped)
   fronts, bunkers with rounded corners and coal rails, valanced running
-  plates with steps, and cabs with curved roofs.
+  plates with steps, and cabs with curved roofs, placed and windowed from
+  side-on photographs: sliding windows on Stanier's engines, whose tenders
+  share the cab's profile, and sides cut away on Fowler's.
   Streets (`cityMesh.ts`) are granite setts between flagged pavements with
   kerbs, both textured in world metres so neighbouring blocks' roads meet
   without a seam; the setts stop short of the ballast and the canal.

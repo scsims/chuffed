@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { PSI, type Vehicle } from '../sim';
-import { JINTY_CAB, footplateOf, tenderFrontOf, type CabSpec } from './vehicleMesh';
+import { JINTY_CAB, cabSide, footplateOf, tenderFrontOf, type CabSpec } from './vehicleMesh';
 import { backheadFinish, cabFloor, cabPaint, cabRoof, enclosed, fittingShade, worn, type BackheadBox } from './cabFinish';
 
 /**
@@ -864,29 +864,19 @@ function cabLining(c: CabSpec, backhead: BackheadBox, coalAt: number): THREE.Gro
   const length = c.front - c.back;
   const { x0, x1, y0, y1 } = c.opening;
   for (const side of [-1, 1]) {
-    const s = new THREE.Shape();
-    s.moveTo(0.04, c.floor);
-    s.lineTo(length - 0.04, c.floor);
-    s.lineTo(length - 0.04, c.eaves);
-    s.lineTo(0.04, c.eaves);
-    s.closePath();
-    const r = 0.18;
-    const hole = new THREE.Path();
-    hole.moveTo(x0, y0);
-    hole.lineTo(x0, y1 - r);
-    hole.quadraticCurveTo(x0, y1, x0 + r, y1);
-    hole.lineTo(x1 - r, y1);
-    hole.quadraticCurveTo(x1, y1, x1, y1 - r);
-    hole.lineTo(x1, y0);
-    hole.closePath();
-    s.holes.push(hole);
+    const s = cabSide(c, c.floor, 0.04);
     g.add(new THREE.Mesh(new THREE.ShapeGeometry(s, 8).translate(c.back, 0, side * inner), paint));
     // The opening's edge: the sheet's thickness, painted, between the lining and the outside.
+    const round = (o: CabSpec['opening']): Array<[number, number, number, number]> => [
+      [o.x0, o.y0, o.x0, o.y1],
+      [o.x1, o.y0, o.x1, o.y1],
+      [o.x0, o.y0, o.x1, o.y0],
+    ];
+    // A cut-away side has rounded corners and no back edge: its strips stop short of them.
     const edges = [
-      [x0, y0, x0, y1],
-      [x1, y0, x1, y1],
-      [x0, y0, x1, y0],
-    ] as const;
+      ...(c.cutaway ? ([[x1, y0 + 0.28, x1, y1 - 0.28], [0.04, y0, x1 - 0.28, y0]] as Array<[number, number, number, number]>) : round(c.opening)),
+      ...(c.window ? round(c.window) : []),
+    ];
     for (const [ax, ay, bx, by] of edges) {
       const w = Math.hypot(bx - ax, by - ay);
       // Built in place (the paint's patterns are in the engine's frame, read from the geometry).

@@ -14,11 +14,12 @@ type Place = { x: number; y: number; z: number };
 /**
  * Standing at your place, head up to the spectacle: level with the middle of
  * the lookout and in line with it, so the road ahead shows past the boiler,
- * far enough back from the backhead to work at it.
+ * far enough back from the backhead to work at it (at an open cab's back edge,
+ * where the footplate is short).
  */
-const standing = (c: CabSpec): Place => ({ x: Math.max(c.front - 1.45, c.back + 0.35), y: c.lookout.y + 0.01, z: c.lookout.z });
+const standing = (c: CabSpec): Place => ({ x: Math.max(c.front - 1.45, c.back + (c.openBack ? 0.08 : 0.35)), y: c.lookout.y + 0.01, z: c.lookout.z });
 /** Leaning out through the cab side opening, near its front edge, head clear of the sheet. */
-const leaning = (c: CabSpec): Place => ({ x: c.back + c.opening.x1 - 0.2, y: c.floor + 1.62, z: c.halfWidth + 0.52 });
+const leaning = (c: CabSpec): Place => ({ x: c.back + c.opening.x1 - 0.2, y: Math.min(c.floor + 1.62, c.opening.y1 - 0.2), z: c.halfWidth + 0.52 });
 const CAB_FOV = 68;
 
 export class CabCamera {
