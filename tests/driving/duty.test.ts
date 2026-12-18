@@ -19,7 +19,7 @@ describe('turns of duty', () => {
     const n = generateNetwork(seed);
     const duties = playerDuties(n, dayTimetable(n));
     // A Down and an Up stopper, the Down express, and the branch train, from the early afternoon.
-    expect(duties.filter((d) => !d.night).map((d) => d.id.replace(/\d+$/, ''))).toEqual(['pilot', 'DS', 'US', 'DE', 'DB', 'DG', 'MT', 'MT']);
+    expect(duties.filter((d) => !d.night).map((d) => d.id.replace(/\d+$/, ''))).toEqual(['pilot', 'DS', 'US', 'DE', 'DB', 'DG', 'DM', 'marshalling-pilot', 'MT', 'MT']);
     // Each the first of its kind from its time: within the hour, as every pattern runs stoppers and branch trains at least
     // hourly; the express within two, as some run every other hour between the peaks.
     for (const [d, after, within] of [[duties[1]!, 1315, 100], [duties[2]!, 1315, 100], [duties[3]!, 1315, 200], [duties[4]!, 1400, 100]] as const) {
@@ -46,6 +46,32 @@ describe('turns of duty', () => {
       expect(d.train!.crew).toBe('player');
       expect(d.bookOn).toBeLessThanOrEqual(d.train!.enters.time + 60);
     }
+  });
+
+  it.each([1930, 42])("offers the marshalling yard's pilot, to sort a through goods, and a goods made up there (seed %i)", (seed) => {
+    const n = generateNetwork(seed);
+    const day = dayTimetable(n);
+    const duties = playerDuties(n, day);
+    const yard = n.yards.find((y) => y.kind === 'marshalling')!;
+    const pilot = duties.find((d) => d.id === 'marshalling-pilot')!;
+    const through = day.find((t) => t.id === pilot.sorting!.train)!;
+    // Booked on once it's in, on Road 1, to put every wagon and the van on the road it's labelled for.
+    expect(pilot.sorting).toMatchObject({ yard: `${yard.name} Sidings`, road: yard.layout.roadSegments[0] });
+    expect(pilot.bookOn).toBeGreaterThan(through.calls.at(-1)!.arrive!);
+    expect(pilot.train).toBeUndefined();
+    const sorted = through.formation.filter((c) => c.sortTo !== undefined);
+    expect(pilot.tasks.flatMap((t) => (t.check.type === 'stand' ? t.check.labels : [])).sort()).toEqual(sorted.map((c) => c.label).sort());
+    for (const t of pilot.tasks) {
+      const check = t.check as { labels: string[]; segments: number[] };
+      const road = yard.layout.roadSegments.indexOf(check.segments[0]!) + 1;
+      for (const l of check.labels) expect(sorted.find((c) => c.label === l)!.sortTo).toBe(road);
+      expect(t.text).toContain(`Road ${road}`);
+    }
+    // Its goods, made up for the player at the exit signal.
+    const goods = duties.find((d) => d.id.startsWith('DM'))!;
+    expect(goods.summary).toContain('the marshalling yard');
+    expect(goods.train!.calls[0]!.place).toBe(n.places.find((p) => p.name === `${yard.name} Sidings`)!.id);
+    expect(goods.tasks.length).toBeGreaterThan(0);
   });
 
   it('ticks off the pilot jobs by where the wagons stand, and finishes when both are done', () => {

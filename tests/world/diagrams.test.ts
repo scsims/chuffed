@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { RECEPTION_ROADS } from '../../src/sim';
 import { depotOf, generateNetwork, marshallingRoads, workingDay } from '../../src/world';
 
 describe('the generated day', () => {
@@ -30,19 +31,24 @@ describe('the generated day', () => {
     const roads = marshallingRoads(n);
     for (const g of goods) {
       const through = g.id.startsWith('UT');
+      // Made up in the marshalling yard: away east, calling at the yards beyond it; or back towards the city, into the depot.
+      const made = g.id.startsWith('DM') || g.id.startsWith('UM');
+      const beyond = n.places.filter((p) => goodsYards.includes(p.id) && p.chainage > sorting.chainage).map((p) => p.id);
+      const short = n.places.filter((p) => goodsYards.includes(p.id) && p.chainage < sorting.chainage).map((p) => p.id);
       // Into a yard on the way out of the way: not the depot it's made up in, or goes into at the end.
       const refuge = (c: (typeof g.calls)[number]) => c.work.some((w) => w.type === 'refuge') && c.arrive !== undefined && c.depart !== undefined;
       // It starts in the depot, the yard beside the terminus, or goes into it at the end, over the crossover.
       // A through goods goes into the marshalling yard at the end, to leave its train there for sorting.
-      if (g.id[0] === 'D') expect(g.calls[0]).toMatchObject({ place: depot.id, work: [{ type: 'refuge', start: true }] });
-      else if (through) {
+      if (made) expect(g.calls[0]).toMatchObject({ place: sorting.id, work: [{ type: 'refuge', start: true, makeUp: {} }] });
+      else if (g.id[0] === 'D') expect(g.calls[0]).toMatchObject({ place: depot.id, work: [{ type: 'refuge', start: true }] });
+      if (through) {
         expect(g.calls.at(-1)).toMatchObject({ place: sorting.id, work: [{ type: 'refuge', over: {}, receive: true }] });
         expect(g.calls.at(-1)!.depart).toBeUndefined();
-      } else {
+      } else if (g.id[0] === 'U') {
         expect(g.calls.at(-1)).toMatchObject({ place: depot.id, work: [{ type: 'refuge', over: {} }] });
         expect(g.calls.at(-1)!.depart).toBeUndefined();
       }
-      expect(g.calls.filter((c) => c.place === (through ? sorting.id : depot.id))).toHaveLength(1);
+      expect(g.calls.filter((c) => c.place === (through || g.id.startsWith('DM') ? sorting.id : depot.id))).toHaveLength(1);
       // Nobody waits in the marshalling yard's neck.
       expect(g.calls.some((c) => c.place === sorting.id && refuge(c))).toBe(false);
       const calls = g.calls.filter((c) => c.arrive !== undefined && yards.includes(c.place) && c.place !== depot.id && c.place !== sorting.id && !refuge(c));
@@ -52,6 +58,26 @@ describe('the generated day', () => {
         expect(new Set(g.formation.filter((v) => v.for).map((v) => v.for))).toEqual(new Set(goodsYards));
         for (const v of g.formation.filter((v) => v.for)) expect(v.sortTo).toBe(roads.place.get(v.for!) ?? roads.other);
         expect(g.formation[0]).toMatchObject({ spec: { kind: 'brake-van' }, sortTo: roads.vans });
+      } else if (made) {
+        // Its cuts off the roads for its yards: the Down goods's for those beyond, called at in order, each next to the
+        // engine in turn, after a van and what's for further afield; the Up's for those back towards the city, and a van last.
+        const w = g.calls[0]!.work[0]!;
+        const makeUp = w.type === 'refuge' ? w.makeUp! : undefined;
+        const mine = g.id[0] === 'D' ? beyond : short;
+        expect(makeUp!.roads.filter((r) => r.place).map((r) => r.place).sort()).toEqual([...mine].sort());
+        for (const r of makeUp!.roads) expect(r.road + 1).toBe(r.place ? roads.place.get(r.place) : roads.other);
+        expect(makeUp!.vans + 1).toBe(roads.vans);
+        if (g.id[0] === 'D') {
+          expect(calls.map((c) => c.place)).toEqual(beyond);
+          expect(makeUp!.roads.filter((r) => r.place).map((r) => r.place)).toEqual([...beyond].reverse());
+          expect(makeUp!.roads[0]).toEqual({ road: roads.other - 1 });
+          expect(makeUp!.van).toBe('first');
+          expect(makeUp!.stow).toBeUndefined();
+        } else {
+          expect(calls).toEqual([]);
+          expect(makeUp).toMatchObject({ van: 'last', stow: RECEPTION_ROADS - 1 });
+        }
+        expect(new Set(g.formation.filter((v) => v.for).map((v) => v.for))).toEqual(new Set(mine));
       } else if (g.id[0] === 'U') {
         // The yards all lie off the Down main: an Up goods stops at one only to refuge, and brings traffic for the depot.
         expect(calls).toEqual([]);
@@ -104,6 +130,28 @@ describe('the generated day', () => {
             order = s;
           }
         }
+      }
+    }
+  });
+
+  it.each([1930, 42, 7])('sends what the through goods bring on from the marshalling yard, both ways, once each is sorted (seed %i)', (seed) => {
+    const n = generateNetwork(seed);
+    const { trains } = workingDay(n);
+    const through = trains.filter((t) => t.id.startsWith('UT')).map((t) => t.calls.at(-1)!.arrive!);
+    const made = trains.filter((t) => t.id.startsWith('DM') || t.id.startsWith('UM'));
+    expect(made.some((t) => t.id[0] === 'D')).toBe(true);
+    expect(made.some((t) => t.id[0] === 'U')).toBe(true);
+    const DAY = 24 * 3600;
+    const away = (t: (typeof made)[number]) => t.calls[0]!.depart!;
+    for (const t of made) {
+      // Begun an hour before its time, its pilot's had the yard for two and a half hours sorting what came in last.
+      expect(away(t) - t.enters.time).toBe(60 * 60);
+      const since = Math.min(...through.map((x) => (away(t) - x + DAY) % DAY));
+      expect(since).toBeGreaterThanOrEqual(2.5 * 3600 + 60 * 60);
+      // Not within three hours of another the same way.
+      for (const o of made.filter((o) => o !== t && o.id[0] === t.id[0])) {
+        const gap = Math.abs(away(o) - away(t)) % DAY;
+        expect(Math.min(gap, DAY - gap)).toBeGreaterThanOrEqual(3 * 3600);
       }
     }
   });

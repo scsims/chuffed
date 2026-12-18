@@ -751,6 +751,51 @@ traffic it really would:
     straight where it would have ended up.
   - Through goods aren't offered as turns: their moves in the yard are the
     computer's.
+- *11c, third part, done:* trains made up there, leaving.
+  - Once a through goods has been sorted, the yard sends what it brought on
+    (`runFromMarshalling`), with whatever was there already, both ways.
+    - A Down goods (`DM…`) calls at the goods yards beyond the marshalling
+      yard and puts its wagons off there. It takes Road 9's wagons on to
+      the east.
+    - An Up trip (`UM…`) runs into the city's depot with the wagons for the
+      yards back towards the city, for the depot's goods to take on.
+    - Each is begun an hour before its time, and is booked the yard to
+      itself meanwhile. Two the same way are never within three hours, or
+      the second would find its roads bare. A day has two or three
+      Down goods and one or two Up trips.
+  - The pilot makes each up (`YardPilot.makeUp`).
+    - He takes everything on each of its roads in turn, up to 360 m in all.
+      Each time he pushes what he has on to the road, couples on to what's
+      there, and draws the lot back over the neck.
+    - He takes a single van off the vans' road: first for a Down goods, so
+      it ends up at the back. For an Up trip he takes it last, then pushes
+      the train on to Road 2.
+    - A Down goods he leaves on the neck, the van's brake down.
+    - The five fetches for a Down goods take him about 40 minutes.
+  - Its engine comes off shed into the engine siding, and on to the train
+    (`Departure`).
+    - Down, she faces out. She runs tender first over E1 and P0 on to the
+      neck and on to the train, then draws it out along the exit till she's
+      just inside the exit signal.
+    - Up, she faces in. She runs out on to the neck, sets back on to Road 2
+      and draws the train out, then sets it back along the exit till the
+      van's just inside the signal.
+    - From there it leaves as a goods made up in a yard does. The Up trip
+      sets back out on to the Down main and over the crossover to the Up.
+  - A move not done in 12 minutes is given up, and the train put straight at
+    the exit signal. A train the pilot couldn't make up is put there made up
+    instead, as the depot's goods are.
+  - The planner now sees a mineral trip on the Down main only on its way
+    out, and on the Up only on its way back. Before, its whole run counted
+    against the Up, which shut later Up goods out of the depot for hours.
+  - Turns:
+    - The marshalling yard's pilot sorts the first through goods in after
+      eight. The player books on with it waiting on Road 1, and each road's
+      cut is ticked off as it stands there.
+    - The first Down goods out of the yard after six is offered, made up at
+      the exit signal. The night's are offered with the other night goods.
+    - The Up trips aren't offered: they cross over, and the signalmen only
+      work that for the computer's drivers.
 - **Tests:** no turn or timetabled goods carries traffic its ends wouldn't
   send or take; each yard kind is laid out and worked without a stuck move.
 

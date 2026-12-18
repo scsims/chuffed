@@ -158,6 +158,9 @@ const road = (yard: Yard, n: number) => yard.layout.roadSegments[n - 1]!;
 /** The player's engine: the yard pilot on the headshunt, or at the head of the train of the turn. */
 const loco = (() => {
   const t = duty.train;
+  // The marshalling yard's pilot, at the buffer end of its neck facing the fan.
+  const sorting = duty.sorting && yards.find((y) => `${y.name} Sidings` === duty.sorting!.yard);
+  if (sorting) return railway.addVehicle(JINTY, { seg: sorting.layout.headshunt, s: 2 + JINTY.lengthOverBuffers / 2, dir: 1 }, duty.engine);
   if (!t) return railway.addVehicle(JINTY, { seg: home.layout.headshunt, s: 40, dir: 1 }, 'LMS 7456');
   // Made up in the depot's headshunt: its hand points set for the way out, under the train.
   const made = t.calls[0]?.work.find((w) => w.type === 'refuge' && w.start);
@@ -295,6 +298,18 @@ function marshallingStock(yard: Yard): void {
 for (const other of yards.slice(1)) {
   if (other.kind === 'marshalling') {
     marshallingStock(other);
+    // On the pilot's turn, the through goods he's to sort, left on a reception road as it was put there: the van at
+    // the buffer end, its brake down.
+    const through = duty.sorting && day.find((t) => t.id === duty.sorting!.train);
+    if (through && duty.sorting!.yard === `${other.name} Sidings`) {
+      const seg = duty.sorting!.road;
+      const items = through.formation.filter((c) => c.sortTo !== undefined);
+      railway.placeRake({ seg, s: track.segment(seg).length - 3, dir: -1 }, items.map((c) => [c.spec, c.label])).forEach((v, i) => {
+        v.load = v.spec.capacity * items[i]!.load;
+        v.cargo = items[i]!.cargo ?? v.cargo;
+        if (i === 0) v.handBrakeOn = true;
+      });
+    }
     continue;
   }
   railway.placeRake({ seg: road(other, 1), s: 80, dir: 1 }, [
@@ -664,6 +679,12 @@ const gameClock = new GameClock(duty.bookOn);
  * the pilot turn; the Down goods start beyond it.)
  */
 const pilots = yardPilots(railway, yards.slice(1).map((y) => y.layout));
+// On the marshalling yard pilot's turn, its pilot's the player's.
+for (const y of yards) {
+  if (duty.sorting?.yard !== `${y.name} Sidings`) continue;
+  railway.removeVehicles([pilots.get(y.layout.headshunt)!.engine]);
+  pilots.delete(y.layout.headshunt);
+}
 for (const p of pilots.values()) standing.push(p.engine);
 
 /** Each works's exchange sidings, with the wagons waiting for the day's first trip. */

@@ -52,4 +52,10 @@ export interface Duty {
    * that vehicle's label, by the call's place.
    */
   rearFrom?: Record<string, string>;
+  /**
+   * A marshalling yard pilot's turn: the yard (its place's name), and the
+   * through goods (by id) whose train's waiting there on a reception road
+   * (by segment) to be sorted.
+   */
+  sorting?: { yard: string; train: string; road: SegmentId };
 }

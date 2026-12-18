@@ -71,6 +71,14 @@ export type Work =
        * left for the yard's pilot to sort.
        */
       receive?: true;
+      /**
+       * Made up (`start`) in a marshalling yard by its pilot from the roads of
+       * its fan (`Departure`), each road (from 0) with the place its wagons
+       * are for; a van off the vans' road, first or last; left on the neck,
+       * or on a reception road (`stow`) to be drawn out; at most `length` m.
+       * Its engine comes off shed into the engine siding to take it.
+       */
+      makeUp?: { roads: Array<{ road: number; place?: string }>; vans: number; van: 'first' | 'last'; stow?: number; length: number };
     };
 
 export interface Call {

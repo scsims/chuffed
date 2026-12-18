@@ -20,10 +20,18 @@ import { beyond, easing, ShuntingHands } from './shunting';
  * clear of the ladder, and pushes it back into the fan, leaving the cut at
  * the far end on its road each time and drawing the rest back again, till
  * every wagon's on the road for where it's going. He never parks on a
- * reception road, nor puts wagons from the neck there.
+ * reception road, nor puts wagons from the neck there, but to leave a train
+ * made up there.
+ *
+ * He makes up the trains that leave it, too (`makeUp`): from each road in
+ * turn he takes what's there, pushing what he has on to it and coupling up,
+ * and draws the lot back over the neck; and a van from the vans' road. A
+ * train to go out engine first from the neck he leaves there, for its engine
+ * to come on to from the yard exit; one whose engine's to draw it out of
+ * the yard he pushes on to a reception road and leaves there.
  */
 
-type Phase = 'home' | 'approach' | 'propel' | 'vacate' | 'parked' | 'returning' | 'fetch' | 'draw' | 'sort' | 'drop';
+type Phase = 'home' | 'approach' | 'propel' | 'vacate' | 'parked' | 'returning' | 'fetch' | 'draw' | 'sort' | 'drop' | 'gather' | 'pick' | 'stow';
 export interface PilotYard {
   headshunt: SegmentId;
   /** The hand points: P0 (headshunt and exit), then the ladder's P1–P3. */
@@ -34,6 +42,30 @@ export interface PilotYard {
   works?: { points: string };
   /** A marshalling yard's engine siding, off the yard exit: for the engines that bring its trains in. */
   engineSiding?: { points: string; siding: SegmentId };
+}
+
+/**
+ * A train to make up from the fan: everything on each of `roads` (from 0),
+ * fetched in that order, up to `length` m; and a van off the vans' road
+ * (`vans`), fetched first or last. With `stow` it's left on that reception
+ * road; without, on the neck.
+ */
+export interface MakeUp {
+  roads: number[];
+  vans: number;
+  van: 'first' | 'last';
+  stow?: number;
+  length: number;
+}
+
+/**
+ * A train he's made up: its vehicles from the end its engine comes on to
+ * (the neck's ladder end, or the reception road's) to the van; and the road
+ * each came off.
+ */
+export interface MadeUp {
+  vehicles: Vehicle[];
+  roadOf: Map<Vehicle, number>;
 }
 
 /** A train left on a reception road for sorting: its vehicles, and the road (from 0) each is for. */
@@ -97,6 +129,12 @@ export class YardPilot {
   private block: Vehicle[] = [];
   /** The toe of P0 on the headshunt, facing the buffers: what's beyond it is clear of the ladder. */
   private readonly toe: TrackPosition;
+  /** Trains to make up, oldest first, each by the handle it was asked for with. */
+  private readonly orders: Array<{ order: MakeUp; by: object }> = [];
+  /** The one he's making up now: the roads he's yet to go to, what he's taken off which, and the room left in it, m. */
+  private making: { order: MakeUp; by: object; roads: number[]; road: number; taken: Map<Vehicle, number>; room: number } | null = null;
+  /** Trains made up, by handle: or given up. */
+  private readonly made = new Map<object, MadeUp | 'failed'>();
 
   constructor(
     readonly railway: Railway,
@@ -158,6 +196,10 @@ export class YardPilot {
   forceOut(by: object): boolean {
     if (this.holder === by && this.phase === 'parked') return true;
     const r = this.railway;
+    if (this.making) {
+      this.made.set(this.making.by, 'failed');
+      this.making = null;
+    }
     if (this.cut.length) {
       r.uncouple(this.engine, 'front');
       if (!this.stable(this.cut)) r.removeVehicles(this.cut);
@@ -198,6 +240,23 @@ export class YardPilot {
     return this.arrivals.length + (this.sorting ? 1 : 0);
   }
 
+  /** A train to make up (see `MakeUp`), once he's sorted what's waiting: `by` asks after it (`madeUp`). */
+  makeUp(order: MakeUp, by: object): void {
+    this.orders.push({ order, by });
+  }
+
+  /** The train made up for `by`, once it is; 'failed' if he gave it up; null while it's still to do. */
+  madeUp(by: object): MadeUp | 'failed' | null {
+    return this.made.get(by) ?? null;
+  }
+
+  /** Done with a train made up for `by`: forgotten, or no longer wanted. */
+  forget(by: object): void {
+    this.made.delete(by);
+    const i = this.orders.findIndex((o) => o.by === by);
+    if (i >= 0) this.orders.splice(i, 1);
+  }
+
   update(dt: number): void {
     const c = this.engine.controls!;
     c.whistle = false;
@@ -219,7 +278,7 @@ export class YardPilot {
     switch (this.phase) {
       case 'home': {
         this.hands.stand();
-        if (this.fetchNext()) return;
+        if (this.fetchNext() || this.makeNext()) return;
         const cut = this.waiting();
         this.still = cut ? this.still + dt : 0;
         if (cut && this.still > PILOT_LIMIT) {
@@ -303,7 +362,7 @@ export class YardPilot {
         const room = (r.neighbourAt(this.engine, 'rear', 500)?.gap ?? Infinity) - HOME_SHORT;
         if (left <= 0) {
           this.hands.stand();
-          if (this.hands.stopped) this.phase = 'sort';
+          if (this.hands.stopped) this.phase = this.making ? 'gather' : 'sort';
         } else if (room <= 0) {
           // Too long for the neck: put the rest away straight.
           this.snap();
@@ -368,7 +427,155 @@ export class YardPilot {
         } else this.hands.drive(easing(gap, top), dt);
         return;
       }
+      case 'gather': {
+        // Making up a train: the next road with anything on it, or the train's done.
+        this.hands.stand();
+        if (!this.hands.stopped) return;
+        const m = this.making!;
+        if (this.wantedOut) {
+          this.snap();
+          return;
+        }
+        while (m.roads.length && this.roomOn(this.yard.roadSegments[m.roads[0]!]!) >= this.railway.track.segment(this.yard.roadSegments[m.roads[0]!]!).length - 0.01) m.roads.shift();
+        const next = m.roads[0];
+        if (next !== undefined) {
+          if (!this.routeTo(next)) return;
+          m.road = next;
+          m.roads.shift();
+          this.phase = 'pick';
+          return;
+        }
+        if (m.order.stow !== undefined) {
+          if (!this.routeTo(m.order.stow)) return;
+          this.phase = 'stow';
+          return;
+        }
+        // Left on the neck for its engine: the van's next to him, its brake screwed down.
+        const chain = this.chain();
+        this.finishMaking([...chain].reverse());
+        r.uncouple(this.engine, 'front');
+        this.cut = [];
+        this.phase = 'parked';
+        return;
+      }
+      case 'pick': {
+        // On to the road with what he has, coupling on to what's there as he comes to it.
+        const m = this.making!;
+        const lead = this.cut.length ? this.farthest() : this.engine;
+        const end = this.cut.length ? this.outerEnd(lead) : 'front';
+        const link = r.neighbourAt(lead, end, 400);
+        const gap = link?.gap ?? Infinity;
+        const vans = m.road === m.order.vans;
+        // (An end of line at the edge of the look ahead may only be as far as it looks.)
+        if (link && !link.b && gap < 300) {
+          // Up to the buffers: all there was.
+          this.hands.stand();
+          if (this.hands.stopped) this.phase = 'draw';
+          return;
+        }
+        if (link?.b && gap < 0.3) {
+          this.hands.stand();
+          if (!this.hands.stopped) return;
+          const along = this.runFrom(link.b, lead);
+          // A van alone off the vans' road; off any other, as much as there's room for.
+          let take = 0;
+          let length = 0;
+          for (const v of along) {
+            const l = 2 * v.halfLength + v.spec.couplingSlack;
+            if (length + l > m.room || (vans && take >= 1)) break;
+            length += l;
+            take++;
+          }
+          if (take === 0 || !r.couple(lead, end).ok) {
+            this.phase = 'draw';
+            return;
+          }
+          const taken = along.slice(0, take);
+          // Parted from the rest beyond.
+          const beyondIt = along[take];
+          if (beyondIt) for (const e of ['front', 'rear'] as const) {
+            const c = r.couplingAt(taken.at(-1)!, e);
+            if (c && (c.a === beyondIt || c.b === beyondIt)) r.uncouple(taken.at(-1)!, e);
+          }
+          for (const v of taken) {
+            v.handBrakeOn = false;
+            m.taken.set(v, m.road);
+          }
+          this.cut.push(...taken);
+          m.room -= length;
+          // Done with this road: a van taken, or the train full.
+          if (vans || beyondIt) this.phase = 'draw';
+          return;
+        }
+        // The next lot wouldn't go: back out with what he has.
+        if (link?.b && gap < 30 && m.room < 2 * link.b.halfLength + link.b.spec.couplingSlack) {
+          this.hands.stand();
+          if (this.hands.stopped) this.phase = 'draw';
+          return;
+        }
+        this.hands.drive(easing(Math.max(0, gap - 0.1), top), dt);
+        return;
+      }
+      case 'stow': {
+        // On to the reception road with the train, up near its buffers, and off it.
+        const gap = this.aheadGap() - ROAD_SHORT;
+        if (gap > 0) {
+          this.hands.drive(easing(gap, top), dt);
+          return;
+        }
+        this.hands.stand();
+        if (!this.hands.stopped) return;
+        this.finishMaking(this.chain());
+        r.uncouple(this.engine, 'front');
+        this.cut = [];
+        this.phase = 'returning';
+        return;
+      }
     }
+  }
+
+  /** The next train to make up, if one's asked for and nothing's waiting to be sorted: he's off for its first road. True if so. */
+  private makeNext(): boolean {
+    const next = this.orders[0];
+    if (!next || this.wantedOut || this.arrivals.length || !this.headshuntEmpty()) return false;
+    this.orders.shift();
+    const { order } = next;
+    const roads = order.van === 'first' ? [order.vans, ...order.roads] : [...order.roads, order.vans];
+    this.making = { order, by: next.by, roads, road: -1, taken: new Map(), room: order.length };
+    this.cut = [];
+    this.phase = 'gather';
+    return true;
+  }
+
+  /** The train's made up, stood with its van's brake down: `vehicles` from the end its engine's to come on to, the van last. */
+  private finishMaking(vehicles: Vehicle[]): void {
+    const m = this.making!;
+    const van = vehicles.at(-1);
+    if (van) van.handBrakeOn = true;
+    this.made.set(m.by, { vehicles, roadOf: m.taken });
+    this.making = null;
+  }
+
+  /** A vehicle and those coupled on beyond it, away from `from`, in order. */
+  private runFrom(first: Vehicle, from: Vehicle): Vehicle[] {
+    const r = this.railway;
+    const out = [first];
+    let prev = from;
+    let at = first;
+    for (;;) {
+      const next = (['front', 'rear'] as const)
+        .map((e) => r.couplingAt(at, e))
+        .flatMap((c) => (c ? [c.a === at ? c.b : c.a] : []))
+        .find((v) => v !== prev && !out.includes(v));
+      if (!next) return out;
+      out.push(next);
+      [prev, at] = [at, next];
+    }
+  }
+
+  /** The end of the farthest vehicle he has that's free: away from the rest. */
+  private outerEnd(v: Vehicle): 'front' | 'rear' {
+    return this.railway.couplingAt(v, 'front') ? 'rear' : 'front';
   }
 
   /**
@@ -447,6 +654,11 @@ export class YardPilot {
   private snap(): void {
     const r = this.railway;
     this.snaps++;
+    if (this.making) {
+      // A train he was making up: given up, what he has put away again.
+      this.made.set(this.making.by, 'failed');
+      this.making = null;
+    }
     if (this.sorting && this.cut.length) {
       // What's left of the train he's sorting, each cut straight to its road.
       const roads = this.sorting;
@@ -574,7 +786,10 @@ export class YardPilot {
   }
 }
 
+/** The `i`th yard's pilot's number: an LMS 3F tank's. */
+export const pilotLabel = (i: number) => `LMS ${7260 + ((i * 53) % 420)}`;
+
 /** A pilot for each yard, by its headshunt, numbered as LMS 3F tanks. */
 export function yardPilots(railway: Railway, yards: PilotYard[]): Map<SegmentId, YardPilot> {
-  return new Map(yards.map((y, i) => [y.headshunt, new YardPilot(railway, y, `LMS ${7260 + ((i * 53) % 420)}`)]));
+  return new Map(yards.map((y, i) => [y.headshunt, new YardPilot(railway, y, pilotLabel(i))]));
 }

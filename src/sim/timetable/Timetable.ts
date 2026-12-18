@@ -6,12 +6,14 @@ import type { Direction, TrackPosition } from '../track/Track';
 import { Driver, type Stop } from '../driving/Driver';
 import { Refuge } from '../driving/Refuge';
 import { Reception } from '../driving/Reception';
+import { Departure } from '../driving/Departure';
 import { PutOff } from '../driving/PutOff';
 import { Exchange, type MineralSidings } from '../driving/Exchange';
 import type { YardPilot } from '../driving/YardPilot';
 import type { WorksPilot } from '../driving/WorksPilot';
 import { Guard } from '../driving/Guard';
-import { stoppingCalls, type Call, type GameTime, type TimetabledTrain } from './types';
+import { stoppingCalls, type Call, type GameTime, type TimetabledTrain, type Work } from './types';
+import type { ConsistItem } from '../rolling/consists';
 
 /**
  * Runs the working timetable: brings each train on at its booked time (as
@@ -39,6 +41,8 @@ export interface RunningTrain {
   exchange?: Exchange;
   /** In to a marshalling yard at the end of its run: its train left on a reception road, its engine off to the engine siding. */
   reception?: Reception;
+  /** Made up in a marshalling yard by its pilot, its engine getting on to it: only the engine's on the railway till then. */
+  departure?: Departure;
   /** Its run's over: gone inside a yard at its last call (or given up getting in). It's taken off once out of sight. */
   ended?: boolean;
 }
@@ -72,6 +76,12 @@ const END_OF_RUN = 650;
 const PILOT_OUT_AHEAD = 10 * 60;
 /** How often the works's sidings are looked at, to turn them round between trips, s. */
 const SIDINGS_EVERY = 20;
+/** A train made up in a marshalling yard not standing at the exit signal this long before its time is put there straight, s. */
+const MADE_UP_BY = 5 * 60;
+/** Its engine stands this far in from the engine siding's points, or short of what's at its buffers, m. */
+const SIDING_IN = 5;
+
+type RefugeWork = Extract<Work, { type: 'refuge' }>;
 
 export class Timetable {
   readonly running: RunningTrain[] = [];
@@ -82,6 +92,8 @@ export class Timetable {
   /** Game time at the last update, for the drivers' booked departures. */
   private now: GameTime = 0;
   private sidingsIn = 0;
+  /** Trains the marshalling yard's pilot couldn't make up: they're put inside made up, as a depot's goods are. */
+  private readonly notMadeUp = new Set<TimetabledTrain>();
 
   constructor(
     readonly railway: Railway,
@@ -129,12 +141,14 @@ export class Timetable {
     // Bring on whatever's due, if it can come on unseen and on a clear line.
     for (const t of [...this.waiting]) {
       if (t.enters.time > now) break;
-      if (now - t.enters.time > this.giveUpAfter) {
+      // One the pilot couldn't make up is put inside made up instead, if it can be by its time.
+      if (this.notMadeUp.has(t) ? now > t.calls[0]!.depart! : now - t.enters.time > this.giveUpAfter) {
         this.waiting.splice(this.waiting.indexOf(t), 1);
         this.events.push({ type: 'cancelled', train: t });
         continue;
       }
-      if (unseen(this.railway.track.poseAt(t.enters.at)) && this.clearToStart(t) && !this.engineBusy(t)) {
+      const at = this.engineSpot(t)?.rearOf ?? t.enters.at;
+      if (unseen(this.railway.track.poseAt(at)) && this.clearToStart(t) && !this.engineBusy(t)) {
         this.waiting.splice(this.waiting.indexOf(t), 1);
         this.start(t);
       }
@@ -176,6 +190,10 @@ export class Timetable {
       } else if (r.reception) {
         r.reception.update(dt);
         if (r.reception.done) this.received(r);
+      } else if (r.departure) {
+        r.departure.update(dt);
+        if (now >= r.train.calls[0]!.depart! - MADE_UP_BY) r.departure.giveUp();
+        if (r.departure.done) this.madeUp(r);
       } else if (r.ended) {
         // Done with: stood where it finished.
         r.refuge?.update(dt, now);
@@ -187,9 +205,12 @@ export class Timetable {
         // Inside at the end of its run.
         else if (r.refuge.final && (r.refuge.phase === 'inside' || r.refuge.done)) r.ended = true;
         else if (r.refuge.done) {
-          r.refuge.pilot?.release(r.refuge);
+          const refuge = r.refuge;
+          refuge.pilot?.release(refuge);
           r.refuge = undefined;
-          r.driver.leaveNow();
+          // Made up inside and come out over the crossover: away from where it stood, on the Up main.
+          if (refuge.work.start && refuge.work.over && r.driver.nextStop === r.driver.options.stops[0]) this.awayFromStart(r, now);
+          else r.driver.leaveNow();
         }
       } else {
         r.driver.update(dt);
@@ -216,12 +237,55 @@ export class Timetable {
       }
       const link = this.railway.neighbourAt(r.vehicles[0]!, r.driver.backwards ? 'rear' : 'front', END_OF_RUN);
       const atEnd = link !== undefined && link.b === null && link.gap < END_OF_RUN;
-      if ((r.ended || (atEnd && r.driver.nextStop === null)) && r.vehicles.every((v) => unseen(this.railway.bodyPose(v)))) {
+      // (Not an engine waiting in a marshalling yard's engine siding for her train: her driver's no stops yet.)
+      if (!r.departure && (r.ended || (atEnd && r.driver.nextStop === null)) && r.vehicles.every((v) => unseen(this.railway.bodyPose(v)))) {
         this.railway.removeVehicles(r.vehicles);
         this.running.splice(this.running.indexOf(r), 1);
         this.events.push({ type: 'gone', train: r });
       }
     }
+  }
+
+  /**
+   * A train made up in a marshalling yard, its engine on it at the exit
+   * signal: its run proper starts, as a goods made up inside does, each
+   * wagon for where the road it came off is for. If it couldn't be made up,
+   * it's put inside made up instead, as a depot's goods is.
+   */
+  private madeUp(r: RunningTrain): void {
+    const d = r.departure!;
+    r.departure = undefined;
+    const t = r.train;
+    const work = this.madeUpIn(t)!;
+    if (d.failed) {
+      this.railway.removeVehicles(r.vehicles);
+      this.running.splice(this.running.indexOf(r), 1);
+      this.events.push({ type: 'gone', train: r });
+      this.notMadeUp.add(t);
+      this.waiting.unshift(t);
+      return;
+    }
+    const placeOf = new Map(work.makeUp!.roads.map((x) => [x.road, x.place]));
+    const formation: ConsistItem[] = [...d.train].reverse().map((v) => {
+      const road = d.roadOf.get(v);
+      const place = road === undefined ? undefined : placeOf.get(road);
+      return { spec: v.spec, label: v.label, load: v.spec.capacity > 0 ? v.load / v.spec.capacity : 0, cargo: v.cargo, ...(place ? { for: place } : {}) };
+    });
+    r.train = { ...t, formation };
+    r.vehicles = d.train;
+    const stops = this.stopsFor(r.train, t.calls[0]!.at!);
+    r.driver = new Driver(this.railway, r.vehicles, { ...r.driver.options, stops });
+    r.guard = new Guard(this.railway, r.vehicles.at(-1)!);
+    r.refuge = new Refuge(this.railway, r.vehicles, work, t.calls[0]!.depart!, this.options.boxes, d.pilot);
+  }
+
+  /** Out of the yard it was made up in and over on to the Up main: away from its first call, on to the next. */
+  private awayFromStart(r: RunningTrain, now: GameTime): void {
+    const old = r.driver;
+    r.driver = new Driver(this.railway, r.vehicles, { ...old.options, stops: old.options.stops.slice(1) });
+    const entry = r.record[0]!;
+    entry.departed = now;
+    this.events.push({ type: 'departed', train: r, call: entry.call, time: now, late: entry.call.depart === undefined ? 0 : now - entry.call.depart });
   }
 
   /**
@@ -291,12 +355,45 @@ export class Timetable {
     return w?.type === 'refuge' && w.start ? w : undefined;
   }
 
+  /** Made up in a marshalling yard by its pilot: the work, and the pilot. None if it's to be put inside made up. */
+  private makeUpBy(t: TimetabledTrain): { work: RefugeWork; pilot: YardPilot } | null {
+    const work = this.madeUpIn(t);
+    const pilot = work?.makeUp && !this.notMadeUp.has(t) ? this.options.pilots?.get(work.headshunt) : undefined;
+    return pilot?.yard.engineSiding ? { work: work!, pilot } : null;
+  }
+
+  /**
+   * Where its engine comes off shed into the engine siding, to take a train
+   * made up in a marshalling yard: near its points facing out, to run tender
+   * first on to the train on the neck; or facing in, short of what's stood
+   * at the buffers, to draw it off a reception road. None if it's not such
+   * a train, or there's no room.
+   */
+  private engineSpot(t: TimetabledTrain): { rearOf: TrackPosition; items: ConsistItem[] } | null {
+    const by = this.makeUpBy(t);
+    if (!by) return null;
+    const r = this.railway;
+    const seg = by.pilot.yard.engineSiding!.siding;
+    const length = r.track.segment(seg).length;
+    const items = t.formation.filter((c) => c.spec.traction || c.label.startsWith('LMS tender'));
+    const laid = items.reduce((s, c) => s + c.spec.lengthOverBuffers + c.spec.couplingSlack / 2, 0);
+    if (!by.work.over) return { rearOf: { seg, s: SIDING_IN, dir: 1 }, items };
+    let free = length;
+    for (const v of r.vehicles) if (v.position.seg === seg) free = Math.min(free, v.position.s - v.halfLength);
+    return free - SIDING_IN - laid < SIDING_IN ? null : { rearOf: { seg, s: free - SIDING_IN, dir: -1 }, items };
+  }
+
   /**
    * Room for it to come on: nothing near where it starts; or, made up in a
    * yard, nothing on the stretch it stands on, and the hand points into the
-   * headshunt free to set.
+   * headshunt free to set; or, made up by a marshalling yard's pilot, room
+   * for its engine in the engine siding.
    */
   private clearToStart(t: TimetabledTrain): boolean {
+    if (this.makeUpBy(t)) {
+      const spot = this.engineSpot(t);
+      return spot !== null && this.railway.clearFor(spot.rearOf, spot.items.reduce((s, c) => s + c.spec.lengthOverBuffers + c.spec.couplingSlack / 2, 0) + 2);
+    }
     const yard = this.madeUpIn(t);
     if (!yard) return this.clear(t.enters.at);
     const r = this.railway;
@@ -307,6 +404,28 @@ export class Timetable {
   }
 
   private start(t: TimetabledTrain): void {
+    const by = this.makeUpBy(t);
+    const spot = by && this.engineSpot(t);
+    if (by && spot) {
+      // Only her engine, off shed into the engine siding: the pilot's to make up her train.
+      const light = this.railway.placeRake(spot.rearOf, spot.items.map((c) => [c.spec, c.label]));
+      const engine = light.find((v) => v.engine)!;
+      engine.autoFireman = new AutoFireman();
+      engine.engine!.standIdle();
+      const front = [engine, ...light.filter((v) => v !== engine)];
+      const order = { ...by.work.makeUp!, roads: by.work.makeUp!.roads.map((x) => x.road) };
+      const r: RunningTrain = {
+        train: t,
+        name: t.name,
+        vehicles: front,
+        driver: new Driver(this.railway, front, { lineSpeed: t.lineSpeed, boxes: this.options.boxes, stops: [], clock: () => this.now, whistleAtSignals: true }),
+        record: stoppingCalls(t).map((call) => ({ call })),
+        departure: new Departure(this.railway, light, by.pilot, order, by.work.over !== undefined, by.work.exit),
+      };
+      this.running.push(r);
+      this.events.push({ type: 'appeared', train: r });
+      return;
+    }
     const placed = this.railway.placeRake(t.enters.at, t.formation.map((c) => [c.spec, c.label]));
     placed.forEach((v, i) => {
       v.load = v.spec.capacity * t.formation[i]!.load;
@@ -320,13 +439,7 @@ export class Timetable {
     const front = vehicles[0]!;
     const frontAt = this.railway.track.move(front.position, front.halfLength).position;
     const calls = stoppingCalls(t);
-    const stops: Stop[] = calls.map((c, i) => ({
-      name: c.name,
-      // Starting from a platform: the train stands where it was put.
-      at: i === 0 && t.enters.place === c.place ? frontAt : c.at!,
-      dwell: c.depart === undefined ? 30 : i === 0 && t.enters.place === c.place ? 5 : 30,
-      ...(c.depart !== undefined ? { depart: c.depart } : {}),
-    }));
+    const stops = this.stopsFor(t, frontAt);
     const r: RunningTrain = {
       train: t,
       name: t.name,
@@ -340,6 +453,17 @@ export class Timetable {
     if (yard) r.refuge = new Refuge(this.railway, vehicles, yard, t.calls[0]!.depart!, this.options.boxes, this.options.pilots?.get(yard.headshunt));
     this.running.push(r);
     this.events.push({ type: 'appeared', train: r });
+  }
+
+  /** Its driver's stops: its calls, the first, where it starts from a platform or yard, where it stands (`frontAt`). */
+  private stopsFor(t: TimetabledTrain, frontAt: TrackPosition): Stop[] {
+    return stoppingCalls(t).map((c, i) => ({
+      name: c.name,
+      // Starting from a platform: the train stands where it was put.
+      at: i === 0 && t.enters.place === c.place ? frontAt : c.at!,
+      dwell: c.depart === undefined ? 30 : i === 0 && t.enters.place === c.place ? 5 : 30,
+      ...(c.depart !== undefined ? { depart: c.depart } : {}),
+    }));
   }
 
   /**
