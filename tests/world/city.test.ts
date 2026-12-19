@@ -197,7 +197,8 @@ describe('city generator', () => {
       expect(more, name).toEqual([]);
       expect(from(hall!), name).toBeLessThan(300);
       const square = of('square').find((f) => f.district === plan.districts.indexOf(plan.centre));
-      expect(from(square!), name).toBeLessThan(140);
+      // (A small town at a branch's end has fewer blocks to choose from.)
+      expect(from(square!), name).toBeLessThan(k < network.towns.length ? 140 : 160);
       expect(from(square!), name).toBeLessThan(from(hall!));
     });
   }, 60_000);

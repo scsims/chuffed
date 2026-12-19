@@ -1082,6 +1082,17 @@ joined by main lines and branches, with country between.
   - The map shows the branch on a strip under the main line.
   - Still to come in 15a: routes between towns that don't go by the main
     line, and goods for the branch.
+- *15b, first part:* beyond the village the branch goes over the hills.
+  - It climbs at 1 in 72 to a summit some 30 m up, level for 200 m, and
+    comes down to the far town. The branch is about 13 km long now.
+  - The line keeps to a dale (`Upland`, terrain.ts). A fell rises close on
+    one side. On the other the ground drops to a beck, then rises.
+  - It's in cuttings where the ground comes up, their sides bare earth and
+    rock, and on banks where it falls away. The fields turn to rough
+    grazing, woods and stone walls as they climb.
+  - Still to come in 15b: a viaduct across a side valley, a tunnel, water
+    in the beck, and a summit board. The fells' tops are lost in the haze
+    till 15c.
 - **Tests:** every town can be reached from every other; a long turn can be
   run end to end; the frame rate holds on the longest view.
 

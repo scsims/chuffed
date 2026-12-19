@@ -252,6 +252,8 @@ function bore(): Array<[number, number]> {
 }
 
 /** Axes of the line's frame at a chainage: north (left), up, along. */
+/** Within this of a branch, its own strip of ground is drawn instead of the tiles', m. */
+const BRANCH_STRIP = 30;
 const FIELD_GROUND = groundMaterial(true);
 
 /**
@@ -265,8 +267,10 @@ export function createFieldTile(fields: Countryside, tx: number, tz: number): TH
   const n = COUNTRY_TILE / COUNTRY_STEP + 1;
   const drawn = [...terrain.country.map((k) => terrain.countryBox(k)), ...terrain.details];
   const at = (i: number, j: number) => ({ x: tx * COUNTRY_TILE + i * COUNTRY_STEP, z: tz * COUNTRY_TILE + j * COUNTRY_STEP });
+  // Nor by the line itself, whose cuttings and banks are too fine for it: `createBranchGround` draws those.
   const already = (k: number) => {
     const p = at(k % n, Math.floor(k / n));
+    if (terrain.valleys.some((v) => Math.abs(v.line.locate(p.x, p.z)?.t ?? Infinity) < BRANCH_STRIP)) return true;
     return drawn.some((b) => p.x >= b.minX && p.x <= b.maxX && p.z >= b.minZ && p.z <= b.maxZ);
   };
   const g = groundMesh(terrain, n, n, at, already, fields);

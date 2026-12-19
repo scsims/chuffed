@@ -118,11 +118,15 @@ describe('the railway network', () => {
 
   it.each(SEEDS)('keeps the yards level on the ground, and no gradient steeper than 1 in 70 (seed %i)', (seed) => {
     const n = generateNetwork(seed);
+    // (The centre line's heights are every 5 m: the summit's level is long enough to have some.)
+    const summit = Math.max(0, ...n.branches.flatMap((b) => b.centreline.map((p) => p.y)));
+    expect(summit).toBeLessThan(40);
     for (const s of n.track.segments) {
       expect(Math.abs(s.geometry.grade)).toBeLessThanOrEqual(1 / 70 + 1e-9);
       expect(s.geometry.start.y).toBeGreaterThanOrEqual(-1e-9);
-      // (But for a great bridge over an estuary.)
-      expect(s.geometry.start.y).toBeLessThanOrEqual((n.river?.great ? n.river.height : VIADUCT_HEIGHT) + 1e-9);
+      // (But for a great bridge over an estuary, and a branch's own lines over the hills.)
+      const top = /^Branch (Down|Up)$/.test(s.name ?? '') ? summit : n.river?.great ? n.river.height : VIADUCT_HEIGHT;
+      expect(s.geometry.start.y).toBeLessThanOrEqual(top + 1e-9);
     }
     for (const y of n.yards) {
       const t = n.track;

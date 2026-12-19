@@ -5,25 +5,41 @@ import { PLATFORM_EDGE, PLATFORM_WIDTH, TRACK_SPACING, type NetworkBranch, type 
  * The ground a branch runs through, between the rails and its fields: a
  * grass verge either side laid along the line, so that its edges run true
  * beside the track; and at each village, the green it stands on and the lane
- * down it from the station.
+ * down it from the station. Where it goes over the hills, the strip is its
+ * cuttings and banks as well.
  */
 
-/** The verge's cross-section from the ballast out, m: it laps over the fields' first few metres, whose own edge is stepped. */
+/**
+ * The verge's cross-section on the flat, from the centre line out, m: it laps
+ * over the fields' first few metres, whose own edge is stepped. Over the
+ * hills it's the ground itself, close enough set to show the cuttings and
+ * banks true.
+ */
 const VERGE = [
+  { t: 0, h: -0.3 },
   { t: 5.6, h: -0.05 },
   { t: 6.4, h: 0.13 },
-  { t: 15, h: 0.2 },
-  { t: 24, h: 0.28 },
+  { t: 7.5, h: 0.14 },
+  { t: 10, h: 0.16 },
+  { t: 13, h: 0.18 },
+  { t: 17, h: 0.22 },
+  { t: 21, h: 0.26 },
+  { t: 26, h: 0.28 },
   { t: 33, h: 0.28 },
   { t: 42, h: 0.28 },
   { t: 44, h: 0.1 },
 ];
-const STEP = 10;
+/** On raised ground, the verge lies this far over the tiles', m. */
+const LAP = 0.04;
+const STEP = 5;
 /** Drawn in lengths of this many steps, so that what's out of sight is skipped. */
-const LENGTH = 40;
+const LENGTH = 60;
 /** Behind a platform, the verge starts at its back. */
 const PLATFORM_BACK = TRACK_SPACING / 2 + PLATFORM_EDGE + PLATFORM_WIDTH + 0.3;
 const GRASS = [new THREE.Color(0x56623a), new THREE.Color(0x616840), new THREE.Color(0x4e5b36)];
+const CLAY = new THREE.Color(0x6a5642);
+const ROCK = new THREE.Color(0x6d675d);
+const MOOR = new THREE.Color(0x6b6544);
 const GREEN_HEIGHT = 0.3;
 const LANE = { half: 2.6, height: 0.36, from: 18, to: 238 };
 
@@ -35,9 +51,16 @@ class Ground {
   quad(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3): void {
     for (const [p, q, r] of [[a, b, c], [a, c, d]] as const) {
       const up = (q.z - p.z) * (r.x - p.x) - (q.x - p.x) * (r.z - p.z) > 0;
+      const [e, g] = [q.clone().sub(p), r.clone().sub(p)];
+      const steep = 1 - Math.abs(e.cross(g).normalize().y);
       for (const v of up ? [p, q, r] : [p, r, q]) {
         this.pos.push(v.x, v.y, v.z);
-        const c = grassAt(v.x, v.z);
+        const c = grassAt(v.x, v.y, v.z);
+        // A cutting's sides are bare in places: earth, and rock showing through up on the hills.
+        if (steep > 0.12) {
+          const bare = 0.5 + 0.5 * Math.sin(v.x * 0.21 + Math.sin(v.z * 0.17) * 2) * Math.cos(v.z * 0.19);
+          c.lerp(v.y > 12 ? ROCK : CLAY, Math.min(0.85, (steep - 0.12) * 8) * bare);
+        }
         this.col.push(c.r, c.g, c.b);
       }
     }
@@ -56,10 +79,10 @@ class Ground {
   }
 }
 
-/** Rough grass, in patches. */
-function grassAt(x: number, z: number): THREE.Color {
+/** Rough grass, in patches; browner up on the hills. */
+function grassAt(x: number, y: number, z: number): THREE.Color {
   const patch = Math.abs(Math.sin(x * 0.061 + Math.sin(z * 0.037) * 3) * Math.cos(z * 0.047 + Math.sin(x * 0.023) * 2));
-  return GRASS[Math.floor(patch * 2.99)]!.clone().multiplyScalar(0.92 + patch * 0.14);
+  return GRASS[Math.floor(patch * 2.99)]!.clone().lerp(MOOR, Math.min(0.7, Math.max(0, y - 6) / 30)).multiplyScalar(0.92 + patch * 0.14);
 }
 
 export function createBranchGround(terrain: Terrain, branches: NetworkBranch[]): THREE.Group {
@@ -78,11 +101,14 @@ export function createBranchGround(terrain: Terrain, branches: NetworkBranch[]):
       !towns.some((t) => p.x > t.minX && p.x < t.maxX && p.z > t.minZ && p.z < t.maxZ) && Math.abs(terrain.line.locate(p.x, p.z)?.t ?? Infinity) > 26 && terrain.fromWater(p.x, p.z) > 5;
     const point = (c: number, t: number, h: number) => {
       const p = line.at(c);
-      return new THREE.Vector3(p.x + Math.sin(p.heading) * t, h, p.z - Math.cos(p.heading) * t);
+      const x = p.x + Math.sin(p.heading) * t;
+      const z = p.z - Math.cos(p.heading) * t;
+      const ground = terrain.heightAt(x, z);
+      return new THREE.Vector3(x, Math.max(h, ground + (ground > 0 && Math.abs(t) > 6 ? LAP : 0)), z);
     };
     const row = (c: number, side: number) => {
       const platform = b.stations.some((s) => c > s.from - STEP && c < s.to + STEP);
-      return VERGE.map(({ t, h }, k) => point(c, side * (platform ? Math.max(t, PLATFORM_BACK + k * 0.8) : t), h));
+      return VERGE.map(({ t, h }, k) => point(c, side * (platform ? t && Math.max(t, PLATFORM_BACK + k * 0.4) : t), h));
     };
     for (let from = c0; from < c1; from += STEP * LENGTH) {
       const verge = new Ground();

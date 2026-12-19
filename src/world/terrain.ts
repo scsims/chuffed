@@ -108,13 +108,40 @@ const SHORE = 160;
 /** How far off the line the country's ground is shaped, m: within the line frame's search. */
 export const COUNTRY_REACH = 1150;
 
-/** A branch's strip of flat farmland across the valley floor: along its line from c0 to c1, round the villages on it and outside the towns. */
+/**
+ * Where a branch goes over the hills: up a dale, over the summit at its head
+ * and down another. The line climbs with the dale's floor, in a cutting
+ * where the ground comes up and on a bank where it falls away; a fell rises
+ * on one side, and on the other the ground drops to a beck before it rises.
+ */
+export interface Upland {
+  /** Along the line, chainage. */
+  c0: number;
+  c1: number;
+  /** The beck's side of the line: 1 to its left (north), -1 to its right. */
+  beck: 1 | -1;
+  /** How high the fells stand over the line, each side, m. */
+  fells: { left: number; right: number };
+  seed: number;
+}
+
+/** The upland's ground comes up from the valley floor in this distance at either end, m. */
+const UPLAND_FADE = 700;
+/** How far the ground at the line wanders above and below its rails, m. */
+const UPLAND_SWELL = 9;
+
+export function planUpland([c0, c1]: [number, number], rng: () => number): Upland {
+  return { c0, c1, beck: rng() < 0.5 ? 1 : -1, fells: { left: 55 + rng() * 60, right: 55 + rng() * 60 }, seed: Math.floor(rng() * 1e6) };
+}
+
+/** A branch's strip of farmland: along its line from c0 to c1, round the villages on it and outside the towns, across the valley floor and over the hills. */
 export interface Valley {
   line: LineFrame;
   c0: number;
   c1: number;
   villages: Array<Vec2 & { r: number }>;
   towns: Bounds[];
+  upland: Upland;
 }
 
 /**
@@ -328,8 +355,41 @@ export class Terrain {
 
   /** The branches' strips of country. */
   readonly valleys: Valley[] = [];
+  /** Each valley's upland's box on the ground. */
+  private readonly uplands: Array<{ v: Valley; minX: number; maxX: number; minZ: number; maxZ: number }> = [];
   addValley(v: Valley): void {
     this.valleys.push(v);
+    this.uplands.push({ v, ...this.span(v.upland.c0, v.upland.c1, -COUNTRY_REACH, COUNTRY_REACH, v.line) });
+  }
+
+  /** The ground where a branch goes over the hills, cut and banked for it; 0 elsewhere. */
+  private upland(x: number, z: number): number {
+    let best = 0;
+    for (const u of this.uplands) {
+      if (x < u.minX || x > u.maxX || z < u.minZ || z > u.maxZ) continue;
+      const { line, upland: k } = u.v;
+      const f = line.locate(x, z);
+      if (!f || f.c <= k.c0 || f.c >= k.c1) continue;
+      const w = smoothstep(k.c0, k.c0 + UPLAND_FADE, f.c) * (1 - smoothstep(k.c1 - UPLAND_FADE, k.c1, f.c));
+      const rails = line.at(f.c).y - 0.3;
+      const d = Math.abs(f.t);
+      const side = f.t >= 0 ? 1 : -1;
+      const wander = (i: number, over: number) => noise(f.c / over + i * 17.3, k.seed * 0.001 + i);
+      // The dale's floor, coming up over the rails and falling away under them.
+      let h = rails + UPLAND_SWELL * wander(0, 230);
+      // Down to the beck, and up the far side; on the other, up the fell from nearer the line.
+      const beck = side === k.beck;
+      if (beck) h -= 11 * smoothstep(18, 70, d) * (1 - smoothstep(90, 170, d));
+      const fell = side > 0 ? k.fells.left : k.fells.right;
+      const foot = (beck ? 125 : 24) + 16 * wander(side > 0 ? 1 : 2, 600);
+      h += fell * (1 + 0.35 * wander(side > 0 ? 3 : 4, 900)) * smoothstep(foot, foot + 280, d) * (1 - smoothstep(COUNTRY_REACH - 400, COUNTRY_REACH, d));
+      h = Math.max(0, w * h * (1 + 0.05 * fbm(x, z))) * (1 - smoothstep(COUNTRY_REACH - 150, COUNTRY_REACH, d));
+      // The railway's bank, where it's above the ground; its cutting, where it's below.
+      h = Math.max(h, rails - Math.max(0, d - EMBANKMENT_HALF_WIDTH) / EMBANKMENT_SLOPE);
+      h = Math.min(h, rails + Math.max(0, d - CUTTING_HALF_WIDTH) / CUTTING_SLOPE);
+      best = Math.max(best, h);
+    }
+    return best;
   }
 
   /** Lay a stretch of water: the ground falls to it, and nothing's farmed or planted on it. */
@@ -430,7 +490,7 @@ export class Terrain {
 
   /** The ground's height above the valley floor. */
   heightAt(x: number, z: number): number {
-    let h = this.alongLine(x, z);
+    let h = Math.max(this.alongLine(x, z), this.upland(x, z));
     for (const k of this.knolls) {
       const d = Math.hypot(x - k.x, z - k.z);
       if (d < k.radius) h = Math.max(h, k.height * (1 - smoothstep(k.radius * 0.25, k.radius, d)) * (1 + 0.12 * fbm(x, z)));
@@ -518,13 +578,13 @@ export class Terrain {
   }
 
   /** The ground beside the line from c0 to c1, from t0 to t1 off it (north positive). */
-  private span(c0: number, c1: number, t0: number, t1: number): { minX: number; maxX: number; minZ: number; maxZ: number } {
+  private span(c0: number, c1: number, t0: number, t1: number, line = this.line): { minX: number; maxX: number; minZ: number; maxZ: number } {
     let minX = Infinity;
     let maxX = -Infinity;
     let minZ = Infinity;
     let maxZ = -Infinity;
     for (let c = c0; c <= c1 + 19.99; c += 20) {
-      const p = this.at(Math.min(c, c1));
+      const p = line.at(Math.min(c, c1));
       for (const t of [t0, t1]) {
         const x = p.x + Math.sin(p.heading) * t;
         const z = p.z - Math.cos(p.heading) * t;

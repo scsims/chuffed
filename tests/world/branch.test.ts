@@ -10,14 +10,16 @@ describe('the branch line', () => {
       const b = n.branches[0]!;
       const length = b.centreline.at(-1)!.chainage;
       expect(length).toBeGreaterThan(8500);
-      expect(length).toBeLessThan(13000);
+      expect(length).toBeLessThan(15500);
       expect(b.stations).toHaveLength(1);
       expect(b.stations[0]!.from).toBeGreaterThan(3000);
       expect(b.terminus.from - b.stations[0]!.to).toBeGreaterThan(3000);
       for (const p of b.centreline.filter((q) => q.chainage > 400 && q.chainage % 20 === 0)) {
         const f = n.terrain.line.locate(p.x, p.z);
         if (f) expect(n.country.some(([c0, c1]) => f.c > c0 && f.c < c1 && Math.abs(f.t) < COUNTRY_REACH)).toBe(false);
-        expect(n.terrain.heightAt(p.x, p.z)).toBeLessThanOrEqual(0.01);
+        // The ground's just under the rails all the way, up hill and down.
+        expect(n.terrain.heightAt(p.x, p.z)).toBeLessThanOrEqual(Math.max(0.01, p.y - 0.29));
+        expect(n.terrain.heightAt(p.x, p.z)).toBeGreaterThanOrEqual(p.y - 0.35);
         if (n.river && p.chainage % 200 === 0) expect(signedDistance(p, [...n.river.west, ...[...n.river.east].reverse()])).toBeGreaterThan(250);
       }
       // The town's a kind of its own; a port's a small plain one.
@@ -26,6 +28,45 @@ describe('the branch line', () => {
       else expect(['market', 'mill', 'steel']).toContain(b.town.kind);
     }
   });
+
+  it('climbs over the hills to its town, between fells, by cuttings and banks, no steeper than the main line', () => {
+    for (const n of networks.values()) {
+      const b = n.branches[0]!;
+      const line = new LineFrame(b.centreline);
+      const [c0, c1] = b.upland;
+      const summit = Math.max(...b.centreline.map((p) => p.y));
+      expect(summit).toBeGreaterThan(28);
+      for (let i = 1; i < b.centreline.length; i++) {
+        const [p, q] = [b.centreline[i - 1]!, b.centreline[i]!];
+        expect(Math.abs(q.y - p.y) / (q.chainage - p.chainage)).toBeLessThanOrEqual(1 / 72 + 1e-6);
+      }
+      // On the level at the village, and at the town.
+      for (const s of [...b.stations, b.terminus]) for (const c of [s.from - 100, s.to + 20]) expect(line.at(c).y).toBe(0);
+      const ground = (c: number, t: number) => {
+        const p = line.at(c);
+        return n.terrain.heightAt(p.x + Math.sin(p.heading) * t, p.z - Math.cos(p.heading) * t) - p.y;
+      };
+      let cuttings = 0;
+      let banks = 0;
+      let fells = 0;
+      let tried = 0;
+      for (let c = c0 + 1000; c < c1 - 1000; c += 40) {
+        for (const side of [-1, 1]) {
+          const near = ground(c, side * 18);
+          if (near > 1.5) cuttings++;
+          if (near < -1.5) banks++;
+          // Never too deep to be cut, nor so high it would want a viaduct.
+          expect(near).toBeLessThan(13);
+          expect(near).toBeGreaterThan(-16);
+        }
+        tried++;
+        if (ground(c, 450) > 25 && ground(c, -450) > 25) fells++;
+      }
+      expect(cuttings).toBeGreaterThan(8);
+      expect(banks).toBeGreaterThan(8);
+      expect(fells / tried).toBeGreaterThan(0.8);
+    }
+  }, 120_000);
 
   it('has a church, a shop or more and more than one pub in every village, none built into another', () => {
     let spires = 0;

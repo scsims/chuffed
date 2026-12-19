@@ -80,7 +80,7 @@ describe('a double junction', () => {
 
     // From the branch terminus: no description needed, every train on the branch Up goes to the main.
     const up = railway.placeRake(n.branches[0]!.start, [LMS_BRAKE_THIRD, LMS_THIRD, FOWLER_4P_TANK]).reverse();
-    const back = run(railway, up, signalman, 600);
+    const back = run(railway, up, signalman, 1000);
     expect(back.trouble).toEqual([]);
     expect(back.lines).toContain(`${j.layout.points.trailing} reverse`);
     expect(back.lines.at(-1)).toBe('Up main');

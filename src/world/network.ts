@@ -38,7 +38,7 @@ import { DOCK, planDocks, type Docks } from './docks';
 import { planHarbour, signedDistance, type Harbour } from './harbour';
 import { deadEnd, place, placeId, roadOf, toBuffers, type Place } from './places';
 import { bridgeClearance, type Bridge } from './bridges';
-import { CUTTING_HALF_WIDTH, LineFrame, planCountry, planHills, Terrain, type Cut, type Knoll } from './terrain';
+import { CUTTING_HALF_WIDTH, LineFrame, planCountry, planHills, planUpland, Terrain, type Cut, type Knoll } from './terrain';
 import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
 import { planWorks, type WorksKind, type WorksSite } from './works';
 import { planPrivateWorks, PRIVATE_WORKS_NAME, type PrivateWorks } from './yardKinds';
@@ -82,6 +82,9 @@ export const VIADUCT_HEIGHT = 6.5;
  * on the inside of a curve (a little shorter) is no steeper than 1 in 70.
  */
 const RAMP = 72;
+/** The level at a summit, and the least run on the flat before the climb to it, m. */
+const SUMMIT_LEVEL = 200;
+const UPLAND_FOOT = 250;
 /** A yard's straight: the yard alongside, then P5's toe, then room for its leg. */
 /**
  * The crossover beyond each yard's junction: the toe of its Down end, metres
@@ -172,6 +175,8 @@ export interface NetworkBranch {
   town: Town;
   /** The open country it crosses, metres along it, and the ground in it the villages stand on. */
   country: [number, number];
+  /** The part of it that's over the hills. */
+  upland: [number, number];
   villages: Array<Vec2 & { r: number }>;
   /** Where a train leaving the terminus stands: its rear in Platform 2, facing the way it runs. */
   start: TrackPosition;
@@ -367,6 +372,8 @@ export type FeatureKind = Feature['kind'];
 /** Open country, this many metres of it, and then a town of this size. */
 export interface CountrySpec {
   country: number;
+  /** How high the line climbs to a summit half way across it, m; none if it keeps to the valley floor. */
+  summit?: number;
   town: Town['size'];
 }
 
@@ -1008,7 +1015,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
   }
   // Each branch's own strip of farmland, out from the city to its town, but for the villages on it.
   const builtUp = [...townBounds({ towns: plan.towns, centreline }), ...branches.map(branchTownBounds)];
-  for (const b of branches) terrain.addValley({ line: new LineFrame(b.centreline), c0: b.country[0], c1: b.country[1], villages: b.villages, towns: builtUp });
+  for (const b of branches) terrain.addValley({ line: new LineFrame(b.centreline), c0: b.country[0], c1: b.country[1], villages: b.villages, towns: builtUp, upland: planUpland(b.upland, mulberry32((seed ^ 0x7c1d5) >>> 0)) });
   terrain.addCuts(cuts);
   for (const k of knolls) terrain.addKnoll(k);
   for (const c of worksCuts) terrain.addDetail(c);
@@ -1791,6 +1798,12 @@ export function planRoute(rng: Rng, spec: RouteSpec): Plan {
         profile.push({ c: from, h: lastHeight }, { c: from + Math.abs(lastHeight) * RAMP, h: 0 });
         lastHeight = 0;
       }
+      // Over the hills, if it's to go over them: a steady climb to a summit half way, and down the other side.
+      if (spec.summit) {
+        const mid = (from + c) / 2;
+        const climb = spec.summit * RAMP;
+        profile.push({ c: mid - SUMMIT_LEVEL / 2 - climb, h: 0 }, { c: mid - SUMMIT_LEVEL / 2, h: spec.summit }, { c: mid + SUMMIT_LEVEL / 2, h: spec.summit }, { c: mid + SUMMIT_LEVEL / 2 + climb, h: 0 });
+      }
       profile.push({ c, h: 0 });
       country.push([from, c]);
       const n = name();
@@ -2203,17 +2216,19 @@ function layBranch(
   };
   let plan: Plan | null = null;
   for (let attempt = 0; attempt < 200 && !plan; attempt++) {
-    const length = range(rng, 9200, 10400);
+    const length = range(rng, 11600, 12800);
     const bearing = start.heading + range(rng, -0.95, -0.05);
     const end: Pose = { x: start.x + Math.cos(bearing) * length, y: 0, z: start.z + Math.sin(bearing) * length, heading: bearing + range(rng, -0.25, 0.25) };
     // Names only taken by the route that's kept.
     const names = new Set(used);
+    // Beyond the village it goes over the hills, as high as the distance allows.
+    const over = range(rng, 5200, 6000);
     const tried = planRoute(rng, {
       start,
       end,
       terminus: false,
       level: true,
-      features: [{ country: range(rng, 2600, 3400), town: 'small' }, 'station', { country: range(rng, 2800, 3600), town: 'small' }],
+      features: [{ country: range(rng, 2600, 3400), town: 'small' }, 'station', { country: over, town: 'small', summit: (over - SUMMIT_LEVEL - 2 * UPLAND_FOOT) / 2 / RAMP }],
       used: names,
     });
     if (tried.length > 1.2 * length || !clear(tried)) continue;
@@ -2285,7 +2300,8 @@ function layBranch(
   };
 
   const centreline: NetworkBranch['centreline'] = [];
-  for (let x = 0; x <= routeLength; x += 5) centreline.push({ ...centreAt(plan.pieces, x), y: 0, chainage: x });
+  const height = profileFunction(plan.profile);
+  for (let x = 0; x <= routeLength; x += 5) centreline.push({ ...centreAt(plan.pieces, x), y: height(x), chainage: x });
   for (let x = 5; x <= T.buffers; x += 5) centreline.push({ ...at(x, 0), chainage: routeLength + x });
 
   // The booking office behind Platform 1, a column at its end for engines
@@ -2332,6 +2348,7 @@ function layBranch(
       stations,
       town: { name, size: 'small', c0: routeLength - BRANCH_TOWN, c1: routeLength + T.buffers },
       country: [0, routeLength - BRANCH_TOWN],
+      upland: plan.country.at(-1)!,
       villages,
       start: { seg: platform2, s: T.platformTo - p2From, dir: -1 },
     },
