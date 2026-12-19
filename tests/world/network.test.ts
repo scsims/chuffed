@@ -148,7 +148,7 @@ describe('the railway network', () => {
   });
 
   it('does without the line across the country where there\'s no way for it', () => {
-    const n = generateNetwork(34);
+    const n = generateNetwork(54);
     expect(n.crossCountry).toBeUndefined();
     expect(n.junctions).toHaveLength(1);
     expect(n.track.checkConnections()).toEqual([]);

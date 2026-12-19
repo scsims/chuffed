@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildJunctionBox, buildYardBox, Railway, REFUGE_LIMIT, Timetable, yardPilots, type Refuge, type RailwayEvent, type SignallingEvent } from '../../src/sim';
-import { generateNetwork, workingDay } from '../../src/world';
+import { allYards, generateNetwork, workingDay } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -28,7 +28,7 @@ describe('a refuge that gets stuck', () => {
     let timetable: Timetable | null = null;
     const describe = { describe: (v: Parameters<Timetable['routeOf']>[0]) => timetable?.routeOf(v) };
     const boxes = [
-      ...n.yards.map((y) => ({ y, ...buildYardBox(railway, y.layout, `${y.name} Sidings`, describe) })),
+      ...allYards(n).map((y) => ({ y, ...buildYardBox(railway, y.layout, `${y.name} Sidings`, describe) })),
       ...n.junctions.map((j) => ({ y: null, ...buildJunctionBox(railway, j.layout, j.name, describe) })),
     ];
     const pilots = yardPilots(railway, n.yards.slice(1).map((y) => y.layout));

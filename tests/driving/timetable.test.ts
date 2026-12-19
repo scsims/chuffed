@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildJunctionBox, buildYardBox, Railway, SwingBridge, Timetable, type RailwayEvent } from '../../src/sim';
-import { bookedPast, dayTimetable, generateNetwork, mulberry32, Shipping } from '../../src/world';
+import { allYards, bookedPast, dayTimetable, generateNetwork, mulberry32, Shipping } from '../../src/world';
 
 const DT = 1 / 30;
 // The hour from 07.40: DB0815 goes out along the branch, UB0745 and UB0845 come back from it.
@@ -28,7 +28,7 @@ describe('the day timetable', () => {
     }
     // Branch trains: hourly each way, between the two termini by the junction, calling at the village on the way.
     const village = n.places.find((p) => p.kind === 'station' && p.branch)!;
-    const branch = day.filter((t) => t.route === 'branch');
+    const branch = day.filter((t) => t.route === 'branch' && t.kind === 'stopping');
     const ends = n.places.filter((p) => p.kind === 'terminus').map((p) => p.id);
     expect(branch.length).toBe(2 * 16);
     for (const t of branch) {
@@ -46,7 +46,7 @@ describe('the day timetable', () => {
     const railway = new Railway(n.track);
     let timetable: Timetable | null = null;
     const boxes: Array<Pick<SwingBridge, 'box' | 'signalman'>> = [
-      ...n.yards.map((y) => buildYardBox(railway, y.layout, y.name)),
+      ...allYards(n).map((y) => buildYardBox(railway, y.layout, y.name, { describe: (v) => timetable?.routeOf(v) })),
       ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, { describe: (v) => timetable?.routeOf(v) })),
     ];
     // From just before the 07.35 branch train comes on.

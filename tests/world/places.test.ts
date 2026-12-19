@@ -11,6 +11,7 @@ describe('places on the network', () => {
     expect(kinds.filter((k) => k === 'shed')).toHaveLength(1);
     expect(kinds.filter((k) => k === 'station')).toHaveLength(n.stations.length);
     expect(kinds.filter((k) => k === 'yard')).toHaveLength(n.yards.length);
+    expect(n.places.filter((p) => p.branch && p.kind === 'yard').map((p) => p.name)).toEqual(n.branches.map((b) => `${b.yard.name} Sidings`));
     expect(kinds.filter((k) => k === 'docks')).toHaveLength(1);
     expect(kinds.filter((k) => k === 'junction')).toHaveLength(n.junctions.filter((j) => !j.branch).length + n.minerals.length);
     // Each branch has its terminus, each mineral branch its works.
@@ -32,9 +33,9 @@ describe('places on the network', () => {
         expect(n.track.segment(at.seg).name).toBe(!p.branch ? `${line} main` : p.kind === 'terminus' ? `Platform ${line === 'Down' ? 1 : 2}` : `Branch ${line}`);
       }
     }
-    // A goods calls at a yard on the main, alongside it.
+    // A goods calls at a yard on the main, alongside it; or on the branch's lines, at the branch's.
     for (const p of n.places.filter((x) => x.kind === 'yard')) {
-      for (const line of ['Down', 'Up'] as const) expect(n.track.segment(roadOf(p, `${line} main`).at.seg).name).toBe(`${line} main`);
+      for (const line of ['Down', 'Up'] as const) expect(n.track.segment(roadOf(p, `${line} main`).at.seg).name).toBe(p.branch ? `Branch ${line}` : `${line} main`);
     }
   });
 

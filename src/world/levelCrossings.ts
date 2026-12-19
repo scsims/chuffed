@@ -20,6 +20,8 @@
 export interface LevelCrossing {
   /** "Mossshaw crossing". */
   name: string;
+  /** The branch it's on, if it isn't on the main. */
+  branch?: string;
   /** The middle of the crossing, on the line midway between the mains, at rail level less the rails. */
   x: number;
   y: number;
@@ -105,6 +107,9 @@ export const KEEPER_CLEAR = 30;
 /** How long the keeper takes to swing the gates over, s. */
 export const KEEPER_SWING = 7;
 
+/** A line a crossing's on: where along it and how far across a point is. */
+type Line = { locate(x: number, z: number): { c: number; t: number } | null };
+
 /**
  * The crossing keepers: each shuts his gates against the road as a train on
  * either main comes near, and opens them to the road again once it's by.
@@ -113,15 +118,19 @@ export const KEEPER_SWING = 7;
 export class CrossingKeepers {
   readonly open: number[];
   private readonly at: number[];
+  private readonly lines: Line[];
   private readonly last = new WeakMap<object, number[]>();
   private first = true;
 
   constructor(
     private readonly crossings: LevelCrossing[],
-    private readonly line: { locate(x: number, z: number): { c: number; t: number } | null },
+    line: Line,
+    /** The branches' lines, by name, for the crossings on them. */
+    branches: ReadonlyMap<string, Line> = new Map(),
   ) {
     this.open = crossings.map(() => 1);
-    this.at = crossings.map((c) => line.locate(c.x, c.z)?.c ?? NaN);
+    this.lines = crossings.map((c) => (c.branch && branches.get(c.branch)) || line);
+    this.at = crossings.map((c, i) => this.lines[i]!.locate(c.x, c.z)?.c ?? NaN);
   }
 
   /** Whether a train is coming or on each crossing: `vehicles` are where each vehicle is, keyed by the vehicle. */
@@ -129,16 +138,16 @@ export class CrossingKeepers {
     const wanted = this.crossings.map(() => false);
     const reach = (KEEPER_SIGHT + 50) ** 2;
     for (const v of vehicles) {
-      let near = false;
-      for (const c of this.crossings) if ((v.x - c.x) ** 2 + (v.z - c.z) ** 2 < reach) near = true;
-      if (!near) continue;
-      const f = this.line.locate(v.x, v.z);
-      // On one of the mains: the yards' roads, the headshunt and the like lie further out.
-      if (!f || Math.abs(f.t) > 3) continue;
+      const near = this.crossings.map((c) => (v.x - c.x) ** 2 + (v.z - c.z) ** 2 < reach);
+      if (!near.includes(true)) continue;
       const before = this.last.get(v.key);
-      const now = this.at.map((a) => Math.abs(f.c - a));
+      const now = this.at.map((a, i) => {
+        const f = near[i] ? this.lines[i]!.locate(v.x, v.z) : null;
+        // On one of the mains: the yards' roads, the headshunt and the like lie further out.
+        return f && Math.abs(f.t) <= 3 ? Math.abs(f.c - a) : Infinity;
+      });
       now.forEach((d, i) => {
-        const coming = before !== undefined && d < before[i]! - 1e-3;
+        const coming = before !== undefined && before[i]! < Infinity && d < before[i]! - 1e-3;
         if (d < KEEPER_CLEAR || (coming && d < KEEPER_SIGHT)) wanted[i] = true;
       });
       this.last.set(v.key, now);

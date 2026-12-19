@@ -79,7 +79,7 @@ import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Air, bookedPast, CANAL, canalOutline, Shipping, CrossingKeepers, Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, mineralSidingsSpec, worksPilotSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
+import { Air, allYards, bookedPast, CANAL, canalOutline, Shipping, CrossingKeepers, Countryside, dockVehicles, generateTowns, generateNetwork, LineFrame, mulberry32, dayTimetable, mineralSidingsSpec, worksPilotSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -123,8 +123,8 @@ const seed = Number(new URLSearchParams(location.search).get('seed') ?? 1930);
 const network = generateNetwork(seed);
 const { track } = network;
 const railway = new Railway(track);
-/** Each yard with its signal box and signalman, west to east. */
-const yards = network.yards.map((y) => ({ name: y.name, kind: y.kind, layout: y.layout, ...buildYardBox(railway, y.layout, `${y.name} Sidings`, { describe: (v) => describeTrain(v) }) }));
+/** Each yard with its signal box and signalman, west to east; the branch's last. */
+const yards = allYards(network).map((y) => ({ name: y.name, kind: y.kind, layout: y.layout, ...buildYardBox(railway, y.layout, `${y.name} Sidings`, { describe: (v) => describeTrain(v) }) }));
 /**
  * Each junction with its box. Its signalman routes each train by its
  * description: the timetable's, or for the player's own, the duty's.
@@ -473,7 +473,7 @@ setStockEnvironment(world.environment, STOCK_REFLECTION);
 await stage(0.3, 'Ballasting the line…');
 const trackMesh = createTrackMesh(
   track,
-  network.yards.map((y) => y.layout.frame),
+  allYards(network).map((y) => y.layout.frame),
   great ? { ...great.signals.box, half: (great.swing.c1 - great.swing.c0) / 2 } : null,
 );
 world.scene.add(freeze(trackMesh.group));
@@ -484,7 +484,7 @@ world.scene.add(freeze(createRailwayMesh(network)));
 world.scene.add(freeze(createTerminusMesh(network.terminus)));
 const waterColumns = createWaterColumns(network.waterColumns);
 world.scene.add(waterColumns.group, freeze(createWaterTower(network.waterTower)));
-for (const y of network.yards) {
+for (const y of allYards(network)) {
   // What stands in the yard follows from its kind: a goods shed, staithes, a crane, a cattle dock.
   const dressing = yardDressing(y.kind);
   if (dressing.goodsShed === 'large') world.scene.add(freeze(createGoodsShedMesh(y.layout.frame)));
@@ -641,7 +641,7 @@ const crossingGates = network.levelCrossings.map((c) => {
   world.scene.add(gates.group);
   return gates;
 });
-const crossingKeepers = new CrossingKeepers(network.levelCrossings, network.terrain.line);
+const crossingKeepers = new CrossingKeepers(network.levelCrossings, network.terrain.line, new Map(network.branches.map((b) => [b.name, new LineFrame(b.centreline)])));
 world.scene.add(freeze(createIndustry(city, groundAt)));
 // Weeds and scrub; carts, lorries and the like at the kerbs, in the yards' cart roads and along the dock road.
 // Each is split into chunks, shown only near the camera.
@@ -652,7 +652,7 @@ const scattered = [
   ),
   (() => {
     const rng = mulberry32(seed ^ 0x5ca1e);
-    return createRoadVehicles([...parkInStreets(city, rng), ...network.yards.filter((y) => y.kind !== 'marshalling').flatMap((y) => yardVehicles(y.layout.frame, yardDressing(y.kind), rng)), ...dockVehicles(network.docks, rng)]);
+    return createRoadVehicles([...parkInStreets(city, rng), ...allYards(network).filter((y) => y.kind !== 'marshalling').flatMap((y) => yardVehicles(y.layout.frame, yardDressing(y.kind), rng)), ...dockVehicles(network.docks, rng)]);
   })(),  // The railway's boundary: fences and walls keeping the public off the line.
   createBoundaries(planBoundaries(network, city)),
 ];
@@ -720,9 +720,10 @@ const shipping = swingBridge ? new Shipping(network, railway, swingBridge, booke
 /**
  * Each yard down the line has a pilot at the end of its headshunt, to put
  * away what the goods leave there. (The first yard's is the player's, on
- * the pilot turn; the Down goods start beyond it.)
+ * the pilot turn; the Down goods start beyond it. The branch's has none:
+ * its goods's own engine does what there is to do.)
  */
-const pilots = yardPilots(railway, yards.slice(1).map((y) => y.layout));
+const pilots = yardPilots(railway, network.yards.slice(1).map((y) => y.layout));
 // On the marshalling yard pilot's turn, its pilot's the player's.
 for (const y of yards) {
   if (duty.sorting?.yard !== `${y.name} Sidings`) continue;

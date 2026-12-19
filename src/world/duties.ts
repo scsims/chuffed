@@ -35,6 +35,8 @@ const TRAIN_TURNS: Array<[string, number]> = [
   ['DG', 6 * 3600],
   // And the first out of the marshalling yard.
   ['DM', 6 * 3600],
+  // The branch's goods, the morning one.
+  ['DL', 0],
 ];
 
 /**
@@ -126,6 +128,18 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
         for (const w of wagons) destinations[w] = c.name;
       }
     }
+    // A branch's goods ends in the yard at its town: the whole train's put away there, anywhere on the yard's roads.
+    const last = t.calls.at(-1)!;
+    const branchYard = t.kind === 'goods' && t.route === 'branch' ? network.branches.find((b) => last.place === network.places.find((p) => p.name === `${b.yard.name} Sidings`)!.id)?.yard : undefined;
+    if (branchYard) {
+      const labels = t.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender')).map((c) => c.label);
+      tasks.push({
+        text: `Put the train away in ${branchYard.name} yard: its ${labels.length - 1} wagons and the van, on the headshunt or any road`,
+        check: { type: 'stand', labels, segments: [...branchYard.layout.roadSegments, branchYard.layout.headshunt], detached: true },
+        call: last.place,
+      });
+      for (const l of labels) destinations[l] = `${branchYard.name} yard`;
+    }
     const fromDepot = t.enters.place && t.calls[0]!.work.some((w) => w.type === 'refuge');
     const fromMarshalling = t.calls[0]!.work.some((w) => w.type === 'refuge' && w.makeUp);
     const starts = fromMarshalling
@@ -144,8 +158,9 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
         ? ` Off the branch at ${x.junctions.branch}, ${Math.round(x.length / 1000)} km across the country, and on to the main at ${x.junctions.main}: not by way of the city.`
         : '';
     const wagons = t.formation.filter((v) => v.for).length;
-    const what =
-      t.kind === 'goods' && !tasks.length
+    const what = branchYard
+      ? `${wagons} wagons out over the hills for ${branchYard.name}, the goods yard short of ${network.branches.find((b) => b.yard === branchYard)!.name}, due ${railwayTime(last.arrive!)}, with nothing to stop for on the way. Mind the van's brake going down the far side. Draw on past the yard's points till the whole train's beyond the disc, whistle there, and set it back into the headshunt (hand points 0). Uncouple, and leave it in the yard.`
+      : t.kind === 'goods' && !tasks.length
         ? `${wagons} wagons for ${t.calls.at(-1)!.name.replace(/ \(into the yard\)$/, '')}, the goods depot, straight through past the yards. Stand on the Up main there short of the crossover: the yard's pilot takes them in from there.`
         : t.kind === 'goods' && brief
           ? `Calls at ${stops.slice(0, -1).join(', ')} and ${stops.at(-1)} to put off ${wagons} wagons, worked as the pick-up goods is by day.${refuges.length ? ` Booked into the yard out of the way at ${refuges.join(' and ')}.` : ''}`

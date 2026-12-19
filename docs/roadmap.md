@@ -1080,13 +1080,12 @@ joined by main lines and branches, with country between.
     earlier by the longer run, so they join the main in the same paths as
     before.
   - The map shows the branch on a strip under the main line.
-  - Still to come in 15a: goods for the branch.
 - *15a, second part:* a line across the country (`CrossCountryLine`) from
   the branch, just short of the far town, to the main by the last town, so
   that those two are joined without going by the city.
   - It's 15 to 33 km of double track on the level, by two villages with
     stations of their own, and comes down to the main by a side valley. It
-    keeps clear of the river, the works and the hills. Four seeds in 160
+    keeps clear of the river, the works and the hills. Six seeds in 160
     have no way for it, and do without.
   - Its junction off the branch is a double junction turned about. The one
     on the main is the mirror image of the others: it turns off to the
@@ -1095,6 +1094,17 @@ joined by main lines and branches, with country between.
   - Up to five trains a day each way call everywhere between the far town and
     the east end, in paths clear of the others, with engines of their own. One is
     offered as a turn. The map has a strip for the line.
+- *15a, third part:* goods for the branch, which finishes 15a.
+  - A small yard stands on the edge of the far town, off the branch's Down,
+    laid and signalled like the main line's: its own box and crossover, a
+    cattle dock, a lock-up shed and staithes, and a level crossing with a
+    lane off it for the carts. The harbour keeps clear of it.
+  - Most days a goods goes out from the city's depot in the early morning
+    and another after dinner (`planBranchGoods`), 9 to 12 wagons behind a
+    4F or a Crab. It sets back into the yard, and the same engine brings a train home
+    to the depot once there's been time to shunt. On some seeds there's
+    only a path for one.
+  - The morning one is offered as a turn. The map shows the yard.
 - *15b, first part:* beyond the village the branch goes over the hills.
   - It climbs at 1 in 72 to a summit some 30 m up, level for 200 m, and
     comes down to the far town. The branch is about 13 km long now.

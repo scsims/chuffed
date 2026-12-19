@@ -39,10 +39,11 @@ export function planDiagrams(trains: TimetabledTrain[], network: Network): Diagr
   // (The trains across the country are the branch's town's shed's, which has engines and coaches of its own for them.)
   const group = (t: TimetabledTrain) => (network.crossCountry && t.route === network.crossCountry.description ? 'cross-country' : t.kind);
   const termini = new Set(network.places.filter((p) => p.kind === 'terminus').map((p) => p.id));
-  /** Where a train starts and ends: a terminus, or the east end. */
+  /** Where a train starts and ends: a terminus, the yard a branch's goods goes into, or the east end. */
   const startOf = (t: TimetabledTrain) => t.enters.place ?? 'east';
   const endOf = (t: TimetabledTrain) => {
     const last = t.calls.at(-1)!;
+    if (t.kind === 'goods' && t.route === 'branch') return last.place;
     return termini.has(last.place) && last.arrive !== undefined ? last.place : 'east';
   };
   const lastTime = (t: TimetabledTrain): GameTime => {

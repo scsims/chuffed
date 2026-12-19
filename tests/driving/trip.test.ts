@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildJunctionBox, buildYardBox, DutyRun, MineralSidings, Railway, Timetable, worksEngine, WorksPilot, type RailwayEvent, type TimetableEvent, type Vehicle } from '../../src/sim';
-import { generateNetwork, mineralSidingsSpec, playerDuties, workingDay, worksPilotSpec } from '../../src/world';
+import { allYards, generateNetwork, mineralSidingsSpec, playerDuties, workingDay, worksPilotSpec } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -38,11 +38,11 @@ describe('the mineral trips', () => {
     let timetable: Timetable | null = null;
     const describe = { describe: (v: Parameters<Timetable['routeOf']>[0]) => timetable?.routeOf(v) };
     const boxes = [
-      ...n.yards.map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
+      ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
       ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
       ...n.minerals.map((x) => buildJunctionBox(railway, x.layout, x.junction, { ...describe, branch: x.description })),
     ];
-    const junction = boxes[n.yards.length + n.junctions.length]!.signalman;
+    const junction = boxes[allYards(n).length + n.junctions.length]!.signalman;
     const intoBranch = junction.routes.find((r) => r.staff === 'give')!;
     let run: DutyRun | null = null;
     let engine: Vehicle | null = null;

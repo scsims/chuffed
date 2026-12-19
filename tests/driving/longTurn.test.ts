@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildJunctionBox, buildYardBox, CrossoverHands, DutyRun, FOWLER_4P_TANK, Railway, RunRound, setCrossover, SwingBridge, Timetable, type RailwayEvent, type TimetableEvent, type Vehicle } from '../../src/sim';
-import { dayTimetable, generateNetwork, playerDuties } from '../../src/world';
+import { allYards, dayTimetable, generateNetwork, playerDuties } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -47,7 +47,7 @@ describe('the long turns', () => {
     let timetable: Timetable | null = null;
     const describe = { describe: (v: Vehicle) => timetable?.routeOf(v) };
     const boxes: Array<Pick<SwingBridge, 'box' | 'signalman'>> = [
-      ...n.yards.map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
+      ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
       ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
       ...n.minerals.map((m) => buildJunctionBox(railway, m.layout, m.junction, { ...describe, branch: m.description })),
     ];

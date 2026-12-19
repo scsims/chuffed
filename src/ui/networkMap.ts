@@ -429,6 +429,18 @@ export class NetworkMap {
         ctx.fillStyle = COLOURS.text;
         ctx.fillText(s.name, along((s.from + s.to) / 2), y + 15);
       }
+      // Its goods yard, above the line as it lies off the Down.
+      const at = this.branchFrames[i]!.locate(b.yard.layout.frame.x, b.yard.layout.frame.z)!.c;
+      const size = b.yard.layout.size;
+      ctx.strokeStyle = COLOURS.dim;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(along(at - size.neck - 20), y - 14);
+      ctx.lineTo(along(at + size.roadsEnd - 100), y - 14);
+      ctx.lineTo(along(at + size.roadsEnd), y);
+      ctx.stroke();
+      ctx.fillStyle = COLOURS.text;
+      ctx.fillText(`${b.yard.name} yard`, along(at + 80), y - 24);
       const cross = network.junctions.find((j) => j.branch === b.name);
       if (cross) this.drawCrossCountry(ctx, you, names, [along(this.branchFrames[i]!.locate(cross.layout.box.x, cross.layout.box.z)!.c), y], 190);
       this.drawTrainsOn(ctx, this.branchFrames[i]!, along, y, you, names);

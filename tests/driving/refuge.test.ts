@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildJunctionBox, buildYardBox, DutyRun, Railway, Timetable, yardPilots, type RailwayEvent, type SignallingEvent, type TrackPosition } from '../../src/sim';
-import { depotOf, generateNetwork, playerDuties, workingDay } from '../../src/world';
+import { allYards, depotOf, generateNetwork, playerDuties, workingDay } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -45,7 +45,7 @@ describe('a goods refuging in a yard', () => {
     let timetable: Timetable | null = null;
     const describe = { describe: (v: Parameters<Timetable['routeOf']>[0]) => timetable?.routeOf(v) };
     const boxes = [
-      ...n.yards.map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
+      ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
       ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
     ];
     // The goods, and the trains from just before it until it's away again: an Up goods crosses the Down main, so both lines.

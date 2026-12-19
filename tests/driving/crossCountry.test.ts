@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildJunctionBox, buildYardBox, Railway, Timetable, type RailwayEvent, type SignalBox, type Vehicle } from '../../src/sim';
-import { dayTimetable, generateNetwork } from '../../src/world';
+import { allYards, dayTimetable, generateNetwork } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -37,7 +37,7 @@ describe('the line across the country', () => {
     let timetable: Timetable | null = null;
     const describe = { describe: (v: Vehicle) => timetable?.routeOf(v) };
     const boxes = [
-      ...n.yards.map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
+      ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
       ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
       ...n.minerals.map((m) => buildJunctionBox(railway, m.layout, m.junction, { ...describe, branch: m.description })),
     ];

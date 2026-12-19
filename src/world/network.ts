@@ -21,12 +21,15 @@ import {
   yardLengthBeforeToe,
   UP_SIGNAL_OFFSETS,
   YARD_TURNOUT,
+  SMALL_YARD,
+  yardGround,
   yardSignals,
   yardToWorld,
   type Direction,
   type EndRef,
   type Pose,
   type SegmentId,
+  type LaidYard,
   type SmallYard,
   type SwingBridgeLayout,
   type TrackPosition,
@@ -154,6 +157,9 @@ export interface NetworkYard {
   works?: PrivateWorks;
 }
 
+/** Every goods yard there is: the main line's, west to east, then the branch's. */
+export const allYards = (network: Pick<Network, 'yards' | 'branches'>): NetworkYard[] => [...network.yards, ...network.branches.map((b) => b.yard)];
+
 export interface NetworkJunction {
   /** 'Thornley Junction': the box's name too. */
   name: string;
@@ -177,6 +183,8 @@ export interface NetworkBranch {
   terminus: Station;
   /** The stations on its way, a village round each, nearest the junction first (from and to as the terminus's). */
   stations: Station[];
+  /** The goods yard on the edge of that town, off its Down line, and its points' toe, metres along the branch. */
+  yard: NetworkYard & { toe: number };
   /** The town at its end (c0 and c1 are metres along the branch). */
   town: Town;
   /** The open country it crosses, metres along it, and the ground in it the villages stand on. */
@@ -316,7 +324,7 @@ export interface Network {
   river?: RiverCrossing;
   /** Road bridges over the river. */
   bridges: Bridge[];
-  /** A level crossing short of each goods yard, west to east: the road its carts come by. */
+  /** A level crossing short of each goods yard, west to east, the branch's last: the road its carts come by. */
   levelCrossings: LevelCrossing[];
   /** Water columns at the terminus platform ends, the shed and each yard's headshunt. */
   waterColumns: WaterColumn[];
@@ -566,19 +574,8 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
   // the Up: an engine out of the yard draws forward past it and sets back on
   // to the Up, to go west. The Down end is laid here, its diagonal left open
   // for the Up end to join when the Up main is laid.
-  const crossovers = new Map<string, EndRef>();
-  for (const y of yards) {
-    hooks.push({
-      c: y.toe + CROSSOVER.down,
-      consumed: YARD_TURNOUT.length,
-      // Laid westwards: the crossover turns off to the left (south), towards the Up.
-      lay: (cursor) => {
-        const p = cursor.points(`${initials(y.name)} P7`, { hand: 'left', ...YARD_TURNOUT });
-        crossovers.set(y.name, p.reverse.straight(CROSSOVER.diagonal, { name: 'Crossover' }).openEnd!);
-        return p.normal;
-      },
-    });
-  }
+  const crossovers = yards.map((y) => yardCrossover(y));
+  hooks.push(...crossovers.map((x) => x.down));
   // The terminus's frame: the centre line at the buffers, heading east.
   const origin: Pose = { ...centreAt(plan.pieces, 0), y: 0 };
   const along = (p: Pose) => (p.x - origin.x) * Math.cos(origin.heading) + (p.z - origin.z) * Math.sin(origin.heading);
@@ -607,18 +604,8 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
       return p.normal;
     },
   });
-  // The crossovers' Up ends, laid eastwards: turning off left (north), to meet the Down end's diagonal.
-  const upEnds: Hook[] = yards.map((y) => ({
-    c: y.toe + CROSSOVER.down - CROSSOVER.span,
-    consumed: YARD_TURNOUT.length,
-    lay: (cursor) => {
-      const p = cursor.points(`${initials(y.name)} P8`, { hand: 'left', ...YARD_TURNOUT });
-      p.reverse.joinTo(crossovers.get(y.name)!);
-      return p.normal;
-    },
-  }));
   const shedHooks: Hook[] = [
-    ...upEnds,
+    ...crossovers.map((x) => x.up),
     {
       c: TERMINUS.shedToe,
       consumed: legLength,
@@ -829,6 +816,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
           { name: 'Up platform', at: st.stops.up },
         ], branch.branch.name),
       ),
+      place(`${branch.branch.yard.name} Sidings`, 'yard', along(branch.branch.yard.toe), yardRoads(track, branch.branch.yard, branch.branch.yard.toe, branch.down, branch.up), branch.branch.name),
       place(branch.branch.name, 'terminus', along(branch.branch.terminus.from), [
         { name: 'Down platform', at: branch.branch.terminus.stops.down },
         { name: 'Up platform', at: branch.branch.terminus.stops.up },
@@ -1048,7 +1036,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
   const reserved: Network['reserved'] = [...dockPlan.reserved, ...branchReserved, ...stationGround];
   buildings.push(...dockPlan.buildings, ...branchBuildings, ...mineralBuildings);
   // On some seeds the branch's terminus is a fishing port, if the coast can lie off its far side clear of everything.
-  const fishing = fishingHarbour(seed, branches[0], centreline, minerals, docks);
+  const fishing = fishingHarbour(seed, branches[0], centreline, minerals, docks, crossCountry);
   if (fishing) {
     // A small port, with nothing of the mills or the steelworks about it.
     branches[0]!.town.kind = 'market';
@@ -1175,26 +1163,8 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
 
   // West to east: the Down line was laid from the east, so reverse.
   const networkYards: NetworkYard[] = laid.reverse().map((l) => {
-    // The Up main's signals, worked from the same box.
     const toe = yards.find((y) => y.name === l.name)!.toe;
-    const layout = yardSignals(l.yard);
-    const pre = initials(l.name);
-    layout.junction.crossover = { down: `${pre} P7`, up: `${pre} P8` };
-    // The disc stands on the Down a little beyond the crossover, facing an engine setting back.
-    // And one on the Up, short of the crossover's Up end, for an Up goods setting back over it on
-    // to the Down main, to go into the yard out of the way of faster trains.
-    const upEnd = toe + CROSSOVER.down - CROSSOVER.span;
-    layout.sites.crossover = {
-      disc: down(toe + CROSSOVER.down + CROSSOVER.discBeyond, -1),
-      up: { disc: up(upEnd - CROSSOVER.upDiscShort, 1), over: CROSSOVER.upDiscShort + CROSSOVER.path },
-    };
-    // The Down starter well out, so a whole goods can stand on the Down main beyond the crossover.
-    layout.sites.downStarter = down(toe + DOWN_STARTER_OUT, 1);
-    layout.sites.up = {
-      distant: up(toe + UP_SIGNAL_OFFSETS.distant, -1),
-      home: up(toe + UP_SIGNAL_OFFSETS.home, -1),
-      starter: up(toe + UP_SIGNAL_OFFSETS.starter, -1),
-    };
+    const layout = signalYard(l.yard, l.name, toe, down, up);
     const kind = yardKinds.get(l.name)!;
     const townKind = plan.towns.find((t) => toe >= t.c0 && toe <= (t.c1 || Infinity))?.kind;
     const works: PrivateWorks | undefined = layout.works
@@ -1210,6 +1180,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
 
   // A level crossing short of each yard, its road and the yard's lane off it kept clear of the town.
   const levelCrossings = networkYards.filter((y) => y.kind !== 'marshalling').map((y) => planLevelCrossing(y.name, y.layout.frame, -3 * YARD_ROAD_SPACING, TRACK_SPACING));
+  for (const b of branches) levelCrossings.push({ ...planLevelCrossing(b.yard.name, b.yard.layout.frame, -3 * YARD_ROAD_SPACING, TRACK_SPACING), branch: b.name });
   for (const c of levelCrossings) reserved.push(...crossingGround(c));
 
   // Each town yard's works, along its siding beyond the cart road, and its ground kept clear of the town.
@@ -1236,15 +1207,10 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
       { name: 'Down platform', at: st.stops.down },
       { name: 'Up platform', at: st.stops.up },
     ])),
-    ...networkYards.map((y) => place(`${y.name} Sidings`, 'yard', yards.find((f) => f.name === y.name)!.toe, [
-      ...y.layout.roadSegments.map((seg, i) => ({ name: `Road ${i + 1}`, at: toBuffers(track, seg) })),
-      ...(y.layout.works && y.works ? [{ name: `${y.works.name} siding`, at: toBuffers(track, y.layout.works.siding) }] : []),
-      { name: 'Headshunt', at: toBuffers(track, y.layout.headshunt) },
-      // Where a goods calling on its way stands on the main: on the Down, short of the yard's points, which
-      // trail, so the engine can draw the wagons next to her forward past them and set back into the yard.
-      { name: 'Down main', at: down(yards.find((f) => f.name === y.name)!.toe - 50, 1) },
-      { name: 'Up main', at: up(yards.find((f) => f.name === y.name)!.toe - 40, -1) },
-    ])),
+    ...networkYards.map((y) => {
+      const { toe } = yards.find((f) => f.name === y.name)!;
+      return place(`${y.name} Sidings`, 'yard', toe, yardRoads(track, y, toe, down, up));
+    }),
     place(`${docks.name} Docks`, 'docks', dockFeature.c0, [
       { name: 'North quay', at: toBuffers(track, docks.quays.north) },
       { name: 'Warehouse siding', at: toBuffers(track, docks.quays.warehouse) },
@@ -1297,7 +1263,7 @@ const FISHING_CHANCE = 0.5;
  * clear of the main line, the branch's own route, the mineral branches and
  * their works, and the river.
  */
-function fishingHarbour(seed: number, branch: NetworkBranch | undefined, main: Network['centreline'], minerals: NetworkMineral[], docks: Docks): ReturnType<typeof planHarbour> | null {
+function fishingHarbour(seed: number, branch: NetworkBranch | undefined, main: Network['centreline'], minerals: NetworkMineral[], docks: Docks, across: CrossCountryLine | undefined): ReturnType<typeof planHarbour> | null {
   const rng = mulberry32((seed ^ 0xf15c0a) >>> 0);
   if (!branch || rng() >= FISHING_CHANCE) return null;
   const end = branch.terminus.from - BRANCH_TERMINUS.platformFrom;
@@ -1311,12 +1277,19 @@ function fishingHarbour(seed: number, branch: NetworkBranch | undefined, main: N
   };
   const sides: Array<1 | -1> = nearMain(1) > nearMain(-1) ? [1, -1] : [-1, 1];
   const every = <T>(xs: T[], n: number) => xs.filter((_, i) => i % n === 0);
+  const { frame } = branch.yard.layout;
+  const ground = yardGround(SMALL_YARD);
+  const yard: Vec2[] = crossingGround(planLevelCrossing(branch.yard.name, frame, -3 * YARD_ROAD_SPACING, TRACK_SPACING));
+  for (let x = ground.x0; x <= ground.x1; x += 10) for (const z of [ground.z0, ground.z1]) yard.push(yardToWorld(frame, x, z));
   for (const side of sides) {
     const plan = planHarbour({ name: branch.name, origin: { ...origin, y: 0 }, side, rng });
     const water = plan.harbour.water;
     const clear = (pts: Vec2[], by: number) => pts.every((p) => signedDistance(p, water) > by);
     if (!clear(every(main, 4), 500)) continue;
     if (!clear(every(route, 2), 40)) continue;
+    if (across && !clear(every(across.centreline, 2), 110)) continue;
+    // Nor over the goods yard and the road to it.
+    if (!clear(yard, 25)) continue;
     if (!clear(minerals.flatMap((m) => [...every(m.centreline, 4), m.works]), 200)) continue;
     if (!clear(every(docks.water, 2), 200)) continue;
     // The cottages that would stand on the branch, left out.
@@ -2264,8 +2237,72 @@ interface LaidLine {
   last: TrackCursor;
 }
 
-/** How far back along a branch from its terminus its town begins, m. */
-const BRANCH_TOWN = 800;
+/**
+ * A yard's crossover, its two ends: the Down's, laid against the traffic as
+ * the Down line is, turning off towards the Up, its diagonal left open; and
+ * the Up's, laid as the Up line is, after it, to meet the diagonal.
+ */
+function yardCrossover({ name, toe }: { name: string; toe: number }): { down: Hook; up: Hook } {
+  let diagonal: EndRef | null = null;
+  const consumed = YARD_TURNOUT.length;
+  return {
+    down: {
+      c: toe + CROSSOVER.down,
+      consumed,
+      lay: (cursor) => {
+        const p = cursor.points(`${initials(name)} P7`, { hand: 'left', ...YARD_TURNOUT });
+        diagonal = p.reverse.straight(CROSSOVER.diagonal, { name: 'Crossover' }).openEnd!;
+        return p.normal;
+      },
+    },
+    up: {
+      c: toe + CROSSOVER.down - CROSSOVER.span,
+      consumed,
+      lay: (cursor) => {
+        const p = cursor.points(`${initials(name)} P8`, { hand: 'left', ...YARD_TURNOUT });
+        p.reverse.joinTo(diagonal!);
+        return p.normal;
+      },
+    },
+  };
+}
+
+/** A yard's signals on both lines, and its crossover's, all worked from its box: `distant` is how far its Up distant stands out. */
+function signalYard(laid: LaidYard, name: string, toe: number, down: LaidLine['at'], up: LaidLine['at'], distant: number = UP_SIGNAL_OFFSETS.distant): SmallYard {
+  const layout = yardSignals(laid);
+  const pre = initials(name);
+  layout.junction.crossover = { down: `${pre} P7`, up: `${pre} P8` };
+  // The disc stands on the Down a little beyond the crossover, facing an engine setting back.
+  // And one on the Up, short of the crossover's Up end, for an Up goods setting back over it on
+  // to the Down main, to go into the yard out of the way of faster trains.
+  const upEnd = toe + CROSSOVER.down - CROSSOVER.span;
+  layout.sites.crossover = {
+    disc: down(toe + CROSSOVER.down + CROSSOVER.discBeyond, -1),
+    up: { disc: up(upEnd - CROSSOVER.upDiscShort, 1), over: CROSSOVER.upDiscShort + CROSSOVER.path },
+  };
+  // The Down starter well out, so a whole goods can stand on the Down main beyond the crossover.
+  layout.sites.downStarter = down(toe + DOWN_STARTER_OUT, 1);
+  layout.sites.up = {
+    distant: up(toe + distant, -1),
+    home: up(toe + UP_SIGNAL_OFFSETS.home, -1),
+    starter: up(toe + UP_SIGNAL_OFFSETS.starter, -1),
+  };
+  return layout;
+}
+
+/** A yard's roads, as a place. */
+const yardRoads = (track: Track, y: NetworkYard, toe: number, down: LaidLine['at'], up: LaidLine['at']): Place['roads'] => [
+  ...y.layout.roadSegments.map((seg, i) => ({ name: `Road ${i + 1}`, at: toBuffers(track, seg) })),
+  ...(y.layout.works && y.works ? [{ name: `${y.works.name} siding`, at: toBuffers(track, y.layout.works.siding) }] : []),
+  { name: 'Headshunt', at: toBuffers(track, y.layout.headshunt) },
+  // Where a goods calling on its way stands on the main: on the Down, short of the yard's points, which
+  // trail, so the engine can draw the wagons next to her forward past them and set back into the yard.
+  { name: 'Down main', at: down(toe - 50, 1) },
+  { name: 'Up main', at: up(toe - 40, -1) },
+];
+
+/** How far short of its goods yard the town at a branch's end begins, m. */
+const BEFORE_YARD = 60;
 
 /**
  * A village by a branch station: the booking office behind the Down
@@ -2394,8 +2431,8 @@ function layBranch(
       end,
       terminus: false,
       level: true,
-      features: [{ country: range(rng, 2600, 3400), town: 'small' }, 'station', { country: over, town: 'small', summit: (over - SUMMIT_LEVEL - 2 * UPLAND_FOOT) / 2 / RAMP }, 'junction'],
-      outro: 800,
+      features: [{ country: range(rng, 2600, 3400), town: 'small' }, 'station', { country: over, town: 'small', summit: (over - SUMMIT_LEVEL - 2 * UPLAND_FOOT) / 2 / RAMP }, 'junction', 'yard'],
+      outro: 500,
       used: names,
     });
     if (tried.length > 1.2 * length || !clear(tried)) continue;
@@ -2413,7 +2450,20 @@ function layBranch(
   const toe = off.c0 + JUNCTION_STRAIGHT - JUNCTION_TOE;
   const offPre = `${initials(off.name)} `;
   const offLegs: { down?: TrackCursor; up?: TrackCursor } = {};
-  const down = layLine(track, sections, -HALF, 'Branch Down', 'backward', [{
+  // Between that and the town, on its edge, the goods yard, off the Down like the main line's.
+  const goods = plan.features.find((x): x is Extract<Feature, { kind: 'yard' }> => x.kind === 'yard')!;
+  const crossover = yardCrossover(goods);
+  let laidYard: LaidYard | null = null;
+  const yardHook: Hook = {
+    c: goods.toe,
+    consumed: YARD_TURNOUT.length,
+    lay: (cursor) => {
+      const r = layYard(cursor, { prefix: `${initials(goods.name)} `, boxOffset: TRACK_SPACING + 7 });
+      laidYard = r.yard;
+      return r.main;
+    },
+  };
+  const down = layLine(track, sections, -HALF, 'Branch Down', 'backward', [yardHook, crossover.down, {
     c: toe - trailingToeAhead(TRACK_SPACING),
     consumed: JUNCTION_TURNOUT.length,
     lay: (cursor) => {
@@ -2422,7 +2472,7 @@ function layBranch(
       return p.normal;
     },
   }]);
-  const up = layLine(track, sections, HALF, 'Branch Up', 'forward', [{
+  const up = layLine(track, sections, HALF, 'Branch Up', 'forward', [crossover.up, {
     c: toe - JUNCTION_TURNOUT.length,
     consumed: FACING_POINTS_LENGTH,
     lay: (cursor) => {
@@ -2488,6 +2538,15 @@ function layBranch(
     },
   };
 
+  // (Its Up distant no further out than the end of the platforms' road.)
+  const yard: NetworkBranch['yard'] = {
+    name: goods.name,
+    kind: 'country',
+    layout: signalYard(laidYard!, goods.name, goods.toe, down.at, up.at, Math.min(UP_SIGNAL_OFFSETS.distant, routeLength - goods.toe - 10)),
+    toe: goods.toe,
+  };
+  const townFrom = goods.c0 - BEFORE_YARD;
+
   const centreline: NetworkBranch['centreline'] = [];
   const height = profileFunction(plan.profile);
   for (let x = 0; x <= routeLength; x += 5) centreline.push({ ...centreAt(plan.pieces, x), y: height(x), chainage: x });
@@ -2532,8 +2591,9 @@ function layBranch(
       crossovers: { throat: { arrival: `${pre}P1`, departure: `${pre}P2` }, release: { arrival: `${pre}P3`, departure: `${pre}P4` } },
       terminus,
       stations,
-      town: { name, size: 'small', c0: routeLength - BRANCH_TOWN, c1: routeLength + T.buffers },
-      country: [0, routeLength - BRANCH_TOWN],
+      town: { name, size: 'small', c0: townFrom, c1: routeLength + T.buffers },
+      yard,
+      country: [0, townFrom],
       upland: plan.country.at(-1)!,
       grades: gradeChanges(plan.profile),
       villages,

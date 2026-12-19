@@ -9,6 +9,8 @@ const TOWN_BREADTH = 1000;
 const BEHIND_TERMINUS = 1100;
 /** How far the town at a branch's end reaches from its station, along and across, m. */
 const BRANCH_TOWN_REACH = 820;
+/** And from its goods yard's line, m. */
+const YARD_REACH = 110;
 
 /** The ground each town along the main line is built in, west to east. */
 export function townBounds({ towns, centreline }: Pick<Network, 'towns' | 'centreline'>): Bounds[] {
@@ -34,5 +36,14 @@ export const branchTownCentre = ({ terminus }: Network['branches'][number]) => t
 /** The ground the town at a branch's end is built in. */
 export function branchTownBounds(branch: Network['branches'][number]): Bounds {
   const mid = branchTownCentre(branch);
-  return { minX: mid.x - BRANCH_TOWN_REACH, maxX: mid.x + BRANCH_TOWN_REACH, minZ: mid.z - BRANCH_TOWN_REACH, maxZ: mid.z + BRANCH_TOWN_REACH };
+  // Out round its goods yard too, on the edge of it, and the road to it.
+  const yard = branch.centreline.filter((p) => p.chainage > branch.country[1] && p.chainage < branch.yard.toe);
+  const xs = yard.map((p) => p.x);
+  const zs = yard.map((p) => p.z);
+  return {
+    minX: Math.min(mid.x - BRANCH_TOWN_REACH, Math.min(...xs) - YARD_REACH),
+    maxX: Math.max(mid.x + BRANCH_TOWN_REACH, Math.max(...xs) + YARD_REACH),
+    minZ: Math.min(mid.z - BRANCH_TOWN_REACH, Math.min(...zs) - YARD_REACH),
+    maxZ: Math.max(mid.z + BRANCH_TOWN_REACH, Math.max(...zs) + YARD_REACH),
+  };
 }

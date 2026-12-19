@@ -27,7 +27,7 @@ import {
 } from '../sim';
 import { planDiagrams, type Diagram } from './diagrams';
 import { mulberry32 } from './random';
-import type { Network, NetworkMineral } from './network';
+import { allYards, type Network, type NetworkBranch, type NetworkMineral } from './network';
 import { roadOf, type Place } from './places';
 
 /**
@@ -59,6 +59,10 @@ import { roadOf, type Place } from './places';
  * main, up the branch to the works's exchange sidings, where it leaves the
  * wagons it brought and takes the ones waiting, and back up the main into
  * the depot, each way in a path clear of the other trains.
+ *
+ * And the passenger branch has its goods, one in the early morning and one
+ * after dinner: from the depot out to the yard at its town, and once the
+ * wagons have been dealt with, back again with the same engine.
  */
 
 /** A goods train's length as it's laid, m: each vehicle and half the slack each side. */
@@ -113,7 +117,7 @@ function yardStart(network: Network, place: Place, up: boolean, lead: number, ma
  * crossover: its layout, the refuge work in (or out), and its last call.
  */
 function intoYard(network: Network, place: Place) {
-  const yard = network.yards.find((y) => `${y.name} Sidings` === place.name)!;
+  const yard = allYards(network).find((y) => `${y.name} Sidings` === place.name)!;
   const layout = yard.layout;
   const work = (over: boolean): Extract<Work, { type: 'refuge' }> => ({
     type: 'refuge',
@@ -311,7 +315,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
   const expressStops = (p: Place) => large.has(p.id);
   // The pick-up goods call at the goods yards; they run by the marshalling yard, whose traffic is the through goods's.
   const marshalling = new Set(network.yards.filter((y) => y.kind === 'marshalling').map((y) => `${y.name} Sidings`));
-  const yards = network.places.filter((p) => p.kind === 'yard' && !marshalling.has(p.name));
+  const yards = network.places.filter((p) => p.kind === 'yard' && !p.branch && !marshalling.has(p.name));
   const depot = depotOf(network);
   // What each yard takes, by its kind: a country yard's traffic, a coal yard's, or a town's.
   const trafficOf = (id: string): YardTraffic => {
@@ -635,7 +639,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     let others = trains.flatMap((t) => onLine(t, line)).map((t) => withRunBy(passing(t), t, network));
     // Round midnight: the trains of the day before, and the day after.
     if (night) others = others.flatMap((o) => [o, ...[-DAY, DAY].map((d) => new Map([...o].map(([k, t]) => [k, t + d] as const)))]);
-    const goodsTimes = trains.filter((t) => t.kind === 'goods' && lineOf(t) === line).map((t) => t.enters.time);
+    const goodsTimes = trains.filter((t) => t.kind === 'goods' && t.route !== 'branch' && lineOf(t) === line).map((t) => t.enters.time);
     const path = (held: number, within: number, from = 0) => pathGoods(network, base, {
       others,
       down: trains.filter((t) => lineOf(t) === 'Down').map((t) => onMain(network, t)),
@@ -706,6 +710,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
   pattern.goods.forEach((hour, i) => runGoods(hour, i, false));
   pattern.through.forEach((hour, i) => runThrough(hour, i, false));
   planTrips(network, trains, pattern, yardUse, downMainUse);
+  planBranchGoods(network, trains, yardUse, downMainUse);
   // The night's, after everything else has its path.
   pattern.nightGoods.forEach((hour, i) => runGoods(hour, pattern.goods.length + i, true));
   pattern.nightThrough.forEach((hour, i) => runThrough(hour, pattern.through.length + i, true));
@@ -1237,6 +1242,164 @@ function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern
       if (found) trains.push(found);
     }
   });
+}
+
+/** When the branch's goods would like to leave the depot, hours; and how much later they may, s. */
+const BRANCH_GOODS_HOURS = [5.25, 12.75];
+const BRANCH_GOODS_WITHIN = 4 * 3600;
+/** The wagons on one: what a 4F takes over the hills. */
+const BRANCH_GOODS_WAGONS = { least: 9, spread: 4 };
+/** At the branch's yard between getting in and going home, s: the wagons shunted, the engine turned round and watered. */
+const BRANCH_GOODS_SHUNT = 90 * 60;
+/** Their wagons are numbered from here: not the other goods's. */
+const BRANCH_GOODS_SETS = 300;
+/** How far clear of anything on its road by the yard it is, moving between there and the yard, s. */
+const BY_BRANCH_YARD = 3 * 60;
+
+/**
+ * The goods each branch has: from the depot to the yard at its town, and
+ * back. Out, it sets back into the yard off the Down, its train's end; home,
+ * it's made up there and goes over the crossover on to the Up, and into the
+ * depot as the main's goods do. Each takes the first path that's clear of
+ * the other trains on the main, at the junctions and on the branch; and it
+ * doesn't run out without a path home.
+ */
+function planBranchGoods(network: Network, trains: TimetabledTrain[], yardUse: Uses, downMainUse: Uses): void {
+  network.branches.forEach((branch, i) => {
+    BRANCH_GOODS_HOURS.forEach((hour, k) => {
+      const turn = branchGoods(network, trains, branch, hour * 3600, BRANCH_GOODS_SETS + 10 * i + 2 * k, yardUse, downMainUse);
+      if (turn) trains.push(...turn);
+    });
+  });
+}
+
+function branchGoods(network: Network, trains: TimetabledTrain[], branch: NetworkBranch, preferred: GameTime, n: number, yardUse: Uses, downMainUse: Uses): TimetabledTrain[] | null {
+  const depot = depotOf(network);
+  const home = depot.place;
+  const yard = network.places.find((p) => p.kind === 'yard' && p.branch === branch.name)!;
+  const start = yardStart(network, yard, true, READY_BEFORE);
+  const inYard = intoYard(network, yard);
+  const end = network.places.find((p) => p.kind === 'terminus' && p.branch === branch.name)!;
+  const junction = network.places.find((p) => p.kind === 'junction' && p.name === branch.junction)!;
+  const main = network.places
+    .filter((p) => (p.kind === 'station' || p.kind === 'yard') && !p.branch && p.chainage > home.chainage && p.chainage < junction.chainage)
+    .sort((a, b) => a.chainage - b.chainage);
+  const out = network.places.filter((p) => (p.kind === 'station' || p.kind === 'junction') && p.branch === branch.name).sort((a, b) => a.chainage - b.chainage);
+  const v = SPEED.goods;
+  const moves = { in: REFUGE.Down.move + REFUGE.Down.in, out: REFUGE.Up.out };
+  const roadAt = (p: Place, line: 'Down' | 'Up') => roadOf(p, p.kind === 'yard' ? `${line} main` : p === junction ? (line === 'Down' ? 'Down main' : 'Branch Up') : p.kind === 'junction' ? `Branch ${line}` : `${line} platform`).at;
+  /** Run by everything from one yard to the other: where it passes, and when it's there. */
+  const run = (from: Place, to: Place, way: Place[], line: 'Down' | 'Up', t0: GameTime) => {
+    const calls: Call[] = [];
+    let t = t0;
+    let c = from.chainage;
+    way.forEach((p, i) => {
+      t += runningTime(p.chainage - c, v, i === 0, false);
+      c = p.chainage;
+      calls.push({ place: p.id, name: p.name, at: roadAt(p, line), pass: minute(t), work: [] });
+    });
+    return { calls, arrive: minute(t + runningTime(to.chainage - c, v, false, true)) };
+  };
+  const wagons = BRANCH_GOODS_WAGONS.least + (n * 7 + network.seed) % BRANCH_GOODS_WAGONS.spread;
+  const names = (time: GameTime, line: 'D' | 'U', from: Place, to: Place) => ({ id: `${line}L${railwayTime(time).replace('.', '')}`, name: `${railwayTime(time)} ${from.name} to ${to.name} goods` });
+  const common = { kind: 'goods' as const, lineSpeed: v, crew: 'ai' as const, route: 'branch' };
+  const loadsOut = goodsTrain(n, [{ place: yard.id, count: wagons, traffic: 'country' }]);
+  const loadsHome = goodsTrain(n + 1, [{ place: home.id, count: wagons }], true);
+
+  const goingOut = (t0: GameTime): TimetabledTrain => {
+    const made = depot.start(loadsOut, t0);
+    const { calls, arrive } = run(home, yard, [...main, junction, ...out], 'Down', t0);
+    const disc = inYard.layout.sites.mainToYard;
+    const at = network.track.move({ ...disc, dir: (-disc.dir) as 1 | -1 }, REFUGE_CLEAR + laidLength(loadsOut)).position;
+    return {
+      ...common,
+      ...names(t0, 'D', home, yard),
+      enters: { at: made.rearOf, time: t0 - READY_BEFORE, place: home.id },
+      formation: loadsOut,
+      calls: [made.call, ...calls, { place: yard.id, name: `${yard.name} (into the yard)`, at, arrive, work: [inYard.work(false)] }],
+    };
+  };
+  const goingHome = (t0: GameTime): TimetabledTrain => {
+    const made = start.start(loadsHome, t0);
+    const { calls, arrive } = run(yard, home, [...out].reverse().concat(junction, [...main].reverse()), 'Up', t0);
+    return {
+      ...common,
+      ...names(t0, 'U', yard, home),
+      enters: { at: made.rearOf, time: t0 - READY_BEFORE, place: yard.id },
+      formation: loadsHome,
+      calls: [made.call, ...calls, depot.end(loadsHome, arrive)],
+    };
+  };
+
+  // Every other train on each of the branch's roads and on the main short of the junction. One across the country runs
+  // on the branch between its junction and the town: out to the main by the Up road, and from it by the Down.
+  const x = network.crossCountry;
+  const last = out.at(-1)!;
+  const mainline = new Map(network.places.filter((p) => !p.branch && p.kind !== 'works').map((p) => [p.id, p.chainage]));
+  const about = trains.map((t) => {
+    const across = x !== undefined && t.route === x.description;
+    const down = (t.id[0] === 'D') !== across;
+    const by = timeAt({ ...t, calls: t.calls.filter((c) => c.place === last.id || c.place === end.id) }, new Map([last, end].map((p) => [p.id, p.chainage])), yard.chainage);
+    return { t, across, down, by, atJunction: across ? null : timeAt(t, mainline, junction.chainage) };
+  });
+  const times = (line: 'Down' | 'Up') =>
+    about.flatMap(({ t, across, down, by }) => {
+      // A mineral trip's out on the one road and back on the other.
+      if (t.kind === 'mineral') {
+        const i = t.calls.findIndex((c) => c.work.some((w) => w.type === 'exchange'));
+        const part = { ...t, calls: line === 'Down' ? t.calls.slice(0, i) : t.calls.slice(i + 1) };
+        return [withRunBy(passing(part), part, network)];
+      }
+      if (down !== (line === 'Down')) return [];
+      const at = across ? passing({ ...t, calls: t.calls.filter((c) => c.place === last.id || c.place === end.id) }) : withRunBy(passing(t), t, network);
+      at.delete('east');
+      if (by !== null) at.set(`${yard.id}<`, by).set(`${yard.id}>`, by);
+      return [at];
+    });
+  const others = { Down: times('Down'), Up: times('Up') };
+  /** Nothing by the yard on one of the branch's roads between two times. */
+  const quiet = (down: boolean, from: number, to: number) => about.every((o) => o.by === null || o.down !== down || o.by <= from - BY_BRANCH_YARD || o.by >= to + BY_BRANCH_YARD);
+  /** Nothing going the other way over a junction as it does: it's crossed on the level. */
+  const crossing = (t: number, at: (o: (typeof about)[number]) => number | null) => about.every((o) => {
+    const u = at(o);
+    return u === null || Math.abs(u - t) >= HEADWAY;
+  });
+  const passes = (t: TimetabledTrain, p: Place) => t.calls.find((c) => c.place === p.id)!.pass!;
+  const depotDown = about.map(({ t }) => (t.id[0] === 'U' ? null : timeAt(onMain(network, t), mainline, home.chainage))).filter((u): u is number => u !== null);
+
+  for (let t0 = preferred; t0 <= preferred + BRANCH_GOODS_WITHIN; t0 += 120) {
+    if (!free(yardUse, home.id, t0 - READY_BEFORE - 60, t0 + REFUGE.Down.out)) continue;
+    const a = goingOut(t0);
+    const there = a.calls.at(-1)!.arrive!;
+    if (!free(yardUse, yard.id, there, there + BRANCH_GOODS_SHUNT)) continue;
+    const mine = passing(a);
+    mine.set(`${yard.id}<`, there + moves.in);
+    if (!others.Down.every((o) => clear(mine, o)) || !quiet(true, there, there + moves.in)) continue;
+    // Off the main, it crosses in front of nothing: the branch's Up trains cross it, coming on.
+    if (!crossing(passes(a, junction), ({ t, down }) => (t.route === 'branch' && !down ? (t.calls.find((c) => c.place === junction.id)?.pass ?? null) : null))) continue;
+    const from = there + moves.in + BRANCH_GOODS_SHUNT;
+    for (let t1 = from; t1 <= from + BRANCH_GOODS_WITHIN; t1 += 120) {
+      const b = goingHome(t1);
+      const back = b.calls.at(-1)!.arrive!;
+      const theirs = passing(b);
+      if (!others.Up.every((o) => clear(theirs, o))) continue;
+      // Out over the Down road to the crossover, then on to the Up.
+      if (!quiet(true, t1 - moves.out, t1) || !quiet(false, t1 - 60, t1 + 60)) continue;
+      // On to the main over its Down line; and by the junction where the trains across the country come in over the Up.
+      if (!crossing(passes(b, junction), (o) => (o.t.kind !== 'mineral' && o.t.id[0] === 'D' ? o.atJunction : null))) continue;
+      if (x && !crossing(passes(b, last), (o) => (o.across && o.down ? (o.t.calls.find((c) => c.place === last.id)?.pass ?? null) : null))) continue;
+      // Into the depot: over the Down main between its trains, and the yard to itself a while.
+      const [x0, x1] = [back + REFUGE.Up.move, back + REFUGE.Up.move + REFUGE.Up.in];
+      if (!depotDown.every((u) => u + CROSSING_CLEAR <= x0 || u >= x1 + CROSSING_CLEAR)) continue;
+      if (!free(yardUse, home.id, back, back + DEPOT_STAND) || !free(downMainUse, home.id, x0, x1, CROSSING_CLEAR)) continue;
+      use(yardUse, home.id, t0 - READY_BEFORE - 60, t0 + REFUGE.Down.out);
+      use(yardUse, home.id, back, back + DEPOT_STAND);
+      use(downMainUse, home.id, x0, x1);
+      use(yardUse, yard.id, there, t1 + moves.out);
+      return [a, b];
+    }
+  }
+  return null;
 }
 
 /** When the trains across the country would like to leave the branch's town, and the east end, hours. */

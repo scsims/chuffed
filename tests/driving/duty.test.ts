@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildYardBox, CATTLE_WAGON, DutyRun, JINTY, OPEN_WAGON_12T, Railway, Timetable, type TimetabledTrain } from '../../src/sim';
-import { dayTimetable, generateNetwork, playerDuties, withPreparation } from '../../src/world';
+import { allYards, dayTimetable, generateNetwork, playerDuties, withPreparation } from '../../src/world';
 
 
 /**
@@ -15,11 +15,11 @@ const byHand = (t: TimetabledTrain): TimetabledTrain => ({
 const DT = 1 / 30;
 
 describe('turns of duty', () => {
-  it.each([1930, 42])('offers the yard pilot and five trains from the day, one for the branch and one a goods, two mineral trips and two long turns (seed %i)', (seed) => {
+  it.each([1930, 42])('offers the yard pilot and trains from the day, for the main, the branch and across the country, goods among them, two mineral trips and two long turns (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const duties = playerDuties(n, dayTimetable(n));
     // A Down and an Up stopper, the Down express, and the branch train, from the early afternoon.
-    expect(duties.filter((d) => !d.night).map((d) => d.id.replace(/\d+$/, ''))).toEqual(['pilot', 'DS', 'US', 'DE', 'DB', 'DX', 'DG', 'DM', 'marshalling-pilot', 'MT', 'MT', 'LB', 'LB']);
+    expect(duties.filter((d) => !d.night).map((d) => d.id.replace(/\d+$/, ''))).toEqual(['pilot', 'DS', 'US', 'DE', 'DB', 'DX', 'DG', 'DM', 'DL', 'marshalling-pilot', 'MT', 'MT', 'LB', 'LB']);
     // Each the first of its kind from its time: within the hour, as every pattern runs stoppers and branch trains at least
     // hourly; the express within two, as some run every other hour between the peaks.
     for (const [d, after, within] of [[duties[1]!, 1315, 100], [duties[2]!, 1315, 100], [duties[3]!, 1315, 200], [duties[4]!, 1400, 100]] as const) {
@@ -31,6 +31,15 @@ describe('turns of duty', () => {
     expect(duties.find((d) => d.id.startsWith('DE'))!.summary).toContain(`${Math.round(n.length / 100) / 10} km`);
     expect(branch.train!.route).toBe('branch');
     expect(branch.summary).toContain(n.junctions[0]!.name);
+    // The branch's goods: the whole train to be left in the yard at its town, van and all.
+    const local = duties.find((d) => d.id.startsWith('DL'))!;
+    const { yard } = n.branches[0]!;
+    expect(local.summary).toContain(yard.name);
+    expect(local.tasks).toHaveLength(1);
+    const put = local.tasks[0]!.check as { labels: string[]; segments: number[] };
+    expect(put.labels).toHaveLength(local.train!.formation.filter((c) => c.for).length + 1);
+    expect(put.segments).toContain(yard.layout.headshunt);
+    expect(local.train!.calls.at(-1)!.place).toBe(local.tasks[0]!.call);
     // The trips: a morning and an afternoon, to two works, each to leave its wagons and come away with the ones waiting.
     const trips = duties.filter((d) => d.train?.kind === 'mineral');
     expect(trips[0]!.bookOn).toBeLessThan(9 * 3600);
@@ -117,7 +126,7 @@ describe('turns of duty', () => {
   it('keeps the times of a train worked along the line, and makes out the ticket', () => {
     const n = generateNetwork(1930);
     const railway = new Railway(n.track);
-    const boxes = n.yards.map((y) => buildYardBox(railway, y.layout, y.name));
+    const boxes = allYards(n).map((y) => buildYardBox(railway, y.layout, y.name));
     const duty = playerDuties(n, dayTimetable(n)).find((d) => d.id.startsWith('DS'))!;
     // Let a steady driver work it, standing in for the player.
     const timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: [{ ...byHand(duty.train!), crew: 'ai' }] });
@@ -162,7 +171,7 @@ describe('turns of duty', () => {
     }
     // A steady driver works it to the first yard and on (whistling up the starter), never putting anything off: it's never away from there.
     const railway = new Railway(n.track);
-    const boxes = n.yards.map((y) => buildYardBox(railway, y.layout, y.name));
+    const boxes = allYards(n).map((y) => buildYardBox(railway, y.layout, y.name));
     const timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: [{ ...byHand(duty.train!), crew: 'ai' }] });
     let now = duty.train!.enters.time;
     let run: DutyRun | null = null;

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { buildYardBox, DutyRun, Guard, Railway, Timetable, type SignallingEvent, type TimetabledTrain, type Vehicle } from '../../src/sim';
-import { dayTimetable, generateNetwork, playerDuties } from '../../src/world';
+import { allYards, dayTimetable, generateNetwork, playerDuties } from '../../src/world';
 
 
 /** The player's train, driven here by a steady driver who leaves the yard work to the test: no put-offs of his own. */
@@ -22,7 +22,7 @@ it('puts off a yard\'s wagons under the signalman, and gets back to its train', 
   const duty = playerDuties(n, dayTimetable(n)).find((d) => d.id.startsWith('DG'))!;
   const railway = new Railway(n.track);
   let timetable: Timetable | null = null;
-  const boxes = n.yards.map((y) => ({ y, ...buildYardBox(railway, y.layout, `${y.name} Sidings`, { describe: (v) => timetable?.routeOf(v) }) }));
+  const boxes = allYards(n).map((y) => ({ y, ...buildYardBox(railway, y.layout, `${y.name} Sidings`, { describe: (v) => timetable?.routeOf(v) }) }));
   timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: [{ ...byHand(duty.train!), crew: 'ai' }] });
   const first = duty.train!.calls.find((c) => c.arrive !== undefined && c.name.endsWith('Sidings'))!;
   const yard = boxes.find((b) => `${b.y.name} Sidings` === first.name)!;

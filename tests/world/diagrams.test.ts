@@ -20,12 +20,12 @@ describe('the generated day', () => {
   it.each([1930, 42, 7])('paths each goods clear of every other train between refuges: a Down goods calling at the yards with wagons labelled for each, an Up goods with traffic for the depot (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const { trains } = workingDay(n);
-    const goods = trains.filter((t) => t.kind === 'goods');
+    const goods = trains.filter((t) => t.kind === 'goods' && t.route !== 'branch');
     expect(goods.length).toBeGreaterThanOrEqual(4);
-    const yards = n.places.filter((p) => p.kind === 'yard').map((p) => p.id);
+    const yards = n.places.filter((p) => p.kind === 'yard' && !p.branch).map((p) => p.id);
     // The goods yards the pick-up goods serve: not the marshalling yard, which they pass (or refuge in).
     const marshalling = new Set(n.yards.filter((y) => y.kind === 'marshalling').map((y) => `${y.name} Sidings`));
-    const goodsYards = n.places.filter((p) => p.kind === 'yard' && !marshalling.has(p.name)).map((p) => p.id);
+    const goodsYards = n.places.filter((p) => p.kind === 'yard' && !p.branch && !marshalling.has(p.name)).map((p) => p.id);
     const depot = depotOf(n).place;
     const sorting = n.places.find((p) => marshalling.has(p.name))!;
     const roads = marshallingRoads(n);
@@ -181,7 +181,8 @@ describe('the generated day', () => {
         if (where) expect(t.enters.place ?? 'east').toBe(where);
         const last = t.calls.at(-1)!;
         const terminus = n.places.find((p) => p.id === last.place)?.kind === 'terminus' && last.arrive !== undefined;
-        where = terminus ? last.place : 'east';
+        // (A branch's goods ends in a yard, and its engine goes on from there.)
+        where = terminus || (t.kind === 'goods' && t.route === 'branch') ? last.place : 'east';
         free = (last.arrive ?? last.pass ?? 0) + 20 * 60;
       }
     }

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { buildJunctionBox, buildYardBox, OPEN_WAGON_12T, PILOT_LIMIT, PUT_OFF_LIMIT, type PutOff, Railway, Timetable, yardPilots, type RailwayEvent, type SignallingEvent } from '../../src/sim';
-import { generateNetwork, workingDay } from '../../src/world';
+import { allYards, generateNetwork, workingDay } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -17,7 +17,7 @@ it('the computer goods puts off at every yard, and the pilots put the wagons awa
   let timetable: Timetable | null = null;
   const describe = { describe: (v: Parameters<Timetable['routeOf']>[0]) => timetable?.routeOf(v) };
   const boxes = [
-    ...n.yards.map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
+    ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
     ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
   ];
   const yards = n.yards.slice(1);
@@ -69,7 +69,7 @@ it('a put-off that gets stuck is finished at a stroke, and the goods goes on', (
   const railway = new Railway(n.track);
   let timetable: Timetable | null = null;
   const describe = { describe: (v: Parameters<Timetable['routeOf']>[0]) => timetable?.routeOf(v) };
-  const boxes = n.yards.map((y) => ({ y, ...buildYardBox(railway, y.layout, `${y.name} Sidings`, describe) }));
+  const boxes = allYards(n).map((y) => ({ y, ...buildYardBox(railway, y.layout, `${y.name} Sidings`, describe) }));
   const pilots = yardPilots(railway, n.yards.slice(1).map((y) => y.layout));
   timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: [goods], pilots });
   const signalling: SignallingEvent[] = [];

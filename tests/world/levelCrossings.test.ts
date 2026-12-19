@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { crossingFrom, crossingToWorld, CrossingKeepers, generateNetwork, KEEPER_SIGHT, planBoundaries, sampleTrack, type LevelCrossing } from '../../src/world';
+import { allYards, crossingFrom, crossingToWorld, CrossingKeepers, generateNetwork, KEEPER_SIGHT, LineFrame, planBoundaries, sampleTrack, type LevelCrossing } from '../../src/world';
 
 describe('level crossings', () => {
   for (const seed of [1930, 7, 4242]) {
@@ -8,9 +8,10 @@ describe('level crossings', () => {
 
     it(`seed ${seed}: one short of each yard, on the line between the mains`, () => {
       // Not the marshalling yard's: nothing there for the carts.
-      expect(network.levelCrossings).toHaveLength(network.yards.filter((y) => y.kind !== 'marshalling').length);
+      expect(network.levelCrossings).toHaveLength(allYards(network).filter((y) => y.kind !== 'marshalling').length);
       for (const c of network.levelCrossings) {
-        const f = network.terrain.line.locate(c.x, c.z);
+        const branch = network.branches.find((b) => b.name === c.branch);
+        const f = (branch ? new LineFrame(branch.centreline) : network.terrain.line).locate(c.x, c.z);
         expect(Math.abs(f!.t), c.name).toBeLessThan(0.2);
       }
     });
@@ -35,7 +36,9 @@ describe('level crossings', () => {
     const plan = planBoundaries(network, { districts: [] } as never);
 
     it('stops at the gate posts each side of the road, and has the yard gate on the lane', () => {
-      for (const c of network.levelCrossings) {
+      // (The fence is the main line's only.)
+      const onMain = network.levelCrossings.filter((c) => !c.branch);
+      for (const c of onMain) {
         const near = plan.runs.flatMap((r) => r.points.map((p) => crossingFrom(c, p.x, p.z))).filter((p) => Math.abs(p.v) < 60);
         // Nothing across the road.
         expect(near.filter((p) => Math.abs(p.u) < c.gate - 0.01), c.name).toHaveLength(0);
@@ -49,7 +52,7 @@ describe('level crossings', () => {
         });
         expect(gate, c.name).toBeDefined();
       }
-      expect(plan.gates).toHaveLength(network.levelCrossings.length);
+      expect(plan.gates).toHaveLength(onMain.length);
     });
   });
 
@@ -79,6 +82,15 @@ describe('level crossings', () => {
       // Gone by: open again.
       for (let t = 0, w = 40; t < 10; t += 0.1, w += 2) k.update(0.1, [at(w)]);
       expect(k.open[0]).toBe(1);
+    });
+
+    it("minds a branch's crossing by the branch's own line, not the main's", () => {
+      // The main runs a long way off; the branch is the straight line by the crossing.
+      const main = { locate: () => null };
+      const k = new CrossingKeepers([{ ...c, branch: 'Elsewhere' }], main, new Map([['Elsewhere', line]]));
+      let u = -KEEPER_SIGHT + 10;
+      for (let t = 0; t < 10; t += 0.1, u += 2) k.update(0.1, [at(u)]);
+      expect(k.open[0]).toBe(0);
     });
 
     it("doesn't heed what's in the yard beside the line", () => {
