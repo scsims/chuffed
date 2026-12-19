@@ -17,7 +17,9 @@ import { CLEAR_OF_TOES as CLEAR, LineShunter, LONG_MOVES as TOP, type ShuntingSt
  *  2. draws the van out on to the single line and sets it back into Road 3,
  *     down to the buffers, and leaves it there with its brake on;
  *  3. comes out, back on to the wagons on Road 1, and pushes them up the
- *     works line into works siding 1, to be loaded (or emptied);
+ *     works line into works siding 1, to be loaded (or emptied: at a power
+ *     station through the tippler there, each wagon in turn uncoupled in it,
+ *     rolled over, and coupled up again);
  *  4. draws them out on to the single line, sets them back into Road 3 on
  *     to the van and couples them to it;
  *  5. and goes home: out, along Road 1, and back into works siding 2.
@@ -36,7 +38,14 @@ export interface WorksPilotSpec {
   road3Stand: TrackPosition;
   siding1Stand: TrackPosition;
   siding2Stand: TrackPosition;
+  /** A wagon tippler on works siding 1: where a wagon's middle comes to be tipped. */
+  tippler?: TrackPosition;
 }
+
+/** A wagon in the tippler: how far it's rolled over, rad; and the time it takes to go over, to empty, and to come back, s. */
+const TIP = { angle: 2.4, over: 15, hold: 5, back: 13 };
+/** Unhooking a wagon, or hooking it up again, s. */
+const HOOK = 5;
 
 /** Wagons on Road 1 must stand this long untouched, with nothing else about, before he starts, s. */
 const SETTLE = 60;
@@ -44,6 +53,8 @@ const SETTLE = 60;
 const LOADING = 8 * 60;
 /** A whole cycle not done in this long, s, is finished at a stroke. */
 export const WORKS_LIMIT = 50 * 60;
+/** And one through a tippler, a wagon at a time. */
+export const TIPPLER_LIMIT = 65 * 60;
 /** How far round the works he looks for other trains, m: along it, and either side. */
 const ABOUT = { west: 260, side: 45 };
 
@@ -58,6 +69,8 @@ export class WorksPilot extends LineShunter {
   private settled = 0;
   private van: Vehicle | null = null;
   private wagons: Vehicle[] = [];
+  /** The wagon in the tippler, and for how long. */
+  private tipping: { wagon: Vehicle; time: number } | null = null;
   /** Not trains about the works, but its own: another engine's and its wagons. */
   ignore: (v: Vehicle) => boolean = () => false;
 
@@ -80,7 +93,8 @@ export class WorksPilot extends LineShunter {
       return;
     }
     this.cycleTime += dt;
-    if (this.cycleTime > WORKS_LIMIT) {
+    this.tip(dt);
+    if (this.cycleTime > (this.spec.tippler ? TIPPLER_LIMIT : WORKS_LIMIT)) {
       this.snap();
       return;
     }
@@ -132,8 +146,12 @@ export class WorksPilot extends LineShunter {
       // On to the wagons, and up into works siding 1 with them.
       { kind: 'couple' },
       { kind: 'set', points: [[east, 'normal'], [fan, 'normal']] },
-      { kind: 'run', left: () => -(this.x(this.spec.siding1Stand) - this.east(this.set)), top: TOP },
-      { kind: 'wait', seconds: LOADING },
+      ...(this.spec.tippler
+        ? this.throughTippler(this.spec.tippler)
+        : ([
+            { kind: 'run', left: () => -(this.x(this.spec.siding1Stand) - this.east(this.set)), top: TOP },
+            { kind: 'wait', seconds: LOADING },
+          ] satisfies Step[])),
       { kind: 'do', act: () => this.load() },
       // Out on to the single line with them, and back into Road 3 on to the van.
       { kind: 'run', left: () => out(), top: TOP },
@@ -154,6 +172,63 @@ export class WorksPilot extends LineShunter {
     this.phase = 'working';
     this.restart();
     this.cycleTime = 0;
+  }
+
+  /** The tippler's angle now, rad. */
+  get tipplerAngle(): number {
+    return this.tipping?.wagon.tilt ?? 0;
+  }
+
+  /** Every wagon up to the tippler in turn, the furthest first, pushed on through as the next comes to it. */
+  private throughTippler(at: TrackPosition): Step[] {
+    const r = this.railway;
+    /** Its neighbours, as it was coupled to them. */
+    let ends: VehicleEnd[] = [];
+    // The slack runs in and out of the train after it's stopped: not touched till it's still.
+    const still = () => this.set.every((v) => Math.abs(v.velocity) < 0.002);
+    return [...this.wagons]
+      .sort((a, b) => this.x(b.position) - this.x(a.position))
+      .flatMap((w): Step[] => [
+        { kind: 'run', left: () => this.x(w.position) - this.x(at), top: TOP, within: 0.12 },
+        { kind: 'until', done: still },
+        // Eased up, or back, to stand truly in it.
+        { kind: 'run', left: () => this.x(w.position) - this.x(at), top: 0.3, within: 0.3 },
+        { kind: 'until', done: still },
+        { kind: 'wait', seconds: HOOK },
+        {
+          kind: 'do',
+          act: () => {
+            ends = (['front', 'rear'] as const).filter((e) => r.couplingAt(w, e));
+            for (const e of ends) r.uncouple(w, e);
+            this.tipping = { wagon: w, time: 0 };
+          },
+        },
+        { kind: 'until', done: () => this.tipping === null },
+        { kind: 'wait', seconds: HOOK },
+        {
+          kind: 'do',
+          act: () => {
+            for (const e of ends) r.couple(w, e);
+          },
+        },
+      ]);
+  }
+
+  /** The tippler turned: over, its coal away as it goes, and back. */
+  private tip(dt: number): void {
+    const t = this.tipping;
+    if (!t) return;
+    t.time += dt;
+    const { angle, over, hold, back } = TIP;
+    const w = t.wagon;
+    const part = t.time < over ? t.time / over : t.time < over + hold ? 1 : Math.max(0, 1 - (t.time - over - hold) / back);
+    w.tilt = angle * part * part * (3 - 2 * part);
+    if (w.tilt > 0.7 && w.load > 0) w.load = Math.max(0, w.load - (w.spec.capacity * dt) / 8);
+    if (t.time >= over + hold + back) {
+      w.tilt = 0;
+      w.load = 0;
+      this.tipping = null;
+    }
   }
 
   /** The van off the wagons: the engine keeps it. */
@@ -196,6 +271,8 @@ export class WorksPilot extends LineShunter {
    */
   snap(): void {
     const r = this.railway;
+    if (this.tipping) this.tipping.wagon.tilt = 0;
+    this.tipping = null;
     for (const v of [this.engine, ...this.wagons, ...(this.van ? [this.van] : [])]) for (const end of ['front', 'rear'] as VehicleEnd[]) r.uncouple(v, end);
     const order = [...this.wagons, ...(this.van ? [this.van] : [])];
     if (order.length) {

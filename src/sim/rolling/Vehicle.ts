@@ -27,7 +27,7 @@ export type VehicleEnd = 'front' | 'rear';
  * What an open wagon carries, as it's seen: coal; merchandise under a
  * sheet; timber, bricks, stone or scrap.
  */
-export type Cargo = 'coal' | 'merchandise' | 'timber' | 'bricks' | 'stone' | 'scrap' | 'dirt';
+export type Cargo = 'coal' | 'merchandise' | 'timber' | 'bricks' | 'stone' | 'scrap' | 'dirt' | 'ash';
 
 /**
  * An engine's whistle. Fowler's engines kept the Midland's shrill brass
@@ -106,6 +106,8 @@ export class Vehicle {
   /** What the load is, for an open wagon. */
   cargo: Cargo = 'coal';
   handBrakeOn = false;
+  /** How far it's rolled over in a wagon tippler, rad: 0 on its wheels. */
+  tilt = 0;
   /** Total distance moved along the track, m (signed). */
   odometer = 0;
   /** How many times it's been put straight somewhere else (`Railway.teleport`), not run there. */

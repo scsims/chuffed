@@ -120,6 +120,7 @@ const MATERIALS = {
   stone: mat(0x7a766e, 0.95),
   scrap: mat(0x5b3b28, 0.7, 0.4),
   dirt: mat(0x3a3733, 1),
+  ash: mat(0x77736c, 1),
   van: mat(0x55524d, 0.9),
   roof: mat(0x3b3936, 0.9),
   bufferBeam: mat(0x8c2218, 0.7),
@@ -577,6 +578,8 @@ function openLoads(length: number, floorY: number, sides: number): THREE.Group {
   add('stone', ...lumps);
   // A colliery's dirt, for the tip: grey shale, lower than the coal.
   add('dirt', box(inside, 0.6, 2.3, MATERIALS.dirt, 0, floorY + 0.42, 0));
+  // Ash and clinker from under the boilers: light stuff, heaped high.
+  add('ash', box(inside, 0.8, 2.3, MATERIALS.ash, 0, floorY + 0.6, 0));
   // Scrap: odd pieces at all angles.
   const scrap: THREE.Object3D[] = [];
   for (let i = 0; i < 14; i++) {
@@ -2679,11 +2682,21 @@ export function disposeVehicleView(view: VehicleView): void {
   });
 }
 
+/** The line a wagon's rolled about in a tippler, above its track's level, m. */
+export const TIP_AXIS = 1.75;
+
 export function updateVehicleView(view: VehicleView, railway: Railway): void {
   const v = view.vehicle;
   const pose = railway.bodyPose(v);
   view.root.position.set(pose.x, pose.y, pose.z);
-  view.root.rotation.y = -pose.heading;
+  // (Rolled about its own length first, then turned to lie along the line.)
+  view.root.rotation.set(-v.tilt, -pose.heading, 0, 'YXZ');
+  if (v.tilt) {
+    const side = TIP_AXIS * Math.sin(v.tilt);
+    view.root.position.x -= Math.sin(pose.heading) * side;
+    view.root.position.z += Math.cos(pose.heading) * side;
+    view.root.position.y += TIP_AXIS * (1 - Math.cos(v.tilt));
+  }
   // Wheels turn with their own travel: spinning in a slip, stopped in a skid.
   // Smaller carrying wheels turn faster than the coupled wheels.
   const angle = -v.wheelTravel / (v.spec.wheelDiameter / 2);

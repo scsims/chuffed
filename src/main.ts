@@ -85,6 +85,7 @@ import { Air, allYards, bookedPast, CANAL, canalOutline, Shipping, CrossingKeepe
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
+import { TipplerCage } from './render/tipplerMesh';
 import { createBeckGround, createTerrain } from './render/terrainMesh';
 import { litMaterials, tunnelShade } from './render/tunnelShade';
 import { createOcclusion } from './render/postprocess';
@@ -735,6 +736,13 @@ const worksEngines = network.minerals.map((m, i) => {
   const { spec, label } = worksEngine(m.kind, m.name, 1 + ((network.seed + i) % 3));
   return new WorksPilot(railway, worksPilotSpec(network, m), sidings[i]!, spec, label);
 });
+/** The cages of the power stations' wagon tipplers, turned by their engines' men. */
+const tipplers = network.minerals.flatMap((m, i) => {
+  if (!m.tippler) return [];
+  const cage = new TipplerCage(railway.track.poseAt(m.tippler));
+  world.scene.add(cage.group);
+  return [{ cage, pilot: worksEngines[i]! }];
+});
 /** A large works's own railway, with an engine and wagons of its own. */
 const internalPilots = network.minerals.flatMap((m, i) => {
   if (!m.internal) return [];
@@ -1359,6 +1367,7 @@ world.renderer.setAnimationLoop(() => {
   if (shipping) shipViews!.update(shipping.ship, shipping.ship && shipping.pose(shipping.ship));
 
   for (const view of views.values()) updateVehicleView(view, railway);
+  for (const t of tipplers) t.cage.update(t.pilot.tipplerAngle);
   couplingViews.update(railway);
   cab.update(dt);
 

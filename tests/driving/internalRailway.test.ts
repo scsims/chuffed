@@ -4,16 +4,19 @@ import { generateNetwork, internalRailwaySpec, mineralSidingsSpec, worksPilotSpe
 
 const DT = 1 / 30;
 
-describe("a large colliery's own railway", () => {
-  it.each([1930, 2, 7, 10, 27, 37])('stands clear of its buildings, the other lines and the hill (seed %i)', (seed) => {
+describe("a large works's own railway", () => {
+  it.each([
+    ...[1930, 2, 7, 10, 27, 37].map((seed) => [seed, 'colliery'] as const),
+    ...[1, 4, 12, 17, 38, 42].map((seed) => [seed, 'powerStation'] as const),
+  ])('stands clear of its buildings, the other lines and the hill (seed %i, %s)', (seed, kind) => {
     const n = generateNetwork(seed);
-    const m = n.minerals.find((x) => x.internal)!;
+    const m = n.minerals.find((x) => x.internal && x.kind === kind)!;
     const E = m.works;
     const [c, s] = [Math.cos(E.heading), Math.sin(E.heading)];
     /** In the works's frame. */
     const local = (p: { x: number; z: number }) => ({ x: (p.x - E.x) * c + (p.z - E.z) * s, z: -(p.x - E.x) * s + (p.z - E.z) * c });
     // All of its track, from its points off the works line out.
-    const own = /^(Colliery line|Washery coal|Washery dirt|Tip|Pit road [12]|Engine road)$|P1[0-4] (normal|reverse)$/;
+    const own = /^(Colliery line|Washery coal|Washery dirt|Tip|Pit road [12]|Engine road|Ash line|Ash road [12]|Ash tip)$|P1[0-4] (normal|reverse)$/;
     const far = (p: { x: number; z: number }) => Math.hypot(p.x - E.x, p.z - E.z) > 1200;
     const track = n.track.segments
       .filter((seg) => own.test(seg.name ?? '') && !far(seg.geometry.start))
@@ -27,7 +30,7 @@ describe("a large colliery's own railway", () => {
       for (const b of n.industry.structures) {
         const at = local(b);
         if (Math.abs(at.x - q.x) > 60 || Math.abs(at.z - q.z) > 60 || b.kind === 'conveyor') continue;
-        if (b.kind === 'screens' || b.kind === 'washery') {
+        if (b.kind === 'screens' || b.kind === 'washery' || b.kind === 'hopper' || b.kind === 'tippler') {
           if (Math.abs(q.x - at.x) < b.length! / 2 + 1) expect(Math.abs(Math.abs(q.z - at.z) - b.radius), `${b.kind}'s legs at ${q.x.toFixed(0)}, ${q.z.toFixed(1)}`).toBeGreaterThan(2);
         } else if (b.kind !== 'stockpile' || b.length === undefined) expect(Math.hypot(q.x - at.x, q.z - at.z), b.kind).toBeGreaterThan(b.radius + 1.5);
       }
@@ -48,7 +51,7 @@ describe("a large colliery's own railway", () => {
     [37, 3],
   ])('carries coal to the washery and dirt to the tip, never stuck (seed %i, %i hours)', (seed, hours) => {
     const n = generateNetwork(seed);
-    const m = n.minerals.find((x) => x.internal)!;
+    const m = n.minerals.find((x) => x.internal && x.kind === 'colliery')!;
     const railway = new Railway(n.track);
     const spec = internalRailwaySpec(m);
     const main = worksEngine(m.kind, m.name, 1);
@@ -84,9 +87,43 @@ describe("a large colliery's own railway", () => {
     expect(new Set(pilot.rakes.flatMap((r) => r.vehicles)).size).toBe(spec.rakes.reduce((s, r) => s + r.labels.length, 0));
   }, 1_800_000);
 
+  it.each([4, 42])("carries a power station's ash to the tip, never stuck, while its other engine tips the coal (seed %i)", (seed) => {
+    const n = generateNetwork(seed);
+    const m = n.minerals.find((x) => x.internal && x.kind === 'powerStation')!;
+    const railway = new Railway(n.track);
+    const own = worksEngine(m.kind, m.name, 4);
+    const main = worksEngine(m.kind, m.name, 1);
+    const works = new WorksPilot(railway, worksPilotSpec(n, m), new MineralSidings(railway, mineralSidingsSpec(n, m)), main.spec, main.label);
+    // A trip's been: coal on Road 1, and Road 3 clear.
+    const road1 = n.places.find((p) => p.kind === 'works' && p.branch === m.name)!.roads.find((r) => r.name === 'Road 1')!.at;
+    const coal = railway.vehicles.filter((v) => v.position.seg === worksPilotSpec(n, m).road3Stand.seg).reverse();
+    railway.removeVehicles(coal);
+    const rake = railway.placeRake(n.track.move(road1, -railway.layLength(coal) - 2).position, coal.map((v) => [v.spec, v.label]));
+    for (const v of rake) v.load = v.spec.capacity;
+    rake[0]!.handBrakeOn = true;
+    const pilot = new InternalPilot(railway, internalRailwaySpec(m), OPEN_WAGON_12T, own.spec, own.label);
+    works.ignore = (v) => pilot.owns(v);
+    const trouble: string[] = [];
+    let tipped = 0;
+    for (let t = 0; t < 3 * 3600 && !trouble.length; t += DT) {
+      pilot.update(DT);
+      works.update(DT);
+      railway.step(DT);
+      for (const e of railway.drainEvents()) if (e.type === 'points-run-through' || e.type === 'coupling-broken' || (e.type === 'buffer-impact' && e.speed > 1.5)) trouble.push(`${e.type} at ${(t / 3600).toFixed(2)} h`);
+      tipped = Math.max(tipped, railway.vehicles.filter((v) => v.tilt > 0).length);
+    }
+    expect(trouble).toEqual([]);
+    expect([pilot.snaps, works.snaps, works.cycles]).toEqual([0, 0, 1]);
+    for (const k of pilot.trips) expect(k).toBeGreaterThanOrEqual(1);
+    expect(tipped).toBe(1);
+    expect(railway.vehicles.every((v) => v.tilt === 0)).toBe(true);
+    // Never off with the other's wagons.
+    for (const r of pilot.rakes) expect(r.vehicles.map((v) => v.label).sort()).toEqual([...r.spec.labels].sort());
+  }, 900_000);
+
   it('goes on after a trip gone wrong, finished at a stroke', () => {
     const n = generateNetwork(1930);
-    const m = n.minerals.find((x) => x.internal)!;
+    const m = n.minerals.find((x) => x.internal && x.kind === 'colliery')!;
     const railway = new Railway(n.track);
     const own = worksEngine(m.kind, m.name, 4);
     const pilot = new InternalPilot(railway, internalRailwaySpec(m), OPEN_WAGON_12T, own.spec, own.label);

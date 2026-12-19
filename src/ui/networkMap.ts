@@ -58,6 +58,7 @@ const YARD_VIEW: View = { x0: -115, x1: 345, z0: -24, z1: 21 };
 /** And of a works's: its loop and sidings, and a large one's own railway beyond. */
 const WORKS_VIEW: View = { x0: -60, x1: 590, z0: -12, z1: 12 };
 const LARGE_WORKS_VIEW: View = { x0: -60, x1: 1010, z0: -35, z1: 12 };
+const ASH_WORKS_VIEW: View = { x0: -60, x1: 840, z0: -35, z1: 12 };
 /** Where the Down and Up lines are drawn, what's north and south of them, and the labels of the lines that join. */
 const Y = { down: 92, up: 122, north: 66, south: 150, joins: 182 };
 /** Stations' names, above the yards'. */
@@ -126,7 +127,7 @@ export class NetworkMap {
     }
     this.yards = planYards(railway, [
       ...yards.map((yard) => ({ yard, view: YARD_VIEW })),
-      ...network.minerals.map((m) => ({ yard: { name: m.name, frame: m.works }, view: m.internal ? LARGE_WORKS_VIEW : WORKS_VIEW })),
+      ...network.minerals.map((m) => ({ yard: { name: m.name, frame: m.works }, view: !m.internal ? WORKS_VIEW : m.kind === 'powerStation' ? ASH_WORKS_VIEW : LARGE_WORKS_VIEW })),
     ]);
     this.element.addEventListener('pointermove', (e) => this.hover(e));
     this.element.addEventListener('pointerleave', () => this.setHover(null));

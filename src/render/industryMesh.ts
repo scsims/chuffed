@@ -16,7 +16,8 @@ import type { City, PowerLine, Structure } from '../world';
  * - and at the mineral branches' works: a colliery's screens and a quarry's
  *   loading hopper, on steel legs over the sidings; conveyors on trestles;
  *   stockpiles of coal, stone and spoil; stacks of new bricks; and a large
- *   colliery's washery, with its settling tank.
+ *   colliery's washery, with its settling tank; and the house over a power
+ *   station's wagon tippler (its cage turns: see tipplerMesh.ts).
  */
 
 const CONCRETE = new THREE.MeshStandardMaterial({ color: 0x8d8a82, roughness: 0.95, side: THREE.DoubleSide });
@@ -31,6 +32,7 @@ const HEAP: Record<NonNullable<Structure['tone']>, THREE.Material> = {
   spoil: SPOIL,
   coal: new THREE.MeshStandardMaterial({ color: 0x141312, roughness: 0.85, flatShading: true }),
   stone: new THREE.MeshStandardMaterial({ color: 0x8b877e, roughness: 1, flatShading: true }),
+  ash: new THREE.MeshStandardMaterial({ color: 0x6f6b64, roughness: 1, flatShading: true }),
 };
 const BRICKS = new THREE.MeshStandardMaterial({ color: 0x8c4a36, roughness: 0.95 });
 
@@ -294,6 +296,32 @@ function straddling(into: Into, s: Structure): void {
 }
 
 /**
+ * The house over a wagon tippler: corrugated iron on a steel frame, open
+ * below for both roads, with the motor house for the cage against one leg
+ * and a dark grating over the hopper under it.
+ */
+function tippler(into: Into, s: Structure): void {
+  const at = placed(s);
+  const L = s.length ?? 13;
+  const W = s.radius;
+  const under = 5.4;
+  const H = s.height;
+  const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  for (const x of [-L / 2, 0, L / 2]) {
+    for (const z of [-W, W]) put(into, STEEL, bar(v(x, 0, z), v(x, under, z), 0.34), at);
+    put(into, STEEL, bar(v(x, under, -W), v(x, under, W), 0.36), at);
+  }
+  for (const z of [-W, W]) block(into, CLADDING, at, [0, (under + H) / 2, z], [L + 0.4, H - under, 0.12]);
+  for (const x of [-L / 2 - 0.2, L / 2 + 0.2]) block(into, CLADDING, at, [x, (under + H) / 2, 0], [0.12, H - under, 2 * W]);
+  const roof = new THREE.CylinderGeometry(0.01, (2 * W + 1.2) / Math.SQRT2, 2, 4, 1, false, Math.PI / 4);
+  roof.scale((L + 1.2) / (2 * W + 1.2), 1, 1);
+  put(into, IRON, roof, new THREE.Matrix4().makeTranslation(0, H + 1, 0).premultiply(at));
+  // The motor house outside the legs on the hopper's side, by the foot of the conveyor, and the gratings either side of the road.
+  block(into, CLADDING, at, [-L / 2 + 2, 1.5, -W - 1.6], [3.4, 3, 2.6]);
+  for (const z of [-2.5, -1.15]) block(into, IRON, at, [0, 0.16, z - W + 3.2 + (z < -2 ? 0 : 2.3)], [5.4, 0.1, 1.1]);
+}
+
+/**
  * A coal washery: a tall blank concrete box on legs over its roads, wagons
  * running beneath, with a band of glass near the top, the head of its
  * elevator standing above the roof, and water pipes down one end.
@@ -345,8 +373,9 @@ function conveyor(into: Into, s: Structure): void {
   box.rotateZ(Math.atan2(to.y - from.y, to.x - from.x));
   box.translate((from.x + to.x) / 2, (from.y + to.y) / 2 + 0.6, 0);
   put(into, CLADDING, box, at);
-  if (s.from !== undefined) return;
-  for (let x = 8; x < s.radius - 2; x += 9) {
+  const trestles = [...(s.legs ?? [])];
+  if (s.from === undefined) for (let x = 8; x < s.radius - 2; x += 9) trestles.push(x);
+  for (const x of trestles) {
     const y = from.y + ((to.y - from.y) * x) / s.radius;
     for (const z of [-0.9, 0.9]) put(into, STEEL, bar(v(x, 0, z * 1.4), v(x, y, z), 0.22), at);
     put(into, STEEL, bar(v(x, y * 0.5, -1.1), v(x, y * 0.5, 1.1), 0.14), at);
@@ -362,7 +391,7 @@ function stockpile(into: Into, s: Structure): void {
   let seed = Math.floor(Math.abs(s.x * 13 + s.z * 7)) + 1;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) & 0xffff) / 0xffff;
   const stretch = Math.max(0, (s.length ?? 0) / 2 - r);
-  const cone = s.tone === 'spoil' && !s.length;
+  const cone = (s.tone === 'spoil' || s.tone === 'ash') && !s.length;
   let first = 1;
   for (let i = 0; i < p.count; i++) {
     let x = p.getX(i);
@@ -413,6 +442,7 @@ export function createIndustry(city: City, ground: (x: number, z: number) => num
     else if (s.kind === 'bricks') bricks(into, s);
     else if (s.kind === 'washery') washery(into, s);
     else if (s.kind === 'thickener') thickener(into, s);
+    else if (s.kind === 'tippler') tippler(into, s);
     else spoilHeap(into, s);
   }
   for (const line of city.powerLines) {

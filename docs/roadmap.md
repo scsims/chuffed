@@ -1197,6 +1197,17 @@ Some works are big enough to need a railway of their own:
   - Washed coal goes to the first pit's screens by conveyor, so the trips
     from the exchange sidings are the same as before.
   - It can be seen but not driven yet: that's 16f.
+- *Done (16b, a power station):*
+  - Every power station has a wagon tippler on the first of its works
+    sidings. The works's engine pushes a trip's coal through it a wagon at
+    a time: each is uncoupled, rolled over in its cage and emptied, and
+    coupled up again. The coal goes up a conveyor to a crusher house on the
+    end of the boiler house.
+  - One with room beyond its sidings (58 of 87) has an ash line too: two
+    roads under the ash hoppers, filled by a belt from the boiler house, an
+    ash tip, and a road for an engine of its own, which carries the ash out
+    to the tip all day as the colliery's carries its dirt.
+  - Like the colliery's, it can be seen but not driven yet: that's 16f.
 
 ## Where to begin
 

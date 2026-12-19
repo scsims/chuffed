@@ -138,7 +138,7 @@ export interface Chimney {
  * from the ground; a stockpile of coal, stone or spoil; and a brickworks's
  * stacks of finished bricks.
  */
-export type StructureKind = 'coolingTower' | 'blastFurnace' | 'stove' | 'headframe' | 'spoilHeap' | 'screens' | 'hopper' | 'conveyor' | 'stockpile' | 'bricks' | 'washery' | 'thickener';
+export type StructureKind = 'coolingTower' | 'blastFurnace' | 'stove' | 'headframe' | 'spoilHeap' | 'screens' | 'hopper' | 'conveyor' | 'stockpile' | 'bricks' | 'washery' | 'thickener' | 'tippler';
 
 export interface Structure {
   kind: StructureKind;
@@ -157,8 +157,10 @@ export interface Structure {
   length?: number;
   /** A conveyor's carried clear between two buildings: how high it starts, m (otherwise at the ground, and it stands on trestles). */
   from?: number;
+  /** And where along it it's held up between them, on trestles, m. */
+  legs?: number[];
   /** A stockpile's: what it's a heap of. */
-  tone?: 'coal' | 'stone' | 'spoil';
+  tone?: 'coal' | 'stone' | 'spoil' | 'ash';
 }
 
 /** A line of pylons carrying the grid out of the city from the power station. */

@@ -41,6 +41,8 @@ export interface InternalRailwaySpec {
   rakes: InternalRake[];
   /** The road the engine stands on between jobs. */
   engineRoad: string;
+  /** How long he stands between rounds, if not the usual, s. */
+  rest?: number;
 }
 
 /** Filling a wagon, and emptying one, s. */
@@ -114,7 +116,7 @@ export class InternalPilot extends LineShunter {
     if (this.phase === 'home') {
       this.hands.stand();
       const rake = this.rakes[this.next]!;
-      if (this.time > REST && !rake.working) this.begin(rake);
+      if (this.time > (this.spec.rest ?? REST) && !rake.working) this.begin(rake);
       return;
     }
     if (this.time > INTERNAL_LIMIT) return this.snap();

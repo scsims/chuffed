@@ -40,6 +40,9 @@ export const WORKS_CLEAR = 3.2;
 /** A structure that straddles the sidings (the colliery's screens, the quarry's loading hopper): clear underneath, m. */
 export const STRADDLE_CLEARANCE = 5.4;
 
+/** A power station's wagon tippler: how far along works siding 1 from where the sidings lie side by side. */
+export const TIPPLER_ALONG = 20;
+
 /** Things put down in a works's own frame. */
 function builder(f: Pick<WorksFrame, 'at' | 'heading'>, rng: Rng) {
   const site: WorksSite = { buildings: [], structures: [], chimneys: [], vents: [], powerLines: [], cuts: [], knolls: [] };
@@ -104,18 +107,25 @@ export function planWorks(kind: WorksKind, f: WorksFrame, rng: Rng): WorksSite {
       break;
     }
     case 'powerStation': {
-      // Coal comes in on the sidings to the stack beside them, and goes up a
-      // conveyor into the boiler house; the turbine hall beyond, the two
+      // Coal comes in on the sidings to the tippler, a wagon at a time, and
+      // goes up a conveyor to the crusher house on the end of the boiler
+      // house; what's not wanted yet lies in the stack beside the sidings,
+      // with a conveyor of its own. The turbine hall beyond, the two
       // chimneys over the boiler house, the cooling towers out to one side
       // and the grid line away over the hills.
       const cx = s0 + (s1 - s0) * 0.5;
-      structure(cx, -22, 'stockpile', 6, 11, { length: s1 - s0 - 20, tone: 'coal' });
+      const tx = s0 + TIPPLER_ALONG;
+      structure(tx, between, 'tippler', STRADDLE_CLEARANCE + 4, straddle, { length: 13 });
+      const stack = [tx + 11, s1 - 10] as const;
+      structure((stack[0] + stack[1]) / 2, -22, 'stockpile', 6, 11, { length: stack[1] - stack[0], tone: 'coal' });
       const boiler = { x: cx + 6, z: -66, length: 64, depth: 26 };
       put(boiler.x, boiler.z, 'works', boiler.length, boiler.depth, 26, 'flat', 'redBrick');
       put(boiler.x, boiler.z - boiler.depth / 2 - 11, 'engineHouse', boiler.length, 22, 18, 'pitched', 'redBrick', 3);
       for (const dx of [-0.32, 0.32]) chimney(boiler.x + dx * boiler.length, boiler.z, range(rng, 72, 80));
       structure(cx - 24, -34, 'conveyor', 24, 28, {}, across + Math.PI);
-      put(boiler.x - boiler.length / 2 - 12, boiler.z + 4, 'works', 14, 18, 9, 'pitched', 'sootyBrick');
+      const crusher = { x: boiler.x - boiler.length / 2 - 10, z: boiler.z + 4, depth: 18 };
+      put(crusher.x, crusher.z, 'works', 20, crusher.depth, 23, 'flat', 'sootyBrick');
+      structure(tx, -5, 'conveyor', 19, -5 - (crusher.z + crusher.depth / 2), {}, across + Math.PI);
       const r = 14;
       const towers = [s0 - 30, s0 - 30 - 2 * r - 6];
       for (const x of towers) {
@@ -223,6 +233,41 @@ export function planSecondPit(
   put(line.engineEnd - 12, ez + WORKS_CLEAR + 5, 'shed', 18, 7, 5, 'pitched', 'sootyBrick');
   structure(line.engineEnd - 34, ez + WORKS_CLEAR + 3, 'stockpile', 1.6, 2.6, { length: 10, tone: 'coal' });
   level(f.sidings[1] - 60, line.length, -60, 50);
+  return site;
+}
+
+/**
+ * What stands along a power station's ash line: the hoppers over its two
+ * ash roads, filled by a belt from the ash house on the end of the boiler
+ * house, carried over the end of the sidings; the ash tip at the end of the
+ * line; and the engine's shed and coal by her road.
+ */
+export function planAshPlant(
+  f: Pick<WorksFrame, 'at' | 'heading' | 'spacing' | 'sidings'> & { line: { z: number; hopper: number; tipEnd: number; engineEnd: number; over: number; length: number } },
+  rng: Rng,
+): WorksSite {
+  const { site, put, structure, level } = builder(f, rng);
+  const { line, spacing } = f;
+  const [s0, s1] = f.sidings;
+  const hz = line.z + line.over + spacing / 2;
+  // Two bins in a row, each over both roads.
+  for (const dx of [-6, 6]) structure(line.hopper + dx, hz, 'hopper', STRADDLE_CLEARANCE + 6, spacing / 2 + WORKS_CLEAR, { length: 10 });
+  // The ash house, on the end of the boiler house.
+  const house = { x: s0 + (s1 - s0) * 0.5 + 6 + 32 + 4, z: -62 };
+  put(house.x, house.z, 'works', 8, 14, 15, 'flat', 'sootyBrick');
+  // The belt: from its wall over to the nearer bin's top.
+  const from = { x: house.x, z: house.z + 7 };
+  const to = { x: line.hopper - 6, z: hz - 2 };
+  const reach = Math.hypot(to.x - from.x, to.z - from.z);
+  const down = (z: number) => ((z - from.z) / (to.z - from.z)) * reach;
+  structure(from.x, from.z, 'conveyor', STRADDLE_CLEARANCE + 7, reach, { from: 11, legs: [down(-40), down(-22), down(-6), down(9)] }, f.heading + Math.atan2(to.z - from.z, to.x - from.x));
+  // The tip, beyond the end of its road.
+  const r = range(rng, 30, 38);
+  structure(line.tipEnd + r * 1.1 + 4, line.z + line.over, 'stockpile', r * range(rng, 0.3, 0.4), r, { tone: 'ash' });
+  const ez = line.z + line.over + spacing;
+  put(line.engineEnd - 12, ez + WORKS_CLEAR + 5, 'shed', 18, 7, 5, 'pitched', 'sootyBrick');
+  structure(line.engineEnd - 34, ez + WORKS_CLEAR + 3, 'stockpile', 1.6, 2.6, { length: 10, tone: 'coal' });
+  level(s1 - 60, line.length, -60, 50);
   return site;
 }
 

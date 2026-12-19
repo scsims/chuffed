@@ -130,6 +130,8 @@ describe('the works at the end of the mineral branches', () => {
       } else if (m.kind === 'powerStation') {
         expect(count('coolingTower')).toBe(2);
         expect(w.chimneys.length).toBe(2);
+        expect(count('tippler')).toBe(1);
+        expect(m.tippler).toBeDefined();
         expect(w.structures.some((s) => s.kind === 'stockpile' && s.tone === 'coal')).toBe(true);
         expect(w.powerLines).toHaveLength(1);
       } else if (m.kind === 'brickworks') {
@@ -163,7 +165,7 @@ describe('the works at the end of the mineral branches', () => {
         for (const r of near) {
           const { u, v } = local(r, s);
           const what = `${m.name}: its ${s.kind} on the track`;
-          if (s.kind === 'screens' || s.kind === 'hopper' || s.kind === 'washery') {
+          if (s.kind === 'screens' || s.kind === 'hopper' || s.kind === 'washery' || s.kind === 'tippler') {
             if (Math.abs(u) > (s.length ?? 0) / 2 + 1) continue;
             // Under it, or clear of its legs.
             expect(Math.abs(Math.abs(v) - s.radius), what).toBeGreaterThan(CLEAR);

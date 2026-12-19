@@ -1128,20 +1128,26 @@ export function worksPilotSpec(network: Network, m: NetworkMineral): WorksPilotS
     road3Stand: roadOf(works, 'Road 3').at,
     siding1Stand: roadOf(works, 'Works siding 1').at,
     siding2Stand: roadOf(works, 'Works siding 2').at,
+    ...(m.tippler ? { tippler: m.tippler } : {}),
   };
 }
 
 /** How many wagons a rake on a colliery's own railway has: of coal from the pit, and of dirt for the tip. */
 const INTERNAL_RAKES = { coal: 6, dirt: 4 };
+/** And of ash from a power station's boilers; its engine has long waits between, s. */
+const ASH = { wagons: 4, rest: 15 * 60 };
 
 /**
  * A large works's own railway, as its engine works it: at a colliery, coal
  * from the second pit's two roads to the washery, and the washery's dirt to
- * the tip. The wagons are the works's own, worn out on the main line.
+ * the tip; at a power station, ash from the hoppers to its tip. The wagons are the works's own, worn out on the main line.
  */
 export function internalRailwaySpec(m: NetworkMineral): InternalRailwaySpec {
   let n = 900;
   const rake = (home: string, to: string, count: number, cargo: Cargo) => ({ home, to, cargo, labels: Array.from({ length: count }, () => `${m.name} ${++n}`) });
+  if (m.kind === 'powerStation') {
+    return { roads: m.internal!.roads, rakes: ['Ash road 1', 'Ash road 2'].map((r) => rake(r, 'Ash tip', ASH.wagons, 'ash')), engineRoad: 'Engine road', rest: ASH.rest };
+  }
   return {
     roads: m.internal!.roads,
     rakes: [

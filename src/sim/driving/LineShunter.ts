@@ -13,8 +13,8 @@ import { easing, ShuntingHands } from './shunting';
 
 export type ShuntingStep =
   | { kind: 'set'; points: Array<[PointsId, 'normal' | 'reverse']> }
-  /** Run till `left()` (metres still to go, along the engine's front; negative: setting back) is done. */
-  | { kind: 'run'; left: () => number; top?: number }
+  /** Run till `left()` (metres still to go, along the engine's front; negative: setting back) is done, to `within` so many metres. */
+  | { kind: 'run'; left: () => number; top?: number; within?: number }
   /** Set back on to whatever's behind and couple to it. */
   | { kind: 'couple' }
   | { kind: 'do'; act: () => void }
@@ -116,7 +116,7 @@ export abstract class LineShunter {
         return;
       case 'run': {
         const left = step.left();
-        if (Math.abs(left) < 0.4) {
+        if (Math.abs(left) < (step.within ?? 0.4)) {
           this.hands.stand();
           if (this.hands.stopped) next();
           return;
