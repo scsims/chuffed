@@ -15,7 +15,8 @@ import type { City, PowerLine, Structure } from '../world';
  *   sagging between them;
  * - and at the mineral branches' works: a colliery's screens and a quarry's
  *   loading hopper, on steel legs over the sidings; conveyors on trestles;
- *   stockpiles of coal, stone and spoil; stacks of new bricks.
+ *   stockpiles of coal, stone and spoil; stacks of new bricks; and a large
+ *   colliery's washery, with its settling tank.
  */
 
 const CONCRETE = new THREE.MeshStandardMaterial({ color: 0x8d8a82, roughness: 0.95, side: THREE.DoubleSide });
@@ -292,16 +293,59 @@ function straddling(into: Into, s: Structure): void {
   }
 }
 
-/** A conveyor in a covered gantry, rising from near the ground along `angle` for `radius`, on trestles. */
+/**
+ * A coal washery: a tall blank concrete box on legs over its roads, wagons
+ * running beneath, with a band of glass near the top, the head of its
+ * elevator standing above the roof, and water pipes down one end.
+ */
+function washery(into: Into, s: Structure): void {
+  const at = placed(s);
+  const L = s.length ?? 22;
+  const W = s.radius;
+  const under = 5.4;
+  const H = s.height;
+  const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  for (const x of [-L / 2 + 0.4, -L / 6, L / 6, L / 2 - 0.4]) {
+    for (const z of [-W, W]) block(into, CONCRETE, at, [x, under / 2, z], [0.7, under, 0.7]);
+    block(into, CONCRETE, at, [x, under - 0.3, 0], [0.7, 0.6, 2 * W]);
+  }
+  block(into, CONCRETE, at, [0, (under + H) / 2, 0], [L, H - under, 2 * W + 0.8]);
+  // The frame shows as ribs up the walls; the glass between them is black with dust.
+  for (let i = 0; i <= 5; i++) for (const z of [-W - 0.5, W + 0.5]) block(into, CONCRETE, at, [-L / 2 + 0.3 + (i * (L - 0.6)) / 5, (under + H) / 2, z], [0.5, H - under, 0.4]);
+  for (const z of [-W - 0.42, W + 0.42]) for (const y of [H - 2.6, H - 7.4]) block(into, IRON, at, [0, y, z], [L - 1.4, 1.6, 0.1]);
+  // The elevator's head, and the hoppers' doors beneath over each road.
+  block(into, CLADDING, at, [L / 4, H + 2, 0], [5, 4, 4]);
+  for (const z of [-W / 2, W / 2]) for (const x of [-L / 4, L / 4]) block(into, RUSTY, at, [x, under - 0.5, z * 0.55], [2.6, 1, 1.6]);
+  // The pipes come down by the outside leg, clear of the roads.
+  for (const z of [W - 0.8, W - 0.2, W + 0.4]) put(into, RUSTY, bar(v(-L / 2 - 0.4, 0, z), v(-L / 2 - 0.4, H - 1, z), 0.35), at);
+}
+
+/** A settling tank for a washery's water: a round concrete tank up on legs, its floor a shallow cone, a footbridge over it. */
+function thickener(into: Into, s: Structure): void {
+  const at = placed(s);
+  const R = s.radius;
+  const H = s.height;
+  const lip = H * 0.68;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    block(into, CONCRETE, at, [Math.cos(a) * R * 0.86, lip / 2, Math.sin(a) * R * 0.86], [0.6, lip, 0.6]);
+  }
+  put(into, CONCRETE, lathe([[0.6, lip - 2], [R, lip], [R, H], [R - 0.3, H], [R - 0.3, H - 0.6], [0.1, H - 0.6]], 28), at);
+  block(into, STEEL, at, [0, H + 0.3, 0], [2 * R, 0.25, 1.2]);
+  for (const z of [-0.55, 0.55]) block(into, STEEL, at, [0, H + 1.3, z], [2 * R, 0.08, 0.08]);
+}
+
+/** A conveyor in a covered gantry, rising from near the ground along `angle` for `radius`, on trestles; or clear across from one building to another. */
 function conveyor(into: Into, s: Structure): void {
   const at = placed(s);
   const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-  const from = v(0, 1.2, 0);
+  const from = v(0, s.from ?? 1.2, 0);
   const to = v(s.radius, s.height, 0);
   const box = new THREE.BoxGeometry(from.distanceTo(to), 1.8, 1.6);
   box.rotateZ(Math.atan2(to.y - from.y, to.x - from.x));
   box.translate((from.x + to.x) / 2, (from.y + to.y) / 2 + 0.6, 0);
   put(into, CLADDING, box, at);
+  if (s.from !== undefined) return;
   for (let x = 8; x < s.radius - 2; x += 9) {
     const y = from.y + ((to.y - from.y) * x) / s.radius;
     for (const z of [-0.9, 0.9]) put(into, STEEL, bar(v(x, 0, z * 1.4), v(x, y, z), 0.22), at);
@@ -312,12 +356,14 @@ function conveyor(into: Into, s: Structure): void {
 /** A heap: round, or long and round-ended along `angle`; a tip a lumpy cone, a stack flatter-topped. */
 function stockpile(into: Into, s: Structure): void {
   const r = s.radius;
-  const g = new THREE.SphereGeometry(r, 26, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+  const ROUND = 26;
+  const g = new THREE.SphereGeometry(r, ROUND, 8, 0, Math.PI * 2, 0, Math.PI / 2);
   const p = g.getAttribute('position');
   let seed = Math.floor(Math.abs(s.x * 13 + s.z * 7)) + 1;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) & 0xffff) / 0xffff;
   const stretch = Math.max(0, (s.length ?? 0) / 2 - r);
   const cone = s.tone === 'spoil' && !s.length;
+  let first = 1;
   for (let i = 0; i < p.count; i++) {
     let x = p.getX(i);
     const y = p.getY(i) / r;
@@ -328,7 +374,9 @@ function stockpile(into: Into, s: Structure): void {
       z = Math.sin(a) * r * (1 - y);
     }
     x += Math.sign(x) * stretch;
-    const lump = y > 0.02 && y < 0.98 ? 1 + (rnd() - 0.5) * 0.18 : 1;
+    // (The last point of each ring is its first again: lumped the same, or the heap splits down the join.)
+    const lump = i % (ROUND + 1) === ROUND ? first : y > 0.02 && y < 0.98 ? 1 + (rnd() - 0.5) * 0.18 : 1;
+    if (i % (ROUND + 1) === 0) first = lump;
     p.setXYZ(i, x * lump, y * s.height, z * lump);
   }
   g.computeVertexNormals();
@@ -363,6 +411,8 @@ export function createIndustry(city: City, ground: (x: number, z: number) => num
     else if (s.kind === 'conveyor') conveyor(into, s);
     else if (s.kind === 'stockpile') stockpile(into, s);
     else if (s.kind === 'bricks') bricks(into, s);
+    else if (s.kind === 'washery') washery(into, s);
+    else if (s.kind === 'thickener') thickener(into, s);
     else spoilHeap(into, s);
   }
   for (const line of city.powerLines) {

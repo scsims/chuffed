@@ -15,6 +15,7 @@ import {
   radToDeg,
   Track,
   TrackCursor,
+  type InternalRoad,
   YARD_LENGTH_BEFORE_TOE,
   YARD_ROAD_SPACING,
   MARSHALLING_YARD,
@@ -45,7 +46,7 @@ import { bridgeClearance, type Bridge } from './bridges';
 import { CUTTING_HALF_WIDTH, LineFrame, planCountry, planHills, Terrain, type Cut, type Knoll } from './terrain';
 import { planUpland } from './dale';
 import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
-import { planWorks, type WorksKind, type WorksSite } from './works';
+import { planSecondPit, planWorks, type WorksKind, type WorksSite } from './works';
 import { planPrivateWorks, PRIVATE_WORKS_NAME, type PrivateWorks } from './yardKinds';
 import { crossingGround, planLevelCrossing, type LevelCrossing } from './levelCrossings';
 
@@ -248,6 +249,15 @@ export interface NetworkMineral {
   /** The run-round loop's hand points: the near end's, Road 3's off Road 2, the far end's. */
   exchange: { west: string; road3: string; east: string };
   /** The branch's length, junction to works, m. */
+  length: number;
+  /** A large works's own railway, beyond its sidings. */
+  internal?: WorksRailway;
+}
+
+/** A large works's own railway: a line on from its sidings, with roads off it, all opening back the way it came. */
+export interface WorksRailway {
+  roads: InternalRoad[];
+  /** How far out along the works's frame it all reaches, m. */
   length: number;
 }
 
@@ -520,7 +530,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
     for (let c = 0; c <= plan.length; c += 5) centreline.push({ ...centreAt(plan.pieces, c), y: heightAt(c), chainage: c });
     const frame = new LineFrame(centreline);
     const mineralSites = planMinerals(plan, new Terrain([], frame, country), mulberry32((seed ^ 0x6d1e7a) >>> 0), used, riverCrossing);
-    return { riverCrossing, heightAt, centreline, frame, mineralSites };
+    return { riverCrossing, heightAt, centreline, frame, mineralSites, ground: new Terrain([], frame, country) };
   };
   // Rarely, the river's a wide estuary, and the bridge a great one; but neither crowds out the mineral branches.
   const greatRng = mulberry32((seed ^ 0x3a5f0c) >>> 0);
@@ -528,7 +538,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
   let surveyed = survey(greatRng() < GREAT_CROSSING.chance ? () => planCrossing(plan, greatRng, GREAT_CROSSING) ?? ordinary() : ordinary);
   if (surveyed.mineralSites.length < 2 && surveyed.riverCrossing?.great) surveyed = survey(ordinary);
   if (surveyed.mineralSites.length < 2 && surveyed.riverCrossing) surveyed = survey(() => null);
-  const { riverCrossing, heightAt, centreline, frame, mineralSites } = surveyed;
+  const { riverCrossing, heightAt, centreline, frame, mineralSites, ground } = surveyed;
   const sections = splitAtGrades(plan);
   const track = new Track();
 
@@ -841,7 +851,8 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
   const cuts: Cut[] = [];
   const routeRng = mulberry32((seed ^ 0x3c79ab) >>> 0);
   mineralSites.forEach((m, i) => {
-    const r = layMineral(track, routeRng, used, m, mineralLegs[i]!, plan, frame, down, up);
+    const large = m.kind === 'colliery' && roomForPit(plan, frame, ground, m, mineralSites[i + 1], riverCrossing, branches.map((b) => b.centreline));
+    const r = layMineral(track, routeRng, used, m, mineralLegs[i]!, plan, frame, down, up, large);
     minerals.push(r.mineral);
     mineralPlaces.push(...r.places);
     mineralBuildings.push(...r.works.buildings);
@@ -1552,6 +1563,32 @@ const MINERAL = {
 const WORKS_LENGTH = MINERAL.loopTo + 27 + MINERAL.siding + 30;
 
 /**
+ * A large colliery's own line, in the works's frame, m: to the right of the
+ * works sidings (`z`), by the washery's roads, to a second pit's and the
+ * tip beyond. Its points' toes, and the ends of its roads.
+ */
+const PIT_LINE = {
+  /** From the far end of the loop to its points off the works line, and how it curves away from there. */
+  off: 10,
+  turn: 0.3,
+  z: 16,
+  washery: 560,
+  washeryEnd: 745,
+  pit: 800,
+  pitEnd: 960,
+  tipEnd: 1000,
+  engineEnd: 985,
+  /** How far over from the line its groups of roads to the right lie, so that what stands astride them is clear of it. */
+  over: 10.8,
+  swing: 0.2,
+  length: 1100,
+  /** It's laid only where the line's this far from the main and the passenger branch, and the ground's no higher than this, m. */
+  fromMain: 85,
+  fromBranch: 160,
+  above: 32,
+} as const;
+
+/**
  * Where the mineral branches leave the main: two or three, each on a
  * level straight in the open country, at the spot where its course out to
  * the north (the valley side, the river being south) cuts least into the
@@ -1609,6 +1646,74 @@ function planMinerals(plan: Plan, probe: Terrain, rng: Rng, used: Set<string>, c
     });
 }
 
+/** Whether there's room beyond a colliery's sidings for a second pit, clear of the main, the passenger branches, the river and the next branch, and not too far into a hillside. */
+function roomForPit(plan: Plan, main: LineFrame, ground: Terrain, m: MineralSite, next: MineralSite | undefined, crossing: CrossingPlan | null, branches: Array<Array<{ x: number; z: number }>>): boolean {
+  const from = m.toe + m.along;
+  const to = from + PIT_LINE.length;
+  if (next && to + 100 > next.toe) return false;
+  if (!plan.country.some(([k0, k1]) => from > k0 && to < k1 - 500)) return false;
+  if (crossing && m.toe < crossing.c1 && to + 200 > crossing.c0 - crossing.ramp) return false;
+  const p = centreAt(plan.pieces, from);
+  const [cos, sin] = [Math.cos(p.heading), Math.sin(p.heading)];
+  for (let x = 450; x <= PIT_LINE.length; x += 50) {
+    for (const z of [-60, 0, 60]) {
+      // Its frame is the main's here, `offset` north of it.
+      const across = z - m.offset;
+      const q = { x: p.x + cos * x - sin * across, z: p.z + sin * x + cos * across };
+      const f = main.locate(q.x, q.z);
+      if (!f || f.t < PIT_LINE.fromMain || ground.heightAt(q.x, q.z) > PIT_LINE.above) return false;
+      if (branches.some((b) => b.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < PIT_LINE.fromBranch))) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Lay a large colliery's own line, from its points off the works line
+ * (`leg`, curving away to the right):
+ *
+ *     works   ═P7══ Works sidings 1, 2
+ *     line ═P9                                     ═════════ Pit road 2
+ *             ⟍                                  ⟋
+ *               ══════P10═══════════════════P12═P13═════════ Pit road 1
+ *                       ⟍══P11══ Washery coal  ⟍══P14══════ Tip
+ *                             ⟍══ Washery dirt       ⟍═════ Engine road
+ */
+function layPitLine(track: Track, leg: TrackCursor, pre: string, xOf: (q: { x: number; z: number }) => number, crossTo: (c: TrackCursor, hand: 'left' | 'right', name: string) => TrackCursor): WorksRailway {
+  const L = YARD_TURNOUT.length;
+  const R = YARD_TURNOUT.radius;
+  const name = 'Colliery line';
+  // Round to the right, and back parallel with the sidings.
+  const swing = (c: TrackCursor, turn: number, over: number, road: string) =>
+    c.curve(R, radToDeg(turn - L / R), { name: road }).straight((over - 2 * R * (1 - Math.cos(turn))) / Math.sin(turn), { name: road }).curve(R, -radToDeg(turn), { name: road });
+  const out = swing(leg, PIT_LINE.turn, PIT_LINE.z, name);
+  const to = (c: TrackCursor, x: number, road = name) => c.straight(x - xOf(c.pose), { name: road });
+  const p10 = to(out, PIT_LINE.washery).points(`${pre}P10`, { hand: 'right', ...YARD_TURNOUT });
+  const p11 = swing(p10.reverse, PIT_LINE.swing, PIT_LINE.over, 'Washery coal').straight(2, { name: 'Washery coal' }).points(`${pre}P11`, { hand: 'right', ...YARD_TURNOUT });
+  const coal = to(p11.normal, PIT_LINE.washeryEnd, 'Washery coal');
+  const dirt = to(crossTo(p11.reverse, 'right', 'Washery dirt'), PIT_LINE.washeryEnd, 'Washery dirt');
+  const p12 = to(p10.normal, PIT_LINE.pit).points(`${pre}P12`, { hand: 'right', ...YARD_TURNOUT });
+  const p13 = p12.normal.straight(5, { name }).points(`${pre}P13`, { hand: 'left', ...YARD_TURNOUT });
+  const pit1 = to(p13.normal, PIT_LINE.pitEnd, 'Pit road 1');
+  const pit2 = to(crossTo(p13.reverse, 'left', 'Pit road 2'), PIT_LINE.pitEnd, 'Pit road 2');
+  const p14 = swing(p12.reverse, PIT_LINE.swing, PIT_LINE.over, 'Tip').straight(2, { name: 'Tip' }).points(`${pre}P14`, { hand: 'right', ...YARD_TURNOUT });
+  const tip = to(p14.normal, PIT_LINE.tipEnd, 'Tip');
+  const engine = to(crossTo(p14.reverse, 'right', 'Engine road'), PIT_LINE.engineEnd, 'Engine road');
+  const [a, b, c, d, e] = [10, 11, 12, 13, 14].map((k) => `${pre}P${k}`) as [string, string, string, string, string];
+  const road = (called: string, end: TrackCursor, group: string, points: InternalRoad['points']): InternalRoad => ({ name: called, stand: toBuffers(track, end.openEnd!.seg), group, points });
+  return {
+    roads: [
+      road('Washery coal', coal, a, [[a, 'reverse'], [b, 'normal']]),
+      road('Washery dirt', dirt, a, [[a, 'reverse'], [b, 'reverse']]),
+      road('Pit road 1', pit1, c, [[a, 'normal'], [c, 'normal'], [d, 'normal']]),
+      road('Pit road 2', pit2, c, [[a, 'normal'], [c, 'normal'], [d, 'reverse']]),
+      road('Tip', tip, c, [[a, 'normal'], [c, 'reverse'], [e, 'normal']]),
+      road('Engine road', engine, c, [[a, 'normal'], [c, 'reverse'], [e, 'reverse']]),
+    ],
+    length: PIT_LINE.length,
+  };
+}
+
 /**
  * Lay a mineral branch from its junction's legs: the lead where the two
  * come together, the single line out across the country, and the works's
@@ -1632,6 +1737,8 @@ function layMineral(
   frame: LineFrame,
   down: LaidLine['at'],
   up: LaidLine['at'],
+  /** A large works, with a line of its own on from its sidings. */
+  large = false,
 ): { mineral: NetworkMineral; places: Place[]; works: WorksSite; cuts: Cut[] } {
   const firstSeg = track.segments.length;
   const pre = `${initials(m.base)} `;
@@ -1702,13 +1809,17 @@ function layMineral(
   const road1 = p5.normal.straight(MINERAL.loopTo - 2 * L, { name: 'Road 1' });
   const p6 = layFacingPoints(road1, `${pre}P6`, { hand: 'right', ...YARD_TURNOUT }, 'Works line');
   meet(road2, crossTo(p6.leg, 'right', 'Road 2'), 'the run-round loop');
-  const p7 = p6.line.straight(25, { name: 'Works line' }).points(`${pre}P7`, { hand: 'right', ...YARD_TURNOUT });
+  // A large works's own line leaves between the loop and the works sidings.
+  const p9 = large ? p6.line.straight(PIT_LINE.off, { name: 'Works line' }).points(`${pre}P9`, { hand: 'right', ...YARD_TURNOUT }) : null;
+  const p7 = (p9 ? p9.normal : p6.line.straight(25, { name: 'Works line' })).points(`${pre}P7`, { hand: 'right', ...YARD_TURNOUT });
   const siding1 = p7.normal.straight(MINERAL.siding, { name: 'Works siding 1' });
   const over = crossTo(p7.reverse, 'right', 'Works siding 2');
   /** Along the works's frame. */
   const xOf = (q: { x: number; z: number }) => (q.x - E.x) * fw.x + (q.z - E.z) * fw.z;
   const sidingsFrom = xOf(over.pose);
   const siding2 = over.straight(MINERAL.siding - X, { name: 'Works siding 2' });
+  const internal = p9 ? layPitLine(track, p9.reverse, pre, xOf, crossTo) : undefined;
+  const reach = internal?.length ?? WORKS_LENGTH;
 
   // The signals: the main's as at a double junction, the branch's home and distant on the single line.
   const t = m.toe;
@@ -1741,7 +1852,7 @@ function layMineral(
 
   const centreline: NetworkMineral['centreline'] = [];
   for (let c = 0; c <= route!.length; c += 5) centreline.push({ ...centreAt(route!.pieces, c), y: 0, chainage: c });
-  for (let x = 5; x <= WORKS_LENGTH; x += 5) centreline.push({ ...at(x, 0), chainage: route!.length + x });
+  for (let x = 5; x <= reach; x += 5) centreline.push({ ...at(x, 0), chainage: route!.length + x });
 
   // The ground cut down along all of it, and level over the works.
   const cuts: Cut[] = [];
@@ -1752,10 +1863,14 @@ function layMineral(
       cuts.push({ x: p.x, z: p.z, w: CUTTING_HALF_WIDTH });
     }
   }
-  for (let x = -20; x <= WORKS_LENGTH + 20; x += 10) for (let z = -40; z <= 30; z += 10) cuts.push({ ...at(x, z), w: 10 });
+  for (let x = -20; x <= reach + 20; x += 10) for (let z = -40; z <= 30; z += 10) cuts.push({ ...at(x, z), w: 10 });
 
   // The works itself, about its sidings.
   const works = planWorks(m.kind, { at, heading: E.heading, loop: MINERAL.loopTo, sidings: [sidingsFrom, xOf(siding1.pose)], spacing: TRACK_SPACING }, rng);
+  if (internal) {
+    const more = planSecondPit({ at, heading: E.heading, line: PIT_LINE, spacing: TRACK_SPACING, sidings: [sidingsFrom, xOf(siding1.pose)] }, mulberry32(Math.round(m.toe * 7) >>> 0));
+    for (const k of ['buildings', 'structures', 'chimneys', 'vents', 'powerLines', 'cuts', 'knolls'] as const) (works[k] as unknown[]).push(...more[k]);
+  }
   cuts.push(...works.cuts);
 
   const along = (s: TrackCursor) => ({ seg: s.openEnd!.seg, s: Math.max(0, track.segment(s.openEnd!.seg).length - 6), dir: 1 as Direction });
@@ -1784,6 +1899,7 @@ function layMineral(
       works: E,
       exchange: { west: `${pre}P5`, road3: `${pre}P8`, east: `${pre}P6` },
       length: route!.length,
+      ...(internal ? { internal } : {}),
     },
     places,
     works,

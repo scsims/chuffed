@@ -119,6 +119,7 @@ const MATERIALS = {
   bricks: mat(0x8a3e2c, 0.95),
   stone: mat(0x7a766e, 0.95),
   scrap: mat(0x5b3b28, 0.7, 0.4),
+  dirt: mat(0x3a3733, 1),
   van: mat(0x55524d, 0.9),
   roof: mat(0x3b3936, 0.9),
   bufferBeam: mat(0x8c2218, 0.7),
@@ -574,6 +575,8 @@ function openLoads(length: number, floorY: number, sides: number): THREE.Group {
     lumps.push(lump);
   }
   add('stone', ...lumps);
+  // A colliery's dirt, for the tip: grey shale, lower than the coal.
+  add('dirt', box(inside, 0.6, 2.3, MATERIALS.dirt, 0, floorY + 0.42, 0));
   // Scrap: odd pieces at all angles.
   const scrap: THREE.Object3D[] = [];
   for (let i = 0; i < 14; i++) {

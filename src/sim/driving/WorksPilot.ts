@@ -1,9 +1,8 @@
-import { AutoFireman } from '../steam/AutoFireman';
 import type { Railway } from '../rolling/Railway';
 import type { Vehicle, VehicleEnd, VehicleSpec } from '../rolling/Vehicle';
 import type { PointsId, SegmentId, TrackPosition } from '../track/Track';
 import type { MineralSidings } from './Exchange';
-import { easing, ShuntingHands } from './shunting';
+import { CLEAR_OF_TOES as CLEAR, LineShunter, LONG_MOVES as TOP, type ShuntingStep as Step } from './LineShunter';
 
 /**
  * The works's own engine, turning the exchange sidings round between trips.
@@ -39,86 +38,38 @@ export interface WorksPilotSpec {
   siding2Stand: TrackPosition;
 }
 
-type Step =
-  | { kind: 'set'; points: Array<[PointsId, 'normal' | 'reverse']> }
-  /** Run till `left()` (metres still to go, along the engine's front; negative: setting back) is done. */
-  | { kind: 'run'; left: () => number; top?: number }
-  /** Set back on to whatever's behind and couple to it. */
-  | { kind: 'couple' }
-  | { kind: 'do'; act: () => void }
-  | { kind: 'wait'; seconds: number };
-
-/** Clear of points before throwing them, m. */
-const CLEAR = 6;
 /** Wagons on Road 1 must stand this long untouched, with nothing else about, before he starts, s. */
 const SETTLE = 60;
 /** Loading (or emptying) at the screens, the stage or the kilns, s. */
 const LOADING = 8 * 60;
 /** A whole cycle not done in this long, s, is finished at a stroke. */
 export const WORKS_LIMIT = 50 * 60;
-/** Speed for the longer moves, m/s (about 8 mph). */
-const TOP = 3.5;
 /** How far round the works he looks for other trains, m: along it, and either side. */
 const ABOUT = { west: 260, side: 45 };
 
-export class WorksPilot {
-  readonly engine: Vehicle;
+export class WorksPilot extends LineShunter {
   /** At home, or working a cycle (the step it's at). */
   phase: 'home' | 'working' = 'home';
   /** Cycles finished at a stroke. */
   snaps = 0;
   /** Cycles done. */
   cycles = 0;
-  private readonly hands: ShuntingHands;
-  private steps: Step[] = [];
-  private stepTime = 0;
   private cycleTime = 0;
   private settled = 0;
   private van: Vehicle | null = null;
   private wagons: Vehicle[] = [];
-  private readonly origin: { x: number; z: number };
-  private readonly axis: { x: number; z: number };
+  /** Not trains about the works, but its own: another engine's and its wagons. */
+  ignore: (v: Vehicle) => boolean = () => false;
 
   constructor(
-    readonly railway: Railway,
+    railway: Railway,
     readonly spec: WorksPilotSpec,
     readonly sidings: MineralSidings,
     engineSpec: VehicleSpec,
     label: string,
   ) {
-    const track = railway.track;
-    // Along the works, eastward from the loop's near-end toe.
-    const toe = track.poseAt(outOf(railway, spec.points.west));
-    const far = track.poseAt(spec.siding1Stand);
-    const len = Math.hypot(far.x - toe.x, far.z - toe.z);
-    this.origin = { x: toe.x, z: toe.z };
-    this.axis = { x: (far.x - toe.x) / len, z: (far.z - toe.z) / len };
-    // At the end of works siding 2, facing out (west).
-    const stand = spec.siding2Stand;
-    const at = track.move({ ...stand, dir: (-stand.dir) as 1 | -1 }, engineSpec.lengthOverBuffers / 2 + 1).position;
-    this.engine = railway.addVehicle(engineSpec, at, label);
-    this.engine.autoFireman = new AutoFireman();
-    this.hands = new ShuntingHands(this.engine);
-    this.hands.stand();
-  }
-
-  /** Along the works, m: eastward from the loop's near-end toe. */
-  private x(p: TrackPosition): number {
-    const q = this.railway.track.poseAt(p);
-    return (q.x - this.origin.x) * this.axis.x + (q.z - this.origin.z) * this.axis.z;
-  }
-  private side(p: TrackPosition): number {
-    const q = this.railway.track.poseAt(p);
-    return Math.abs(-(q.x - this.origin.x) * this.axis.z + (q.z - this.origin.z) * this.axis.x);
-  }
-  private east(vs: Vehicle[]): number {
-    return Math.max(...vs.map((v) => this.x(v.position) + v.halfLength));
-  }
-  private west(vs: Vehicle[]): number {
-    return Math.min(...vs.map((v) => this.x(v.position) - v.halfLength));
-  }
-  private get set(): Vehicle[] {
-    return this.railway.coupledSet(this.engine);
+    // At the end of works siding 2.
+    super(railway, { from: spec.points.west, to: spec.siding1Stand, home: spec.siding2Stand, engine: engineSpec, label });
   }
 
   /** Call each step. */
@@ -143,7 +94,7 @@ export class WorksPilot {
     const on1 = r.vehicles.find((v) => v.position.seg === this.spec.road1);
     const road1 = on1 ? r.coupledSet(on1) : [];
     const road3 = r.vehicles.filter((v) => v.position.seg === this.spec.road3Stand.seg);
-    const about = r.vehicles.filter((v) => v !== this.engine && !road1.includes(v) && this.x(v.position) > -ABOUT.west && this.side(v.position) < ABOUT.side);
+    const about = r.vehicles.filter((v) => v !== this.engine && !road1.includes(v) && !this.ignore(v) && this.x(v.position) > -ABOUT.west && this.side(v.position) < ABOUT.side);
     const ok = road1.length > 0 && !road1.some((v) => v.engine || v.spec.kind === 'tender') && road3.length === 0 && about.length === 0 && road1.every((v) => Math.abs(v.velocity) < 0.01);
     this.settled = ok ? this.settled + dt : 0;
     return this.settled > SETTLE;
@@ -201,66 +152,8 @@ export class WorksPilot {
       { kind: 'do', act: () => this.home() },
     ];
     this.phase = 'working';
-    this.stepTime = 0;
+    this.restart();
     this.cycleTime = 0;
-  }
-
-  private work(dt: number): void {
-    const step = this.steps[0];
-    if (!step) return;
-    this.stepTime += dt;
-    const next = () => {
-      this.steps.shift();
-      this.stepTime = 0;
-    };
-    const track = this.railway.track;
-    switch (step.kind) {
-      case 'set':
-        this.hands.stand();
-        if (!this.hands.stopped) return;
-        for (const [id, s] of step.points) track.setPoints(id, s);
-        next();
-        return;
-      case 'run': {
-        const left = step.left();
-        if (Math.abs(left) < 0.4) {
-          this.hands.stand();
-          if (this.hands.stopped) next();
-          return;
-        }
-        this.hands.drive(Math.sign(left) * easing(Math.abs(left), step.top), dt);
-        return;
-      }
-      case 'couple': {
-        // Setting back (east): the last vehicle of his train that way, and whatever stands beyond it.
-        const set = this.set;
-        const last = set.reduce((a, b) => (this.x(b.position) > this.x(a.position) ? b : a));
-        let end: VehicleEnd | null = null;
-        let gap = Infinity;
-        for (const e of ['front', 'rear'] as VehicleEnd[]) {
-          const n = this.railway.neighbourAt(last, e, 400);
-          if (n?.b && !set.includes(n.b) && n.gap < gap) [end, gap] = [e, n.gap];
-        }
-        if (end && gap < 0.3 && this.railway.couple(last, end).ok) {
-          this.hands.stand();
-          for (const v of this.set) v.handBrakeOn = false;
-          next();
-          return;
-        }
-        this.hands.drive(-easing(Math.max(0, gap - 0.1), TOP), dt);
-        return;
-      }
-      case 'do':
-        this.hands.stand();
-        if (!this.hands.stopped) return;
-        step.act();
-        next();
-        return;
-      case 'wait':
-        this.hands.stand();
-        if (this.stepTime >= step.seconds) next();
-        return;
-    }
   }
 
   /** The van off the wagons: the engine keeps it. */
@@ -312,16 +205,8 @@ export class WorksPilot {
       this.load();
       if (this.van) this.van.handBrakeOn = true;
     }
-    const stand = this.spec.siding2Stand;
-    const away = { ...stand, dir: (-stand.dir) as 1 | -1 };
-    r.teleport([this.engine], r.track.move(away, 1 + this.engine.spec.lengthOverBuffers).position);
+    this.putHome();
     this.snaps++;
     this.home();
   }
-}
-
-/** Facing out of some points' toe, away from the blades. */
-function outOf(railway: Railway, id: PointsId): TrackPosition {
-  const toe = railway.track.points(id).toe;
-  return toe.end === 'A' ? { seg: toe.seg, s: 0, dir: 1 } : { seg: toe.seg, s: railway.track.segment(toe.seg).length, dir: -1 };
 }

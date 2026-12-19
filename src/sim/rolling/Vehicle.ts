@@ -27,7 +27,7 @@ export type VehicleEnd = 'front' | 'rear';
  * What an open wagon carries, as it's seen: coal; merchandise under a
  * sheet; timber, bricks, stone or scrap.
  */
-export type Cargo = 'coal' | 'merchandise' | 'timber' | 'bricks' | 'stone' | 'scrap';
+export type Cargo = 'coal' | 'merchandise' | 'timber' | 'bricks' | 'stone' | 'scrap' | 'dirt';
 
 /**
  * An engine's whistle. Fowler's engines kept the Midland's shrill brass

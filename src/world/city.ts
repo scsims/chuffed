@@ -138,7 +138,7 @@ export interface Chimney {
  * from the ground; a stockpile of coal, stone or spoil; and a brickworks's
  * stacks of finished bricks.
  */
-export type StructureKind = 'coolingTower' | 'blastFurnace' | 'stove' | 'headframe' | 'spoilHeap' | 'screens' | 'hopper' | 'conveyor' | 'stockpile' | 'bricks';
+export type StructureKind = 'coolingTower' | 'blastFurnace' | 'stove' | 'headframe' | 'spoilHeap' | 'screens' | 'hopper' | 'conveyor' | 'stockpile' | 'bricks' | 'washery' | 'thickener';
 
 export interface Structure {
   kind: StructureKind;
@@ -155,6 +155,8 @@ export interface Structure {
   radius: number;
   /** Length along `angle`, for what's longer than it's wide. */
   length?: number;
+  /** A conveyor's carried clear between two buildings: how high it starts, m (otherwise at the ground, and it stands on trestles). */
+  from?: number;
   /** A stockpile's: what it's a heap of. */
   tone?: 'coal' | 'stone' | 'spoil';
 }

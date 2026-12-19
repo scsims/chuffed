@@ -152,7 +152,7 @@ describe('the works at the end of the mineral branches', () => {
     const CLEAR = 2.4;
     for (const m of n.minerals) {
       const w = worksOf(n, m);
-      const near = rails.filter((r) => Math.hypot(r.x - m.works.x, r.z - m.works.z) < 1000);
+      const near = rails.filter((r) => Math.hypot(r.x - m.works.x, r.z - m.works.z) < 1200);
       for (const b of w.buildings) {
         for (const r of near) {
           const { u, v } = local(r, b);
@@ -163,13 +163,14 @@ describe('the works at the end of the mineral branches', () => {
         for (const r of near) {
           const { u, v } = local(r, s);
           const what = `${m.name}: its ${s.kind} on the track`;
-          if (s.kind === 'screens' || s.kind === 'hopper') {
+          if (s.kind === 'screens' || s.kind === 'hopper' || s.kind === 'washery') {
             if (Math.abs(u) > (s.length ?? 0) / 2 + 1) continue;
             // Under it, or clear of its legs.
             expect(Math.abs(Math.abs(v) - s.radius), what).toBeGreaterThan(CLEAR);
             expect(s.height).toBeGreaterThan(9);
           } else if (s.kind === 'conveyor') {
-            const high = 1.2 + ((s.height - 1.2) * Math.max(0, u)) / s.radius;
+            const low = s.from ?? 1.2;
+            const high = low + ((s.height - low) * Math.max(0, u)) / s.radius;
             if (u > -1 && u < s.radius + 1 && Math.abs(v) < 1.6 + CLEAR) expect(high, what).toBeGreaterThan(5);
           } else if (s.kind === 'stockpile' || s.kind === 'bricks') {
             const half = Math.max(0, (s.length ?? 0) / 2 - (s.kind === 'stockpile' ? s.radius : 0));

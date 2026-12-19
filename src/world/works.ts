@@ -40,11 +40,10 @@ export const WORKS_CLEAR = 3.2;
 /** A structure that straddles the sidings (the colliery's screens, the quarry's loading hopper): clear underneath, m. */
 export const STRADDLE_CLEARANCE = 5.4;
 
-/** The works's buildings and ground, laid out by kind about its sidings. */
-export function planWorks(kind: WorksKind, f: WorksFrame, rng: Rng): WorksSite {
+/** Things put down in a works's own frame. */
+function builder(f: Pick<WorksFrame, 'at' | 'heading'>, rng: Rng) {
   const site: WorksSite = { buildings: [], structures: [], chimneys: [], vents: [], powerLines: [], cuts: [], knolls: [] };
   const h = f.heading;
-  const across = h + Math.PI / 2;
   const put = (x: number, z: number, kind: BuildingKind, length: number, depth: number, height: number, roof: Roof, material: Material, storeys = 1, turn = 0) => {
     const p = f.at(x, z);
     site.buildings.push({ kind, x: p.x, z: p.z, length, depth, angle: h + turn, height, storeys, roof, material, tint: rng() });
@@ -61,6 +60,14 @@ export function planWorks(kind: WorksKind, f: WorksFrame, rng: Rng): WorksSite {
   const level = (x0: number, x1: number, z0: number, z1: number, floor?: number, slope?: number) => {
     for (let x = x0; x <= x1; x += 10) for (let z = z0; z <= z1; z += 10) site.cuts.push({ ...xz(f.at(x, z)), w: 10, ...(floor !== undefined ? { floor } : {}), ...(slope !== undefined ? { slope } : {}) });
   };
+  return { site, put, structure, chimney, level };
+}
+
+/** The works's buildings and ground, laid out by kind about its sidings. */
+export function planWorks(kind: WorksKind, f: WorksFrame, rng: Rng): WorksSite {
+  const { site, put, structure, chimney, level } = builder(f, rng);
+  const h = f.heading;
+  const across = h + Math.PI / 2;
   const [s0, s1] = f.sidings;
   /** Midway between the two works sidings: where a structure straddling them stands. */
   const between = f.spacing / 2;
@@ -164,6 +171,58 @@ export function planWorks(kind: WorksKind, f: WorksFrame, rng: Rng): WorksSite {
       break;
     }
   }
+  return site;
+}
+
+/**
+ * What stands along a large colliery's own line: the washery over its two
+ * roads, with the washed coal going up a conveyor to the screens over the
+ * works sidings; the second pit's screens over its roads, and behind them
+ * its shaft, engine house, boilers and chimney; the tip at the end of the
+ * line; and the engine's shed and coal by her road.
+ */
+export function planSecondPit(
+  f: Pick<WorksFrame, 'at' | 'heading' | 'spacing' | 'sidings'> & { line: { z: number; washery: number; washeryEnd: number; pit: number; pitEnd: number; tipEnd: number; engineEnd: number; over: number; length: number } },
+  rng: Rng,
+): WorksSite {
+  const { site, put, structure, chimney, level } = builder(f, rng);
+  const { line, spacing } = f;
+  const across = f.heading + Math.PI / 2;
+  const straddle = spacing / 2 + WORKS_CLEAR;
+  // The washery, tall and blank over the ends of its roads, with its settling tank and the pump house beyond.
+  const wx = line.washeryEnd - 20;
+  const wz = line.z + line.over + spacing / 2;
+  structure(wx, wz, 'washery', STRADDLE_CLEARANCE + 15, straddle, { length: 22 });
+  put(wx + 4, wz + straddle + 7, 'engineHouse', 18, 9, 9, 'pitched', 'redBrick', 2);
+  structure(wx - 22, wz + straddle + 8, 'thickener', 9, 7);
+  // Washed coal across over the colliery's line to a transfer house, and up from there to the screens, between the line and the works sidings.
+  const screens = f.sidings[0] + (f.sidings[1] - f.sidings[0]) * 0.55 + 15;
+  const belt = (spacing + line.z) / 2;
+  const bx = wx - 5;
+  const wall = wz - straddle - 0.4;
+  structure(bx, wall, 'conveyor', STRADDLE_CLEARANCE + 1.6, wall - belt, { from: STRADDLE_CLEARANCE + 5 }, across + Math.PI);
+  put(bx, belt, 'works', 5, 5, STRADDLE_CLEARANCE + 4, 'pitched', 'sootyBrick');
+  structure(bx, belt, 'conveyor', STRADDLE_CLEARANCE + 6, bx - screens - 1, {}, f.heading + Math.PI);
+  // The second pit: its screens over its two roads, and the shaft behind.
+  const px = line.pitEnd - 21;
+  const pz = line.z - spacing / 2;
+  structure(px, pz, 'screens', STRADDLE_CLEARANCE + 6, straddle, { length: 26 });
+  const bank = -18;
+  structure(px, bank - 6, 'headframe', range(rng, 24, 30), 2.4, {}, across);
+  structure(px, bank, 'conveyor', STRADDLE_CLEARANCE + 5, pz - straddle - bank - 1, {}, across);
+  put(px, bank - 30, 'engineHouse', 14, 11, 11, 'pitched', 'redBrick', 2, Math.PI / 2);
+  put(px + 24, bank - 10, 'works', 20, 12, 7, 'pitched', 'sootyBrick');
+  put(px + 34, bank - 32, 'works', 26, 13, 8, 'pitched', 'sootyBrick');
+  chimney(px + 54, bank - 32, range(rng, 36, 44));
+  put(px - 36, bank - 8, 'office', 20, 8, 6, 'pitched', 'redBrick', 2);
+  // The tip, beyond the end of its road.
+  const r = range(rng, 38, 46);
+  structure(line.tipEnd + r + 3, line.z + line.over, 'stockpile', r * range(rng, 0.5, 0.62), r, { tone: 'spoil' });
+  // By the engine's road, its shed, and coal for it.
+  const ez = line.z + line.over + spacing;
+  put(line.engineEnd - 12, ez + WORKS_CLEAR + 5, 'shed', 18, 7, 5, 'pitched', 'sootyBrick');
+  structure(line.engineEnd - 34, ez + WORKS_CLEAR + 3, 'stockpile', 1.6, 2.6, { length: 10, tone: 'coal' });
+  level(f.sidings[1] - 60, line.length, -60, 50);
   return site;
 }
 

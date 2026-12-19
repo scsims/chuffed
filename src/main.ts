@@ -42,6 +42,7 @@ import {
   RAIL_CONDITION_NAMES,
   RAIL_CONDITIONS,
   MineralSidings,
+  InternalPilot,
   WorksPilot,
   worksEngine,
   Timetable,
@@ -79,7 +80,7 @@ import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Air, allYards, bookedPast, CANAL, canalOutline, Shipping, CrossingKeepers, Countryside, dockVehicles, generateTowns, generateNetwork, LineFrame, mulberry32, dayTimetable, mineralSidingsSpec, worksPilotSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
+import { Air, allYards, bookedPast, CANAL, canalOutline, Shipping, CrossingKeepers, Countryside, dockVehicles, generateTowns, generateNetwork, internalRailwaySpec, LineFrame, mulberry32, dayTimetable, mineralSidingsSpec, worksPilotSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -739,7 +740,15 @@ const worksEngines = network.minerals.map((m, i) => {
   const { spec, label } = worksEngine(m.kind, m.name, 1 + ((network.seed + i) % 3));
   return new WorksPilot(railway, worksPilotSpec(network, m), sidings[i]!, spec, label);
 });
-for (const w of worksEngines) standing.push(w.engine);
+/** A large works's own railway, with an engine and wagons of its own. */
+const internalPilots = network.minerals.flatMap((m, i) => {
+  if (!m.internal) return [];
+  const { spec, label } = worksEngine(m.kind, m.name, 4 + ((network.seed + i) % 3));
+  const pilot = new InternalPilot(railway, internalRailwaySpec(m), OPEN_WAGON_12T, spec, label);
+  worksEngines[i]!.ignore = (v) => pilot.owns(v);
+  return [pilot];
+});
+for (const w of [...worksEngines, ...internalPilots]) standing.push(w.engine);
 // The pilots and the works's wagons were put on after the stock was drawn: draw them too.
 for (const v of railway.vehicles) if (!views.has(v)) addView(v);
 
@@ -749,6 +758,7 @@ const traffic = new Timetable(railway, {
   pilots,
   sidings,
   works: worksEngines,
+  internal: internalPilots,
   // The player's engine's other trains in its diagram are left out: she's the player's for the day.
   trains: trainsFrom(day, gameClock.time - 5 * 60).filter((t) => t.id !== duty.train?.id && !duty.replaces?.includes(t.id) && !t.formation.some((c) => c.label === duty.engine)),
 });

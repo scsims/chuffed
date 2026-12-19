@@ -23,6 +23,7 @@ import {
   type TrainKind,
   type TrackPosition,
   type Work,
+  type InternalRailwaySpec,
   type WorksPilotSpec,
 } from '../sim';
 import { planDiagrams, type Diagram } from './diagrams';
@@ -1116,6 +1117,28 @@ export function worksPilotSpec(network: Network, m: NetworkMineral): WorksPilotS
     road3Stand: roadOf(works, 'Road 3').at,
     siding1Stand: roadOf(works, 'Works siding 1').at,
     siding2Stand: roadOf(works, 'Works siding 2').at,
+  };
+}
+
+/** How many wagons a rake on a colliery's own railway has: of coal from the pit, and of dirt for the tip. */
+const INTERNAL_RAKES = { coal: 6, dirt: 4 };
+
+/**
+ * A large works's own railway, as its engine works it: at a colliery, coal
+ * from the second pit's two roads to the washery, and the washery's dirt to
+ * the tip. The wagons are the works's own, worn out on the main line.
+ */
+export function internalRailwaySpec(m: NetworkMineral): InternalRailwaySpec {
+  let n = 900;
+  const rake = (home: string, to: string, count: number, cargo: Cargo) => ({ home, to, cargo, labels: Array.from({ length: count }, () => `${m.name} ${++n}`) });
+  return {
+    roads: m.internal!.roads,
+    rakes: [
+      rake('Pit road 1', 'Washery coal', INTERNAL_RAKES.coal, 'coal'),
+      rake('Washery dirt', 'Tip', INTERNAL_RAKES.dirt, 'dirt'),
+      rake('Pit road 2', 'Washery coal', INTERNAL_RAKES.coal, 'coal'),
+    ],
+    engineRoad: 'Engine road',
   };
 }
 

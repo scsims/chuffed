@@ -1174,6 +1174,29 @@ Some works are big enough to need a railway of their own:
 - **Turns of duty**: perhaps a shift on the works's engines.
 - **Tests:** each works's internal moves run through a day without a stuck
   move; its traffic in and out is in the day's timetable.
+- *Split:* **16a.** a large colliery; **16b.** a power station with a
+  tippler and an ash siding; **16c.** the steelworks's site and track;
+  **16d.** its internal moves; **16e.** the main line's traffic to match
+  (ore, coke and steel); **16f.** turns on the works's engines.
+- *Done (16a, a large colliery):*
+  - A colliery with room beyond its sidings has a line of its own running
+    on from them: to a washery over two roads, a second pit with its own
+    shaft and screens over two more, the tip, and a road for the engine.
+    There's room on about half the seeds that have a colliery (29 of 53);
+    the rest keep the ordinary one, as do those where it would come near
+    the main line, a passenger branch, the next mineral branch, the river
+    or a hillside.
+  - Its own engine works it all day: coal from the pit to the washery, and
+    the washery's dirt to the tip, in wagons that never leave the works.
+    She waits while a rake's emptied, and leaves it to be filled. A trip
+    that takes too long is finished at a stroke, as at the exchange
+    sidings.
+  - The engine at the exchange sidings and this one share the same
+    shunting steps (`LineShunter`), and the roads and rakes are only data
+    (`InternalPilot`), for the power station and steelworks to use too.
+  - Washed coal goes to the first pit's screens by conveyor, so the trips
+    from the exchange sidings are the same as before.
+  - It can be seen but not driven yet: that's 16f.
 
 ## Where to begin
 
