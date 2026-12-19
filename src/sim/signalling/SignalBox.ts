@@ -62,6 +62,8 @@ export interface SignalSpec {
   appliesWhen?: { points: PointsId; setting: PointsSetting };
   /** One arm of a junction bracket: the taller doll reads for the main, the other for the branch. */
   bracket?: 'main' | 'branch';
+  /** The bracket's at a branch going off to the right: its arm's the one nearer the line. */
+  right?: true;
 }
 
 /** Stop signals and discs show danger or clear; a distant shows caution or clear. */

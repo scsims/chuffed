@@ -21,6 +21,10 @@ import type { PointsId, TrackPosition } from '../Track';
  *
  * The diamond is only geometry: nothing joins the two lines there, and only
  * the box's locking keeps trains on them apart.
+ *
+ * Where the branch goes off to the right instead (`right`), it's the mirror
+ * image: the branch Down crosses the Up main on the level, and the branch Up
+ * joins it without crossing anything.
  */
 
 /** The junction's turnouts: easy enough to take a branch train at speed. */
@@ -57,6 +61,17 @@ export const BRANCH_DISTANT = 900;
  * the single line, outside the lead.
  */
 export interface DoubleJunction {
+  /** The branch goes off to the right of the Down, across the Up main. */
+  right?: true;
+  /** How trains for the branch are described to the signalman; 'branch' if not given. */
+  via?: string;
+  /**
+   * What its box calls its lines, where they aren't a main and its branch:
+   * the line the facing points are on ('Down main'), the other ('Up main'),
+   * the two that part from them ('Branch Down', 'Branch Up'), and those
+   * together ('branch').
+   */
+  names?: { downMain: string; upMain: string; branchDown: string; branchUp: string; branch: string };
   points: { facing: PointsId; trailing: PointsId; lead?: PointsId };
   sites: {
     downDistant: TrackPosition;

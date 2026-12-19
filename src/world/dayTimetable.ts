@@ -460,8 +460,11 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     const end = network.places.find((p) => p.branch === branch.name && p.kind === 'terminus')!;
     const junction = network.places.find((p) => p.kind === 'junction' && p.name === branch.junction)!;
     const short = stations.filter((p) => p.chainage < junction.chainage);
-    /** The stations on the branch itself, from the junction out. */
-    const out = network.places.filter((p) => p.kind === 'station' && p.branch === branch.name).sort((a, b) => a.chainage - b.chainage);
+    /** The stations on the branch itself, from the junction out, and the junction for the line across the country. */
+    const out = network.places.filter((p) => (p.kind === 'station' || p.kind === 'junction') && p.branch === branch.name).sort((a, b) => a.chainage - b.chainage);
+    /** Them on a train's way: stopped at or run by, the junction always run by. */
+    const along = (line: 'Down' | 'Up', through = false) =>
+      (line === 'Down' ? out : [...out].reverse()).map((p) => (p.kind === 'junction' ? { p, road: `Branch ${line}`, pass: true } : { p, road: `${line} platform`, ...(through ? { pass: true } : {}) }));
     const v = SPEED.stopping;
     const passengers: Call['work'] = [{ type: 'passengers' }];
     /** Calls along a way: where it starts, places it stops at, where it passes the junction, where it ends. */
@@ -490,7 +493,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     };
     const home: Parameters<typeof run>[1] = [
       { p: end, road: 'Up platform' },
-      ...[...out].reverse().map((p) => ({ p, road: 'Up platform' })),
+      ...along('Up'),
       { p: junction, road: 'Branch Up', pass: true },
     ];
     /** From the branch terminus to the junction, s: trains up leave early enough to come on to the main in their path. */
@@ -510,7 +513,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
             { p: terminus, road: 'Down platform' },
             ...short.map((p) => ({ p, road: 'Down platform' })),
             { p: junction, road: 'Down main', pass: true },
-            ...out.map((p) => ({ p, road: 'Down platform' })),
+            ...along('Down'),
             { p: end, road: 'Down platform' },
           ]),
           lineSpeed: v,
@@ -548,7 +551,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
               formation: fishTrain(true),
               calls: run(time, [
                 { p: end, road: 'Up platform' },
-                ...[...out].reverse().map((p) => ({ p, road: 'Up platform', pass: true })),
+                ...along('Up', true),
                 { p: junction, road: 'Branch Up', pass: true },
                 ...[...short].reverse().map((p) => ({ p, road: 'Up platform', pass: true })),
                 { p: terminus, road: 'Up platform' },
@@ -567,7 +570,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
                 { p: terminus, road: 'Down platform' },
                 ...short.map((p) => ({ p, road: 'Down platform', pass: true })),
                 { p: junction, road: 'Down main', pass: true },
-                ...out.map((p) => ({ p, road: 'Down platform', pass: true })),
+                ...along('Down', true),
                 { p: end, road: 'Down platform' },
               ], fast),
               lineSpeed: fast,
@@ -595,10 +598,12 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       }
     }
   }
+  trains.push(...crossCountryTrains(network, trains, (i) => stoppingTrain(CROSS_COUNTRY_SETS + i)));
   // The goods, each in the first path at or after the time it would like that's clear of every other train.
   const lineOf = (t: TimetabledTrain) => (t.id[0] === 'D' ? 'Down' : 'Up');
   /** A train's running on a line: a mineral trip's out along the Down and back along the Up, each on its own. */
   const onLine = (t: TimetabledTrain, line: 'Down' | 'Up'): TimetabledTrain[] => {
+    if (t.route === network.crossCountry?.description) return lineOf(t) === line ? [onMain(network, t)] : [];
     if (t.kind !== 'mineral') return lineOf(t) === line ? [t] : [];
     const x = t.calls.findIndex((c) => c.work.some((w) => w.type === 'exchange'));
     return [{ ...t, calls: line === 'Down' ? t.calls.slice(0, x) : t.calls.slice(x + 1) }];
@@ -633,7 +638,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     const goodsTimes = trains.filter((t) => t.kind === 'goods' && lineOf(t) === line).map((t) => t.enters.time);
     const path = (held: number, within: number, from = 0) => pathGoods(network, base, {
       others,
-      down: trains.filter((t) => lineOf(t) === 'Down'),
+      down: trains.filter((t) => lineOf(t) === 'Down').map((t) => onMain(network, t)),
       preferred,
       goodsTimes,
       yardUse,
@@ -1121,11 +1126,11 @@ function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern
   const along = network.places.filter((p) => (p.kind === 'station' || p.kind === 'yard') && !p.branch && p.chainage > home.chainage).sort((a, b) => a.chainage - b.chainage);
   const chainage = new Map(network.places.map((p) => [p.id, p.chainage]));
   /** The Down trains by the depot: a trip back crosses the Down main to go in. */
-  const downByDepot = trains.filter((t) => t.id[0] === 'D').map((t) => timeAt(t, chainage, home.chainage)).filter((x): x is number => x !== null).flatMap((x) => [x - DAY, x, x + DAY]);
+  const downByDepot = trains.filter((t) => t.id[0] === 'D').map((t) => timeAt(onMain(network, t), chainage, home.chainage)).filter((x): x is number => x !== null).flatMap((x) => [x - DAY, x, x + DAY]);
   const lineOf = (t: TimetabledTrain) => (t.id[0] === 'D' ? 'Down' : 'Up');
   const others = {
-    Down: trains.filter((t) => t.kind !== 'mineral' && lineOf(t) === 'Down').map((t) => withRunBy(passing(t), t, network)),
-    Up: trains.filter((t) => t.kind !== 'mineral' && lineOf(t) === 'Up').map((t) => withRunBy(passing(t), t, network)),
+    Down: trains.filter((t) => t.kind !== 'mineral' && lineOf(t) === 'Down').map((t) => onMain(network, t)).map((t) => withRunBy(passing(t), t, network)),
+    Up: trains.filter((t) => t.kind !== 'mineral' && lineOf(t) === 'Up').map((t) => onMain(network, t)).map((t) => withRunBy(passing(t), t, network)),
   };
   let n = 0;
   network.minerals.forEach((m, i) => {
@@ -1180,18 +1185,20 @@ function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern
         ...engineAtFront(FOWLER_4F, engineLabel(FOWLER_4F, n + 40)),
       ];
       let found: TimetabledTrain | null = null;
-      // From the time it would like, later; failing that, a little earlier.
-      const tries = [...Array.from({ length: 90 }, (_, k) => k), ...Array.from({ length: 22 }, (_, k) => -1 - k)];
-      for (const k of tries) {
+      // From the time it would like, later; failing that, a little earlier. Every few minutes at first, and if there's
+      // no path at any of them, more closely.
+      const tries = [240, 120].flatMap((step) =>
+        [...Array.from({ length: (90 * 240) / step }, (_, k) => k), ...Array.from({ length: (22 * 240) / step }, (_, k) => -1 - k)].map((k) => ({ t0: preferred + k * step, step })),
+      );
+      for (const { t0, step } of tries) {
         if (found) break;
-        const t0 = preferred + k * 240;
         if (t0 < offBranch || t0 < TRIP_EARLIEST) continue;
         // Out of the depot: made up inside while nothing else is there.
         if (!free(yardUse, home.id, t0 - READY_BEFORE - 60, t0 + REFUGE.Down.out)) continue;
         const o = out(t0, formation);
         const down = legs(o.calls);
         if (!others.Down.every((x) => clear(down, x))) continue;
-        for (let d = o.arrive + EXCHANGE_TIME; d <= o.arrive + EXCHANGE_TIME + TRIP_WAIT; d += 240) {
+        for (let d = o.arrive + EXCHANGE_TIME; d <= o.arrive + EXCHANGE_TIME + TRIP_WAIT; d += step) {
           const b = back(d, formation);
           const up = legs(b);
           if (!others.Up.every((x) => clear(up, x))) continue;
@@ -1230,6 +1237,123 @@ function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern
       if (found) trains.push(found);
     }
   });
+}
+
+/** When the trains across the country would like to leave the branch's town, and the east end, hours. */
+const CROSS_COUNTRY_HOURS = { Down: [7, 10, 13, 16, 19], Up: [8, 11, 14, 17, 20] };
+/** Their trains are numbered from here: not the same stock as the other stopping trains'. */
+const CROSS_COUNTRY_SETS = 500;
+/** They run within this of it, s. */
+const CROSS_COUNTRY_WITHIN = 2 * 3600;
+
+/**
+ * The trains across the country: from the branch's town over the line to
+ * the main by the last town and off the east end, and back; calling
+ * everywhere. Each takes the first path clear of the other trains: on the
+ * branch between its town and the junction, over both junctions'
+ * crossings, and on the main beyond.
+ */
+function crossCountryTrains(network: Network, trains: TimetabledTrain[], formation: (i: number) => ConsistItem[]): TimetabledTrain[] {
+  const x = network.crossCountry;
+  if (!x) return [];
+  const branch = network.branches[0]!;
+  const end = network.places.find((p) => p.kind === 'terminus' && p.branch === branch.name)!;
+  const off = network.places.find((p) => p.name === x.junctions.branch)!;
+  const on = network.places.find((p) => p.name === x.junctions.main)!;
+  const villages = network.places.filter((p) => p.kind === 'station' && p.branch === x.name);
+  const town = network.places.filter((p) => p.kind === 'station' && !p.branch && p.chainage > on.chainage).sort((a, b) => a.chainage - b.chainage);
+  // Every place on the way, eastward, and how far along it is, m. (The line's own length is between the junctions' curves.)
+  const turnouts = villages.length ? villages[0]!.chainage - off.chainage - x.stations[0]!.from : 0;
+  const length = x.length + 2 * turnouts;
+  const way = [
+    { p: end, at: off.chainage - end.chainage, stop: true },
+    { p: off, at: 0, stop: false },
+    ...villages.map((p) => ({ p, at: p.chainage - off.chainage, stop: true })),
+    { p: on, at: length, stop: false },
+    ...town.map((p) => ({ p, at: length + p.chainage - on.chainage, stop: true })),
+  ];
+  const last = length + network.length - on.chainage;
+  const v = SPEED.stopping;
+  const train = (line: 'Down' | 'Up', time: GameTime): TimetabledTrain => {
+    const down = line === 'Down';
+    const road = (p: Place) =>
+      roadOf(p, p === off ? (down ? 'Branch Up' : 'Up line') : p === on ? (down ? 'Down line' : 'Up main') : p === end ? (down ? 'Up platform' : 'Down platform') : `${line} platform`).at;
+    const calls: Call[] = [];
+    let t = time;
+    let from = down ? way[0]!.at : last;
+    let stopped = down;
+    (down ? way : [...way].reverse()).forEach(({ p, at, stop }, i, all) => {
+      const call = { place: p.id, name: p.name, at: road(p), work: [] as Call['work'] };
+      if (down && i === 0) {
+        calls.push({ ...call, depart: time });
+        return;
+      }
+      t += runningTime(at - from, v, stopped, stop);
+      from = at;
+      stopped = stop;
+      if (!stop) {
+        calls.push({ ...call, pass: minute(t) });
+        return;
+      }
+      const arrive = minute(t);
+      t = arrive + DWELL.stopping;
+      if (i === all.length - 1) calls.push({ ...call, arrive });
+      else calls.push({ ...call, arrive, depart: t, work: [{ type: 'passengers' }] });
+    });
+    const to = calls.at(-1)!.name;
+    return {
+      id: `${line[0]}X${railwayTime(time).replace('.', '')}`,
+      name: `${railwayTime(time)} ${down ? end.name : 'the east'} to ${to}`,
+      kind: 'stopping',
+      enters: down ? { at: branch.start, time: time - READY_BEFORE, place: end.id } : { at: network.starts.up, time },
+      formation: [],
+      calls,
+      lineSpeed: v,
+      crew: 'ai',
+      route: x.description,
+    };
+  };
+
+  const chainage = new Map(network.places.filter((p) => !p.branch).map((p) => [p.id, p.chainage]));
+  const here = `${on.id}>`;
+  const about = trains.map((t) => {
+    const byBranch = t.route === 'branch';
+    const at = passing(t);
+    // (The main's trains aren't timed at the junction: between the stations either side.)
+    const by = byBranch ? null : timeAt(t, chainage, on.chainage);
+    if (by !== null) at.set(here, by);
+    return { t, byBranch, down: t.id[0] === 'D', at };
+  });
+  const starts = trains.filter((t) => t.enters.place === end.id).map((t) => t.calls[0]!.depart!);
+  const ends = trains.filter((t) => t.calls.at(-1)!.place === end.id).map((t) => t.calls.at(-1)!.arrive!);
+  const apart = (times: number[], time: number, by: number) => times.every((o) => Math.abs(o - time) >= by);
+  const out: TimetabledTrain[] = [];
+  for (const line of ['Down', 'Up'] as const) {
+    for (const hour of CROSS_COUNTRY_HOURS[line]) {
+      for (let time = hour * 3600; time <= hour * 3600 + CROSS_COUNTRY_WITHIN; time += 60) {
+        const t = train(line, time);
+        const mine = passing(t);
+        const down = line === 'Down';
+        // On the same rails: on the main those going its way; on the branch, going out to the main by it is coming home to the city's.
+        if (!about.every((o) => (o.byBranch ? o.down === down : o.down !== down) || clear(mine, o.at))) continue;
+        if (down ? !apart(starts, time, FISH_APART) : !apart(ends, t.calls.at(-1)!.arrive!, FISH_APART)) continue;
+        // Coming off, it crosses the main's Down line, and the branch's trains from its town.
+        const crossed = (key: string, others: typeof about) => apart(others.flatMap((o) => o.at.get(key) ?? []), mine.get(key)!, HEADWAY);
+        if (!down && !(crossed(here, about.filter((o) => !o.byBranch && o.down)) && crossed(`${off.id}>`, about.filter((o) => o.byBranch && !o.down)))) continue;
+        out.push({ ...t, formation: formation(out.length) });
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** A train as the main line sees it: one across the country, from where it joins it or as far as where it leaves it. */
+function onMain(network: Network, t: TimetabledTrain): TimetabledTrain {
+  const x = network.crossCountry;
+  if (!x || t.route !== x.description) return t;
+  const i = t.calls.findIndex((c) => c.name === x.junctions.main);
+  return { ...t, calls: t.id[0] === 'D' ? t.calls.slice(i) : t.calls.slice(0, i + 1) };
 }
 
 /** Where a train is at each place it calls at or passes, and at the east end if it comes on there, s. */

@@ -107,6 +107,8 @@ const BLUFF = -110;
 const COUNTRY_FADE = [350, 1100] as const;
 /** How far from the sea the land's let down to it, m. */
 const SHORE = 160;
+/** A side valley's sides are risen to the country's height this far off the line down it, m. */
+const SIDE_VALLEY = 380;
 /** How far off the line the country's ground is shaped, m: within the line frame's search. */
 export const COUNTRY_REACH = 1150;
 
@@ -117,7 +119,12 @@ export interface Valley {
   c1: number;
   villages: Array<Vec2 & { r: number }>;
   towns: Bounds[];
-  upland: Upland;
+  /** The hills it goes over, if it does. */
+  upland?: Upland;
+  /** And their ground, worked out when it's added. */
+  dale?: Dale;
+  /** It runs down a side valley through the main line's country, whose hills open for it. */
+  opens?: boolean;
 }
 
 /**
@@ -309,8 +316,23 @@ export class Terrain {
   /** The hills each branch goes over, with its box on the ground. */
   readonly dales: Array<{ dale: Dale; minX: number; maxX: number; minZ: number; maxZ: number }> = [];
   addValley(v: Valley): void {
-    this.valleys.push(v);
-    this.dales.push({ dale: new Dale(v.upland, v.line), ...this.span(v.upland.c0, v.upland.c1, -COUNTRY_REACH, COUNTRY_REACH, v.line) });
+    const dale = v.upland && new Dale(v.upland, v.line);
+    this.valleys.push({ ...v, ...(dale ? { dale } : {}) });
+    if (v.opens) this.opened.push({ line: v.line, ...this.span(v.c0, v.c1, -SIDE_VALLEY, SIDE_VALLEY, v.line) });
+    if (v.upland && dale) this.dales.push({ dale, ...this.span(v.upland.c0, v.upland.c1, -COUNTRY_REACH, COUNTRY_REACH, v.line) });
+  }
+
+  /** The lines that come down side valleys through the main's country. */
+  private readonly opened: Array<{ line: LineFrame; minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+
+  /** How much of the country's hills there is at a place: none in the bottom of a side valley, all of them outside it. */
+  private sideValley(x: number, z: number): number {
+    let k = 1;
+    for (const o of this.opened) {
+      if (x < o.minX || x > o.maxX || z < o.minZ || z > o.maxZ) continue;
+      k = Math.min(k, smoothstep(30, SIDE_VALLEY, Math.abs(o.line.locate(x, z)?.t ?? Infinity)));
+    }
+    return k;
   }
 
   /** The ground where a branch goes over the hills; 0 elsewhere. */
@@ -518,7 +540,7 @@ export class Terrain {
     };
     let h = Math.max(side(k.north.from, k.north.height, t, 0), side(k.south.from, k.south.height, -t, 1));
     for (const spur of k.spurs) if (c >= spur.c0 && c <= spur.c1) h = Math.max(h, this.hill(spur, c, t, x, z));
-    return w * h * (1 + 0.15 * fbm(x, z)) - (h > 0 ? 0.15 : 0);
+    return w * h * this.sideValley(x, z) * (1 + 0.15 * fbm(x, z)) - (h > 0 ? 0.15 : 0);
   }
 
   /** The ground beside the line from c0 to c1, from t0 to t1 off it (north positive). */

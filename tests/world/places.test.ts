@@ -12,7 +12,7 @@ describe('places on the network', () => {
     expect(kinds.filter((k) => k === 'station')).toHaveLength(n.stations.length);
     expect(kinds.filter((k) => k === 'yard')).toHaveLength(n.yards.length);
     expect(kinds.filter((k) => k === 'docks')).toHaveLength(1);
-    expect(kinds.filter((k) => k === 'junction')).toHaveLength(n.junctions.length + n.minerals.length);
+    expect(kinds.filter((k) => k === 'junction')).toHaveLength(n.junctions.filter((j) => !j.branch).length + n.minerals.length);
     // Each branch has its terminus, each mineral branch its works.
     expect(n.places.filter((p) => p.branch && p.kind === 'terminus').map((p) => p.branch)).toEqual(n.branches.map((b) => b.name));
     expect(n.places.filter((p) => p.branch && p.kind === 'works').map((p) => p.branch)).toEqual(n.minerals.map((m) => m.name));

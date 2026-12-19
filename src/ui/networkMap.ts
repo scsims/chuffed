@@ -7,7 +7,8 @@ import { blockSections, LineFrame, lineSignals, occupied, placeVehicle, type Blo
  * block section lit red while a train is in it; the signals in their
  * places with their lamps showing the aspect; stations, yards, docks and
  * tunnels marked; and every train where it is, yours picked out. The
- * branch runs off its junction to a strip of its own underneath.
+ * branch runs off its junction to a strip of its own underneath, and the
+ * line across the country from near the branch's end to another below that.
  *
  * Below it, the yard nearest your engine drawn from its real track, the
  * sideways spacing opened out so the roads read: each set of points showing
@@ -46,6 +47,8 @@ export interface MapYard {
 
 /** How much of a yard's frame the yard diagram shows, m: along the line, and across it. */
 const YARD_VIEW = { x0: -115, x1: 345, z0: -24, z1: 21 };
+/** Where the strip for the line across the country is drawn. */
+const CROSS_COUNTRY_Y = 222;
 /** Metres between samples along the track for the yard diagram. */
 const SAMPLE = 3;
 
@@ -72,6 +75,7 @@ export class NetworkMap {
   private readonly sections: BlockSection[];
   private readonly yards: YardPlan[];
   private readonly branchFrames: LineFrame[];
+  private readonly crossFrame: LineFrame | null;
   private visible = false;
   private targets: Target[] = [];
   private hovered: Target | null = null;
@@ -92,6 +96,7 @@ export class NetworkMap {
     this.sections = blockSections(this.signals, network.length);
     this.yards = planYards(railway, yards);
     this.branchFrames = network.branches.map((b) => new LineFrame(b.centreline));
+    this.crossFrame = network.crossCountry ? new LineFrame(network.crossCountry.centreline) : null;
     this.element.addEventListener('pointermove', (e) => this.hover(e));
     this.element.addEventListener('pointerleave', () => this.setHover(null));
     this.element.addEventListener('click', (e) => this.click(e));
@@ -330,11 +335,63 @@ export class NetworkMap {
     }
   }
 
+  /** Every train within reach of a line's frame, as blocks at `along` its strip, named. */
+  private drawTrainsOn(ctx: CanvasRenderingContext2D, frame: LineFrame, along: (c: number) => number, y: number, you: Vehicle, names: Map<Vehicle, string>): void {
+    const { railway } = this;
+    const seen = new Set<Vehicle>();
+    for (const v of railway.vehicles) {
+      if (seen.has(v)) continue;
+      const set = railway.coupledSet(v);
+      for (const u of set) seen.add(u);
+      const p = railway.bodyPose(v);
+      const at = frame.locate(p.x, p.z);
+      if (!at || Math.abs(at.t) > 4 || at.c < 1) continue;
+      const mine = set.includes(you);
+      ctx.fillStyle = mine ? COLOURS.you : names.has(v) ? COLOURS.train : COLOURS.wagons;
+      ctx.fillRect(along(at.c) - 3, y - 4, 7, 8);
+      if (mine || names.has(v)) {
+        ctx.fillStyle = mine ? COLOURS.you : COLOURS.text;
+        ctx.fillText(mine ? 'You' : names.get(v)!, along(at.c), y - 17);
+      }
+    }
+  }
+
+  /**
+   * The line across the country: a strip below the branch's, from where it
+   * leaves the branch at the right to where it joins the main at the left.
+   */
+  private drawCrossCountry(ctx: CanvasRenderingContext2D, you: Vehicle, names: Map<Vehicle, string>, from: [number, number], left: number): void {
+    const x = this.network.crossCountry;
+    if (!x) return;
+    const y = CROSS_COUNTRY_Y;
+    const right = from[0] - 24;
+    const along = (c: number) => right - ((right - left) * c) / x.length;
+    ctx.strokeStyle = COLOURS.rail;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(...from);
+    ctx.lineTo(right, y);
+    ctx.lineTo(left, y);
+    ctx.stroke();
+    for (const s of x.stations) {
+      ctx.fillStyle = COLOURS.platform;
+      ctx.fillRect(along(s.to), y - 9, Math.max(6, along(s.from) - along(s.to)), 4);
+      ctx.fillStyle = COLOURS.text;
+      ctx.fillText(s.name, along((s.from + s.to) / 2), y + 15);
+    }
+    ctx.fillStyle = COLOURS.dim;
+    ctx.textAlign = 'left';
+    ctx.fillText('To the main at', 12, y - 7);
+    ctx.fillText(`${x.junctions.main}, ${(x.length / 1000).toFixed(1)} km`, 12, y + 7);
+    ctx.textAlign = 'center';
+    this.drawTrainsOn(ctx, this.crossFrame!, along, y, you, names);
+  }
+
   /** Each branch, drawn off its junction to a strip of its own below the main: its stations, and the trains on it. */
   private drawBranches(ctx: CanvasRenderingContext2D, you: Vehicle, names: Map<Vehicle, string>, X: (c: number) => number, main: number, w: number): void {
-    const { network, railway } = this;
+    const { network } = this;
     network.branches.forEach((b, i) => {
-      const junction = network.junctions[i]!;
+      const junction = network.junctions.find((j) => j.name === b.junction)!;
       const y = 178;
       const x0 = X(junction.chainage);
       const left = x0 + 60;
@@ -372,23 +429,9 @@ export class NetworkMap {
         ctx.fillStyle = COLOURS.text;
         ctx.fillText(s.name, along((s.from + s.to) / 2), y + 15);
       }
-      const frame = this.branchFrames[i]!;
-      const seen = new Set<Vehicle>();
-      for (const v of railway.vehicles) {
-        if (seen.has(v)) continue;
-        const set = railway.coupledSet(v);
-        for (const u of set) seen.add(u);
-        const p = railway.bodyPose(v);
-        const at = frame.locate(p.x, p.z);
-        if (!at || Math.abs(at.t) > 4 || at.c < 1) continue;
-        const mine = set.includes(you);
-        ctx.fillStyle = mine ? COLOURS.you : names.has(v) ? COLOURS.train : COLOURS.wagons;
-        ctx.fillRect(along(at.c) - 3, y - 4, 7, 8);
-        if (mine || names.has(v)) {
-          ctx.fillStyle = mine ? COLOURS.you : COLOURS.text;
-          ctx.fillText(mine ? 'You' : names.get(v)!, along(at.c), y - 17);
-        }
-      }
+      const cross = network.junctions.find((j) => j.branch === b.name);
+      if (cross) this.drawCrossCountry(ctx, you, names, [along(this.branchFrames[i]!.locate(cross.layout.box.x, cross.layout.box.z)!.c), y], 190);
+      this.drawTrainsOn(ctx, this.branchFrames[i]!, along, y, you, names);
       ctx.textAlign = 'left';
     });
   }
@@ -402,7 +445,7 @@ export class NetworkMap {
       Math.hypot(b.yard.frame.x - at.x, b.yard.frame.z - at.z) < Math.hypot(a.yard.frame.x - at.x, a.yard.frame.z - at.z) ? b : a,
     );
     const { yard } = plan;
-    const top = 224;
+    const top = this.network.crossCountry ? CROSS_COUNTRY_Y + 42 : 224;
     const bottom = h - 14;
     const left = 70;
     const right = w - 30;

@@ -606,7 +606,7 @@ const groundAt = (x: number, z: number) => network.terrain.heightAt(x, z);
 const countryside = new Countryside(network.terrain, seed ^ 0xf1e1d);
 const terrainMesh = createTerrain(network.terrain, countryside);
 world.scene.add(freeze(terrainMesh.group));
-world.scene.add(freeze(createBranchGround(network.terrain, network.branches)), freeze(createBeckGround(network.terrain, countryside)));
+world.scene.add(freeze(createBranchGround(network)), freeze(createBeckGround(network.terrain, countryside)));
 // The becks in the hills, the viaduct over the side valley, and the boards along the line.
 const becks = createBecks(network.terrain);
 world.scene.add(freeze(becks.group), freeze(createHillWorks(network.terrain, network.branches)));

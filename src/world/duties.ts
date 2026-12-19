@@ -29,6 +29,8 @@ const TRAIN_TURNS: Array<[string, number]> = [
   ['US', 13 * 3600 + 15 * 60],
   ['DE', 13 * 3600 + 15 * 60],
   ['DB', 14 * 3600],
+  // Across the country, from the branch's town.
+  ['DX', 9 * 3600],
   // The first Down goods of the day.
   ['DG', 6 * 3600],
   // And the first out of the marshalling yard.
@@ -135,7 +137,12 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
         : 'coming on from the east';
     // A branch train's route is the signalman's business: he'll set it from the description.
     const junction = t.route === 'branch' ? t.calls.find((c) => c.pass !== undefined) : undefined;
-    const via = junction ? ` Over ${junction.name} on to the branch.` : '';
+    const x = network.crossCountry;
+    const via = junction
+      ? ` Over ${junction.name} on to the branch.`
+      : x && t.route === x.description
+        ? ` Off the branch at ${x.junctions.branch}, ${Math.round(x.length / 1000)} km across the country, and on to the main at ${x.junctions.main}: not by way of the city.`
+        : '';
     const wagons = t.formation.filter((v) => v.for).length;
     const what =
       t.kind === 'goods' && !tasks.length
@@ -244,7 +251,10 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
       if (!back) return [];
       // Nothing else away from there meanwhile (the fish, say): the engine runs round by the road it would stand on.
       const [arrive, away] = [out.calls.at(-1)!.arrive!, back.calls[0]!.depart!];
-      const other = day.some((t) => t !== back && t.calls[0]!.place === back.calls[0]!.place && t.calls[0]!.depart! > arrive && t.calls[0]!.depart! <= away);
+      // Nor in to there: there's a train in each platform.
+      const other = day.some(
+        (t) => t !== back && t !== out && ((t.calls[0]!.place === back.calls[0]!.place && t.calls[0]!.depart! > arrive && t.calls[0]!.depart! <= away) || (t.calls.at(-1)!.place === back.calls[0]!.place && t.calls.at(-1)!.arrive! > arrive && t.calls.at(-1)!.arrive! <= away)),
+      );
       return other ? [] : [{ out, back }];
     });
     // A tank engine's, which runs as well either way, if there's one not long after.

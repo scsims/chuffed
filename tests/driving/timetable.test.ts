@@ -35,7 +35,7 @@ describe('the day timetable', () => {
       expect(ends).toContain(t.calls[0]!.place);
       expect(ends).toContain(t.calls.at(-1)!.place);
       expect(t.calls[0]!.place).not.toBe(t.calls.at(-1)!.place);
-      expect(t.calls.filter((c) => c.pass !== undefined).map((c) => c.name)).toEqual([n.junctions[0]!.name]);
+      expect(t.calls.filter((c) => c.pass !== undefined).map((c) => c.name).sort()).toEqual(n.junctions.filter((j) => j.name !== n.crossCountry?.junctions.main).map((j) => j.name).sort());
       expect(t.calls.some((c) => c.place === village.id && c.arrive !== undefined && c.depart !== undefined)).toBe(true);
     }
   });
@@ -67,9 +67,9 @@ describe('the day timetable', () => {
       now += DT;
       timetable.update(DT, now, null);
       for (const r of timetable.trains) {
-        // Branch trains on the branch, and the rest on the main.
+        // Branch trains on the branch, and those across the country, which start and end at its town; the rest on the main.
         const where = n.track.segment(r.vehicles[0]!.position.seg).name ?? '';
-        if (r.train.route !== 'branch' && /^(Branch|Platform [12]$)/.test(where)) trouble.push(`${r.name} on the branch`);
+        if (r.train.route !== 'branch' && r.train.route !== 'main:cross-country' && /^(Branch|Platform [12]$)/.test(where)) trouble.push(`${r.name} on the branch`);
         if (r.train.route === 'branch') branchSeen.add(r.train.id + (/^Platform 1$/.test(where) ? ' out' : /^Up main$/.test(where) && r.train.id.startsWith('UB') ? ' back' : ''));
       }
       railway.step(DT);

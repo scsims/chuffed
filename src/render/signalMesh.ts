@@ -60,8 +60,9 @@ export class SignalViews {
       const root = new THREE.Group();
       // Local axes: x to the left of the line, y up, z the way trains go.
       root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(left, up, forward));
-      // A junction bracket's arms stand side by side on their dolls, the branch's further out (it turns off to the left).
-      const doll = spec.bracket === 'main' ? 0.9 : spec.bracket === 'branch' ? 2.3 : 0;
+      // A junction bracket's arms stand side by side on their dolls, the branch's further out where it turns off to
+      // the left, and nearer the line where it turns off to the right.
+      const doll = spec.bracket ? ((spec.bracket === 'main') === !spec.right ? 0.9 : 2.3) : 0;
       const offset = (spec.kind === 'shunt' ? 1.5 : 2.3) + doll;
       root.position.set(pose.x + left.x * offset, pose.y, pose.z + left.z * offset);
       this.group.add(root);

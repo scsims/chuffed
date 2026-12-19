@@ -42,7 +42,7 @@ describe('railway boundary', () => {
 
   it('keeps the signal boxes inside, on the line side of the boundary', () => {
     const frame = network.terrain.line;
-    for (const box of [...network.yards, ...network.junctions, ...network.minerals].map((x) => x.layout.box)) {
+    for (const box of [...network.yards, ...network.junctions.filter((j) => !j.branch), ...network.minerals].map((x) => x.layout.box)) {
       const at = frame.locate(box.x, box.z)!;
       const side = at.t >= 0 ? 1 : -1;
       // The boundary that side, where it passes the box.

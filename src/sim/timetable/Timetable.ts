@@ -499,13 +499,10 @@ export class Timetable {
 }
 
 /**
- * A train's description as the signalmen are told it: a narrowed one
- * ('main:pick-up', a goods engine away from its train shunting a yard) only
- * while the engine's off its train; made up, the train goes by the wider
- * ('main', given as none).
+ * A train's description as the signalmen are told it. A pick-up goods's
+ * ('main:pick-up') is for its engine away from its train, shunting a yard:
+ * made up, it's a train on the main like any other, given as none.
  */
 export function describeRunning(route: string | undefined, madeUp: boolean): string | undefined {
-  if (!route?.includes(':') || !madeUp) return route;
-  const wide = route.split(':')[0];
-  return wide === 'main' ? undefined : wide;
+  return route === 'main:pick-up' && madeUp ? undefined : route;
 }

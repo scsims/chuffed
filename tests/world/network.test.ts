@@ -70,9 +70,10 @@ describe('the railway network', () => {
   });
 
   it.each(SEEDS)('runs end to end on each line, meeting only trailing points the right way, but for the junctions (seed %i)', (seed) => {
-    const { track, junctions, minerals } = generateNetwork(seed);
-    // The passenger branch's junction's and each mineral branch's, west to east.
-    const facing = [...junctions.map((j) => ({ c: j.chainage, p: j.layout.points.facing })), ...minerals.map((m) => ({ c: m.chainage, p: m.layout.points.facing }))]
+    const { track, junctions, minerals, crossCountry } = generateNetwork(seed);
+    // The passenger branch's junction's and each mineral branch's, west to east; and that with the line across the country, on the Up.
+    const across = junctions.filter((j) => j.name === crossCountry?.junctions.main);
+    const facing = [...junctions.filter((j) => !j.branch && !across.includes(j)).map((j) => ({ c: j.chainage, p: j.layout.points.facing })), ...minerals.map((m) => ({ c: m.chainage, p: m.layout.points.facing }))]
       .sort((a, b) => a.c - b.c)
       .map((x) => x.p);
     // Down trains run east, Up trains west.
@@ -82,20 +83,20 @@ describe('the railway network', () => {
       expect(r.blocked).toBe(true);
       // The only facing points a train meets are at the junctions, where the Down main and a branch part.
       const met = r.events.filter((e: TrackEvent) => e.type === 'points-facing').map((e) => ('points' in e ? e.points : ''));
-      expect(met).toEqual(r === down ? facing : []);
+      expect(met).toEqual(r === down ? facing : across.map((j) => j.layout.points.facing));
       expect(r.names.has('points-run-through')).toBe(false);
     }
     expect(down.endX).toBeGreaterThan(1500);
     expect(up.endX).toBeLessThan(-1500);
     const yards = generateNetwork(seed).yards.length;
-    // Out of the terminus, then past each yard's junction and the crossover beyond it.
-    expect(down.events.filter((e: TrackEvent) => e.type === 'points-trailing')).toHaveLength(1 + 2 * yards);
+    // Out of the terminus, then past each yard's junction and the crossover beyond it, and the line across the country's coming in.
+    expect(down.events.filter((e: TrackEvent) => e.type === 'points-trailing')).toHaveLength(1 + 2 * yards + across.length);
     // The Up line passes each yard's crossover, the branches' junctions, and the dock branch's and the engine shed's points on its way in.
     expect(up.events.filter((e: TrackEvent) => e.type === 'points-trailing')).toHaveLength(yards + 3 + minerals.length);
     expect(track.segment(down.position.seg).name).toBe('Down main');
   });
 
-  it.each(SEEDS)('runs out along the branch and back, meeting only trailing points beyond the junction (seed %i)', (seed) => {
+  it.each(SEEDS)('runs out along the branch and back, meeting only trailing points but for the junctions (seed %i)', (seed) => {
     const { track, junctions, branches } = generateNetwork(seed);
     const j = junctions[0]!;
     const branch = branches[0]!;
@@ -110,10 +111,47 @@ describe('the railway network', () => {
     track.setPoints(j.layout.points.trailing, 'reverse');
     const back = track.move(branch.start, 100_000);
     expect(back.blocked).toBe(true);
-    expect(back.events.some((e: TrackEvent) => e.type === 'points-facing' || e.type === 'points-run-through')).toBe(false);
+    const off = junctions.filter((x) => x.branch === branch.name).map((x) => x.layout.points.facing);
+    expect(back.events.flatMap((e: TrackEvent) => (e.type === 'points-facing' && 'points' in e ? [e.points] : []))).toEqual(off);
+    expect(back.events.some((e: TrackEvent) => e.type === 'points-run-through')).toBe(false);
     expect(track.segment(back.position.seg).name).toBe('Up main');
     expect(back.events.some((e: TrackEvent) => e.type === 'points-trailing' && 'points' in e && e.points === j.layout.points.trailing)).toBe(true);
     expect(track.poseAt(back.position).x).toBeLessThan(-1500);
+  });
+
+  it.each([...SEEDS, 5, 7, 35])('runs across the country from the branch town to the last one and back, not by the city (seed %i)', (seed) => {
+    const n = generateNetwork(seed);
+    const { track, junctions } = n;
+    const x = n.crossCountry!;
+    const off = junctions.find((j) => j.name === x.junctions.branch)!.layout.points;
+    const on = junctions.find((j) => j.name === x.junctions.main)!.layout.points;
+    for (const p of [off.facing, off.trailing, on.facing, on.trailing]) track.setPoints(p, 'reverse');
+    const met = (r: ReturnType<typeof runLine>) => r.events.flatMap((e: TrackEvent) => (e.type === 'points-facing' && 'points' in e ? [e.points] : []));
+    const east = track.move(n.branches[0]!.start, 100_000);
+    expect(track.segment(east.position.seg).name).toBe('Down main');
+    expect(track.poseAt(east.position).x).toBeGreaterThan(10_000);
+    expect(met(east as ReturnType<typeof runLine>)).toEqual([off.facing]);
+    const west = runLine(track, 'Up main', 'east');
+    expect(track.segment(west.position.seg).name).toBe('Platform 1');
+    expect(met(west)).toEqual([on.facing]);
+    for (const r of [east, west]) expect(r.events.some((e: TrackEvent) => e.type === 'points-run-through')).toBe(false);
+    // A good way, by two villages, clear of the main but at its end; its stations on level ground.
+    expect(x.length).toBeGreaterThan(12_000);
+    expect(x.stations).toHaveLength(2);
+    for (const p of x.centreline.filter((p) => p.chainage < x.length - 3000 && p.chainage % 50 === 0)) expect(Math.abs(n.terrain.line.locate(p.x, p.z)?.t ?? Infinity)).toBeGreaterThan(150);
+    // The ground never over its rails, nor the water.
+    for (const p of x.centreline.filter((p) => p.chainage % 25 === 0)) {
+      expect(n.terrain.heightAt(p.x, p.z)).toBeLessThan(0.05);
+      expect(n.terrain.fromWater(p.x, p.z)).toBeGreaterThan(100);
+    }
+    for (const v of x.villages) expect(n.terrain.heightAt(v.x, v.z)).toBeLessThan(0.5);
+  });
+
+  it('does without the line across the country where there\'s no way for it', () => {
+    const n = generateNetwork(34);
+    expect(n.crossCountry).toBeUndefined();
+    expect(n.junctions).toHaveLength(1);
+    expect(n.track.checkConnections()).toEqual([]);
   });
 
   it.each(SEEDS)('keeps the yards level on the ground, and no gradient steeper than 1 in 70 (seed %i)', (seed) => {

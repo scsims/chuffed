@@ -16,7 +16,7 @@ describe('countryside', () => {
   });
 
   it('keeps the fields, walls, hedges, woods and farms off the railway, out of the river and away from the towns', () => {
-    const branches = network.branches.map((b) => ({ ...b, line: new LineFrame(b.centreline) }));
+    const branches = [...network.branches, network.crossCountry!].map((b) => ({ villages: b.villages, country: b.country, line: new LineFrame(b.centreline) }));
     const built = townBounds(network);
     let walls = 0;
     let hedges = 0;

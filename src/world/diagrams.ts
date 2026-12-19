@@ -33,10 +33,11 @@ const DAY = 24 * 3600;
 /** The engine and its tender, at the front of a formation. */
 const engineEnd = (c: ConsistItem) => !!c.spec.traction || c.label.startsWith('LMS tender');
 
-/** Trains whose engines can be swapped between: the classes the shed puts on each kind. */
-const group = (t: TimetabledTrain) => (t.kind === 'stopping' ? 'stopping' : t.kind);
 
 export function planDiagrams(trains: TimetabledTrain[], network: Network): Diagram[] {
+  /** Trains whose engines can be swapped between: the classes the shed puts on each kind. */
+  // (The trains across the country are the branch's town's shed's, which has engines and coaches of its own for them.)
+  const group = (t: TimetabledTrain) => (network.crossCountry && t.route === network.crossCountry.description ? 'cross-country' : t.kind);
   const termini = new Set(network.places.filter((p) => p.kind === 'terminus').map((p) => p.id));
   /** Where a train starts and ends: a terminus, or the east end. */
   const startOf = (t: TimetabledTrain) => t.enters.place ?? 'east';

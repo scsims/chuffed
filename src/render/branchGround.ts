@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { PLATFORM_EDGE, PLATFORM_WIDTH, TRACK_SPACING, type NetworkBranch, type Terrain } from '../world';
+import { PLATFORM_EDGE, PLATFORM_WIDTH, TRACK_SPACING, type Network, type Terrain, type Vec2 } from '../world';
 import { boreCheck, dalesRows } from './terrainMesh';
 
 /**
@@ -87,7 +87,26 @@ function grassAt(x: number, y: number, z: number): THREE.Color {
   return GRASS[Math.floor(patch * 2.99)]!.clone().lerp(MOOR, Math.min(0.7, Math.max(0, y - 6) / 30)).multiplyScalar(0.92 + patch * 0.14);
 }
 
-export function createBranchGround(terrain: Terrain, branches: NetworkBranch[]): THREE.Group {
+/** Off another line's rails where it joins, the verge is down out of their way, out to `full`, m. */
+const LEAD = { near: 5, full: 13 };
+
+/** How far it is to the nearest of some points, m, if within LEAD.full. */
+function nearest(points: Vec2[]): (x: number, z: number) => number {
+  const cell = LEAD.full;
+  const cells = new Map<string, Vec2[]>();
+  for (const p of points) {
+    const k = `${Math.floor(p.x / cell)},${Math.floor(p.z / cell)}`;
+    cells.set(k, [...(cells.get(k) ?? []), p]);
+  }
+  return (x, z) => {
+    let d = Infinity;
+    const [i, j] = [Math.floor(x / cell), Math.floor(z / cell)];
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const p of cells.get(`${i + a},${j + b}`) ?? []) d = Math.min(d, Math.hypot(p.x - x, p.z - z));
+    return d;
+  };
+}
+
+export function createBranchGround({ terrain, branches, crossCountry }: Pick<Network, 'terrain' | 'branches' | 'crossCountry'>): THREE.Group {
   const group = new THREE.Group();
   group.name = 'branch ground';
   const grass = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
@@ -97,19 +116,26 @@ export function createBranchGround(terrain: Terrain, branches: NetworkBranch[]):
 
   const throughBore = boreCheck(terrain);
 
-  branches.forEach((b, i) => {
-    const { line, towns } = terrain.valleys[i]!;
+  const toLead = nearest(crossCountry?.leads ?? []);
+  // The valleys are in the same order: the branches', then the line across the country's.
+  [...branches, ...(crossCountry ? [crossCountry] : [])].forEach((b, i) => {
+    const { line, towns, dale } = terrain.valleys[i]!;
+    const across = b === crossCountry;
     const [c0, c1] = b.country;
     /** Where it's the branch's to draw: not in a town, nor by the main line or the water. */
     const ours = (p: THREE.Vector3) =>
-      !towns.some((t) => p.x > t.minX && p.x < t.maxX && p.z > t.minZ && p.z < t.maxZ) && Math.abs(terrain.line.locate(p.x, p.z)?.t ?? Infinity) > 26 && terrain.fromWater(p.x, p.z) > 5;
-    const dale = terrain.dales[i]!.dale;
+      !towns.some((t) => p.x > t.minX && p.x < t.maxX && p.z > t.minZ && p.z < t.maxZ) && Math.abs(terrain.line.locate(p.x, p.z)?.t ?? Infinity) > 26 && terrain.fromWater(p.x, p.z) > 5 &&
+      !(across && terrain.valleys.some((v, k) => k < i && Math.abs(v.line.locate(p.x, p.z)?.t ?? Infinity) < 26));
     const point = (c0: number, t: number, h: number) => {
-      const c = dale.withStream(c0, -t * dale.plan.beck);
+      const c = dale ? dale.withStream(c0, -t * dale.plan.beck) : c0;
       const p = line.at(c);
       const x = p.x + Math.sin(p.heading) * t;
       const z = p.z - Math.cos(p.heading) * t;
       const ground = terrain.heightAt(x, z);
+      if (!across && Math.abs(t) > 5) {
+        const d = toLead(x, z);
+        if (d < LEAD.full) h = Math.min(h, -0.3 + (Math.max(0, d - LEAD.near) / (LEAD.full - LEAD.near)) * (h + 0.3));
+      }
       return new THREE.Vector3(x, Math.max(h, ground + (ground > 0 && Math.abs(t) > 6 ? LAP : 0)), z);
     };
     const row = (c: number, side: number) => {

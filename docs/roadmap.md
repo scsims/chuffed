@@ -1080,8 +1080,21 @@ joined by main lines and branches, with country between.
     earlier by the longer run, so they join the main in the same paths as
     before.
   - The map shows the branch on a strip under the main line.
-  - Still to come in 15a: routes between towns that don't go by the main
-    line, and goods for the branch.
+  - Still to come in 15a: goods for the branch.
+- *15a, second part:* a line across the country (`CrossCountryLine`) from
+  the branch, just short of the far town, to the main by the last town, so
+  that those two are joined without going by the city.
+  - It's 15 to 33 km of double track on the level, by two villages with
+    stations of their own, and comes down to the main by a side valley. It
+    keeps clear of the river, the works and the hills. Four seeds in 160
+    have no way for it, and do without.
+  - Its junction off the branch is a double junction turned about. The one
+    on the main is the mirror image of the others: it turns off to the
+    right of the Up main, across the Down by the diamond, with its bracket
+    signal and its locking to match.
+  - Up to five trains a day each way call everywhere between the far town and
+    the east end, in paths clear of the others, with engines of their own. One is
+    offered as a turn. The map has a strip for the line.
 - *15b, first part:* beyond the village the branch goes over the hills.
   - It climbs at 1 in 72 to a summit some 30 m up, level for 200 m, and
     comes down to the far town. The branch is about 13 km long now.
@@ -1122,8 +1135,9 @@ joined by main lines and branches, with country between.
     The station's men put them straight for any other train.
   - The computer can work it too (`RunRound`), as the tests do.
   - Still to come in 15d: a turn the length of the region, from the far town
-    to the main line's other end. It needs 15a's routes off the main line:
-    at the city terminus there's no way for an engine round its train.
+    to the main line's other end. Now 15a's line across the country is
+    there, it could go from the city out to the far town, run round, and on
+    over it: at the city terminus there's no way for an engine round its train.
 - **Tests:** every town can be reached from every other; a long turn can be
   run end to end; the frame rate holds on the longest view.
 

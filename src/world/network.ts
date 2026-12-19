@@ -157,8 +157,10 @@ export interface NetworkYard {
 export interface NetworkJunction {
   /** 'Thornley Junction': the box's name too. */
   name: string;
-  /** Chainage of P1's toe. */
+  /** Chainage of P1's toe (on a branch, as its place's: the junction's it leaves the main at, and the distance on out). */
   chainage: number;
+  /** The branch it's on, if it isn't on the main. */
+  branch?: string;
   layout: DoubleJunction;
 }
 
@@ -186,6 +188,30 @@ export interface NetworkBranch {
   villages: Array<Vec2 & { r: number }>;
   /** Where a train leaving the terminus stands: its rear in Platform 2, facing the way it runs. */
   start: TrackPosition;
+}
+
+/**
+ * A line across the country from the branch, just short of its terminus, to
+ * the main by the last town: between the two towns without going by the
+ * city. Its Down line runs from the branch to the main, and is the main's
+ * Down from there.
+ */
+export interface CrossCountryLine {
+  /** 'Hollinhill and Blackburn line'. */
+  name: string;
+  /** The junctions at its ends: off the branch, and on to the main. */
+  junctions: { branch: string; main: string };
+  /** How its trains are described to the junctions' signalmen. */
+  description: string;
+  /** Its centre line between the junctions' curves, every 5 m, with distance along it from the branch. */
+  centreline: Array<Pose & { chainage: number }>;
+  length: number;
+  /** The stations on its way, a village round each (from and to are metres along it). */
+  stations: Station[];
+  country: [number, number];
+  villages: Array<Vec2 & { r: number }>;
+  /** Where its rails lie by the junctions, every few metres: the ground there belongs to the lines it joins. */
+  leads: Vec2[];
 }
 
 /** What a mineral branch serves. */
@@ -277,6 +303,8 @@ export interface Network {
   /** Where branches leave the main, each with its box. */
   junctions: NetworkJunction[];
   branches: NetworkBranch[];
+  /** The line across the country from the branch to the main by the last town, if there's a way for one. */
+  crossCountry?: CrossCountryLine;
   /** The mineral branches, west to east, each with its junction's box. */
   minerals: NetworkMineral[];
   stations: Station[];
@@ -400,6 +428,8 @@ export interface RouteSpec {
   /** Along the route, in order; open country between towns. */
   /** A marshalling yard is laid as a yard, larger. */
   features: Array<FeatureKind | 'marshalling' | CountrySpec>;
+  /** With an end: the least run on to it after the last feature, m. */
+  outro?: number;
   /** Place names already taken (and their initials), shared between routes so all differ. */
   used?: Set<string>;
 }
@@ -444,15 +474,27 @@ export function generateNetwork(seed: number): Network {
   // A stream of its own, so the railway and the city don't share one.
   const rng = mulberry32((seed ^ 0x5bd1e995) >>> 0);
   const used = new Set<string>();
-  return layNetwork(seed, rng, planLine(rng, used), used);
+  const plan = planLine(rng, used);
+  try {
+    return layNetwork(seed, rng, plan, used);
+  } catch (e) {
+    if (!(e instanceof NoWayAcross)) throw e;
+    // Nowhere for the line across the country: the same railway without it.
+    const rng = mulberry32((seed ^ 0x5bd1e995) >>> 0);
+    const used = new Set<string>();
+    return layNetwork(seed, rng, planLine(rng, used), used, false);
+  }
 }
+
+/** How a train for the line across the country is described: on the main at any other junction. */
+const CROSS_COUNTRY = 'main:cross-country';
 
 /**
  * Lay the railway planned for a line with a terminus at its start: both
  * running lines, the terminus and shed, each yard, station and the docks,
  * with their signals, water and buildings, and the ground about them.
  */
-function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Network {
+function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, across = true): Network {
   const terminusName = plan.terminus;
   if (!terminusName) throw new Error('The line needs a terminus at its start');
   // The open country's lie, known before the line's laid: the mineral branches are sited where they'll cut least into it.
@@ -693,6 +735,33 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
       },
     });
   });
+  // The junction with the line across the country, by the last town: the same turned about, and its mirror image. Its
+  // facing points are on the Up main, its trailing ones on the Down, and its lines turn off to the north-west.
+  const crossSite = across ? planCrossSite(plan) : null;
+  const crossLegs: { down?: TrackCursor; up?: TrackCursor } = {};
+  const crossJunction = crossSite === null ? '' : placeName(mulberry32((seed ^ 0x5e2b97) >>> 0), used);
+  if (crossSite !== null) {
+    const pre = `${initials(crossJunction)} `;
+    const toe = crossSite - trailingToeAhead(TRACK_SPACING);
+    shedHooks.push({
+      c: toe - JUNCTION_TURNOUT.length,
+      consumed: FACING_POINTS_LENGTH,
+      lay: (cursor) => {
+        const r = layFacingPoints(cursor, `${pre}P1`, { hand: 'right', ...JUNCTION_TURNOUT }, 'Up main');
+        crossLegs.up = curveOntoBranch(r.leg, 'right', 'Branch Up');
+        return r.line;
+      },
+    });
+    hooks.push({
+      c: crossSite,
+      consumed: JUNCTION_TURNOUT.length,
+      lay: (cursor) => {
+        const p = cursor.points(`${pre}P2`, { hand: 'right', ...JUNCTION_TURNOUT });
+        crossLegs.down = curveOntoBranch(p.reverse, 'right', 'Branch Down');
+        return p.normal;
+      },
+    });
+  }
   const down = layLine(track, sections, -HALF, 'Down main', 'backward', hooks).at;
   const up = layLine(track, sections, HALF, 'Up main', 'forward', shedHooks).at;
 
@@ -705,6 +774,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
   const branchBuildings: Building[] = [];
   const branchReserved: Vec2[] = [];
   const branchWater: WaterColumn[] = [];
+  let branchLaid: ReturnType<typeof layBranch> | null = null;
   if (junction) {
     const name = `${junction.name} Junction`;
     const upCurve = legs.up!.openEnd!.seg;
@@ -714,6 +784,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     if (lag < 0) legs.up = legs.up!.straight(-lag, { name: 'Branch Up' });
     else if (lag > 0) legs.down = legs.down!.straight(lag, { name: 'Branch Down' });
     const branch = layBranch(track, mulberry32((seed ^ 0x2545f491) >>> 0), used, { down: legs.down!, up: legs.up! }, centreline, plan.country, crossingRiver && [...crossingRiver.west, ...[...crossingRiver.east].reverse()], name);
+    branchLaid = branch;
     const curveLength = track.segment(upCurve).length + JUNCTION_TURNOUT.length;
     /** A spot on plain line near chainage c, clear of any points. */
     const plain = (line: typeof down, c: number, facing: Direction) => {
@@ -794,6 +865,79 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     worksCuts.push(r.works.cuts);
     cuts.push(...r.cuts);
   });
+
+  // The line across the country, from the branch just short of its town to the main by the last one.
+  let crossCountry: CrossCountryLine | undefined;
+  if (branchLaid && crossSite !== null) {
+    const { branch, junction: off } = branchLaid;
+    const branchLine = new LineFrame(branch.centreline);
+    // (The side of the main's valley opens for it: it comes down by a side valley.)
+    const probe = new Terrain([], frame);
+    probe.addValley({ line: branchLine, c0: branch.country[0], c1: branch.country[1], villages: branch.villages, towns: [], upland: uplandOf(seed, branch) });
+    for (const k of knolls) probe.addKnoll(k);
+    const name = `${branch.name} and ${plan.towns.at(-1)!.name} line`;
+    const r = layCrossCountry(track, mulberry32((seed ^ 0x4c6f21) >>> 0), used, {
+      name,
+      from: off.legs,
+      to: { down: crossLegs.down!, up: crossLegs.up! },
+      probe,
+      main: frame,
+      /** The main's only come near by the last town. */
+      mainFrom: plan.country.at(-1)![1] - CROSS_COUNTRY_LINE.bySite,
+      branch: branchLine,
+      keepOff: minerals.map((m) => m.centreline.filter((_, i) => i % 20 === 0)),
+      water: crossingRiver ? [[...crossingRiver.west, ...[...crossingRiver.east].reverse()]] : [],
+    });
+    cuts.push(...r.cuts);
+    const onBranch = branches[0]!;
+    const offName = `${off.name} Junction`;
+    const onName = `${crossJunction} Junction`;
+    const T = off.toe;
+    const t = crossSite;
+    const offLayout = junctionLayout(track, {
+      name: offName, prefix: `${initials(off.name)} `, toe: T, way: -1, right: false,
+      facing: branchLaid.up, trailing: branchLaid.down, centre: (c) => onBranch.centreline[Math.round(c / 5)]!,
+      curve: r.ends.offUp, line: (d) => r.up(d, -1),
+    });
+    const onLayout = junctionLayout(track, {
+      name: onName, prefix: `${initials(crossJunction)} `, toe: t, way: -1, right: true,
+      facing: up, trailing: down, centre: (c) => centreAt(plan.pieces, c),
+      curve: r.ends.onDown, line: (d) => r.down(r.length - d, 1),
+    });
+    const junctionC = junctions[0]!.chainage;
+    // How far out the terminus's station is, as its place has it, less the way back to the junction.
+    const from = branchPlaces.find((p) => p.kind === 'terminus')!.chainage - (onBranch.terminus.from - T);
+    junctions.push({ name: offName, chainage: from, branch: onBranch.name, layout: offLayout }, { name: onName, chainage: t, layout: onLayout });
+    if (from < junctionC) throw new Error(`${offName}: nearer than ${junctions[0]!.name}`);
+    branchPlaces.push(
+      place(offName, 'junction', from, [
+        { name: 'Branch Down', at: branchLaid.down(T - 60, 1) },
+        { name: 'Branch Up', at: branchLaid.up(T + 20, -1) },
+        { name: 'Up line', at: offLayout.sites.branchHome },
+      ], onBranch.name),
+      ...r.stations.map((s) => place(s.name, 'station', from + r.ends.length + s.from, [
+        { name: 'Down platform', at: s.stops.down },
+        { name: 'Up platform', at: s.stops.up },
+      ], name)),
+      place(onName, 'junction', t, [
+        { name: 'Down line', at: onLayout.sites.branchHome },
+        { name: 'Up main', at: up(t + 20, -1) },
+      ]),
+    );
+    branchBuildings.push(...r.buildings);
+    branchReserved.push(...r.reserved);
+    crossCountry = {
+      name,
+      junctions: { branch: offName, main: onName },
+      description: CROSS_COUNTRY,
+      centreline: r.centreline,
+      length: r.length,
+      stations: r.stations,
+      country: [0, r.length],
+      villages: r.villages,
+      leads: r.leads,
+    };
+  }
 
   const stations: Station[] = [];
   const buildings: Building[] = [];
@@ -1007,6 +1151,8 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
       if (f && Math.abs(f.t) < 800) busy.push([f.c - 150, f.c + 150]);
     }
   }
+  // Nor where the line across the country comes in.
+  if (crossSite !== null) busy.push([crossSite - 900, crossSite + 150]);
   for (const b of bridges) {
     const near = centreline.reduce((a, q) => ((q.x - b.x) ** 2 + (q.z - b.z) ** 2 < (a.x - b.x) ** 2 + (a.z - b.z) ** 2 ? q : a));
     busy.push([near.chainage - 90, near.chainage + 90]);
@@ -1021,7 +1167,8 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
   }
   // Each branch's own strip of farmland, out from the city to its town, but for the villages on it.
   const builtUp = [...townBounds({ towns: plan.towns, centreline }), ...branches.map(branchTownBounds)];
-  for (const b of branches) terrain.addValley({ line: new LineFrame(b.centreline), c0: b.country[0], c1: b.country[1], villages: b.villages, towns: builtUp, upland: planUpland(b.upland, mulberry32((seed ^ 0x7c1d5) >>> 0)) });
+  for (const b of branches) terrain.addValley({ line: new LineFrame(b.centreline), c0: b.country[0], c1: b.country[1], villages: b.villages, towns: builtUp, upland: uplandOf(seed, b) });
+  if (crossCountry) terrain.addValley({ line: new LineFrame(crossCountry.centreline), c0: 0, c1: crossCountry.length, villages: crossCountry.villages, towns: builtUp, opens: true });
   terrain.addCuts(cuts);
   for (const k of knolls) terrain.addKnoll(k);
   for (const c of worksCuts) terrain.addDetail(c);
@@ -1124,6 +1271,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     yards: networkYards,
     junctions,
     branches,
+    ...(crossCountry ? { crossCountry } : {}),
     minerals,
     industry,
     stations,
@@ -1820,11 +1968,13 @@ export function planRoute(rng: Rng, spec: RouteSpec): Plan {
     }
     const kind = spec;
     const height = kind === 'station' && !level && chance(rng, 0.65) ? VIADUCT_HEIGHT : 0;
-    const linkLength = Math.max(kind === 'station' ? 200 : kind === 'junction' ? JUNCTION_LINK : 320, rampRoom(height));
+    // (A junction out in the country has its distant out in it too.)
+    const out = afterCountry && kind === 'junction';
+    const linkLength = Math.max(kind === 'station' ? 200 : out ? 100 : kind === 'junction' ? JUNCTION_LINK : 320, rampRoom(height));
     if (i > 0) {
       const from = c;
       // Out of the country, room enough for the first feature's signals and the climb to it.
-      link(afterCountry ? Math.max(linkLength, 600) : linkLength);
+      link(afterCountry && !out ? Math.max(linkLength, 600) : linkLength);
       ramp(from, height);
     }
     afterCountry = false;
@@ -1855,7 +2005,7 @@ export function planRoute(rng: Rng, spec: RouteSpec): Plan {
   // Down to the ground again, and on: out of the city, or round on to the end.
   const from = c;
   if (end) {
-    const need = Math.max(250, rampRoom(0));
+    const need = Math.max(spec.outro ?? 250, rampRoom(0));
     let path = finish(pose, end, FINISH_RADIUS);
     if (path.length < need) {
       add(need - path.length, 0);
@@ -2204,6 +2354,9 @@ function layBranch(
   branch: NetworkBranch;
   /** Where a distance along the branch's route falls on its Up line. */
   up: LaidLine['at'];
+  down: LaidLine['at'];
+  /** The junction on it for the line across the country: its place name, its points' toe along the route, and that line's two legs. */
+  junction: { name: string; toe: number; legs: { down: TrackCursor; up: TrackCursor } };
   buildings: Building[];
   reserved: Vec2[];
   water: WaterColumn;
@@ -2241,7 +2394,8 @@ function layBranch(
       end,
       terminus: false,
       level: true,
-      features: [{ country: range(rng, 2600, 3400), town: 'small' }, 'station', { country: over, town: 'small', summit: (over - SUMMIT_LEVEL - 2 * UPLAND_FOOT) / 2 / RAMP }],
+      features: [{ country: range(rng, 2600, 3400), town: 'small' }, 'station', { country: over, town: 'small', summit: (over - SUMMIT_LEVEL - 2 * UPLAND_FOOT) / 2 / RAMP }, 'junction'],
+      outro: 800,
       used: names,
     });
     if (tried.length > 1.2 * length || !clear(tried)) continue;
@@ -2253,8 +2407,30 @@ function layBranch(
   const pre = `${initials(name)} `;
 
   const sections = splitAtGrades(plan);
-  const down = layLine(track, sections, -HALF, 'Branch Down', 'backward', []);
-  const up = layLine(track, sections, HALF, 'Branch Up', 'forward', []);
+  // Short of its town, the junction for the line across the country: the double junction turned about, for trains from
+  // the terminus. Its facing points are on the Up, and its trailing ones on the Down.
+  const off = plan.features.find((x): x is Extract<Feature, { kind: 'junction' }> => x.kind === 'junction')!;
+  const toe = off.c0 + JUNCTION_STRAIGHT - JUNCTION_TOE;
+  const offPre = `${initials(off.name)} `;
+  const offLegs: { down?: TrackCursor; up?: TrackCursor } = {};
+  const down = layLine(track, sections, -HALF, 'Branch Down', 'backward', [{
+    c: toe - trailingToeAhead(TRACK_SPACING),
+    consumed: JUNCTION_TURNOUT.length,
+    lay: (cursor) => {
+      const p = cursor.points(`${offPre}P2`, { hand: 'left', ...JUNCTION_TURNOUT });
+      offLegs.up = curveOntoBranch(p.reverse, 'left', 'Branch Up');
+      return p.normal;
+    },
+  }]);
+  const up = layLine(track, sections, HALF, 'Branch Up', 'forward', [{
+    c: toe - JUNCTION_TURNOUT.length,
+    consumed: FACING_POINTS_LENGTH,
+    lay: (cursor) => {
+      const r = layFacingPoints(cursor, `${offPre}P1`, { hand: 'left', ...JUNCTION_TURNOUT }, 'Branch Up');
+      offLegs.down = curveOntoBranch(r.leg, 'left', 'Branch Down');
+      return r.line;
+    },
+  }]);
   const near = (a: Pose, b: Pose) => Math.hypot(a.x - b.x, a.z - b.z) < 0.01;
   const upStart = track.segment(up.first.seg).geometry.start;
   if (!near(down.last.pose, d.pose) || !near(upStart, u.pose)) throw new Error(`${junction}: the branch doesn't meet its junction`);
@@ -2339,12 +2515,8 @@ function layBranch(
   const villages: NetworkBranch['villages'] = [];
   for (const s of plan.features) {
     if (s.kind !== 'station') continue;
-    const from = s.c0 + (STATION_STRAIGHT - PLATFORM_LENGTH) / 2;
-    const to = from + PLATFORM_LENGTH;
-    const path: Pose[] = [];
-    for (let x = from; x <= to + 1e-6; x += 5) path.push({ ...centreAt(plan.pieces, x), y: 0 });
-    stations.push({ name: s.name, from, to, height: 0, path, stops: { down: down.at(to - STOP_SHORT, 1), up: up.at(from + STOP_SHORT, -1) } });
-    const village = planVillage(rng, { ...centreAt(plan.pieces, (from + to) / 2), y: 0 });
+    const { station, village } = layVillage(rng, plan, s, down.at, up.at);
+    stations.push(station);
     buildings.push(...village.buildings);
     reserved.push(...village.reserved);
     villages.push(village.ground);
@@ -2368,8 +2540,324 @@ function layBranch(
       start: { seg: platform2, s: T.platformTo - p2From, dir: -1 },
     },
     up: up.at,
+    down: down.at,
+    junction: { name: off.name, toe, legs: { down: offLegs.down!, up: offLegs.up! } },
     buildings,
     reserved,
     water,
+  };
+}
+
+/** The hills a branch goes over. */
+const uplandOf = (seed: number, b: NetworkBranch) => planUpland(b.upland, mulberry32((seed ^ 0x7c1d5) >>> 0));
+
+// ---- The line across the country ----------------------------------------------
+
+const CROSS_COUNTRY_LINE = {
+  /** Straight wanted on the main before the junction's toe and after it, as a Down train comes to it, m. */
+  straightBefore: 265,
+  straightAfter: 85,
+  /** How far short of the last town the line may come within the main's country, m. */
+  bySite: 2600,
+  /** How deep it may cut through the ground, at the most, m; and how good a way's taken without looking for a better. */
+  deepest: 16,
+  shallow: 5,
+  /** How many ways are tried. */
+  attempts: 800,
+  /** Kept off a village's middle, and the ground there level, m. */
+  village: 260,
+} as const;
+
+/** Where the line across the country can join the main: on the long straight into the last town. Null if there's none. */
+function planCrossSite(plan: Plan): number | null {
+  const k1 = plan.country.at(-1)![1];
+  const K = CROSS_COUNTRY_LINE;
+  // Straights run together, about the country's end.
+  let i = plan.pieces.findIndex((p) => p.curvature === 0 && p.c0 + p.length >= k1 - 1e-6);
+  if (i < 0) return null;
+  let j = i;
+  while (plan.pieces[i - 1]?.curvature === 0) i--;
+  while (plan.pieces[j + 1]?.curvature === 0) j++;
+  const from = plan.pieces[i]!.c0;
+  // (Not on into the town, where its first yard may be on the same straight.)
+  const to = Math.min(k1 + 150, plan.pieces[j]!.c0 + plan.pieces[j]!.length);
+  // Its points are laid in one go: none of the line's pieces, nor its levels, may part within them.
+  const parts = [...plan.pieces.map((p) => p.c0), ...plan.profile.map((p) => p.c)];
+  for (let toe = to - K.straightAfter; toe - K.straightBefore >= from; toe -= 5) {
+    if (!parts.some((c) => c > toe - 40 && c < toe + 5)) return toe;
+  }
+  return null;
+}
+
+/**
+ * Plan and lay the line across the country, from the ends of the curves of
+ * the junction off the branch to those of the junction on to the main:
+ * some twenty kilometres of double track on the valley floor, by two
+ * villages, clear of everything else, and down a side valley to the main.
+ * Laid as the branch is, each line against its
+ * traffic.
+ */
+function layCrossCountry(
+  track: Track,
+  rng: Rng,
+  used: Set<string>,
+  x: {
+    name: string;
+    from: { down: TrackCursor; up: TrackCursor };
+    to: { down: TrackCursor; up: TrackCursor };
+    /** The ground as it'd be without this line. */
+    probe: Terrain;
+    main: LineFrame;
+    mainFrom: number;
+    branch: LineFrame;
+    /** The mineral branches: points along each. */
+    keepOff: Vec2[][];
+    water: Vec2[][];
+  },
+): {
+  length: number;
+  centreline: CrossCountryLine['centreline'];
+  stations: Station[];
+  villages: CrossCountryLine['villages'];
+  down: LaidLine['at'];
+  up: LaidLine['at'];
+  /** The junctions' curves its trains come off it by, and how far the first's points are from its start, m. */
+  ends: { offUp: SegmentId; onDown: SegmentId; length: number };
+  buildings: Building[];
+  reserved: Vec2[];
+  cuts: Cut[];
+  leads: Vec2[];
+} {
+  const K = CROSS_COUNTRY_LINE;
+  const ends = { offUp: x.from.up.openEnd!.seg, onDown: x.to.down.openEnd!.seg, length: 0 };
+  ends.length = track.segment(x.from.down.openEnd!.seg).length + JUNCTION_TURNOUT.length;
+  /** Two lines out of a junction brought up abreast, and the pose midway between them, heading out. */
+  const abreast = (legs: { down: TrackCursor; up: TrackCursor }) => {
+    let { down, up } = legs;
+    const h = down.pose.heading;
+    const lag = (up.pose.x - down.pose.x) * Math.cos(h) + (up.pose.z - down.pose.z) * Math.sin(h);
+    if (lag < -1e-9) up = up.straight(-lag, { name: 'Branch Up' });
+    else if (lag > 1e-9) down = down.straight(lag, { name: 'Branch Down' });
+    const gap = Math.hypot(down.pose.x - up.pose.x, down.pose.z - up.pose.z);
+    if (Math.abs(gap - TRACK_SPACING) > 0.01) throw new Error(`${x.name}: the lines come out ${gap.toFixed(3)} m apart`);
+    return { down, up, mid: { x: (down.pose.x + up.pose.x) / 2, y: 0, z: (down.pose.z + up.pose.z) / 2, heading: h } as Pose };
+  };
+  const a = abreast(x.from);
+  const b = abreast(x.to);
+  const end: Pose = { ...b.mid, heading: b.mid.heading + Math.PI };
+
+  /** How deep a way cuts into the ground at its deepest, m; Infinity if it comes too near something. */
+  const depth = (plan: Plan): number => {
+    let deepest = 0;
+    for (let c = 0; c <= plan.length; c += 40) {
+      const p = centreAt(plan.pieces, c);
+      const onMain = x.main.locate(p.x, p.z);
+      const left = plan.length - c;
+      if (onMain && (onMain.c < x.mainFrom || (left > 250 && onMain.t < 60 + Math.min(left * 0.4, 400)))) return Infinity;
+      // Off to itself from the branch, and not back to it.
+      const onBranch = x.branch.locate(p.x, p.z);
+      if (onBranch && c > 300 && Math.abs(onBranch.t) < Math.min(60 + c * 0.2, 500)) return Infinity;
+      if (c % 120 === 0) {
+        if (x.keepOff.some((m) => m.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 330))) return Infinity;
+        if (x.water.some((w) => signedDistance(p, w) < 500)) return Infinity;
+      }
+      const water = x.probe.beckNear(p.x, p.z);
+      if (water && water.e < 45) return Infinity;
+      deepest = Math.max(deepest, x.probe.heightAt(p.x, p.z));
+      if (deepest > K.deepest) return Infinity;
+    }
+    for (const s of plan.features) {
+      if (s.kind !== 'station') continue;
+      // The village is on the Down side: level ground, and nothing else's.
+      const p = centreAt(plan.pieces, s.c0 + STATION_STRAIGHT / 2);
+      for (const [along, out] of [[0, 110], [0, 250], [0, -60], [150, 110], [-150, 110], [110, 0], [-110, 0]] as const) {
+        const q = { x: p.x + Math.cos(p.heading) * along + Math.sin(p.heading) * out, z: p.z + Math.sin(p.heading) * along - Math.cos(p.heading) * out };
+        if (x.probe.heightAt(q.x, q.z) > 0.3 || Math.abs(x.branch.locate(q.x, q.z)?.t ?? Infinity) < K.village || x.main.locate(q.x, q.z)) return Infinity;
+      }
+      // Nor round a bend so that the line comes back through it.
+      const v = { x: p.x + Math.sin(p.heading) * 110, z: p.z - Math.cos(p.heading) * 110 };
+      for (let c = 0; c <= plan.length; c += 60) {
+        if (Math.abs(c - s.c0 - STATION_STRAIGHT / 2) < 300) continue;
+        const q = centreAt(plan.pieces, c);
+        if (Math.hypot(q.x - v.x, q.z - v.z) < 190) return Infinity;
+      }
+    }
+    return deepest;
+  };
+  const direct = Math.hypot(end.x - a.mid.x, end.z - a.mid.z);
+  let best: { plan: Plan; names: Set<string>; deep: number } | null = null;
+  for (let attempt = 0; attempt < K.attempts && !(best && best.deep <= K.shallow); attempt++) {
+    const names = new Set(used);
+    const third = direct / 3;
+    // Across the country to a spot out to the north of the junction; then down to it, by the easiest curves there's room for.
+    const [back, out, turn] = [range(rng, 300, 1500), range(rng, 1500, 3800), range(rng, 0.3, 1.3)];
+    const h = end.heading - BRANCH_ANGLE;
+    const via: Pose = { x: end.x - Math.cos(h) * back + Math.sin(h) * out, y: 0, z: end.z - Math.sin(h) * back - Math.cos(h) * out, heading: h + turn };
+    // Round at once from the branch's way to its own.
+    const bearing = Math.atan2(via.z - a.mid.z, via.x - a.mid.x) - a.mid.heading;
+    const round = Math.atan2(Math.sin(bearing), Math.cos(bearing)) * range(rng, 0.75, 1.1);
+    const first = { length: Math.abs(round) * pick(rng, [500, 600, 800]), curvature: 0 };
+    first.curvature = round / first.length;
+    const start = poseAlong(geometry(a.mid, first.length, first.curvature), first.length);
+    const tried = planRoute(rng, {
+      start,
+      end: via,
+      terminus: false,
+      level: true,
+      features: [{ country: third * range(rng, 0.75, 1.1), town: 'small' }, 'station', { country: third * range(rng, 0.6, 0.95), town: 'small' }, 'station', { country: range(rng, 600, 1600), town: 'small' }],
+      used: names,
+    });
+    // (Those curves put before and after the way across.)
+    for (const p of tried.pieces) p.c0 += first.length;
+    tried.pieces.unshift({ c0: 0, ...first, start: a.mid });
+    for (const p of tried.profile) p.c += first.length;
+    for (const f of tried.features) f.c0 += first.length;
+    tried.length += first.length;
+    let pose = via;
+    for (const q of finish(via, end, pick(rng, [1000, 800, 650])).pieces) {
+      tried.pieces.push({ c0: tried.length, length: q.length, curvature: q.curvature, start: pose });
+      pose = poseAlong(geometry(pose, q.length, q.curvature), q.length);
+      tried.length += q.length;
+    }
+    tried.profile.push({ c: tried.length, h: 0 });
+    if (tried.length > 1.5 * direct) continue;
+    const deep = depth(tried);
+    if (deep < (best?.deep ?? Infinity)) best = { plan: tried, names, deep };
+  }
+  if (!best) throw new NoWayAcross(`${x.name}: no way across the country`);
+  const { plan } = best;
+  for (const n of best.names) used.add(n);
+
+  const sections = splitAtGrades(plan);
+  const down = layLine(track, sections, -HALF, 'Branch Down', 'backward', []);
+  const up = layLine(track, sections, HALF, 'Branch Up', 'forward', []);
+  const join = (p: EndRef, q: EndRef) => {
+    const at = (e: EndRef) => {
+      const g = track.segment(e.seg).geometry;
+      return e.end === 'A' ? g.start : poseAlong(g, track.segment(e.seg).length);
+    };
+    const [u, v] = [at(p), at(q)];
+    if (Math.hypot(u.x - v.x, u.z - v.z) > 0.02) throw new Error(`${x.name}: the lines don't meet their junctions`);
+    track.connect(p, q);
+  };
+  join(down.last.openEnd!, a.down.openEnd!);
+  join(a.up.openEnd!, up.first);
+  join(b.down.openEnd!, down.first);
+  join(up.last.openEnd!, b.up.openEnd!);
+
+  const centreline: CrossCountryLine['centreline'] = [];
+  for (let c = 0; c <= plan.length; c += 5) centreline.push({ ...centreAt(plan.pieces, c), y: 0, chainage: c });
+  const stations: Station[] = [];
+  const villages: CrossCountryLine['villages'] = [];
+  const buildings: Building[] = [];
+  const reserved: Vec2[] = [];
+  for (const s of plan.features) {
+    if (s.kind !== 'station') continue;
+    const r = layVillage(rng, plan, s, down.at, up.at);
+    stations.push(r.station);
+    villages.push(r.village.ground);
+    buildings.push(...r.village.buildings);
+    reserved.push(...r.village.reserved);
+  }
+  const curves = curvesOf(track, [a.down, a.up, b.down, b.up]);
+  const near = (p: { chainage: number }) => p.chainage < 250 || p.chainage > plan.length - 250;
+  return {
+    length: plan.length,
+    centreline,
+    stations,
+    villages,
+    leads: [...curves, ...centreline.filter(near)].map(({ x, z }) => ({ x, z })),
+    down: down.at,
+    up: up.at,
+    ends,
+    buildings,
+    reserved,
+    // The ground cut down along it, and along the junctions' curves.
+    cuts: [...centreline, ...curves].map((p) => ({ x: p.x, z: p.z, w: CUTTING_HALF_WIDTH })),
+  };
+}
+
+/** There's nowhere for the line across the country to go. */
+class NoWayAcross extends Error {}
+
+/** Points every few metres along the pieces of line these cursors stand at the ends of. */
+function curvesOf(track: Track, cursors: TrackCursor[]): Pose[] {
+  return cursors.flatMap((c) => {
+    const s = track.segment(c.openEnd!.seg);
+    return Array.from({ length: Math.ceil(s.length / 5) + 1 }, (_, i) => poseAlong(s.geometry, Math.min(s.length, i * 5)));
+  });
+}
+
+/** A station in the country as planned, and the village about it. */
+function layVillage(rng: Rng, plan: Plan, s: Extract<Feature, { kind: 'station' }>, down: LaidLine['at'], up: LaidLine['at']): { station: Station; village: ReturnType<typeof planVillage> } {
+  const from = s.c0 + (STATION_STRAIGHT - PLATFORM_LENGTH) / 2;
+  const to = from + PLATFORM_LENGTH;
+  const path: Pose[] = [];
+  for (let x = from; x <= to + 1e-6; x += 5) path.push({ ...centreAt(plan.pieces, x), y: 0 });
+  return {
+    station: { name: s.name, from, to, height: 0, path, stops: { down: down(to - STOP_SHORT, 1), up: up(from + STOP_SHORT, -1) } },
+    village: planVillage(rng, { ...centreAt(plan.pieces, (from + to) / 2), y: 0 }),
+  };
+}
+
+/**
+ * A double junction's signals and box, off any line: `facing` is the line
+ * its facing points are on and `trailing` the other, trains on the first
+ * running `way` along the line's chainage.
+ */
+function junctionLayout(
+  track: Track,
+  j: {
+    name: string;
+    prefix: string;
+    toe: number;
+    way: 1 | -1;
+    right: boolean;
+    facing: LaidLine['at'];
+    trailing: LaidLine['at'];
+    centre: (c: number) => Pose;
+    /** The curve trains come off the branch by, up to the trailing points. */
+    curve: SegmentId;
+    /** A place so far out along the branch's line from its end at the junction, facing in. */
+    line: (d: number) => TrackPosition;
+  },
+): DoubleJunction {
+  /** A spot on plain line near chainage c, clear of any points. */
+  const plain = (line: LaidLine['at'], c: number, facing: Direction) => {
+    for (const d of [0, 20, -20, 40, -40, 60, -60, 80, -80, 100, -100, 130, -130, 160, -160]) {
+      try {
+        return line(c + d, facing);
+      } catch {
+        // Points there: try a little further.
+      }
+    }
+    throw new Error(`${j.name}: no plain line near ${c.toFixed(0)}`);
+  };
+  const o = JUNCTION_SIGNAL_OFFSETS;
+  const { toe, way } = j;
+  const back = (-way) as Direction;
+  const curveLength = track.segment(j.curve).length + JUNCTION_TURNOUT.length;
+  const mid = j.centre(toe + way * 40);
+  // Beside the line across from where the branch leaves, which is on the box's left as it stands.
+  const heading = mid.heading + ((way === 1) === !j.right ? 0 : Math.PI);
+  const side = rightOf(heading);
+  return {
+    ...(j.right ? { right: true as const } : {}),
+    via: CROSS_COUNTRY,
+    // Off the main its Up trains turn off, and its Down come on; off the branch, the other way about.
+    names: {
+      ...(j.right ? { downMain: 'Up main', upMain: 'Down main', branchDown: 'Up line', branchUp: 'Down line' } : { downMain: 'Branch Up', upMain: 'Branch Down', branchDown: 'Down line', branchUp: 'Up line' }),
+      branch: 'cross-country line',
+    },
+    points: { facing: `${j.prefix}P1`, trailing: `${j.prefix}P2` },
+    sites: {
+      downDistant: plain(j.facing, toe + way * o.downDistant, way),
+      downHome: plain(j.facing, toe + way * o.downHome, way),
+      upHome: plain(j.trailing, toe + way * o.upHome, back),
+      upDistant: plain(j.trailing, toe + way * o.upDistant, back),
+      branchHome: { seg: j.curve, s: BRANCH_HOME - JUNCTION_TURNOUT.length, dir: -1 },
+      branchDistant: j.line(BRANCH_DISTANT - curveLength),
+    },
+    box: { x: mid.x + side.x * (HALF + 7), z: mid.z + side.z * (HALF + 7), heading },
   };
 }
