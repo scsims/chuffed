@@ -35,9 +35,10 @@ export type Work =
    * At a terminus, the engine runs round its coaches to take them back
    * (`RunRound`): off by the release crossover at the buffers' end, and back
    * on at the throat's. Each is named by its points on the arrival road and
-   * on the departure road.
+   * on the departure road. If it goes on from there by another way than it
+   * came, `route` is its description for the signalmen from then on.
    */
-  | { type: 'run-round'; crossovers: Record<'throat' | 'release', { arrival: PointsId; departure: PointsId }> }
+  | { type: 'run-round'; crossovers: Record<'throat' | 'release', { arrival: PointsId; departure: PointsId }>; route?: string }
   /**
    * At a mineral works's exchange sidings, a trip swaps its wagons: stood on
    * the loop's Road 1, the engine comes off, runs forward on to the works

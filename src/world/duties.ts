@@ -10,7 +10,9 @@ import { roadOf } from './places';
  * wagons at every yard on the way; a goods made up in the marshalling yard,
  * and its pilot, sorting a through goods; and two mineral trips, out to a works
  * with the branch's train staff to swap wagons; and two long turns, over the
- * hills to the branch's far town and back with the same coaches. Then the night turns: the yard pilot
+ * hills to the branch's far town and back with the same coaches, and one the
+ * length of the region, from there on across the country to the main line's
+ * other end. Then the night turns: the yard pilot
  * again, and the goods that run from the evening to the small hours. Each
  * can be taken with the engine ready in steam, or found cold to be
  * prepared first.
@@ -46,6 +48,11 @@ const TRAIN_TURNS: Array<[string, number]> = [
  */
 const LONG_TURNS = [9.5 * 3600, 17.5 * 3600];
 const RUN_ROUND_TIME = 25 * 60;
+/** The turn the length of the region goes on from the far town after this, and within this long of getting there, s. */
+const REGION_AFTER = 9 * 3600;
+const REGION_WAIT = 75 * 60;
+/** Another train away from the other platform meanwhile leaves this long after it's gone, s, to run round if it wasn't done before it came in. */
+const REGION_AFTER_OTHER = 14 * 60;
 
 /** Night, for the goods turns: dark from start to finish, or nearly. */
 const NIGHT = { from: 20 * 3600, to: 5 * 3600 };
@@ -258,6 +265,37 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
       rearFrom: { [end.place]: coaches.at(-1)! },
     };
   };
+  /**
+   * The length of the region: out to the branch's far town, and the engine
+   * having run round, on from there with the same coaches as a train across
+   * the country, to the main by the last town and the last station on it.
+   */
+  const throughRegion = (out: TimetabledTrain, on: TimetabledTrain, meanwhile: TimetabledTrain | undefined): Duty => {
+    const base = outAndHome(out, on);
+    const x = network.crossCountry!;
+    const end = out.calls.at(-1)!;
+    const last = on.calls.at(-1)!;
+    const engine = out.formation.find((c) => c.spec.traction)!;
+    const at = (id: string) => network.places.find((p) => p.id === id)!.chainage;
+    const join = on.calls.find((c) => c.name === x.junctions.main)!;
+    const off = on.calls.find((c) => c.name === x.junctions.branch)!;
+    const km = Math.round((2 * at(end.place) - at(out.calls[0]!.place) - at(off.place) + x.length + at(last.place) - at(join.place)) / 1000);
+    const summit = network.terrain.dales[network.branches.findIndex((b) => b.name === network.places.find((p) => p.id === end.place)!.branch)]?.dale.plan.name;
+    const name = `${out.name} and ${last.name}`;
+    const tender = out.formation.some((c) => c.label.startsWith('LMS tender'));
+    return {
+      ...base,
+      id: out.id.replace(/^DB/, 'RX'),
+      title: name,
+      summary:
+        `${engine.label} (${engine.spec.name}), in the platform at ${out.calls[0]!.name}. The length of the region, ${km} km: out over the hills${summit ? ` by ${summit} summit` : ''} to ${end.name}, and on across the country to the far end of the main line. ` +
+        `Due at ${end.name} at ${railwayTime(end.arrive!)}. Uncouple there and draw forward past the release crossover, stopping at the water column: there's time to fill her. Set it to cross over (key 2), run back along the other platform and out beyond the throat crossover, set that (key 1), and come forward on to your coaches. ` +
+        (meanwhile ? `The ${railwayTime(meanwhile.calls[0]!.depart!)} goes from the other platform meanwhile: be round before it comes in, about ${railwayTime(meanwhile.enters.time)}, or wait till it's gone, and set the throat crossover over again for the road out. ` : '') +
+        `Away at ${railwayTime(on.calls[0]!.depart!)} ${tender ? 'tender' : 'bunker'} first, off the branch at ${x.junctions.branch}, calling at ${x.stations.map((s) => s.name).join(' and ')}, on to the main at ${x.junctions.main}, and due at ${last.name} at ${railwayTime(last.arrive!)}.`,
+      train: { ...base.train!, name, calls: base.train!.calls.map((c) => ({ ...c, work: c.work.map((w) => (w.type === 'run-round' ? { ...w, route: x.description } : w)) })) },
+    };
+  };
+  const engineOf = (t: TimetabledTrain) => t.formation.find((c) => c.spec.traction)!.label;
   const tank = (t: TimetabledTrain) => !t.formation.some((c) => c.label.startsWith('LMS tender'));
   const longTurns = LONG_TURNS.flatMap((after) => {
     const ways = day.flatMap((out) => {
@@ -276,6 +314,23 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     const first = ways.slice(0, 4).find((w) => tank(w.out)) ?? ways[0];
     return first ? [outAndHome(first.out, first.back)] : [];
   });
+  const regionWays = day.flatMap((on) => {
+    if (!network.crossCountry || on.route !== network.crossCountry.description || !on.enters.place || on.calls[0]!.depart! < REGION_AFTER) return [];
+    const [here, away] = [on.calls[0]!.place, on.calls[0]!.depart!];
+    return day.flatMap((out) => {
+      const arrive = out.calls.at(-1)!.arrive!;
+      if (!out.id.startsWith('DB') || out.calls.at(-1)!.place !== here || arrive + RUN_ROUND_TIME > away || arrive + REGION_WAIT < away) return [];
+      // (What this engine would have gone home with doesn't run.)
+      const others = day.filter((t) => t !== on && t !== out && engineOf(t) !== engineOf(out));
+      // Nothing else in meanwhile: the coaches stand where it would. One may go from the other platform, with time to run round.
+      if (others.some((t) => t.calls.at(-1)!.place === here && t.calls.at(-1)!.arrive! > arrive && t.calls.at(-1)!.arrive! <= away)) return [];
+      const leaving = others.filter((t) => t.calls[0]!.place === here && t.calls[0]!.depart! > arrive && t.calls[0]!.depart! <= away);
+      if (leaving.length > 1 || leaving.some((t) => t.calls[0]!.depart! + REGION_AFTER_OTHER > away)) return [];
+      return [{ out, on, meanwhile: leaving[0] }];
+    });
+  });
+  const region = regionWays.find((w) => tank(w.out)) ?? regionWays[0];
+  if (region) longTurns.push(throughRegion(region.out, region.on, region.meanwhile));
   // The first trip after six in the morning, and the first after one in the afternoon, to another works if there's one.
   const trips = day.filter((t) => t.kind === 'mineral');
   const morning = trips.find((t) => t.calls[0]!.depart! >= 6 * 3600);

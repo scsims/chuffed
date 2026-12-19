@@ -101,7 +101,14 @@ export class RunRound {
       }
       case 'done':
         this.hands.stand();
+        // Straight for anything going from the other platform meanwhile.
+        setCrossover(this.railway, throat, 'normal');
     }
+  }
+
+  /** Time to go: the throat crossover over again for the road home. False while there's something on it. */
+  setOut(): boolean {
+    return setCrossover(this.railway, this.work.crossovers.throat, 'reverse');
   }
 
   private finish(): void {

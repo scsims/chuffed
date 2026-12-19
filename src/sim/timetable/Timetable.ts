@@ -325,8 +325,10 @@ export class Timetable {
     const i = old.options.stops.indexOf(old.nextStop!);
     const entry = r.record.find((e) => e.call.at === old.nextStop!.at)!;
     if (entry.call.depart !== undefined && now < entry.call.depart) return;
+    if (x instanceof RunRound && !x.setOut()) return;
     const train = x.train;
     r.vehicles.splice(0, r.vehicles.length, ...train);
+    if (x instanceof RunRound && x.work.route !== undefined) r.train = { ...r.train, route: x.work.route };
     if (x instanceof Exchange) {
       const van = train.at(-1)!;
       van.handBrakeOn = false;

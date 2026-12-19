@@ -71,6 +71,13 @@ export class DutyRun {
     return this.finishedAt !== null;
   }
 
+  /** The train's description for the signalmen: its own, or once it's away from where it ran round to go on another way, that one's. */
+  get route(): string | undefined {
+    let route = this.duty.train?.route;
+    for (const c of this.calls) for (const w of c.call.work) if (w.type === 'run-round' && w.route !== undefined && c.departed !== undefined) route = w.route;
+    return route;
+  }
+
   /** Jobs still to do, in order. */
   get openTasks(): DutyTask[] {
     return this.duty.tasks.filter((_, i) => !this.done[i]);

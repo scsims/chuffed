@@ -1144,10 +1144,16 @@ joined by main lines and branches, with country between.
     crossovers are on the number keys there (1 the throat, 2 the release).
     The station's men put them straight for any other train.
   - The computer can work it too (`RunRound`), as the tests do.
-  - Still to come in 15d: a turn the length of the region, from the far town
-    to the main line's other end. Now 15a's line across the country is
-    there, it could go from the city out to the far town, run round, and on
-    over it: at the city terminus there's no way for an engine round its train.
+- *15d, second part:* a turn the length of the region, some 44 km and two
+  hours, which finishes step 15.
+  - It goes from the city over the hills to the far town, runs round there,
+    and goes on with the same coaches over the line across the country to the
+    main line's last station. It takes the place of a branch train and the
+    cross-country train after it, and is offered on 76 of 82 seeds looked at.
+  - After the run-round it goes by the cross-country trains' description, so
+    the signalmen send it the right way at each junction.
+  - Another train may go from the far town's other platform meanwhile. The
+    throat crossover's put straight for it, and set again to leave.
 - **Tests:** every town can be reached from every other; a long turn can be
   run end to end; the frame rate holds on the longest view.
 

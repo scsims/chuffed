@@ -875,7 +875,7 @@ function describeTrain(v: Vehicle): string | undefined {
   // A mineral trip runs under its works's description, there and back, whatever it's coupled to.
   if (duty.train.kind === 'mineral') return duty.train.route;
   // Made up when the train's last vehicle is on behind the engine.
-  return describeRunning(duty.train.route, set.some((x) => x.label === duty.train!.formation[0]!.label));
+  return describeRunning(dutyRun.route, set.some((x) => x.label === duty.train!.formation[0]!.label));
 }
 function nearestYard(): Yard {
   const p = railway.bodyPose(loco);
