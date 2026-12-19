@@ -1341,6 +1341,18 @@ rail and canal, and what the town makes should go out.
 - The private works on the yards' sidings (mills, foundries, gasworks and
   breweries) get their wagons from the yard's pilot or the goods's own
   engine, not only on the player's turns.
+- *Done:*
+  - The yard's pilot puts a works's wagons straight into its siding off a
+    goods, and the rest of the cut on a road. With another goods due inside
+    a quarter of an hour they all go on a road, and he fetches the works's
+    off it when the yard's quiet, whatever stands in front of them.
+  - The works empties them by hand, two at a time, in the day shift (a gas
+    works never stops), and loads the vans, flats and some of a foundry's
+    opens to go away (`driving/PrivateSiding.ts`). The pilot draws the ready
+    ones out and puts them on a road.
+  - Nothing calls at these yards to take wagons away yet: those that have
+    been out an hour go once nobody's looking, as from a full yard. That's
+    for step 19, when a wagon goes on being the same wagon.
 
 ## Step 19 (T): Cargoes joined end to end
 

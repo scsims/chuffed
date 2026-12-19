@@ -68,6 +68,8 @@ export interface TimetableOptions {
   works?: WorksPilot[];
   /** The engines on the large works's own railways. */
   internal?: Array<{ update(dt: number): void }>;
+  /** The player's own train, if it's a timetabled one: the pilots keep the yards it calls at clear for it. */
+  player?: TimetabledTrain;
 }
 
 /** Trains appear and vanish only this far from the observer, m: beyond the smog. Further, where the observer can see further. */
@@ -107,6 +109,7 @@ export class Timetable {
   ) {
     this.waiting = options.trains.filter((t) => t.crew !== 'player').sort((a, b) => a.enters.time - b.enters.time);
     this.giveUpAfter = options.giveUpAfter ?? 20 * 60;
+    for (const [headshunt, p] of options.pilots ?? []) p.freeFor = (seconds) => this.yardFree(headshunt, seconds);
   }
 
   /** The trains on the railway now, for anything that wants their names and vehicles. */
@@ -168,7 +171,10 @@ export class Timetable {
       const refuge = call?.work.find((w) => w.type === 'refuge');
       if (refuge?.type === 'refuge' && call!.arrive !== undefined && now >= call!.arrive - PILOT_OUT_AHEAD) this.options.pilots.get(refuge.headshunt)?.sendOut();
     }
-    for (const p of this.options.pilots?.values() ?? []) p.update(dt);
+    for (const p of this.options.pilots?.values() ?? []) {
+      p.update(dt);
+      p.siding?.update(dt, now, (v) => unseen(this.railway.bodyPose(v)));
+    }
     for (const w of this.options.works ?? []) w.update(dt);
     for (const p of this.options.internal ?? []) p.update(dt);
     // Between trips, the works ready what the last left for the next.
@@ -188,7 +194,11 @@ export class Timetable {
         r.driver.passTime(dt);
         if (r.putOff.done) {
           // Gone from the train: they're the yard's now.
-          for (const v of r.putOff.left) r.vehicles.splice(r.vehicles.indexOf(v), 1);
+          const { left, pilot } = r.putOff;
+          for (const v of left) r.vehicles.splice(r.vehicles.indexOf(v), 1);
+          // Some of them for the works on the yard's siding.
+          const forWorks = new Set(r.train.formation.filter((c) => c.siding).map((c) => c.label));
+          pilot?.siding?.send(left.filter((v) => forWorks.has(v.label)));
           r.putOff = undefined;
         }
       } else if (r.exchange) {
@@ -366,6 +376,21 @@ export class Timetable {
     if (refuge?.type !== 'refuge') return;
     const due = call!.arrive ?? call!.pass ?? call!.depart;
     if (due === undefined || now >= due - PILOT_OUT_AHEAD) pilots.get(refuge.headshunt)?.sendOut();
+  }
+
+  /** Whether nobody's booked to use a yard's headshunt for so long, s, nor late for it. */
+  private yardFree(headshunt: number, seconds: number): boolean {
+    const uses = (c: Call) => c.work.some((w) => (w.type === 'refuge' && w.headshunt === headshunt) || (w.type === 'detach' && w.yard?.headshunt === headshunt));
+    const soon = (c: Call) => (c.arrive ?? c.depart ?? c.pass ?? Infinity) < this.now + seconds;
+    // (Not one whose run ends there, its wagons put off.)
+    const over = (r: RunningTrain, e: RunningTrain['record'][number]) => e.departed !== undefined || (e.arrived !== undefined && e.call.depart === undefined && !r.putOff && !r.refuge);
+    if (this.running.some((r) => !r.ended && r.record.some((e) => !over(r, e) && uses(e.call) && soon(e.call)))) return false;
+    for (const t of this.waiting) {
+      if (t.enters.time > this.now + seconds) break;
+      if (t.calls.some((c) => uses(c) && soon(c))) return false;
+    }
+    // (The player's may be a good while late, and take their time.)
+    return !this.options.player?.calls.some((c) => uses(c) && soon(c) && (c.depart ?? c.arrive ?? 0) > this.now - 45 * 60);
   }
 
   /** Where it's made up in a yard: the work there, if so. */

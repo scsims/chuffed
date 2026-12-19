@@ -37,6 +37,7 @@ export * from './driving/WorksPilot';
 export * from './driving/InternalPilot';
 export * from './driving/InternalShift';
 export * from './driving/YardPilot';
+export * from './driving/PrivateSiding';
 export * from './driving/shunting';
 export * from './driving/lookahead';
 export * from './driving/Lookout';

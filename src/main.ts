@@ -46,6 +46,7 @@ import {
   RAIL_CONDITIONS,
   MineralSidings,
   InternalPilot,
+  PrivateSiding,
   internalPoints,
   InternalShift,
   WorksPilot,
@@ -763,6 +764,14 @@ for (const y of yards) {
   pilots.delete(y.layout.headshunt);
 }
 for (const p of pilots.values()) standing.push(p.engine);
+// The works on the town yards' sidings: what's there already, and what the player's own train brings.
+for (const y of network.yards) {
+  const pilot = pilots.get(y.layout.headshunt);
+  if (!pilot || !y.works || !y.layout.works) continue;
+  pilot.siding = new PrivateSiding(railway, y.layout.works.siding, y.works.kind);
+  const brought = new Set(duty.train?.formation.filter((c) => c.siding === `${y.works!.name} siding`).map((c) => c.label));
+  pilot.siding.send([...pilot.siding.standing(), ...railway.vehicles.filter((v) => brought.has(v.label))]);
+}
 
 /** Each works's exchange sidings, with the wagons waiting for the day's first trip. */
 const sidings = network.minerals.map((m) => new MineralSidings(railway, mineralSidingsSpec(network, m, day, gameClock.time - 5 * 60)));
@@ -812,6 +821,7 @@ const traffic = new Timetable(railway, {
   sidings,
   works: worksEngines,
   internal: internalPilots,
+  ...(duty.train ? { player: duty.train } : {}),
   // The player's engine's other trains in its diagram are left out: she's the player's for the day.
   trains: trainsFrom(day, gameClock.time - 5 * 60).filter((t) => t.id !== duty.train?.id && !duty.replaces?.includes(t.id) && !t.formation.some((c) => c.label === duty.engine)),
 });
