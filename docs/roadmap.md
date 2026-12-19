@@ -1067,6 +1067,21 @@ joined by main lines and branches, with country between.
 - *Split:* **15a.** several towns and the routes between them; **15b.**
   upland country and its scenery; **15c.** the fog by surroundings and the
   distant terrain; **15d.** long turns.
+- *15a, first part:* the branch became a secondary line of its own.
+  - It runs some ten kilometres out to the north, where it was three or
+    four, clear of the main line, its hills and the river.
+  - Half way there's a village along a lane from its station: cottages, a
+    church and a chapel, one shop or more, and at least two pubs. At the
+    end there's a fourth town (market, mill or steel), or the fishing
+    port on the seeds that have one.
+  - It has farmland of its own either side. The fields' ground is built a
+    tile at a time as the camera nears it, not at the start.
+  - The hourly trains call at the village. Trains up leave the far end
+    earlier by the longer run, so they join the main in the same paths as
+    before.
+  - The map shows the branch on a strip under the main line.
+  - Still to come in 15a: routes between towns that don't go by the main
+    line, and goods for the branch.
 - **Tests:** every town can be reached from every other; a long turn can be
   run end to end; the frame rate holds on the longest view.
 

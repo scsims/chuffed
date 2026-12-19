@@ -178,8 +178,9 @@ describe('city generator', () => {
 
   it.each([1930, 42, 7])("lays each town's centre out before its main station, with a square and the town hall on it (seed %i)", (seed) => {
     const network = generateNetwork(seed);
+    const towns = [...network.towns, ...network.branches.map((b) => b.town)];
     townOptions(network, seed, [...sampleTrack(network.track), ...network.reserved]).forEach((o, k) => {
-      const name = network.towns[k]!.name;
+      const name = towns[k]!.name;
       const station = o.station!;
       expect(station, name).toBeDefined();
       const plan = planTown(o);
@@ -189,7 +190,8 @@ describe('city generator', () => {
       expect(from(plan.centre), name).toBeLessThan(260);
       const out = (p: Vec2) => (p.x - station.x) * Math.cos(station.angle) + (p.z - station.z) * Math.sin(station.angle);
       expect(out(plan.centre), name).toBeGreaterThan(100);
-      // One town hall, and a square between it and the station.
+      // One town hall, and a square between it and the station. (A fishing port's too small for them: it has the sea there.)
+      if (name === network.harbour?.name) return;
       const of = (what: string) => plan.frames.filter((f) => plan.special.get(f.id) === what);
       const [hall, ...more] = of('townHall');
       expect(more, name).toEqual([]);
@@ -230,7 +232,8 @@ describe('city generator', () => {
     const network = generateNetwork(seed);
     const options = townOptions(network, seed, [...sampleTrack(network.track), ...network.reserved]);
     expect(options.some((o) => (o.suburbs ?? []).length > 0)).toBe(true);
-    for (const o of options) {
+    // (The towns on the main line: the one at a branch's end is too small for a tip and a colliery out at its edge.)
+    for (const o of options.slice(0, network.towns.length)) {
       const plan = planTown(o);
       const b = plan.bounds;
       for (const s of o.suburbs ?? []) expect(plan.districts.some((d) => d.kind === 'villas' && Math.hypot(d.x - s.x, d.z - s.z) < 420)).toBe(true);

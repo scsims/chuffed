@@ -18,7 +18,7 @@ describe('the day timetable', () => {
       for (const c of t.calls) expect(c.at).toBeDefined();
     }
     // The stopping trains call at every station; the expresses only at a through town's large one, if there is one.
-    const stations = n.places.filter((p) => p.kind === 'station').length;
+    const stations = n.places.filter((p) => p.kind === 'station' && !p.branch).length;
     for (const t of day.filter((x) => x.kind === 'stopping' && !x.route)) expect(t.calls.filter((c) => c.arrive !== undefined && c.place !== n.places[0]!.id).length).toBe(stations);
     const large = n.stations.filter((s) => s.large).map((s) => s.name);
     expect(large.length).toBe(n.towns.some((t) => t.kind === 'through') ? 1 : 0);
@@ -26,7 +26,8 @@ describe('the day timetable', () => {
       expect(t.calls.filter((c) => c.pass !== undefined).length).toBe(stations - large.length);
       expect(t.calls.filter((c) => c.arrive !== undefined && c.place !== n.places[0]!.id).map((c) => c.name)).toEqual(large);
     }
-    // Branch trains: hourly each way, between the two termini by the junction.
+    // Branch trains: hourly each way, between the two termini by the junction, calling at the village on the way.
+    const village = n.places.find((p) => p.kind === 'station' && p.branch)!;
     const branch = day.filter((t) => t.route === 'branch');
     const ends = n.places.filter((p) => p.kind === 'terminus').map((p) => p.id);
     expect(branch.length).toBe(2 * 16);
@@ -35,6 +36,7 @@ describe('the day timetable', () => {
       expect(ends).toContain(t.calls.at(-1)!.place);
       expect(t.calls[0]!.place).not.toBe(t.calls.at(-1)!.place);
       expect(t.calls.filter((c) => c.pass !== undefined).map((c) => c.name)).toEqual([n.junctions[0]!.name]);
+      expect(t.calls.some((c) => c.place === village.id && c.arrive !== undefined && c.depart !== undefined)).toBe(true);
     }
   });
 

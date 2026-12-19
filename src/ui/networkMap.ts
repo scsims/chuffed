@@ -1,12 +1,13 @@
 import { workPoints, workSignal, type Aspect, type PointsId, type Railway, type SegmentId, type SignalBox, type SignalSpec, type SmallYard, type Vehicle } from '../sim';
-import { blockSections, lineSignals, occupied, placeVehicle, type BlockSection, type LineSignal, type Network } from '../world';
+import { blockSections, LineFrame, lineSignals, occupied, placeVehicle, type BlockSection, type LineSignal, type Network } from '../world';
 
 /**
  * The line drawn as a signal box diagram: the Down line above the Up,
  * straightened out by chainage from the terminus at the west end. Each
  * block section lit red while a train is in it; the signals in their
  * places with their lamps showing the aspect; stations, yards, docks and
- * tunnels marked; and every train where it is, yours picked out.
+ * tunnels marked; and every train where it is, yours picked out. The
+ * branch runs off its junction to a strip of its own underneath.
  *
  * Below it, the yard nearest your engine drawn from its real track, the
  * sideways spacing opened out so the roads read: each set of points showing
@@ -70,6 +71,7 @@ export class NetworkMap {
   private readonly signals: LineSignal[];
   private readonly sections: BlockSection[];
   private readonly yards: YardPlan[];
+  private readonly branchFrames: LineFrame[];
   private visible = false;
   private targets: Target[] = [];
   private hovered: Target | null = null;
@@ -89,6 +91,7 @@ export class NetworkMap {
     this.signals = lineSignals(network.terrain.line, railway, boxes);
     this.sections = blockSections(this.signals, network.length);
     this.yards = planYards(railway, yards);
+    this.branchFrames = network.branches.map((b) => new LineFrame(b.centreline));
     this.element.addEventListener('pointermove', (e) => this.hover(e));
     this.element.addEventListener('pointerleave', () => this.setHover(null));
     this.element.addEventListener('click', (e) => this.click(e));
@@ -312,6 +315,7 @@ export class NetworkMap {
       }
     }
 
+    this.drawBranches(ctx, you, names, X, Y.down, w);
     this.drawYard(ctx, you, w, h);
 
     // Ring whatever the pointer is over.
@@ -326,6 +330,52 @@ export class NetworkMap {
     }
   }
 
+  /** Each branch, drawn off its junction to a strip of its own below the main: its stations, and the trains on it. */
+  private drawBranches(ctx: CanvasRenderingContext2D, you: Vehicle, names: Map<Vehicle, string>, X: (c: number) => number, main: number, w: number): void {
+    const { network, railway } = this;
+    network.branches.forEach((b, i) => {
+      const junction = network.junctions[i]!;
+      const y = 178;
+      const x0 = X(junction.chainage);
+      const left = x0 + 60;
+      const right = w - 110;
+      const length = b.centreline.at(-1)!.chainage;
+      const along = (c: number) => left + ((right - left) * c) / length;
+      ctx.strokeStyle = COLOURS.rail;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x0, main);
+      ctx.lineTo(left, y);
+      ctx.lineTo(right, y);
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      for (const s of [...b.stations, b.terminus]) {
+        ctx.fillStyle = COLOURS.platform;
+        ctx.fillRect(along(s.from), y - 9, Math.max(6, along(s.to) - along(s.from)), 4);
+        ctx.fillStyle = COLOURS.text;
+        ctx.fillText(s.name, along((s.from + s.to) / 2), y + 15);
+      }
+      const frame = this.branchFrames[i]!;
+      const seen = new Set<Vehicle>();
+      for (const v of railway.vehicles) {
+        if (seen.has(v)) continue;
+        const set = railway.coupledSet(v);
+        for (const u of set) seen.add(u);
+        const p = railway.bodyPose(v);
+        const at = frame.locate(p.x, p.z);
+        if (!at || Math.abs(at.t) > 4 || at.c < 1) continue;
+        const mine = set.includes(you);
+        ctx.fillStyle = mine ? COLOURS.you : names.has(v) ? COLOURS.train : COLOURS.wagons;
+        ctx.fillRect(along(at.c) - 3, y - 4, 7, 8);
+        if (mine || names.has(v)) {
+          ctx.fillStyle = mine ? COLOURS.you : COLOURS.text;
+          ctx.fillText(mine ? 'You' : names.get(v)!, along(at.c), y - 17);
+        }
+      }
+      ctx.textAlign = 'left';
+    });
+  }
+
   /** The yard nearest your engine, from its real track. */
   private drawYard(ctx: CanvasRenderingContext2D, you: Vehicle, w: number, h: number): void {
     if (this.yards.length === 0) return;
@@ -335,7 +385,7 @@ export class NetworkMap {
       Math.hypot(b.yard.frame.x - at.x, b.yard.frame.z - at.z) < Math.hypot(a.yard.frame.x - at.x, a.yard.frame.z - at.z) ? b : a,
     );
     const { yard } = plan;
-    const top = 178;
+    const top = 224;
     const bottom = h - 14;
     const left = 70;
     const right = w - 30;

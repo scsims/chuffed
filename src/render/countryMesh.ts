@@ -1,11 +1,13 @@
 import * as THREE from 'three/webgpu';
 import { COUNTRY_TILE, type CountryTile, type Countryside, type Farm, type Plant } from '../world';
+import { createFieldTile } from './terrainMesh';
 import { instances, treeKit } from './vegetationMesh';
 
 /**
  * The country's furniture, drawn round the camera a tile at a time as it
  * moves (as the towns are): dry-stone walls and hedges round the fields,
- * the woods and hedgerow trees, and the farms, stone-built under slate.
+ * the woods and hedgerow trees, and the farms, stone-built under slate;
+ * and along the branches, the fields' own ground.
  */
 
 /** A dry-stone wall's section: wide at the foot, battered to the cope, m. */
@@ -175,7 +177,7 @@ function farms(tile: CountryTile, side: Countryside, kit: Kit): THREE.Mesh[] {
 function buildTile(tile: CountryTile, side: Countryside, kit: Kit): THREE.Group {
   const g = new THREE.Group();
   g.name = `country:${tile.tx},${tile.tz}`;
-  const parts = [walls(tile, side, kit), hedges(tile, side, kit), ...trees(tile, kit), ...farms(tile, side, kit)].filter((o): o is THREE.Mesh => !!o);
+  const parts = [createFieldTile(side, tile.tx, tile.tz), walls(tile, side, kit), hedges(tile, side, kit), ...trees(tile, kit), ...farms(tile, side, kit)].filter((o): o is THREE.Mesh => !!o);
   if (parts.length) g.add(...parts);
   g.traverse((o) => {
     o.matrixAutoUpdate = false;

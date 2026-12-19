@@ -28,7 +28,8 @@ describe('places on the network', () => {
       for (const line of ['Down', 'Up'] as const) {
         const at = roadOf(p, `${line} platform`).at;
         // The branch terminus's Platform 1 takes arrivals off the branch Down, Platform 2 sends them off up the branch.
-        expect(n.track.segment(at.seg).name).toBe(p.branch ? `Platform ${line === 'Down' ? 1 : 2}` : `${line} main`);
+        // (The stations on its way have theirs on the branch's own lines.)
+        expect(n.track.segment(at.seg).name).toBe(!p.branch ? `${line} main` : p.kind === 'terminus' ? `Platform ${line === 'Down' ? 1 : 2}` : `Branch ${line}`);
       }
     }
     // A goods calls at a yard on the main, alongside it.

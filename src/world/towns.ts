@@ -1,14 +1,9 @@
 import { generateCity, mergeCities, type City, type CityOptions, type Vec2 } from './city';
 import type { Network } from './network';
+import { branchTownBounds, branchTownCentre, townBounds } from './townBounds';
 
-/** How far a town's streets reach beyond its first and last features along the line, m. */
-const TOWN_REACH = 400;
-/** And either side of the line, m. */
-const TOWN_BREADTH = 1000;
 /** A station further than this from the main one serves a suburb, m. */
 const SUBURB_OUT = 1500;
-/** How far the first town reaches back behind its terminus, m: the city's centre stands before it. */
-const BEHIND_TERMINUS = 1100;
 
 /**
  * A town's main station, its front and the way it faces the street: the
@@ -61,19 +56,9 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
     .filter((s) => s.name === 'Branch Down' || s.name === 'Branch Up')
     .flatMap((s) => Array.from({ length: Math.ceil(s.length / 5) + 1 }, (_, i) => network.track.poseAt({ seg: s.id, s: Math.min(s.length, i * 5), dir: 1 })))
     .map((p) => ({ x: p.x, z: p.z }));
-  return network.towns.map((t, k) => {
-    // The first town reaches back past the terminus, so it stands in the streets, its centre before it.
-    const from = k === 0 ? -BEHIND_TERMINUS : t.c0 - TOWN_REACH;
-    const to = k === network.towns.length - 1 ? t.c1 - 100 : t.c1 + TOWN_REACH;
-    const line = network.centreline.filter((p) => p.chainage >= Math.max(0, from) && p.chainage <= to);
-    const xs = line.map((p) => p.x);
-    const zs = line.map((p) => p.z);
-    const bounds = {
-      minX: Math.min(...xs) + Math.min(0, from),
-      maxX: Math.max(...xs),
-      minZ: Math.min(...zs) - TOWN_BREADTH,
-      maxZ: Math.max(...zs) + TOWN_BREADTH,
-    };
+  const onLine = townBounds(network);
+  const onMain = network.towns.map((t, k): CityOptions => {
+    const bounds = onLine[k]!;
     const main = mainStation(network, k);
     const inside = (p: Vec2) => p.x > bounds.minX - 60 && p.x < bounds.maxX + 60 && p.z > bounds.minZ - 60 && p.z < bounds.maxZ + 60;
     return {
@@ -92,6 +77,23 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
         .filter((f): f is Vec2 & { angle: number } => f !== undefined && (!main || Math.hypot(f.x - main.x, f.z - main.z) > SUBURB_OUT)),
     };
   });
+  // And the town at the end of each branch, about its terminus.
+  const atEnds = network.branches.map((b, i): CityOptions => {
+    const mid = branchTownCentre(b);
+    const bounds = branchTownBounds(b);
+    const inside = (p: Vec2) => p.x > bounds.minX - 60 && p.x < bounds.maxX + 60 && p.z > bounds.minZ - 60 && p.z < bounds.maxZ + 60;
+    const office = network.buildings.filter((x) => x.kind === 'station').reduce((a, x) => (Math.hypot(x.x - mid.x, x.z - mid.z) < Math.hypot(a.x - mid.x, a.z - mid.z) ? x : a));
+    return {
+      seed: (seed ^ Math.imul(101 + i, 0x9e3779b1)) >>> 0,
+      rail: rail.filter(inside),
+      line: b.centreline,
+      bounds,
+      open: [...open.filter(inside), ...seaWithin(network, bounds)],
+      station: { x: office.x, z: office.z, angle: mid.heading - Math.PI / 2 },
+      kind: b.town.kind,
+    };
+  });
+  return [...onMain, ...atEnds];
 }
 
 /** The sea within a town's bounds, every 12 m, if it reaches them. */

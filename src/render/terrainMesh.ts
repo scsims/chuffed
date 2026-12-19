@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { CUTTING_HALF_WIDTH, CUTTING_SLOPE, FIELD_LIFT, type Country, type Countryside, type FieldKind, type Terrain } from '../world';
+import { COUNTRY_TILE, CUTTING_HALF_WIDTH, CUTTING_SLOPE, FIELD_LIFT, type Country, type Countryside, type FieldKind, type Terrain } from '../world';
 
 /**
  * The hills: a height-field mesh over each, coloured by its slope (rough
@@ -252,6 +252,31 @@ function bore(): Array<[number, number]> {
 }
 
 /** Axes of the line's frame at a chainage: north (left), up, along. */
+const FIELD_GROUND = groundMaterial(true);
+
+/**
+ * The fields' ground in one of the country's tiles along a branch, which
+ * `createTerrain` leaves to be drawn as the tile comes near: null if there's
+ * none, or if the main line's country already draws it.
+ */
+export function createFieldTile(fields: Countryside, tx: number, tz: number): THREE.Mesh | null {
+  const { terrain } = fields;
+  if (!terrain.valleys.length) return null;
+  const n = COUNTRY_TILE / COUNTRY_STEP + 1;
+  const drawn = [...terrain.country.map((k) => terrain.countryBox(k)), ...terrain.details];
+  const at = (i: number, j: number) => ({ x: tx * COUNTRY_TILE + i * COUNTRY_STEP, z: tz * COUNTRY_TILE + j * COUNTRY_STEP });
+  const already = (k: number) => {
+    const p = at(k % n, Math.floor(k / n));
+    return drawn.some((b) => p.x >= b.minX && p.x <= b.maxX && p.z >= b.minZ && p.z <= b.maxZ);
+  };
+  const g = groundMesh(terrain, n, n, at, already, fields);
+  if (!g.getIndex()!.count) return null;
+  const mesh = new THREE.Mesh(g, FIELD_GROUND);
+  mesh.name = 'country:ground';
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
 function frameAt(terrain: Terrain, c: number): THREE.Matrix4 {
   const p = terrain.at(c);
   const left = new THREE.Vector3(Math.sin(p.heading), 0, -Math.cos(p.heading));

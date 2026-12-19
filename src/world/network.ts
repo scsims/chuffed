@@ -33,6 +33,7 @@ import {
   type WaterColumn,
 } from '../sim';
 import type { Building, City, Vec2 } from './city';
+import { branchTownBounds, townBounds } from './townBounds';
 import { DOCK, planDocks, type Docks } from './docks';
 import { planHarbour, signedDistance, type Harbour } from './harbour';
 import { deadEnd, place, placeId, roadOf, toBuffers, type Place } from './places';
@@ -60,8 +61,9 @@ import { crossingGround, planLevelCrossing, type LevelCrossing } from './levelCr
  * - the docks, low down on the south side, where a branch off the Up line
  *   fans out along the quays of a basin opening on to the river. The river
  *   keeps the railway company across the city, a little to the south;
- * - a double junction, where a branch leaves to the north for a small
- *   terminus a few kilometres out, with a loop for engines to run round.
+ * - a double junction, where a branch leaves to the north: some ten
+ *   kilometres across country of its own, by a village's station, to a town
+ *   or a fishing port with a small terminus, where engines run round.
  *
  * Between them the line climbs and falls at up to 1 in 70 to change level. Each
  * running line is laid against its traffic, so every connection's toe comes
@@ -164,6 +166,13 @@ export interface NetworkBranch {
   centreline: Array<Pose & { chainage: number }>;
   /** The terminus's two platforms, either side of its roads (from and to are metres along the branch). */
   terminus: Station;
+  /** The stations on its way, a village round each, nearest the junction first (from and to as the terminus's). */
+  stations: Station[];
+  /** The town at its end (c0 and c1 are metres along the branch). */
+  town: Town;
+  /** The open country it crosses, metres along it, and the ground in it the villages stand on. */
+  country: [number, number];
+  villages: Array<Vec2 & { r: number }>;
   /** Where a train leaving the terminus stands: its rear in Platform 2, facing the way it runs. */
   start: TrackPosition;
 }
@@ -373,6 +382,8 @@ export interface RouteSpec {
   end?: Pose;
   /** A terminus and its engine shed at the start. */
   terminus: boolean;
+  /** All on the level, with no station up on a viaduct. */
+  level?: boolean;
   /** Along the route, in order; open country between towns. */
   /** A marshalling yard is laid as a yard, larger. */
   features: Array<FeatureKind | 'marshalling' | CountrySpec>;
@@ -672,6 +683,8 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
   const down = layLine(track, sections, -HALF, 'Down main', 'backward', hooks).at;
   const up = layLine(track, sections, HALF, 'Up main', 'forward', shedHooks).at;
 
+  const crossingRiver = riverCrossing && riverCourse(centreline, riverCrossing, mulberry32((seed ^ 0x21f3) >>> 0), dockFeature.c0);
+
   // The branch and its junction's signals.
   const junctions: NetworkJunction[] = [];
   const branches: NetworkBranch[] = [];
@@ -687,7 +700,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     const lag = (legs.up!.pose.x - legs.down!.pose.x) * Math.cos(h) + (legs.up!.pose.z - legs.down!.pose.z) * Math.sin(h);
     if (lag < 0) legs.up = legs.up!.straight(-lag, { name: 'Branch Up' });
     else if (lag > 0) legs.down = legs.down!.straight(lag, { name: 'Branch Down' });
-    const branch = layBranch(track, mulberry32((seed ^ 0x2545f491) >>> 0), used, { down: legs.down!, up: legs.up! }, centreline, name);
+    const branch = layBranch(track, mulberry32((seed ^ 0x2545f491) >>> 0), used, { down: legs.down!, up: legs.up! }, centreline, plan.country, crossingRiver && [...crossingRiver.west, ...[...crossingRiver.east].reverse()], name);
     const curveLength = track.segment(upCurve).length + JUNCTION_TURNOUT.length;
     /** A spot on plain line near chainage c, clear of any points. */
     const plain = (line: typeof down, c: number, facing: Direction) => {
@@ -726,15 +739,25 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
         { name: 'Down main', at: down(t - 20, 1) },
         { name: 'Branch Up', at: layout.sites.branchHome },
       ]),
+      ...branch.branch.stations.map((st) =>
+        place(st.name, 'station', along(st.from), [
+          { name: 'Down platform', at: st.stops.down },
+          { name: 'Up platform', at: st.stops.up },
+        ], branch.branch.name),
+      ),
       place(branch.branch.name, 'terminus', along(branch.branch.terminus.from), [
         { name: 'Down platform', at: branch.branch.terminus.stops.down },
         { name: 'Up platform', at: branch.branch.terminus.stops.up },
       ], branch.branch.name),
     );
-    branchBuildings.push(branch.building);
+    branchBuildings.push(...branch.buildings);
     branchReserved.push(...branch.reserved);
     branchWater.push(branch.water);
   }
+
+  // The towns at the branches' ends: small places, each of a kind of its own.
+  const endRng = mulberry32((seed ^ 0x19d3b7) >>> 0);
+  for (const b of branches) b.town.kind = pick(endRng, ['market', 'market', 'mill', 'steel'] as const);
 
   // The mineral branches: laid after the passenger branch, so that its names are as they were.
   const minerals: NetworkMineral[] = [];
@@ -831,7 +854,6 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     siding,
     engineShed: { roads: [...t.shedRoads], x0: t.shedX[0], x1: t.shedX[1], coal: { ...t.coal } },
   };
-  const crossingRiver = riverCrossing && riverCourse(centreline, riverCrossing, mulberry32((seed ^ 0x21f3) >>> 0), dockFeature.c0);
   if (crossingRiver?.great) {
     // Homes up on the level of the viaducts, just short of the trusses, so a goods held for a ship hasn't to start
     // again with all its weight on the climb; still well short of the span. The distants the usual way out.
@@ -871,6 +893,8 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
   // On some seeds the branch's terminus is a fishing port, if the coast can lie off its far side clear of everything.
   const fishing = fishingHarbour(seed, branches[0], centreline, minerals, docks);
   if (fishing) {
+    // A small port, with nothing of the mills or the steelworks about it.
+    branches[0]!.town.kind = 'market';
     reserved.push(...fishing.reserved);
     buildings.push(...fishing.buildings);
   }
@@ -982,6 +1006,9 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>): Netw
     // The big river, opened out below an estuary.
     if (crossingRiver.great) terrain.addWater(riverReach(centreline, crossingRiver));
   }
+  // Each branch's own strip of farmland, out from the city to its town, but for the villages on it.
+  const builtUp = [...townBounds({ towns: plan.towns, centreline }), ...branches.map(branchTownBounds)];
+  for (const b of branches) terrain.addValley({ line: new LineFrame(b.centreline), c0: b.country[0], c1: b.country[1], villages: b.villages, towns: builtUp });
   terrain.addCuts(cuts);
   for (const k of knolls) terrain.addKnoll(k);
   for (const c of worksCuts) terrain.addDetail(c);
@@ -1674,6 +1701,7 @@ function planLine(rng: Rng, used: Set<string>): Plan {
  * on to the end pose at the last.
  */
 export function planRoute(rng: Rng, spec: RouteSpec): Plan {
+  const level = spec.level ?? false;
   const pieces: Piece[] = [];
   let pose: Pose = { ...spec.start, y: 0 };
   let c = 0;
@@ -1772,7 +1800,7 @@ export function planRoute(rng: Rng, spec: RouteSpec): Plan {
       return;
     }
     const kind = spec;
-    const height = kind === 'station' && chance(rng, 0.65) ? VIADUCT_HEIGHT : 0;
+    const height = kind === 'station' && !level && chance(rng, 0.65) ? VIADUCT_HEIGHT : 0;
     const linkLength = Math.max(kind === 'station' ? 200 : kind === 'junction' ? JUNCTION_LINK : 320, rampRoom(height));
     if (i > 0) {
       const from = c;
@@ -2060,13 +2088,81 @@ interface LaidLine {
   last: TrackCursor;
 }
 
+/** How far back along a branch from its terminus its town begins, m. */
+const BRANCH_TOWN = 800;
+
+/**
+ * A village by a branch station: the booking office behind the Down
+ * platform, the lane from it, and along the lane rows of cottages, a church
+ * and a chapel, a shop or a few, and two pubs at least. `at` is the middle
+ * of the platforms.
+ */
+function planVillage(rng: Rng, at: Pose): { buildings: Building[]; reserved: Vec2[]; ground: Vec2 & { r: number } } {
+  const r = rightOf(at.heading);
+  const f = { x: Math.cos(at.heading), z: Math.sin(at.heading) };
+  /** x along the line, out: away from it on the Down side. */
+  const spot = (x: number, out: number): Vec2 => ({ x: at.x + f.x * x - r.x * out, z: at.z + f.z * x - r.z * out });
+  const buildings: Building[] = [];
+  const material = pick(rng, ['stone', 'stone', 'redBrick', 'blondSandstone'] as const);
+  const add = (x: number, out: number, length: number, depth: number, along: boolean, b: Pick<Building, 'kind' | 'height' | 'storeys' | 'roof'> & Partial<Building>) =>
+    buildings.push({ ...spot(x, out), length, depth, angle: at.heading + (along ? 0 : Math.PI / 2), material, tint: rng(), ...b });
+  add(0, HALF + PLATFORM_EDGE + PLATFORM_WIDTH + 5, 22, 8, true, { kind: 'station', height: 6, storeys: 1, roof: 'hipped' });
+  // The lane runs out from the station, everything on it facing on to it, gaps between. The church is on one side, the
+  // chapel on the other.
+  const churchSide = rng() < 0.5 ? -1 : 1;
+  /** Along the lane from `out`, its front to it: where it ends. */
+  const onLane = (side: number, out: number, length: number, depth: number, b: Parameters<typeof add>[5]): number => {
+    add(side * (range(rng, 7, 9) + depth / 2), out + length / 2, length, depth, false, b);
+    return out + length;
+  };
+  /** Each pub and shop under a different name from the last. */
+  const names = { pub: Math.floor(rng() * 8), shop: Math.floor(rng() * 12) };
+  const sign = (kind: 'pub' | 'shop', side: number): Building['sign'] => ({ kind, front: side > 0 ? 1 : -1, variant: (names[kind] += 3) % (kind === 'pub' ? 8 : 12) });
+  const pub = (side: number, out: number) => onLane(side, out, 14, 9, { kind: 'pub', height: 6.5, storeys: 2, roof: 'pitched', sign: sign('pub', side) });
+  const shop = (side: number, out: number) => onLane(side, out, 8, 8, { kind: 'shop', height: 5.8, storeys: 2, roof: 'pitched', sign: sign('shop', side) });
+  const gap = () => range(rng, 5, 12);
+  /** Cottages from one point down the lane to another. */
+  const cottages = (side: number, from: number, to: number) => {
+    for (let out = from; to - out > 12; ) {
+      const length = Math.min(range(rng, 14, 24), to - out);
+      if (rng() < 0.94) onLane(side, out, length, 8, { kind: 'terrace', height: 5.2, storeys: 2, roof: 'pitched' });
+      out += length + gap();
+    }
+  };
+  // The church's side: a pub by the station, the church in its yard half way, cottages beyond; and sometimes a third pub.
+  const CHURCH = { out: 112, half: 24 };
+  cottages(churchSide, pub(churchSide, 40) + gap(), CHURCH.out - CHURCH.half);
+  add(churchSide * 30, CHURCH.out, 26, 10, true, {
+    kind: 'church',
+    height: 8,
+    storeys: 1,
+    roof: 'pitched',
+    material: 'stone',
+    // The tower to the lane.
+    tower: { offset: -churchSide * 9.5, size: 6, height: range(rng, 15, 19), spire: chance(rng, 0.5) },
+  });
+  const last = CHURCH.out + CHURCH.half;
+  cottages(churchSide, chance(rng, 0.3) ? pub(churchSide, last) + gap() : last, 195);
+  // The other: the shops together near the station, cottages, and a pub at the far end.
+  const other = -churchSide;
+  let out = 42;
+  for (let n = 1 + Math.floor(rng() * 3); n > 0; n--) out = shop(other, out) + 0.4;
+  cottages(other, out + gap(), 172);
+  pub(other, 178);
+  add(other * 38, 78, 17, 10, true, { kind: 'chapel', height: 7, storeys: 1, roof: 'pitched' });
+  const reserved: Vec2[] = [];
+  for (let x = -50; x <= 50; x += 10) for (let out = 10; out <= 200; out += 10) reserved.push(spot(x, out));
+  return { buildings, reserved, ground: { ...spot(0, 110), r: 135 } };
+}
+
 // ---- Laying a branch -----------------------------------------------------------
 
 /**
- * Plan and lay a branch from the ends of its junction's curves: a few
- * kilometres of double track out across open ground, clear of the main
- * line, to a small terminus. Its Down line is laid from the terminus back,
- * its Up from the junction out, like the main's.
+ * Plan and lay a branch from the ends of its junction's curves: some ten
+ * kilometres of double track out to the north, clear of the main line, its
+ * hills and the river, by a village with a station, to a small terminus in
+ * a town of its own. Its Down line is laid from the terminus back, its Up
+ * from the junction out, like the main's.
  */
 function layBranch(
   track: Track,
@@ -2074,12 +2170,15 @@ function layBranch(
   used: Set<string>,
   legs: { down: TrackCursor; up: TrackCursor },
   main: Network['centreline'],
+  /** The main's open country, whose hills it keeps clear of, and the river across it. */
+  country: Plan['country'],
+  river: Vec2[] | null,
   junction: string,
 ): {
   branch: NetworkBranch;
   /** Where a distance along the branch's route falls on its Up line. */
   up: LaidLine['at'];
-  building: Building;
+  buildings: Building[];
   reserved: Vec2[];
   water: WaterColumn;
 } {
@@ -2088,26 +2187,41 @@ function layBranch(
   if (Math.abs(gap - TRACK_SPACING) > 0.01) throw new Error(`${junction}: the branch lines come out ${gap.toFixed(3)} m apart`);
   const start: Pose = { x: (d.pose.x + u.pose.x) / 2, y: 0, z: (d.pose.z + u.pose.z) / 2, heading: d.pose.heading };
 
-  // Out to the north and east, a few kilometres, keeping well clear of the main.
+  // Out to the north, keeping well clear of the main, the hills about it, and the river down to it.
   const frame = new LineFrame(main);
   const clear = (plan: Plan) => {
     for (let c = 300; c <= plan.length; c += 20) {
       const p = centreAt(plan.pieces, c);
       const f = frame.locate(p.x, p.z);
-      if (f && Math.hypot(p.x - frame.at(f.c).x, p.z - frame.at(f.c).z) < 150) return false;
+      if (f && (Math.abs(f.t) < 150 || country.some(([c0, c1]) => f.c > c0 && f.c < c1))) return false;
+      // The river's bridged only by the main; and its town stands well away from both.
+      const town = c > plan.length - 400;
+      if (river && c % 100 === 0 && signedDistance(p, river) < (town ? 1400 : 300)) return false;
+      if (town && f) return false;
     }
     return true;
   };
   let plan: Plan | null = null;
-  for (let attempt = 0; attempt < 30 && !plan; attempt++) {
-    const length = range(rng, 3000, 4000);
-    const bearing = start.heading + range(rng, -0.3, 0.05);
+  for (let attempt = 0; attempt < 200 && !plan; attempt++) {
+    const length = range(rng, 9200, 10400);
+    const bearing = start.heading + range(rng, -0.95, -0.05);
     const end: Pose = { x: start.x + Math.cos(bearing) * length, y: 0, z: start.z + Math.sin(bearing) * length, heading: bearing + range(rng, -0.25, 0.25) };
-    const tried = planRoute(rng, { start, end, terminus: false, features: [], used });
-    if (clear(tried)) plan = tried;
+    // Names only taken by the route that's kept.
+    const names = new Set(used);
+    const tried = planRoute(rng, {
+      start,
+      end,
+      terminus: false,
+      level: true,
+      features: [{ country: range(rng, 2600, 3400), town: 'small' }, 'station', { country: range(rng, 2800, 3600), town: 'small' }],
+      used: names,
+    });
+    if (tried.length > 1.2 * length || !clear(tried)) continue;
+    plan = tried;
+    for (const n of names) used.add(n);
   }
   if (!plan) throw new Error(`${junction}: no way out for the branch`);
-  const name = placeName(rng, used);
+  const { name } = plan.towns.at(-1)!;
   const pre = `${initials(name)} `;
 
   const sections = splitAtGrades(plan);
@@ -2177,7 +2291,7 @@ function layBranch(
   // The booking office behind Platform 1, a column at its end for engines
   // running round, and the ground about the station kept clear.
   const mid = at((T.platformFrom + T.platformTo) / 2, -(HALF + PLATFORM_EDGE + PLATFORM_WIDTH + 5));
-  const building: Building = {
+  const buildings: Building[] = [{
     kind: 'station',
     x: mid.x,
     z: mid.z,
@@ -2189,8 +2303,23 @@ function layBranch(
     roof: 'hipped',
     material: chance(rng, 0.5) ? 'stone' : 'redBrick',
     tint: rng(),
-  };
+  }];
   const reserved: Vec2[] = [];
+  // The stations on the way, each with its village about it.
+  const stations: Station[] = [];
+  const villages: NetworkBranch['villages'] = [];
+  for (const s of plan.features) {
+    if (s.kind !== 'station') continue;
+    const from = s.c0 + (STATION_STRAIGHT - PLATFORM_LENGTH) / 2;
+    const to = from + PLATFORM_LENGTH;
+    const path: Pose[] = [];
+    for (let x = from; x <= to + 1e-6; x += 5) path.push({ ...centreAt(plan.pieces, x), y: 0 });
+    stations.push({ name: s.name, from, to, height: 0, path, stops: { down: down.at(to - STOP_SHORT, 1), up: up.at(from + STOP_SHORT, -1) } });
+    const village = planVillage(rng, { ...centreAt(plan.pieces, (from + to) / 2), y: 0 });
+    buildings.push(...village.buildings);
+    reserved.push(...village.reserved);
+    villages.push(village.ground);
+  }
   for (let x = -20; x <= T.buffers + 30; x += 10) for (let z = -24; z <= 24; z += 8) reserved.push(at(x, z));
   const water: WaterColumn = { ...at(T.platformTo + 8, -HALF - 2.3), y: 0 };
 
@@ -2200,10 +2329,14 @@ function layBranch(
       junction,
       centreline,
       terminus,
+      stations,
+      town: { name, size: 'small', c0: routeLength - BRANCH_TOWN, c1: routeLength + T.buffers },
+      country: [0, routeLength - BRANCH_TOWN],
+      villages,
       start: { seg: platform2, s: T.platformTo - p2From, dir: -1 },
     },
     up: up.at,
-    building,
+    buildings,
     reserved,
     water,
   };

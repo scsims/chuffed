@@ -74,6 +74,7 @@ import { RailJoints } from './audio/RailJoints';
 import { Rain } from './render/rain';
 import { CityStreamer, createStreetLamps } from './render/cityMesh';
 import { CountryStreamer } from './render/countryMesh';
+import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
@@ -596,6 +597,7 @@ const groundAt = (x: number, z: number) => network.terrain.heightAt(x, z);
 const countryside = new Countryside(network.terrain, seed ^ 0xf1e1d);
 const terrainMesh = createTerrain(network.terrain, countryside);
 world.scene.add(freeze(terrainMesh.group));
+world.scene.add(freeze(createBranchGround(network.terrain, network.branches)));
 // Dark inside the tunnels: the lining and the track through them.
 shadeTunnels([terrainMesh.lining, ...trackMesh.materials]);
 city.buildings.push(...network.buildings);

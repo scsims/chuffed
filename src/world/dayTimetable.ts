@@ -230,6 +230,8 @@ const SPEED: Record<Kind, number> = { stopping: 45 * MPH, express: 60 * MPH, par
 const DWELL: Record<Kind, number> = { stopping: 60, express: 60, parcels: 180, goods: 10 * 60 };
 /** Trains on the same line keep at least this far apart at every place, s. */
 const HEADWAY = 4 * 60;
+/** A branch train up comes on to the main this long after its place in the hour's pattern, s. */
+const AT_JUNCTION = 5 * 60;
 /**
  * And at a yard one of them runs by, where the other's a goods calling: it need only be there after
  * the train ahead's gone by, and off the main before the one behind comes, s.
@@ -458,6 +460,8 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     const end = network.places.find((p) => p.branch === branch.name && p.kind === 'terminus')!;
     const junction = network.places.find((p) => p.kind === 'junction' && p.name === branch.junction)!;
     const short = stations.filter((p) => p.chainage < junction.chainage);
+    /** The stations on the branch itself, from the junction out. */
+    const out = network.places.filter((p) => p.kind === 'station' && p.branch === branch.name).sort((a, b) => a.chainage - b.chainage);
     const v = SPEED.stopping;
     const passengers: Call['work'] = [{ type: 'passengers' }];
     /** Calls along a way: where it starts, places it stops at, where it passes the junction, where it ends. */
@@ -484,10 +488,17 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       });
       return calls;
     };
+    const home: Parameters<typeof run>[1] = [
+      { p: end, road: 'Up platform' },
+      ...[...out].reverse().map((p) => ({ p, road: 'Up platform' })),
+      { p: junction, road: 'Branch Up', pass: true },
+    ];
+    /** From the branch terminus to the junction, s: trains up leave early enough to come on to the main in their path. */
+    const toJunction = run(0, home).at(-1)!.pass!;
     for (let h = Math.max(from, 6); h <= Math.min(to, 21); h++) {
       // Behind the half-past stopper, and clear of the hour's express.
       const down = h * 3600 + (pattern.down + 35) * 60;
-      const up = h * 3600 + (pattern.up + 30) * 60;
+      const up = h * 3600 + (pattern.up + 30) * 60 + AT_JUNCTION - toJunction;
       trains.push(
         {
           id: `DB${railwayTime(down).replace('.', '')}`,
@@ -499,6 +510,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
             { p: terminus, road: 'Down platform' },
             ...short.map((p) => ({ p, road: 'Down platform' })),
             { p: junction, road: 'Down main', pass: true },
+            ...out.map((p) => ({ p, road: 'Down platform' })),
             { p: end, road: 'Down platform' },
           ]),
           lineSpeed: v,
@@ -512,8 +524,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
           enters: { at: branch.start, time: up - READY_BEFORE, place: end.id },
           formation: stoppingTrain(nth('stopping')),
           calls: run(up, [
-            { p: end, road: 'Up platform' },
-            { p: junction, road: 'Branch Up', pass: true },
+            ...home,
             ...[...short].reverse().map((p) => ({ p, road: 'Up platform' })),
             { p: terminus, road: 'Up platform' },
           ]),
@@ -537,6 +548,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
               formation: fishTrain(true),
               calls: run(time, [
                 { p: end, road: 'Up platform' },
+                ...[...out].reverse().map((p) => ({ p, road: 'Up platform', pass: true })),
                 { p: junction, road: 'Branch Up', pass: true },
                 ...[...short].reverse().map((p) => ({ p, road: 'Up platform', pass: true })),
                 { p: terminus, road: 'Up platform' },
@@ -555,6 +567,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
                 { p: terminus, road: 'Down platform' },
                 ...short.map((p) => ({ p, road: 'Down platform', pass: true })),
                 { p: junction, road: 'Down main', pass: true },
+                ...out.map((p) => ({ p, road: 'Down platform', pass: true })),
                 { p: end, road: 'Down platform' },
               ], fast),
               lineSpeed: fast,

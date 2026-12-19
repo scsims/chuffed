@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Countryside, generateNetwork } from '../../src/world';
+import { Countryside, generateNetwork, LineFrame, townBounds } from '../../src/world';
 
 describe('countryside', () => {
   const network = generateNetwork(1930);
@@ -16,6 +16,8 @@ describe('countryside', () => {
   });
 
   it('keeps the fields, walls, hedges, woods and farms off the railway, out of the river and away from the towns', () => {
+    const branches = network.branches.map((b) => ({ ...b, line: new LineFrame(b.centreline) }));
+    const built = townBounds(network);
     let walls = 0;
     let hedges = 0;
     let trees = 0;
@@ -29,10 +31,21 @@ describe('countryside', () => {
       }
       for (const p of [...t.trees, ...t.farms]) {
         expect(side.farmland(p.x, p.z)).toBe(true);
-        const f = network.terrain.line.locate(p.x, p.z)!;
+        // Clear of the branches, their villages and their towns: some fields are theirs, out of the main line's reach.
+        const near = branches.map((b) => ({ b, at: b.line.locate(p.x, p.z) }));
+        for (const { b, at } of near) {
+          if (at) expect(Math.abs(at.t)).toBeGreaterThan(25);
+          for (const g of b.villages) expect(Math.hypot(p.x - g.x, p.z - g.z)).toBeGreaterThan(g.r);
+        }
+        const f = network.terrain.line.locate(p.x, p.z);
+        if (!f) {
+          expect(near.some(({ b, at }) => at && at.c > b.country[0] && at.c < b.country[1])).toBe(true);
+          continue;
+        }
         expect(Math.abs(f.t)).toBeGreaterThan(25);
         expect(f.t > -292 && f.t < -122).toBe(false);
-        expect(network.towns.some((town) => f.c > town.c0 && f.c < town.c1)).toBe(false);
+        // Out of the towns: the fields along a branch, beyond the town's own ground, can be abreast of one.
+        expect(built.some((t) => p.x > t.minX && p.x < t.maxX && p.z > t.minZ && p.z < t.maxZ) && network.towns.some((town) => f.c > town.c0 && f.c < town.c1)).toBe(false);
       }
       trees += t.trees.length;
       farms += t.farms.length;

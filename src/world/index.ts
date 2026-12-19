@@ -3,6 +3,7 @@ import type { Vec2 } from './city';
 
 export * from './city';
 export * from './towns';
+export * from './townBounds';
 export * from './random';
 export * from './PointField';
 export * from './network';

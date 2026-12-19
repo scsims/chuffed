@@ -1,5 +1,5 @@
 import type { Vec2 } from './city';
-import { COUNTRY_REACH, CUTTING_HALF_WIDTH, type Country, type Terrain } from './terrain';
+import { COUNTRY_REACH, CUTTING_HALF_WIDTH, type Country, type Terrain, type Valley } from './terrain';
 import type { Plant } from './vegetation';
 
 /**
@@ -56,6 +56,11 @@ export interface CountryTile {
 /** The fields' lattice spacing, and how far each corner wanders from its place, m. */
 const FIELD = 165;
 const JITTER = 48;
+/** How far the farmland reaches either side of a branch, and how far the towns on the main reach out from it, m. */
+const BRANCH_REACH = 800;
+const TOWN_OUT = 1080;
+/** The branch's fields stop this far short of a town's bounds, m: a house at the edge stands partly over it. */
+const TOWN_EDGE = 30;
 /** The tiles the country is streamed in, m (as the towns'). */
 export const COUNTRY_TILE = 320;
 /** Off the line: the railway's own land, fenced. */
@@ -100,6 +105,18 @@ function inQuad(p: Vec2, q: readonly Vec2[]): boolean {
   return true;
 }
 
+/** A branch's farmland in boxes, a stretch of its line to each. */
+function valleyBoxes(v: Valley): Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> {
+  const out = [];
+  const step = 600;
+  for (let c = v.c0; c < v.c1; c += step) {
+    const pts = [0, 0.5, 1].map((k) => v.line.at(Math.min(v.c1, c + k * step)));
+    const m = BRANCH_REACH + 40;
+    out.push({ minX: Math.min(...pts.map((p) => p.x)) - m, maxX: Math.max(...pts.map((p) => p.x)) + m, minZ: Math.min(...pts.map((p) => p.z)) - m, maxZ: Math.max(...pts.map((p) => p.z)) + m });
+  }
+  return out;
+}
+
 export class Countryside {
   private readonly fields = new Map<number, Field>();
 
@@ -119,6 +136,11 @@ export class Countryside {
     // Not out on the sea, nor right down on the shore.
     if (this.terrain.fromWater(x, z) < 25) return false;
     const f = this.terrain.line.locate(x, z);
+    if (this.terrain.valleys.length && !(f && Math.abs(f.t) < LINESIDE)) {
+      const near = this.terrain.valleys.map((v) => ({ v, at: v.line.locate(x, z) }));
+      if (near.some(({ at }) => at && Math.abs(at.t) < LINESIDE)) return false;
+      if ((!f || Math.abs(f.t) > TOWN_OUT) && near.some(({ v, at }) => at && Math.abs(at.t) < BRANCH_REACH && at.c > v.c0 && at.c < v.c1 && v.villages.every((g) => Math.hypot(g.x - x, g.z - z) > g.r) && !v.towns.some((t) => x > t.minX - TOWN_EDGE && x < t.maxX + TOWN_EDGE && z > t.minZ - TOWN_EDGE && z < t.maxZ + TOWN_EDGE))) return true;
+    }
     if (!f) return false;
     if (Math.abs(f.t) < LINESIDE || Math.abs(f.t) > COUNTRY_REACH - 40) return false;
     if (f.t > RIVER[0] && f.t < RIVER[1]) return false;
@@ -132,9 +154,14 @@ export class Countryside {
     return this.boxes.some((b) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ);
   }
 
+  /** Off the nearest railway, m; Infinity with none near. */
+  private offLine(x: number, z: number): number {
+    return Math.min(...[this.terrain.line, ...this.terrain.valleys.map((v) => v.line)].map((l) => Math.abs(l.locate(x, z)?.t ?? Infinity)));
+  }
+
   private _boxes: ReturnType<Terrain['countryBox']>[] | null = null;
   get boxes(): ReturnType<Terrain['countryBox']>[] {
-    return (this._boxes ??= this.terrain.country.map((k) => this.terrain.countryBox(k)));
+    return (this._boxes ??= [...this.terrain.country.map((k) => this.terrain.countryBox(k)), ...this.terrain.valleys.flatMap(valleyBoxes)]);
   }
 
   private corner(i: number, j: number): Vec2 {
@@ -161,9 +188,8 @@ export class Countryside {
     else if (upland) kind = r < 0.12 ? 'wood' : r < 0.3 ? 'rough' : 'pasture';
     else kind = r < 0.08 ? 'wood' : r < 0.52 ? 'pasture' : r < 0.78 ? 'meadow' : 'ploughed';
     // Farms on the lower, gentler ground, a fair way off the line.
-    const off = this.terrain.line.locate(cx, cz);
     const farm =
-      (kind === 'pasture' || kind === 'meadow') && height < 22 && steep < 0.12 && hash(i, j, this.seed, 4) < 0.07 && !!off && Math.abs(off.t) > 90 && this.farmland(cx, cz);
+      (kind === 'pasture' || kind === 'meadow') && height < 22 && steep < 0.12 && hash(i, j, this.seed, 4) < 0.07 && this.farmland(cx, cz) && this.offLine(cx, cz) > 90;
     const f: Field = { i, j, kind, corners, upland, shade: hash(i, j, this.seed, 5), farm };
     this.fields.set(key, f);
     return f;

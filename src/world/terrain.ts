@@ -1,4 +1,4 @@
-import type { Vec2 } from './city';
+import type { Bounds, Vec2 } from './city';
 import { signedDistance } from './harbour';
 
 /**
@@ -107,6 +107,15 @@ const COUNTRY_FADE = [350, 1100] as const;
 const SHORE = 160;
 /** How far off the line the country's ground is shaped, m: within the line frame's search. */
 export const COUNTRY_REACH = 1150;
+
+/** A branch's strip of flat farmland across the valley floor: along its line from c0 to c1, round the villages on it and outside the towns. */
+export interface Valley {
+  line: LineFrame;
+  c0: number;
+  c1: number;
+  villages: Array<Vec2 & { r: number }>;
+  towns: Bounds[];
+}
 
 /**
  * The open country between towns, each stretch with its valley sides and
@@ -316,6 +325,12 @@ export class Terrain {
 
   /** Water in the open country: the sea off a fishing harbour, a river crossing it; each outline's box with the shore round it. */
   private readonly waters: Array<{ outline: Vec2[]; minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+
+  /** The branches' strips of country. */
+  readonly valleys: Valley[] = [];
+  addValley(v: Valley): void {
+    this.valleys.push(v);
+  }
 
   /** Lay a stretch of water: the ground falls to it, and nothing's farmed or planted on it. */
   addWater(outline: Vec2[]): void {

@@ -45,7 +45,7 @@ export function createRailwayMesh(network: Network): THREE.Group {
   addViaducts(b, network.centreline, (c) => (bridged && c > bridged[0]! && c < bridged[1]!) || network.terrain.embanked(c));
   const group = new THREE.Group();
   group.name = 'railway';
-  for (const s of [...network.stations, ...network.branches.map((x) => x.terminus)]) {
+  for (const s of [...network.stations, ...network.branches.flatMap((x) => [...x.stations, x.terminus])]) {
     addPlatforms(b, s);
     if ('large' in s && s.large) addTrainShed(b, s);
     for (const board of nameboards(s)) group.add(board);
