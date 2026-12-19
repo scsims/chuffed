@@ -31,6 +31,7 @@ import {
   type SwingBridgeLayout,
   type TrackPosition,
   type WaterColumn,
+  type TerminusCrossovers,
 } from '../sim';
 import type { Building, City, Vec2 } from './city';
 import { branchTownBounds, townBounds } from './townBounds';
@@ -168,6 +169,8 @@ export interface NetworkBranch {
   junction: string;
   /** The branch's centre line from the end of the junction's curves out to the buffer stops, every 5 m, with distance along it. */
   centreline: Array<Pose & { chainage: number }>;
+  /** The terminus's crossovers, for an engine to run round its train: at its throat, and the release by the buffers. */
+  crossovers: TerminusCrossovers;
   /** The terminus's two platforms, either side of its roads (from and to are metres along the branch). */
   terminus: Station;
   /** The stations on its way, a village round each, nearest the junction first (from and to as the terminus's). */
@@ -2354,6 +2357,7 @@ function layBranch(
       name,
       junction,
       centreline,
+      crossovers: { throat: { arrival: `${pre}P1`, departure: `${pre}P2` }, release: { arrival: `${pre}P3`, departure: `${pre}P4` } },
       terminus,
       stations,
       town: { name, size: 'small', c0: routeLength - BRANCH_TOWN, c1: routeLength + T.buffers },

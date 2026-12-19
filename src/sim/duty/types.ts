@@ -13,6 +13,8 @@ export type TaskCheck =
   | { type: 'stand'; labels: string[]; segments: SegmentId[]; detached: boolean }
   /** These vehicles all coupled on behind the engine. */
   | { type: 'coupled'; labels: string[] }
+  /** The engine's run round: coupled next to `next`, the vehicle that was at the far end, with all of these on. */
+  | { type: 'run-round'; labels: string[]; next: string }
   /** Boiler pressure at least this, Pa gauge. */
   | { type: 'steam'; pressure: number }
   /** A fire of at least this many kg on the grate. */
@@ -43,12 +45,15 @@ export interface Duty {
   engine: string;
   /** The train worked, with its calls; none for a yard pilot. */
   train?: TimetabledTrain;
+  /** Other trains of the day this turn takes the place of, by id. */
+  replaces?: string[];
   tasks: DutyTask[];
   /** Where vehicles are to go, by label, shown on their labels: 'Stoneburn Sidings, Road 2'. */
   destinations: Record<string, string>;
   /**
    * Where the train leaves a call with another rear vehicle than it started
-   * with (a mineral trip, away from the works with the wagons waiting there):
+   * with (a mineral trip, away from the works with the wagons waiting there,
+   * or a train whose engine's run round it):
    * that vehicle's label, by the call's place.
    */
   rearFrom?: Record<string, string>;

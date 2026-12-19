@@ -29,6 +29,7 @@ export * from './driving/Departure';
 export * from './driving/Guard';
 export * from './driving/PutOff';
 export * from './driving/Exchange';
+export * from './driving/RunRound';
 export * from './driving/WorksPilot';
 export * from './driving/YardPilot';
 export * from './driving/shunting';

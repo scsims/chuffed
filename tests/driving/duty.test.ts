@@ -15,11 +15,11 @@ const byHand = (t: TimetabledTrain): TimetabledTrain => ({
 const DT = 1 / 30;
 
 describe('turns of duty', () => {
-  it.each([1930, 42])('offers the yard pilot and five trains from the day, one for the branch and one a goods, and two mineral trips (seed %i)', (seed) => {
+  it.each([1930, 42])('offers the yard pilot and five trains from the day, one for the branch and one a goods, two mineral trips and two long turns (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const duties = playerDuties(n, dayTimetable(n));
     // A Down and an Up stopper, the Down express, and the branch train, from the early afternoon.
-    expect(duties.filter((d) => !d.night).map((d) => d.id.replace(/\d+$/, ''))).toEqual(['pilot', 'DS', 'US', 'DE', 'DB', 'DG', 'DM', 'marshalling-pilot', 'MT', 'MT']);
+    expect(duties.filter((d) => !d.night).map((d) => d.id.replace(/\d+$/, ''))).toEqual(['pilot', 'DS', 'US', 'DE', 'DB', 'DG', 'DM', 'marshalling-pilot', 'MT', 'MT', 'LB', 'LB']);
     // Each the first of its kind from its time: within the hour, as every pattern runs stoppers and branch trains at least
     // hourly; the express within two, as some run every other hour between the peaks.
     for (const [d, after, within] of [[duties[1]!, 1315, 100], [duties[2]!, 1315, 100], [duties[3]!, 1315, 200], [duties[4]!, 1400, 100]] as const) {

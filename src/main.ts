@@ -59,6 +59,7 @@ import {
   PSI,
   railwayTime,
   yardPilots,
+  CrossoverHands,
 } from './sim';
 import { createWorld } from './render/scene';
 import { createTrackMesh } from './render/trackMesh';
@@ -198,7 +199,8 @@ if (choice.prepare) {
   engine.standIdle();
 }
 const dutyRun = new DutyRun(railway, duty, loco);
-// A goods turn's or a mineral trip's guard, in the van at the back once the train's on the railway.
+// A goods turn's or a mineral trip's guard, in the van at the back once the train's on the railway; or the guard of
+// coaches an engine's to run round.
 let guard: Guard | null = null;
 /** The branch whose train staff the player's engine carries, if any. */
 let staffFor: string | null = null;
@@ -747,7 +749,7 @@ const traffic = new Timetable(railway, {
   sidings,
   works: worksEngines,
   // The player's engine's other trains in its diagram are left out: she's the player's for the day.
-  trains: trainsFrom(day, gameClock.time - 5 * 60).filter((t) => t.id !== duty.train?.id && !t.formation.some((c) => c.label === duty.engine)),
+  trains: trainsFrom(day, gameClock.time - 5 * 60).filter((t) => t.id !== duty.train?.id && !duty.replaces?.includes(t.id) && !t.formation.some((c) => c.label === duty.engine)),
 });
 
 // ---- The map of the line ------------------------------------------------------
@@ -861,6 +863,8 @@ const centreOf = (v: Vehicle) => {
 // ---- Input ------------------------------------------------------------------
 
 let selected: Vehicle = loco;
+/** Each branch terminus's crossovers, for the player to run round by. */
+const crossoverHands = network.branches.map((b) => new CrossoverHands(railway, b.crossovers, loco));
 /** The yard nearest the engine: its hand points are on the number keys, its box in the panel. */
 /** A train's description for the signalmen: the timetable's for its trains, the duty's for the player's. */
 function describeTrain(v: Vehicle): string | undefined {
@@ -888,9 +892,12 @@ function nearestYard(): Yard {
 }
 /**
  * The hand points on the number keys: the nearest yard's ladder (and 4, a town yard's works siding's), or at a
- * works the exchange sidings' (1 the near end's, 2 Road 3's, 3 the far end's, 0 the works line's).
+ * works the exchange sidings' (1 the near end's, 2 Road 3's, 3 the far end's, 0 the works line's), or at a
+ * branch's terminus its crossovers (1 the throat's, 2 the release).
  */
 function handPoints(): string[] {
+  const crossovers = crossoverHands.find((x) => x.inReach)?.crossovers;
+  if (crossovers) return ['', crossovers.throat.arrival, crossovers.release.arrival];
   const p = railway.bodyPose(loco);
   const yard = nearestYard();
   const works = network.minerals.reduce((a, b) => (Math.hypot(b.works.x - p.x, b.works.z - p.z) < Math.hypot(a.works.x - p.x, a.works.z - p.z) ? b : a));
@@ -1097,7 +1104,8 @@ window.addEventListener('keydown', (e) => {
       break;
     default: {
       const id = e.code.startsWith('Digit') ? handPoints()[Number(e.code.slice(5))] : undefined;
-      if (id && !e.repeat) note(workPoints(railway, boxes, id).text);
+      const hands = crossoverHands.find((x) => x.inReach);
+      if (id && !e.repeat) note((hands ? hands.work(id) : workPoints(railway, boxes, id)).text);
     }
   }
 });
@@ -1169,7 +1177,7 @@ function drawHud() {
     .join('');
   const s = selected;
   hud.innerHTML = `
-    <h1>Chuffed · ${duty.title} · ${clockText(clock)}${gameClock.rate > 1 ? ` <span class="reverse">×${gameClock.rate}</span>` : ''}</h1>
+    <h1>Chuffed · ${clockText(clock)}${gameClock.rate > 1 ? ` <span class="reverse">×${gameClock.rate}</span>` : ''} · ${duty.title}</h1>
     <div><b>${loco.label}</b> ${(Math.abs(loco.velocity) / MPH).toFixed(1)} mph${staffFor ? ` · carrying the staff for ${staffFor}` : ''}</div>
     <div>Next trains: ${traffic.upcoming(2).map((t) => t.name).join(' · ') || 'none till morning'}</div>
     <div>Regulator ${(c.regulator * 100).toFixed(0)}% · ${gear} · brake ${(c.brake * 100).toFixed(0)}%</div>
@@ -1317,7 +1325,7 @@ world.renderer.setAnimationLoop(() => {
   }
   // The turn: jobs done, calls made, and at the end the ticket.
   for (const text of dutyRun.update(gameClock.time)) note(text);
-  if (!guard && (duty.train?.kind === 'goods' || duty.train?.kind === 'mineral')) {
+  if (!guard && (duty.train?.kind === 'goods' || duty.train?.kind === 'mineral' || duty.train?.calls.some((c) => c.work.some((w) => w.type === 'run-round')))) {
     const van = railway.vehicles.find((v) => v.label === duty.train!.formation[0]!.label);
     if (van) guard = new Guard(railway, van);
   }
@@ -1328,6 +1336,7 @@ world.renderer.setAnimationLoop(() => {
     guard = new Guard(railway, otherVan);
   }
   guard?.update();
+  for (const x of crossoverHands) x.update();
   if (dutyRun.finished && !ticketShown) showTicket();
   // Back to normal time when something comes into view that needs the driver: the next call among them.
   const due = dutyRun.nextCall;

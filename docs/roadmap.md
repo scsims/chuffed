@@ -1111,6 +1111,19 @@ joined by main lines and branches, with country between.
     on past the branches' farmland as far as can be seen.
   - Trains and ships come and go only beyond what can be seen.
   - Not needed yet: rebasing the origin, and a model of distant trains.
+- *15d, first part:* two long turns, one by day and one of an evening.
+  - Each takes a branch train from the city over the hills to the far town,
+    and brings the same coaches home on the next train up: some 36 km and an
+    hour and a half, over the summit twice. It takes the place of the two
+    trains in the timetable.
+  - At the far town the engine runs round, by the release crossover at the
+    buffers' end and the throat crossover, and goes home bunker first. Both
+    crossovers are on the number keys there (1 the throat, 2 the release).
+    The station's men put them straight for any other train.
+  - The computer can work it too (`RunRound`), as the tests do.
+  - Still to come in 15d: a turn the length of the region, from the far town
+    to the main line's other end. It needs 15a's routes off the main line:
+    at the city terminus there's no way for an engine round its train.
 - **Tests:** every town can be reached from every other; a long turn can be
   run end to end; the frame rate holds on the longest view.
 

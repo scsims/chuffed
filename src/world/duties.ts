@@ -9,7 +9,8 @@ import { roadOf } from './places';
  * the length of the line, a branch train, and the pick-up goods, putting off
  * wagons at every yard on the way; a goods made up in the marshalling yard,
  * and its pilot, sorting a through goods; and two mineral trips, out to a works
- * with the branch's train staff to swap wagons. Then the night turns: the yard pilot
+ * with the branch's train staff to swap wagons; and two long turns, over the
+ * hills to the branch's far town and back with the same coaches. Then the night turns: the yard pilot
  * again, and the goods that run from the evening to the small hours. Each
  * can be taken with the engine ready in steam, or found cold to be
  * prepared first.
@@ -33,6 +34,14 @@ const TRAIN_TURNS: Array<[string, number]> = [
   // And the first out of the marshalling yard.
   ['DM', 6 * 3600],
 ];
+
+/**
+ * The long turns: out on the first branch train from each time, by day and
+ * of an evening, and home from the far end at least this long after, s, to
+ * give time to run round and take water.
+ */
+const LONG_TURNS = [9.5 * 3600, 17.5 * 3600];
+const RUN_ROUND_TIME = 25 * 60;
 
 /** Night, for the goods turns: dark from start to finish, or nearly. */
 const NIGHT = { from: 20 * 3600, to: 5 * 3600 };
@@ -194,6 +203,54 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
       rearFrom: { [works.id]: waiting.at(-1)! },
     };
   };
+  /**
+   * Out to the branch's far town and home again: the train down, and the next
+   * one up, on the same coaches, the engine having run round them.
+   */
+  const outAndHome = (out: TimetabledTrain, back: TimetabledTrain): Duty => {
+    const base = turn(out);
+    const branch = network.branches.find((b) => network.places.some((p) => p.id === out.calls.at(-1)!.place && p.branch === b.name))!;
+    const end = out.calls.at(-1)!;
+    const away = back.calls[0]!.depart!;
+    const home = back.calls.at(-1)!;
+    const engine = out.formation.find((c) => c.spec.traction)!;
+    const tender = out.formation.some((c) => c.label.startsWith('LMS tender'));
+    const coaches = out.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender')).map((c) => c.label);
+    const i = network.branches.indexOf(branch);
+    const summit = network.terrain.dales[i]?.dale.plan.name;
+    const calls = [...out.calls.slice(0, -1), { ...end, depart: away, work: [{ type: 'run-round' as const, crossovers: branch.crossovers }] }, ...back.calls.slice(1)];
+    const km = Math.round((2 * (network.places.find((p) => p.id === end.place)!.chainage - network.places.find((p) => p.id === out.calls[0]!.place)!.chainage)) / 1000);
+    const stops = out.calls.slice(1, -1).filter((c) => c.arrive !== undefined).map((c) => c.name);
+    return {
+      ...base,
+      id: out.id.replace(/^D/, 'L'),
+      title: `${out.name} and back`,
+      summary:
+        `${engine.label} (${engine.spec.name}), in the platform at ${out.calls[0]!.name}. The long turn: ${km} km, out over the hills${summit ? ` by ${summit} summit` : ''} to ${end.name} and home again, calling at ${stops.slice(0, -1).join(', ')}${stops.length > 1 ? ' and ' : ''}${stops.at(-1)} each way. ` +
+        `Due at ${end.name} at ${railwayTime(end.arrive!)}. Uncouple there and draw forward past the release crossover, stopping at the water column. Set it to cross over (key 2), run back along the other platform and out beyond the throat crossover, set that (key 1), and come forward on to your coaches. ` +
+        `Away again at ${railwayTime(away)} ${tender ? 'tender' : 'bunker'} first, over the throat crossover, and home at ${railwayTime(home.arrive!)}.`,
+      train: { ...base.train!, name: `${out.name} and back`, calls },
+      replaces: [out.id, back.id],
+      tasks: [{ text: `Run round your train at ${end.name}`, check: { type: 'run-round', labels: coaches, next: coaches[0]! }, call: end.place }],
+      destinations: {},
+      rearFrom: { [end.place]: coaches.at(-1)! },
+    };
+  };
+  const tank = (t: TimetabledTrain) => !t.formation.some((c) => c.label.startsWith('LMS tender'));
+  const longTurns = LONG_TURNS.flatMap((after) => {
+    const ways = day.flatMap((out) => {
+      if (!out.id.startsWith('DB') || out.calls[0]!.depart! < after) return [];
+      const back = day.find((t) => t.id.startsWith('UB') && t.calls[0]!.place === out.calls.at(-1)!.place && t.calls[0]!.depart! >= out.calls.at(-1)!.arrive! + RUN_ROUND_TIME);
+      if (!back) return [];
+      // Nothing else away from there meanwhile (the fish, say): the engine runs round by the road it would stand on.
+      const [arrive, away] = [out.calls.at(-1)!.arrive!, back.calls[0]!.depart!];
+      const other = day.some((t) => t !== back && t.calls[0]!.place === back.calls[0]!.place && t.calls[0]!.depart! > arrive && t.calls[0]!.depart! <= away);
+      return other ? [] : [{ out, back }];
+    });
+    // A tank engine's, which runs as well either way, if there's one not long after.
+    const first = ways.slice(0, 4).find((w) => tank(w.out)) ?? ways[0];
+    return first ? [outAndHome(first.out, first.back)] : [];
+  });
   // The first trip after six in the morning, and the first after one in the afternoon, to another works if there's one.
   const trips = day.filter((t) => t.kind === 'mineral');
   const morning = trips.find((t) => t.calls[0]!.depart! >= 6 * 3600);
@@ -209,7 +266,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     .filter((t) => t.kind === 'goods' && atNight(t.enters.time) && !(t.id.startsWith('U') && refuges(t)) && !t.id.startsWith('UT') && !t.id.startsWith('UM') && !trains.some((d) => d.id === t.id))
     .sort((a, b) => ((a.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)) - ((b.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)))
     .map((t) => ({ ...turn(t, true), night: true }));
-  return [pilot, ...trains, ...marshallingPilot(network, day), ...tripTurns, nightPilot, ...goods];
+  return [pilot, ...trains, ...marshallingPilot(network, day), ...tripTurns, ...longTurns, nightPilot, ...goods];
 }
 
 /** The marshalling yard's pilot is on duty this long after a through goods is in, s: it's been put on a reception road. */

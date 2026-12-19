@@ -9,6 +9,7 @@ import { Reception } from '../driving/Reception';
 import { Departure } from '../driving/Departure';
 import { PutOff } from '../driving/PutOff';
 import { Exchange, type MineralSidings } from '../driving/Exchange';
+import { RunRound } from '../driving/RunRound';
 import type { YardPilot } from '../driving/YardPilot';
 import type { WorksPilot } from '../driving/WorksPilot';
 import { Guard } from '../driving/Guard';
@@ -38,7 +39,7 @@ export interface RunningTrain {
   /** In the van at the back, if it's a goods. */
   guard?: Guard;
   /** A mineral trip swapping its wagons at a works: the driver waits meanwhile. */
-  exchange?: Exchange;
+  exchange?: Exchange | RunRound;
   /** In to a marshalling yard at the end of its run: its train left on a reception road, its engine off to the engine siding. */
   reception?: Reception;
   /** Made up in a marshalling yard by its pilot, its engine getting on to it: only the engine's on the railway till then. */
@@ -230,6 +231,9 @@ export class Timetable {
         // At a works's exchange sidings, the swap.
         const exchange = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'exchange') : undefined;
         if (exchange?.type === 'exchange') r.exchange = new Exchange(this.railway, r.vehicles, exchange);
+        // At a terminus, round to the other end of its coaches to take them back.
+        const round = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'run-round') : undefined;
+        if (round?.type === 'run-round') r.exchange = new RunRound(this.railway, r.vehicles, round);
         // Wagons off for the yard, if he's to put them off himself.
         const detach = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'detach') : undefined;
         if (detach?.type === 'detach' && detach.yard && detach.count > 0) {
@@ -311,9 +315,9 @@ export class Timetable {
   }
 
   /**
-   * A trip coupled on to its wagons at the works: at its booked time it's
-   * away with them, engine first, the engine running backwards, the guard in
-   * the van at the back.
+   * A trip coupled on to its wagons at the works, or an engine run round its
+   * coaches: at its booked time it's away with them, engine first, the
+   * engine running backwards, a trip's guard in the van at the back.
    */
   private awayFromExchange(r: RunningTrain, now: GameTime): void {
     const x = r.exchange!;
@@ -323,9 +327,11 @@ export class Timetable {
     if (entry.call.depart !== undefined && now < entry.call.depart) return;
     const train = x.train;
     r.vehicles.splice(0, r.vehicles.length, ...train);
-    const van = train.at(-1)!;
-    van.handBrakeOn = false;
-    r.guard = new Guard(this.railway, van);
+    if (x instanceof Exchange) {
+      const van = train.at(-1)!;
+      van.handBrakeOn = false;
+      r.guard = new Guard(this.railway, van);
+    }
     r.driver = new Driver(this.railway, r.vehicles, { ...old.options, stops: old.options.stops.slice(i + 1), backwards: !old.backwards });
     r.exchange = undefined;
     entry.departed = now;
