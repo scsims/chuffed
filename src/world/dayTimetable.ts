@@ -927,15 +927,26 @@ function pathGoods(network: Network, base: TimetabledTrain, ctx: PathingContext)
   };
   /** The trains about while it runs from a start time: the only ones it could meet. */
   const span = points.at(-1)!.t - points[0]!.t + REFUGE.longest * yards;
-  let near: Array<Map<string, number>> = [];
+  let near: Array<readonly [Map<string, number>, number, number]> = [];
+  /** So far apart in time that they can't be in each other's way. */
+  const APART = Math.max(HEADWAY, BY_YARD, -ctx.held);
+  const clearOfAll = (leg: Map<string, number>) => {
+    let first = Infinity;
+    let last = -Infinity;
+    for (const t of leg.values()) {
+      if (t < first) first = t;
+      if (t > last) last = t;
+    }
+    return near.every(([o, from, to]) => first - to >= APART || from - last >= APART || clear(leg, o, ctx.held));
+  };
   const about = ctx.others.map((o) => [o, Math.min(...o.values()), Math.max(...o.values())] as const);
   const ok = (t0: number, refuges: Array<number | undefined>, upto: number) => {
     const r = plan(t0, refuges, upto);
-    if (!r.legs.every((leg) => near.every((o) => clear(leg, o, ctx.held)))) return false;
+    // (The quickest to tell first: the other trains on its line last.)
     if (!r.inYard.every(([p, a, b]) => free(ctx.yardUse, p, a, b))) return false;
     // An Up goods crosses the Down main between Down trains; a Down goods doesn't run by while one does.
     if (!r.onDownMain.every(([p, a, b]) => (downBy.get(p) ?? []).every((x) => x + CROSSING_CLEAR <= a || x >= b + CROSSING_CLEAR))) return false;
-    return r.byYards.every(([p, x]) => free(ctx.downMainUse, p, x, x, CROSSING_CLEAR));
+    return r.byYards.every(([p, x]) => free(ctx.downMainUse, p, x, x, CROSSING_CLEAR)) && r.legs.every(clearOfAll);
   };
 
   /** Times away from a refuge, by its yard, that lead nowhere: what's beyond depends on nothing before. */
@@ -974,7 +985,7 @@ function pathGoods(network: Network, base: TimetabledTrain, ctx: PathingContext)
     // Goods a fair way apart, so the yards aren't all called on at once.
     if (ctx.goodsTimes.some((g) => [-DAY, 0, DAY].some((d) => Math.abs(g + d - t0) < GOODS_APART))) continue;
     const from = t0 + points[0]!.t - 3600;
-    near = about.filter(([, first, last]) => last >= from && first <= from + 3600 + span + 3600).map(([o]) => o);
+    near = about.filter(([, first, last]) => last >= from && first <= from + 3600 + span + 3600);
     const refuges: Array<number | undefined> = [];
     if (!search(t0, refuges, 0)) continue;
     const r = plan(t0, refuges, yards);
@@ -1577,6 +1588,14 @@ function withRunBy(times: Map<string, number>, t: TimetabledTrain, network: Netw
   return times;
 }
 
+/** The key of a place a train runs by without being timed there (`withRunBy`), for its key as `passing` gives it. */
+function runBy(place: string): string {
+  let key = RUN_BY.get(place);
+  if (key === undefined) RUN_BY.set(place, (key = `${place.slice(0, -1)}|${place.slice(-1)}`));
+  return key;
+}
+const RUN_BY = new Map<string, string>();
+
 /**
  * Two trains on the same line (by their passing times) keep their order at
  * every place they both reach, a headway apart. Where the second only runs
@@ -1587,7 +1606,7 @@ function clear(pa: Map<string, number>, pb: Map<string, number>, held = -BY_YARD
   let order = 0;
   for (const [place, ta] of pa) {
     const timed = pb.get(place);
-    const tb = timed ?? pb.get(`${place.slice(0, -1)}|${place.slice(-1)}`);
+    const tb = timed ?? pb.get(runBy(place));
     if (tb === undefined) continue;
     const d = ta - tb;
     if (timed === undefined) {

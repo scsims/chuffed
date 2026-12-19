@@ -198,6 +198,24 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     };
     return duty;
   };
+  /** A fish train, the vans empty or loaded, as a turn. */
+  const fishTurn = (t: TimetabledTrain): Duty => {
+    const base = turn(t);
+    const engine = t.formation.find((c) => c.spec.traction)!;
+    const vans = t.formation.filter((c) => c.label.startsWith('LMS 409')).length;
+    const first = t.calls[0]!;
+    const last = t.calls.at(-1)!;
+    const junction = t.calls.find((c) => c.pass !== undefined && network.junctions.some((j) => j.name === c.name && !j.branch));
+    const loaded = t.id.startsWith('U');
+    return {
+      ...base,
+      ...(loaded ? { night: true } : {}),
+      summary:
+        `${engine.label} (${engine.spec.name}), in the platform at ${first.name} with ${vans} ${loaded ? "fish vans, the day's catch in ice," : 'empty fish vans'} and the guard's van. ` +
+        `Away at ${railwayTime(first.depart!)}, over the hills${junction ? ` and ${junction.name}` : ''} to ${last.name}${loaded ? '' : ', the fishing harbour'}, not stopping on the way, due ${railwayTime(last.arrive!)}. ` +
+        (loaded ? "It's fast for a goods, and nothing's to hold it up: it's for the morning's markets." : 'The vans are wanted there for the catch.'),
+    };
+  };
   /**
    * A mineral trip as a turn: out with the staff, swap the wagons at the works's exchange sidings by running round,
    * and back tender first with what was waiting there.
@@ -346,7 +364,9 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     .filter((t) => t.kind === 'goods' && atNight(t.enters.time) && !(t.id.startsWith('U') && refuges(t)) && !t.id.startsWith('UT') && !t.id.startsWith('UM') && !trains.some((d) => d.id === t.id))
     .sort((a, b) => ((a.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)) - ((b.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)))
     .map((t) => ({ ...turn(t, true), night: true }));
-  return [pilot, ...trains, ...marshallingPilot(network, day), ...tripTurns, ...longTurns, nightPilot, ...goods];
+  // A fishing harbour's: the empty vans out to it in the morning, and the catch away of an evening.
+  const fish = day.filter((t) => /^[DU]F\d/.test(t.id)).map((t) => fishTurn(t));
+  return [pilot, ...trains, ...fish.filter((d) => !d.night), ...marshallingPilot(network, day), ...tripTurns, ...longTurns, nightPilot, ...fish.filter((d) => d.night), ...goods];
 }
 
 /** The marshalling yard's pilot is on duty this long after a through goods is in, s: it's been put on a reception road. */

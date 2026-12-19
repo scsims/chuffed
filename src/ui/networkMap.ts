@@ -1,16 +1,18 @@
 import { workPoints, workSignal, type Aspect, type PointsId, type Railway, type SegmentId, type SignalBox, type SignalSpec, type SmallYard, type Vehicle } from '../sim';
-import { blockSections, LineFrame, lineSignals, occupied, placeVehicle, type BlockSection, type LineSignal, type Network } from '../world';
+import { blockSections, lineAt, lineSignals, linesOf, occupied, placeVehicle, type BlockSection, type LineSignal, type Network, type RailwayLine } from '../world';
 
 /**
- * The line drawn as a signal box diagram: the Down line above the Up,
- * straightened out by chainage from the terminus at the west end. Each
- * block section lit red while a train is in it; the signals in their
- * places with their lamps showing the aspect; stations, yards, docks and
- * tunnels marked; and every train where it is, yours picked out. The
- * branch runs off its junction to a strip of its own underneath, and the
- * line across the country from near the branch's end to another below that.
+ * The line you're on drawn as a signal box diagram: the main, the branch,
+ * the line across the country or a mineral branch, whichever the vehicle
+ * you're looking at is on. The Down line above the Up, straightened out by
+ * distance from its start at the left. Each block section lit red while a
+ * train is in it; the signals in their places with their lamps showing the
+ * aspect; stations, yards, docks, tunnels and works marked; and every train
+ * on it where it is, yours picked out. Wherever another line joins, it runs
+ * off to a label with that line's name: click it to look along that one.
  *
- * Below it, the yard nearest your engine drawn from its real track, the
+ * Below it, the yard nearest your engine (or a works's exchange sidings)
+ * drawn from its real track, the
  * sideways spacing opened out so the roads read: each set of points showing
  * the way it lies, every signal its aspect. Click points to move them over
  * and signals to clear them or put them back, by the box's levers where the
@@ -45,15 +47,34 @@ export interface MapYard {
   box: SignalBox;
 }
 
-/** How much of a yard's frame the yard diagram shows, m: along the line, and across it. */
-const YARD_VIEW = { x0: -115, x1: 345, z0: -24, z1: 21 };
-/** Where the strip for the line across the country is drawn. */
-const CROSS_COUNTRY_Y = 222;
+/** How much of a yard's frame the yard diagram shows, m: along the line, and across it (left of it, positive). */
+interface View {
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+}
+const YARD_VIEW: View = { x0: -115, x1: 345, z0: -24, z1: 21 };
+/** And of a works's: its loop and sidings, and a large one's own railway beyond. */
+const WORKS_VIEW: View = { x0: -60, x1: 590, z0: -12, z1: 12 };
+const LARGE_WORKS_VIEW: View = { x0: -60, x1: 1010, z0: -35, z1: 12 };
+/** Where the Down and Up lines are drawn, what's north and south of them, and the labels of the lines that join. */
+const Y = { down: 92, up: 122, north: 66, south: 150, joins: 182 };
+/** Stations' names, above the yards'. */
+const STATION_NAMES = 34;
+/** Names under the line, clear of its signals' lamps. */
+const BELOW_SIGNALS = Y.up + 27;
+/** A single line's, midway. */
+const SINGLE = 107;
+/** Where the yard diagram starts. */
+const YARD_TOP = Y.joins + 94;
 /** Metres between samples along the track for the yard diagram. */
 const SAMPLE = 3;
 
 interface YardPlan {
-  yard: MapYard;
+  /** A works's has no box. */
+  yard: Omit<MapYard, 'box'> & { box?: SignalBox };
+  view: View;
   /** Each segment's track in the frame, as runs of (x, z) inside the view. */
   paths: Array<{ seg: SegmentId; runs: Array<Array<[number, number]>> }>;
   points: Array<{ id: PointsId; at: [number, number] }>;
@@ -67,19 +88,23 @@ interface Target {
   r: number;
   tip: string;
   act: () => void;
+  /** A label's, clicked anywhere on it: left, top, width and height. */
+  box?: [number, number, number, number] | undefined;
 }
 
 export class NetworkMap {
   readonly element: HTMLCanvasElement;
-  private readonly signals: LineSignal[];
-  private readonly sections: BlockSection[];
+  private readonly lines: RailwayLine[];
+  /** Each line's signals and block sections, by its id (a mineral branch has none: one engine in steam). */
+  private readonly signalling = new Map<string, { signals: LineSignal[]; sections: BlockSection[] }>();
   private readonly yards: YardPlan[];
-  private readonly branchFrames: LineFrame[];
-  private readonly crossFrame: LineFrame | null;
+  /** The line the vehicle looked at was on when last drawn; and another the player's chosen to look along instead. */
+  private on = 'main';
+  private chosen: string | null = null;
   private visible = false;
   private targets: Target[] = [];
   private hovered: Target | null = null;
-  private last: { you: Vehicle; trains: MapTrain[] } | null = null;
+  private last: { you: Vehicle; trains: MapTrain[]; focus: Vehicle } | null = null;
 
   constructor(
     private readonly network: Network,
@@ -92,11 +117,17 @@ export class NetworkMap {
     this.element = document.createElement('canvas');
     this.element.id = 'map';
     this.element.style.display = 'none';
-    this.signals = lineSignals(network.terrain.line, railway, boxes);
-    this.sections = blockSections(this.signals, network.length);
-    this.yards = planYards(railway, yards);
-    this.branchFrames = network.branches.map((b) => new LineFrame(b.centreline));
-    this.crossFrame = network.crossCountry ? new LineFrame(network.crossCountry.centreline) : null;
+    this.lines = linesOf(network);
+    for (const line of this.lines) {
+      if (line.kind === 'mineral') continue;
+      // Its own: not another line's that happen to be in line with its end.
+      const signals = lineSignals(line.frame, railway, boxes).filter((s) => s.chainage >= 0 && s.chainage <= line.length);
+      this.signalling.set(line.id, { signals, sections: blockSections(signals, line.length) });
+    }
+    this.yards = planYards(railway, [
+      ...yards.map((yard) => ({ yard, view: YARD_VIEW })),
+      ...network.minerals.map((m) => ({ yard: { name: m.name, frame: m.works }, view: m.internal ? LARGE_WORKS_VIEW : WORKS_VIEW })),
+    ]);
     this.element.addEventListener('pointermove', (e) => this.hover(e));
     this.element.addEventListener('pointerleave', () => this.setHover(null));
     this.element.addEventListener('click', (e) => this.click(e));
@@ -109,7 +140,8 @@ export class NetworkMap {
     let best: Target | null = null;
     let bestD = Infinity;
     for (const t of this.targets) {
-      const d = Math.hypot(t.x - x, t.y - y);
+      const over = t.box && x >= t.box[0] && x <= t.box[0] + t.box[2] && y >= t.box[1] && y <= t.box[1] + t.box[3];
+      const d = over ? t.r : Math.hypot(t.x - x, t.y - y);
       if (d <= t.r && d < bestD) {
         best = t;
         bestD = d;
@@ -138,11 +170,11 @@ export class NetworkMap {
   }
 
   private redraw(): void {
-    if (this.last) this.draw(this.last.you, this.last.trains);
+    if (this.last) this.draw(this.last.you, this.last.trains, this.last.focus);
   }
 
-  private target(x: number, y: number, r: number, tip: string, act: () => void): void {
-    this.targets.push({ x, y, r, tip, act });
+  private target(x: number, y: number, r: number, tip: string, act: () => void, box?: Target['box']): void {
+    this.targets.push({ x, y, r, tip, act, box });
   }
 
   private workPoints(id: PointsId): void {
@@ -162,10 +194,10 @@ export class NetworkMap {
     this.element.style.display = this.visible ? 'block' : 'none';
   }
 
-  /** Redraw: `you` is the player's engine, `trains` the services running. */
-  draw(you: Vehicle, trains: MapTrain[]): void {
+  /** Redraw: `you` is the player's engine, `trains` the services running, and `focus` the vehicle being looked at. */
+  draw(you: Vehicle, trains: MapTrain[], focus: Vehicle = you): void {
     if (!this.visible) return;
-    this.last = { you, trains };
+    this.last = { you, trains, focus };
     const hovered = this.hovered;
     this.targets = [];
     const canvas = this.element;
@@ -180,103 +212,221 @@ export class NetworkMap {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = COLOURS.ground;
     ctx.fillRect(0, 0, w, h);
-
-    const { network, railway } = this;
-    const left = 70;
-    const right = w - 30;
-    // The open country between towns drawn short, so the towns have the room.
-    const COUNTRY_DRAWN = 1500;
-    const drawn = (c: number) =>
-      network.country.reduce((d, [c0, c1]) => d - Math.max(0, Math.min(c, c1) - c0) * (1 - COUNTRY_DRAWN / (c1 - c0)), c);
-    const X = (c: number) => left + ((right - left) * drawn(c)) / drawn(network.length);
-    const Y = { down: 78, up: 108, north: 52, south: 136 };
     ctx.font = '11px system-ui, sans-serif';
     ctx.textBaseline = 'middle';
 
-    // Title and the ends of the line.
+    // The line what's looked at is on; the one chosen instead only till that goes on to another.
+    const at = this.railway.bodyPose(focus);
+    const on = lineAt(this.lines, at.x, at.z, this.on)?.line.id ?? this.on;
+    if (on !== this.on) this.chosen = null;
+    this.on = on;
+    const line = this.lines.find((l) => l.id === (this.chosen ?? on))!;
+
+    const services = new Map<Vehicle, string>();
+    for (const t of trains) for (const v of t.vehicles) services.set(v, t.name);
+    this.drawTitle(ctx, line, w);
+    const X = this.scale(line, w);
+    this.drawJoins(ctx, line, X, w);
+    if (line.kind === 'main') this.drawMain(ctx, X);
+    if (line.kind === 'branch') this.drawBranch(ctx, line, X);
+    if (line.kind === 'mineral') this.drawMineral(ctx, line, X);
+    const names: Name[] = line.kind === 'main' ? [{ text: this.network.terminus.name, x: X(90) }] : [];
+    for (const s of line.stations) {
+      ctx.fillStyle = COLOURS.platform;
+      const width = Math.max(6, X(s.to) - X(s.from));
+      ctx.fillRect(X(s.from), Y.down - 9, width, 4);
+      ctx.fillRect(X(s.from), Y.up + 5, width, 4);
+      names.push({ text: s.name, x: (X(s.from) + X(s.to)) / 2 });
+    }
+    labelRow(ctx, names, STATION_NAMES);
+    this.drawLine(ctx, line, X, you, services);
+    this.drawYard(ctx, you, focus, w, h);
+
+    // Ring whatever the pointer is over.
+    const ring = hovered && this.targets.find((t) => t.tip === hovered.tip);
+    if (ring) {
+      this.hovered = ring;
+      ctx.strokeStyle = COLOURS.hover;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      if (ring.box) ctx.rect(...ring.box);
+      else ctx.arc(ring.x, ring.y, ring.r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  private drawTitle(ctx: CanvasRenderingContext2D, line: RailwayLine, w: number): void {
+    const { network } = this;
+    const title = line.kind === 'main' ? `${network.terminus.name.toUpperCase()} — THE MAIN LINE` : `${line.name.toUpperCase()} — ${(line.length / 1000).toFixed(1)} KM`;
     ctx.fillStyle = COLOURS.text;
     ctx.font = 'bold 12px system-ui, sans-serif';
-    ctx.fillText(`${network.terminus.name.toUpperCase()} — THE LINE`, 12, 16);
+    ctx.fillText(title, 12, 16);
+    let end = 12 + ctx.measureText(title).width;
     ctx.font = '11px system-ui, sans-serif';
+    if (this.chosen) {
+      const back = `◂ Back to the ${this.lines.find((l) => l.id === this.on)!.name}, where you are`;
+      ctx.fillStyle = COLOURS.you;
+      ctx.fillText(back, end + 22, 16);
+      this.target(end + 14, 16, 12, 'Back to the line you\'re on', () => (this.chosen = null), [end + 14, 6, ctx.measureText(back).width + 16, 20]);
+      end += 30 + ctx.measureText(back).width;
+    }
     ctx.fillStyle = COLOURS.dim;
-    ctx.fillText('Down', 12, Y.down);
-    ctx.fillText('Up', 12, Y.up);
+    if (line.kind === 'mineral') ctx.fillText('Single', 12, SINGLE);
+    else {
+      ctx.fillText('Down', 12, Y.down);
+      ctx.fillText('Up', 12, Y.up);
+    }
     ctx.textAlign = 'right';
-    ctx.fillText('P: close   Red: section occupied   Click points or a signal to work it', w - 12, 16);
+    // As much as there's room for.
+    const hints = ['P: close', 'Red: section occupied', 'Click points or a signal to work it, a line\'s name to look along it'];
+    while (hints.length > 1 && ctx.measureText(hints.join('   ')).width > w - 24 - end) hints.pop();
+    ctx.fillText(hints.join('   '), w - 12, 16);
     ctx.textAlign = 'left';
+  }
 
-    // Tunnels, behind the lines.
+  /** Where a distance along a line is drawn across the map. */
+  private scale(line: RailwayLine, w: number): (c: number) => number {
+    const left = 70;
+    const right = w - 50;
+    // The open country between the main line's towns drawn short, so the towns have the room.
+    const COUNTRY_DRAWN = 1500;
+    const short = line.kind === 'main' ? this.network.country : [];
+    const drawn = (c: number) => short.reduce((d, [c0, c1]) => d - Math.max(0, Math.min(c, c1) - c0) * (1 - COUNTRY_DRAWN / (c1 - c0)), c);
+    return (c) => left + ((right - left) * drawn(c)) / drawn(line.length);
+  }
+
+  /** Every line that joins this one, run off it to a label below with its name and the junction's. */
+  private drawJoins(ctx: CanvasRenderingContext2D, line: RailwayLine, X: (c: number) => number, w: number): void {
+    const from = line.kind === 'mineral' ? SINGLE : Y.up;
+    /** How far along each row of labels is taken. */
+    const rows = [0, 0, 0];
+    const labels = line.connections.map((k) => {
+      const to = this.lines.find((l) => l.id === k.to)!;
+      const x = X(k.c);
+      const name = `${to.name} ▸`;
+      const width = Math.max(ctx.measureText(name).width, ctx.measureText(k.junction).width);
+      const x0 = Math.max(12, Math.min(w - 12 - width, x - width / 2));
+      let row = rows.findIndex((end) => x0 > end + 14);
+      if (row < 0) row = rows.indexOf(Math.min(...rows));
+      rows[row] = x0 + width;
+      const y = Y.joins + row * 28;
+      return { k, to, x, name, width, x0, y };
+    });
+    // The lines first, so that none's drawn through another's name.
+    for (const { x, y } of labels) {
+      ctx.strokeStyle = COLOURS.rail;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x, from);
+      ctx.lineTo(x, y - 10);
+      ctx.stroke();
+    }
+    for (const { k, to, x, name, width, x0, y } of labels) {
+      ctx.fillStyle = COLOURS.ground;
+      ctx.fillRect(x0 - 4, y - 9, width + 8, 24);
+      ctx.fillStyle = COLOURS.text;
+      ctx.fillText(name, x0, y);
+      ctx.fillStyle = COLOURS.dim;
+      ctx.fillText(k.junction, x0, y + 12);
+      this.target(x, y - 10, 6, `Look along the ${to.name}`, () => (this.chosen = to.id === this.on ? null : to.id), [x0 - 4, y - 12, width + 8, 30]);
+    }
+  }
+
+  /** What's along the main besides its stations: the tunnels, the open country, the yards, the docks and the terminus. */
+  private drawMain(ctx: CanvasRenderingContext2D, X: (c: number) => number): void {
+    const { network } = this;
+    let named = -Infinity;
     for (const t of network.terrain.tunnels) {
       ctx.fillStyle = COLOURS.tunnel;
       ctx.fillRect(X(t.c0), Y.down - 12, X(t.c1) - X(t.c0), Y.up - Y.down + 24);
-      ctx.fillStyle = COLOURS.dim;
-      ctx.textAlign = 'center';
-      ctx.fillText('tunnel', (X(t.c0) + X(t.c1)) / 2, Y.up + 20);
-      ctx.textAlign = 'left';
+      // (Those close together named once.)
+      const x = (X(t.c0) + X(t.c1)) / 2;
+      if (x - named > 40) label(ctx, 'tunnel', (named = x), BELOW_SIGNALS, COLOURS.dim);
     }
     // The country, and how far across it the line really runs.
-    for (const [c0, c1] of network.country) {
-      ctx.fillStyle = COLOURS.dim;
-      ctx.textAlign = 'center';
-      ctx.fillText(`· ${((c1 - c0) / 1000).toFixed(1)} km ·`, (X(c0) + X(c1)) / 2, (Y.down + Y.up) / 2);
-      ctx.textAlign = 'left';
-    }
-    // Stations: platforms either side, the name above.
-    const label = (text: string, c: number, y: number) => {
-      ctx.fillStyle = COLOURS.text;
-      ctx.textAlign = 'center';
-      ctx.fillText(text, c, y);
-      ctx.textAlign = 'left';
-    };
-    for (const s of network.stations) {
-      ctx.fillStyle = COLOURS.platform;
-      ctx.fillRect(X(s.from), Y.down - 9, X(s.to) - X(s.from), 4);
-      ctx.fillRect(X(s.from), Y.up + 5, X(s.to) - X(s.from), 4);
-      label(s.name, (X(s.from) + X(s.to)) / 2, 34);
-    }
-    label(network.terminus.name, X(90), 34);
+    for (const [c0, c1] of network.country) label(ctx, `· ${((c1 - c0) / 1000).toFixed(1)} km ·`, (X(c0) + X(c1)) / 2, (Y.down + Y.up) / 2, COLOURS.dim);
     ctx.fillStyle = COLOURS.platform;
     ctx.fillRect(X(0), Y.down - 9, X(175) - X(0), 4);
     // Yards on the north, the docks on the south.
+    const yards: Name[] = [];
     for (const y of network.yards) {
       const c = network.terrain.line.locate(y.layout.frame.x, y.layout.frame.z)?.c ?? 0;
-      ctx.strokeStyle = COLOURS.dim;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      // From the headshunt's end to the buffers, and the exit down to the junction.
-      const size = y.layout.size;
-      ctx.moveTo(X(c - size.neck - 20), Y.north);
-      ctx.lineTo(X(c + size.roadsEnd - 100), Y.north);
-      ctx.lineTo(X(c + size.roadsEnd), Y.down);
-      ctx.stroke();
-      label(y.kind === 'marshalling' ? `${y.name} marshalling yard` : `${y.name} yard`, X(c + 20), Y.north - 12);
+      drawSiding(ctx, X, c, y.layout.size);
+      yards.push({ text: y.kind === 'marshalling' ? `${y.name} marshalling yard` : `${y.name} yard`, x: X(c + 20) });
     }
+    labelRow(ctx, yards, Y.north - 12);
     const dock = network.terrain.line.locate(network.docks.origin.x, network.docks.origin.z)?.c ?? 0;
     ctx.strokeStyle = COLOURS.dim;
+    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(X(dock), Y.up);
     ctx.lineTo(X(dock + 80), Y.south);
     ctx.lineTo(X(dock + 600), Y.south);
     ctx.stroke();
-    label(`${network.docks.name} docks`, X(dock + 340), Y.south + 13);
+    label(ctx, `${network.docks.name} docks`, X(dock + 340), Y.south + 13);
+  }
 
-    // Where everything is.
-    const placed = railway.vehicles.map((v) => ({ v, at: placeVehicle(network.terrain.line, railway, v) }));
-    const onLine = placed.flatMap((p) => (p.at ? [p.at] : []));
+  /** What's along a branch besides its stations: the hills, with the viaduct, the summit and the tunnel; and the goods yard at its town. */
+  private drawBranch(ctx: CanvasRenderingContext2D, line: RailwayLine, X: (c: number) => number): void {
+    const { network } = this;
+    const i = network.branches.findIndex((b) => line.id === `branch:${b.name}`);
+    const branch = network.branches[i]!;
+    const dale = network.terrain.dales[i]?.dale;
+    if (dale) {
+      const { viaduct, summit, name } = dale.plan;
+      ctx.fillStyle = COLOURS.tunnel;
+      ctx.fillRect(X(dale.tunnel.c0), Y.down - 12, X(dale.tunnel.c1) - X(dale.tunnel.c0), Y.up - Y.down + 24);
+      label(ctx, 'tunnel', (X(dale.tunnel.c0) + X(dale.tunnel.c1)) / 2, BELOW_SIGNALS, COLOURS.dim);
+      // Its arches under the line.
+      ctx.fillStyle = COLOURS.platform;
+      const [v0, v1] = [X(viaduct.c0), Math.max(X(viaduct.c1), X(viaduct.c0) + 12)];
+      for (let k = 0; k < 4; k++) ctx.fillRect(v0 + ((v1 - v0) * k) / 3 - 1, Y.up + 2, 2, 10);
+      label(ctx, 'viaduct', X(viaduct.mid), BELOW_SIGNALS, COLOURS.dim);
+      label(ctx, `${name} summit`, X(summit), Y.north - 12, COLOURS.dim);
+    }
+    const { frame, size } = branch.yard.layout;
+    const c = line.frame.locate(frame.x, frame.z)?.c ?? 0;
+    drawSiding(ctx, X, c, size);
+    label(ctx, `${branch.yard.name} yard`, X(c + 20), Y.north - 12);
+  }
 
-    // The block sections, lit when occupied.
-    for (const s of this.sections) {
-      const y = Y[s.line];
-      const busy = occupied(s, onLine);
+  /** The works at a mineral branch's end, its sidings drawn in full below. */
+  private drawMineral(ctx: CanvasRenderingContext2D, line: RailwayLine, X: (c: number) => number): void {
+    const m = this.network.minerals.find((x) => line.id === `mineral:${x.name}`)!;
+    ctx.fillStyle = COLOURS.tunnel;
+    ctx.fillRect(X(m.length), SINGLE - 16, X(line.length) - X(m.length), 32);
+    label(ctx, m.name, (X(m.length) + X(line.length)) / 2, SINGLE - 28);
+  }
+
+  /** The line itself: its block sections, its signals, and the trains on it and beside it. */
+  private drawLine(ctx: CanvasRenderingContext2D, line: RailwayLine, X: (c: number) => number, you: Vehicle, names: Map<Vehicle, string>): void {
+    const { railway } = this;
+    // Every train whose line this is: each coupled set by its first vehicle.
+    const seen = new Set<Vehicle>();
+    const sets: Vehicle[][] = [];
+    for (const v of railway.vehicles) {
+      if (seen.has(v)) continue;
+      const set = railway.coupledSet(v);
+      for (const u of set) seen.add(u);
+      const p = railway.bodyPose(v);
+      if (lineAt(this.lines, p.x, p.z)?.line === line) sets.push(set);
+    }
+    const placed = sets.map((set) => ({ set, at: set.flatMap((v) => placeVehicle(line.frame, railway, v) ?? []) })).filter((s) => s.at.length);
+
+    const signalling = this.signalling.get(line.id);
+    const track = (c0: number, c1: number, y: number, busy: boolean) => {
       ctx.strokeStyle = busy ? COLOURS.occupied : COLOURS.rail;
       ctx.lineWidth = busy ? 5 : 3;
       ctx.beginPath();
-      ctx.moveTo(X(s.from) + 1.5, y);
-      ctx.lineTo(X(s.to) - 1.5, y);
+      ctx.moveTo(X(c0) + 1.5, y);
+      ctx.lineTo(X(c1) - 1.5, y);
       ctx.stroke();
-    }
+    };
+    if (!signalling) track(0, line.length, SINGLE, false);
+    const onLine = placed.flatMap((p) => p.at);
+    for (const s of signalling?.sections ?? []) track(s.from, s.to, Y[s.line], occupied(s, onLine));
     // Signals: a post on the line's outer side, the lamp showing the aspect.
-    for (const s of this.signals) {
+    for (const s of signalling?.signals ?? []) {
       const x = X(s.chainage);
       const y = Y[s.line];
       const up = s.line === 'down' ? -1 : 1;
@@ -294,175 +444,39 @@ export class NetworkMap {
       this.target(x, y + up * 14, 8, `${s.box.name}: ${s.spec.lever} ${s.spec.name}`, () => this.workSignal(s.box, s.spec));
     }
 
-    // Trains: each coupled set as a bar along its line or siding, named.
-    const seen = new Set<Vehicle>();
-    const names = new Map<Vehicle, string>();
-    for (const t of trains) for (const v of t.vehicles) names.set(v, t.name);
-    for (const { v, at } of placed) {
-      if (!at || seen.has(v)) continue;
-      const set = railway.coupledSet(v);
-      for (const u of set) seen.add(u);
-      const parts = set.flatMap((u) => placed.find((p) => p.v === u)?.at ?? []);
-      const from = Math.min(...parts.map((p) => p.from));
-      const to = Math.max(...parts.map((p) => p.to));
+    // Trains: each a bar along its line or siding, the services and yours named.
+    for (const { set, at } of placed) {
+      const { line: road, t } = at[0]!;
       const mine = set.includes(you);
-      const name = mine ? 'You' : (names.get(v) ?? (set.length > 1 ? `${set.length} vehicles` : v.label));
-      const y = at.line === 'siding' ? (at.t > 0 ? Y.north : Y.south) : Y[at.line];
-      ctx.fillStyle = mine ? COLOURS.you : names.has(v) ? COLOURS.train : COLOURS.wagons;
-      const x0 = X(from);
-      const x1 = Math.max(X(to), x0 + 4);
+      const name = mine ? 'You' : set.map((v) => names.get(v)).find((n) => n);
+      const above = signalling ? road === 'down' || (road === 'siding' && t > 0) : true;
+      const y = signalling ? (road === 'siding' ? (t > 0 ? Y.north : Y.south) : Y[road]) : SINGLE;
+      ctx.fillStyle = mine ? COLOURS.you : name ? COLOURS.train : COLOURS.wagons;
+      const x0 = X(Math.min(...at.map((p) => p.from)));
+      const x1 = Math.max(X(Math.max(...at.map((p) => p.to))), x0 + 4);
       ctx.fillRect(x0, y - 4, x1 - x0, 8);
-      if (mine || names.has(v)) {
-        ctx.fillStyle = mine ? COLOURS.you : COLOURS.text;
-        ctx.textAlign = 'center';
-        ctx.fillText(name, (x0 + x1) / 2, at.line === 'down' || (at.line === 'siding' && at.t > 0) ? y - 24 : y + 26);
-        ctx.textAlign = 'left';
-      }
-    }
-
-    this.drawBranches(ctx, you, names, X, Y.down, w);
-    this.drawYard(ctx, you, w, h);
-
-    // Ring whatever the pointer is over.
-    const ring = hovered && this.targets.find((t) => t.tip === hovered.tip);
-    if (ring) {
-      this.hovered = ring;
-      ctx.strokeStyle = COLOURS.hover;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(ring.x, ring.y, ring.r, 0, Math.PI * 2);
-      ctx.stroke();
+      // In a yard on the north, to its left: its name's over it.
+      if (name && signalling && y === Y.north) label(ctx, name, x0 - 6 - ctx.measureText(name).width / 2, y, mine ? COLOURS.you : COLOURS.text);
+      else if (name) label(ctx, name, (x0 + x1) / 2, above ? y - 24 : y + 26, mine ? COLOURS.you : COLOURS.text);
     }
   }
 
-  /** Every train within reach of a line's frame, as blocks at `along` its strip, named. */
-  private drawTrainsOn(ctx: CanvasRenderingContext2D, frame: LineFrame, along: (c: number) => number, y: number, you: Vehicle, names: Map<Vehicle, string>): void {
-    const { railway } = this;
-    const seen = new Set<Vehicle>();
-    for (const v of railway.vehicles) {
-      if (seen.has(v)) continue;
-      const set = railway.coupledSet(v);
-      for (const u of set) seen.add(u);
-      const p = railway.bodyPose(v);
-      const at = frame.locate(p.x, p.z);
-      if (!at || Math.abs(at.t) > 4 || at.c < 1) continue;
-      const mine = set.includes(you);
-      ctx.fillStyle = mine ? COLOURS.you : names.has(v) ? COLOURS.train : COLOURS.wagons;
-      ctx.fillRect(along(at.c) - 3, y - 4, 7, 8);
-      if (mine || names.has(v)) {
-        ctx.fillStyle = mine ? COLOURS.you : COLOURS.text;
-        ctx.fillText(mine ? 'You' : names.get(v)!, along(at.c), y - 17);
-      }
-    }
-  }
-
-  /**
-   * The line across the country: a strip below the branch's, from where it
-   * leaves the branch at the right to where it joins the main at the left.
-   */
-  private drawCrossCountry(ctx: CanvasRenderingContext2D, you: Vehicle, names: Map<Vehicle, string>, from: [number, number], left: number): void {
-    const x = this.network.crossCountry;
-    if (!x) return;
-    const y = CROSS_COUNTRY_Y;
-    const right = from[0] - 24;
-    const along = (c: number) => right - ((right - left) * c) / x.length;
-    ctx.strokeStyle = COLOURS.rail;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(...from);
-    ctx.lineTo(right, y);
-    ctx.lineTo(left, y);
-    ctx.stroke();
-    for (const s of x.stations) {
-      ctx.fillStyle = COLOURS.platform;
-      ctx.fillRect(along(s.to), y - 9, Math.max(6, along(s.from) - along(s.to)), 4);
-      ctx.fillStyle = COLOURS.text;
-      ctx.fillText(s.name, along((s.from + s.to) / 2), y + 15);
-    }
-    ctx.fillStyle = COLOURS.dim;
-    ctx.textAlign = 'left';
-    ctx.fillText('To the main at', 12, y - 7);
-    ctx.fillText(`${x.junctions.main}, ${(x.length / 1000).toFixed(1)} km`, 12, y + 7);
-    ctx.textAlign = 'center';
-    this.drawTrainsOn(ctx, this.crossFrame!, along, y, you, names);
-  }
-
-  /** Each branch, drawn off its junction to a strip of its own below the main: its stations, and the trains on it. */
-  private drawBranches(ctx: CanvasRenderingContext2D, you: Vehicle, names: Map<Vehicle, string>, X: (c: number) => number, main: number, w: number): void {
-    const { network } = this;
-    network.branches.forEach((b, i) => {
-      const junction = network.junctions.find((j) => j.name === b.junction)!;
-      const y = 178;
-      const x0 = X(junction.chainage);
-      const left = x0 + 60;
-      const right = w - 110;
-      const length = b.centreline.at(-1)!.chainage;
-      const along = (c: number) => left + ((right - left) * c) / length;
-      ctx.strokeStyle = COLOURS.rail;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(x0, main);
-      ctx.lineTo(left, y);
-      ctx.lineTo(right, y);
-      ctx.stroke();
-      ctx.textAlign = 'center';
-      // Over the hills: the viaduct, its arches under the line; the tunnel; and the summit between.
-      for (const { dale } of network.terrain.dales.slice(i, i + 1)) {
-        const { viaduct, summit, name } = dale.plan;
-        ctx.fillStyle = COLOURS.tunnel;
-        ctx.fillRect(along(dale.tunnel.c0), y - 8, along(dale.tunnel.c1) - along(dale.tunnel.c0), 16);
-        ctx.fillStyle = COLOURS.platform;
-        for (let k = 0; k < 4; k++) ctx.fillRect(along(viaduct.c0 + ((viaduct.c1 - viaduct.c0) * k) / 3) - 1, y + 2, 2, 6);
-        ctx.strokeStyle = COLOURS.rail;
-        ctx.beginPath();
-        ctx.moveTo(left, y);
-        ctx.lineTo(right, y);
-        ctx.stroke();
-        ctx.fillStyle = COLOURS.dim;
-        ctx.fillText('tunnel', along((dale.tunnel.c0 + dale.tunnel.c1) / 2), y + 15);
-        ctx.fillText('viaduct', along(viaduct.mid), y + 15);
-        ctx.fillText(`${name} summit`, along(summit), y - 14);
-      }
-      for (const s of [...b.stations, b.terminus]) {
-        ctx.fillStyle = COLOURS.platform;
-        ctx.fillRect(along(s.from), y - 9, Math.max(6, along(s.to) - along(s.from)), 4);
-        ctx.fillStyle = COLOURS.text;
-        ctx.fillText(s.name, along((s.from + s.to) / 2), y + 15);
-      }
-      // Its goods yard, above the line as it lies off the Down.
-      const at = this.branchFrames[i]!.locate(b.yard.layout.frame.x, b.yard.layout.frame.z)!.c;
-      const size = b.yard.layout.size;
-      ctx.strokeStyle = COLOURS.dim;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(along(at - size.neck - 20), y - 14);
-      ctx.lineTo(along(at + size.roadsEnd - 100), y - 14);
-      ctx.lineTo(along(at + size.roadsEnd), y);
-      ctx.stroke();
-      ctx.fillStyle = COLOURS.text;
-      ctx.fillText(`${b.yard.name} yard`, along(at + 80), y - 24);
-      const cross = network.junctions.find((j) => j.branch === b.name);
-      if (cross) this.drawCrossCountry(ctx, you, names, [along(this.branchFrames[i]!.locate(cross.layout.box.x, cross.layout.box.z)!.c), y], 190);
-      this.drawTrainsOn(ctx, this.branchFrames[i]!, along, y, you, names);
-      ctx.textAlign = 'left';
-    });
-  }
-
-  /** The yard nearest your engine, from its real track. */
-  private drawYard(ctx: CanvasRenderingContext2D, you: Vehicle, w: number, h: number): void {
+  /** The yard nearest what's looked at, from its real track. */
+  private drawYard(ctx: CanvasRenderingContext2D, you: Vehicle, focus: Vehicle, w: number, h: number): void {
     if (this.yards.length === 0) return;
     const { railway } = this;
-    const at = railway.bodyPose(you);
+    const at = railway.bodyPose(focus);
     const plan = this.yards.reduce((a, b) =>
       Math.hypot(b.yard.frame.x - at.x, b.yard.frame.z - at.z) < Math.hypot(a.yard.frame.x - at.x, a.yard.frame.z - at.z) ? b : a,
     );
-    const { yard } = plan;
-    const top = this.network.crossCountry ? CROSS_COUNTRY_Y + 42 : 224;
+    const { yard, view } = plan;
+    const { box } = yard;
+    const top = YARD_TOP;
     const bottom = h - 14;
     const left = 70;
     const right = w - 30;
-    const X = (x: number) => left + ((x - YARD_VIEW.x0) / (YARD_VIEW.x1 - YARD_VIEW.x0)) * (right - left);
-    const Y = (z: number) => top + ((YARD_VIEW.z1 - z) / (YARD_VIEW.z1 - YARD_VIEW.z0)) * (bottom - top);
+    const X = (x: number) => left + ((x - view.x0) / (view.x1 - view.x0)) * (right - left);
+    const Y = (z: number) => top + ((view.z1 - z) / (view.z1 - view.z0)) * (bottom - top);
 
     ctx.strokeStyle = '#4a4134';
     ctx.lineWidth = 1;
@@ -472,7 +486,7 @@ export class NetworkMap {
     ctx.stroke();
     ctx.fillStyle = COLOURS.text;
     ctx.font = 'bold 12px system-ui, sans-serif';
-    ctx.fillText(`${yard.name.toUpperCase()} YARD — ${yard.box.name}`, 12, top);
+    ctx.fillText(box ? `${yard.name.toUpperCase()} YARD — ${box.name}` : `${yard.name.toUpperCase()} — its exchange sidings`, 12, top);
     ctx.font = '11px system-ui, sans-serif';
 
     // The legs points aren't lying for, dimmed.
@@ -501,7 +515,7 @@ export class NetworkMap {
       const half = v.halfLength;
       const a = toFrame(p.x - Math.cos(p.heading) * half, p.z - Math.sin(p.heading) * half);
       const b = toFrame(p.x + Math.cos(p.heading) * half, p.z + Math.sin(p.heading) * half);
-      if (!inView(a) && !inView(b)) continue;
+      if (!inView(a, view) && !inView(b, view)) continue;
       const mine = railway.coupledSet(v).includes(you);
       ctx.strokeStyle = mine ? COLOURS.you : v.engine ? COLOURS.train : COLOURS.wagons;
       ctx.lineWidth = 7;
@@ -537,6 +551,7 @@ export class NetworkMap {
 
     // Signals: the post from the line, the lamp showing its aspect, the lever number.
     for (const { spec, at: [x, z], post: [qx, qz] } of plan.signals) {
+      if (!box) break;
       const lx = X(x);
       const ly = Y(z);
       ctx.strokeStyle = COLOURS.dim;
@@ -545,15 +560,15 @@ export class NetworkMap {
       ctx.moveTo(X(qx), Y(qz));
       ctx.lineTo(lx, ly);
       ctx.stroke();
-      ctx.fillStyle = LAMP[yard.box.aspect(spec)];
+      ctx.fillStyle = LAMP[box.aspect(spec)];
       ctx.beginPath();
       if (spec.kind === 'shunt') ctx.rect(lx - 3.5, ly - 3.5, 7, 7);
       else ctx.arc(lx, ly, 4.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = COLOURS.dim;
       ctx.fillText(String(spec.lever), lx + 7, ly);
-      this.target(lx, ly, 9, `${yard.box.name}: ${spec.lever} ${spec.name}. Click to ${yard.box.isOff(spec) ? 'put back' : 'clear'}`, () =>
-        this.workSignal(yard.box, spec),
+      this.target(lx, ly, 9, `${box.name}: ${spec.lever} ${spec.name}. Click to ${box.isOff(spec) ? 'put back' : 'clear'}`, () =>
+        this.workSignal(box, spec),
       );
     }
     ctx.fillStyle = COLOURS.dim;
@@ -574,10 +589,54 @@ function frameOf(f: SmallYard['frame']): (x: number, z: number) => [number, numb
   };
 }
 
-const inView = ([x, z]: [number, number]) => x >= YARD_VIEW.x0 && x <= YARD_VIEW.x1 && z >= YARD_VIEW.z0 && z <= YARD_VIEW.z1;
+const inView = ([x, z]: [number, number], v: View) => x >= v.x0 && x <= v.x1 && z >= v.z0 && z <= v.z1;
+
+/** A name to go over a spot along the line. */
+interface Name {
+  text: string;
+  x: number;
+}
+
+/** Names in a row, each over its own spot or as near as leaves it clear of the others. */
+function labelRow(ctx: CanvasRenderingContext2D, names: Name[], y: number): void {
+  const GAP = 10;
+  const row = names.map((n) => ({ ...n, w: ctx.measureText(n.text).width })).sort((a, b) => a.x - b.x);
+  // Along from the left, each clear of the last; then back from the right, any pushed off the edge.
+  let left = 12;
+  for (const n of row) {
+    n.x = Math.max(n.x, left + n.w / 2);
+    left = n.x + n.w / 2 + GAP;
+  }
+  let right = ctx.canvas.clientWidth - 12;
+  for (const n of row.reverse()) {
+    n.x = Math.min(n.x, right - n.w / 2);
+    right = n.x - n.w / 2 - GAP;
+  }
+  for (const n of row) label(ctx, n.text, n.x, y);
+}
+
+function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, colour = COLOURS.text): void {
+  ctx.fillStyle = colour;
+  ctx.textAlign = 'center';
+  // Never off the map's edge.
+  const half = ctx.measureText(text).width / 2;
+  ctx.fillText(text, Math.max(12 + half, Math.min(ctx.canvas.clientWidth - 12 - half, x)), y);
+  ctx.textAlign = 'left';
+}
+
+/** A yard off the Down: from its headshunt's end to the buffers, and the exit down to the junction. */
+function drawSiding(ctx: CanvasRenderingContext2D, X: (c: number) => number, c: number, size: SmallYard['size']): void {
+  ctx.strokeStyle = COLOURS.dim;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(X(c - size.neck - 20), Y.north);
+  ctx.lineTo(X(c + size.roadsEnd - 100), Y.north);
+  ctx.lineTo(X(c + size.roadsEnd), Y.down);
+  ctx.stroke();
+}
 
 /** Each yard's track, points and signals, in its own frame. */
-function planYards(railway: Railway, yards: MapYard[]): YardPlan[] {
+function planYards(railway: Railway, yards: Array<Pick<YardPlan, 'yard' | 'view'>>): YardPlan[] {
   const { track } = railway;
   // Sample the whole railway once; each yard keeps what falls in its view.
   const samples = track.segments.map((seg) => {
@@ -586,17 +645,17 @@ function planYards(railway: Railway, yards: MapYard[]): YardPlan[] {
     for (let i = 0; i <= n; i++) pts.push(track.poseAt({ seg: seg.id, s: (seg.length * i) / n, dir: 1 }));
     return { seg: seg.id, pts };
   });
-  return yards.map((yard) => {
+  return yards.map(({ yard, view }) => {
     const toFrame = frameOf(yard.frame);
     // A cheap test first: the view's corners lie within this of the frame's origin.
-    const reach = Math.hypot(YARD_VIEW.x1, YARD_VIEW.z0) + SAMPLE;
+    const reach = Math.hypot(view.x1, view.z0) + SAMPLE;
     const paths: YardPlan['paths'] = [];
     for (const { seg, pts } of samples) {
       const runs: Array<Array<[number, number]>> = [];
       let run: Array<[number, number]> = [];
       for (const p of pts) {
         const q = Math.hypot(p.x - yard.frame.x, p.z - yard.frame.z) <= reach ? toFrame(p.x, p.z) : null;
-        if (q && inView(q)) run.push(q);
+        if (q && inView(q, view)) run.push(q);
         else if (run.length) {
           if (run.length > 1) runs.push(run);
           run = [];
@@ -610,18 +669,18 @@ function planYards(railway: Railway, yards: MapYard[]): YardPlan[] {
       // The legs start at the toe.
       const pose = track.endPoseOutward(p.normal);
       const at = toFrame(pose.x, pose.z);
-      if (inView(at)) points.push({ id: p.id, at });
+      if (inView(at, view)) points.push({ id: p.id, at });
     }
     const signals: YardPlan['signals'] = [];
-    for (const spec of yard.box.signals) {
+    for (const spec of yard.box?.signals ?? []) {
       const pose = track.poseAt(spec.at);
       const post = toFrame(pose.x, pose.z);
-      if (!inView(post)) continue;
+      if (!inView(post, view)) continue;
       // The lamp drawn off to the left of the way it reads, where the post stands.
       const side = 3.2;
       const at = toFrame(pose.x + Math.sin(pose.heading) * side, pose.z - Math.cos(pose.heading) * side);
       signals.push({ spec, at, post });
     }
-    return { yard, paths, points, signals };
+    return { yard, view, paths, points, signals };
   });
 }

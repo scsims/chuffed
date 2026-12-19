@@ -172,21 +172,78 @@
           opacity: 0;
         }
       }
-      /* Today's turns, pinned over the poster like a roster sheet in the lobby. */
+      /* Today's turns, pinned over the poster like a roster sheet in the lobby, with a map of where they go. */
       #splash .duties {
-        position: absolute;
-        left: 4%;
-        right: 4%;
-        top: 3%;
-        padding: 3% 4%;
+        position: fixed;
+        z-index: 1;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        width: min(1120px, 96vw);
+        height: 96vh;
+        box-sizing: border-box;
+        padding: 14px 20px;
         background: #f4ead2;
         box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
         font-family: Georgia, 'Times New Roman', serif;
         color: #2a1d16;
-        max-height: 66%;
         display: flex;
         flex-direction: column;
         align-items: flex-start;
+      }
+      #splash .duties .top {
+        align-self: stretch;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 6px 16px;
+        margin-bottom: 8px;
+      }
+      #splash .duties .top .label {
+        margin: 0;
+      }
+      #splash-seed {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 14px;
+      }
+      #splash-seed input {
+        width: 4.6em;
+        font: inherit;
+        font-size: 16px;
+        padding: 4px 6px;
+        border: 1px solid #8a7758;
+        background: #fffaf0;
+        color: inherit;
+      }
+      #splash .duties #splash-seed button {
+        margin: 0;
+        padding: 7px 10px 6px;
+        font-size: 12px;
+        letter-spacing: 0.1em;
+        box-shadow: none;
+      }
+      #splash-map {
+        display: block;
+        align-self: center;
+        width: auto;
+        max-width: 100%;
+        height: 46vh;
+        border: 1px solid #8a7758;
+        background: #efe5cb;
+      }
+      #splash-about {
+        margin: 6px 0 0;
+        font-size: 13px;
+        font-style: italic;
+        color: #4d3b2c;
+        min-height: 2.5em;
+      }
+      #splash .duties button:disabled {
+        opacity: 0.45;
+        cursor: default;
       }
       #splash .duties[hidden] {
         display: none;
@@ -197,6 +254,7 @@
         margin: 0.4em 0;
         padding: 0;
         align-self: stretch;
+        flex: 1 1 0;
         min-height: 0;
         overflow-y: auto;
       }
@@ -352,7 +410,18 @@
         <div class="puff"></div>
         <div class="puff"></div>
         <div class="duties" id="splash-duties" hidden>
-          <div class="label">TODAY'S TURNS &middot; TAKE YOUR PICK</div>
+          <div class="top">
+            <div class="label">TODAY'S TURNS &middot; TAKE YOUR PICK</div>
+            <form id="splash-seed" autocomplete="off">
+              <button id="splash-seed-back" type="button" aria-label="The seed before" title="The seed before">&#9664;</button>
+              <label>Seed <input id="splash-seed-number" inputmode="numeric" maxlength="6" value="1930" /></label>
+              <button type="submit">SHOW</button>
+              <button id="splash-seed-on" type="button" aria-label="The next seed" title="The next seed">&#9654;</button>
+              <button id="splash-seed-any" type="button" title="A seed at random">ANY</button>
+            </form>
+          </div>
+          <canvas id="splash-map" role="img" aria-label="A rough map of the country, the railway, and the turn picked"></canvas>
+          <p id="splash-about" aria-live="polite"></p>
           <ul id="splash-duty-list"></ul>
           <label class="prep"><input type="checkbox" id="splash-prepare" /> Prepare the engine yourself: find her cold, build the fire, raise steam and take water</label>
           <button id="splash-book" type="button">BOOK ON</button>
@@ -429,48 +498,6 @@
 
         window.chuffedSplash = {
           progress: set,
-          // Today's turns: show them over the poster, and wait for one to be picked.
-          choose(duties, chosen) {
-            const sheet = document.getElementById('splash-duties');
-            const list = document.getElementById('splash-duty-list');
-            const book = document.getElementById('splash-book');
-            const heading = (text) => Object.assign(document.createElement('li'), { className: 'shift', textContent: text });
-            list.replaceChildren(
-              ...duties.flatMap((d, i) => {
-                const li = document.createElement('li');
-                const label = document.createElement('label');
-                const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'duty', value: d.id, checked: d.id === chosen });
-                const time = Object.assign(document.createElement('span'), { className: 'time', textContent: d.time });
-                const title = Object.assign(document.createElement('span'), { textContent: d.title });
-                const summary = Object.assign(document.createElement('span'), { className: 'summary', textContent: d.summary });
-                label.append(radio, time, title, summary);
-                li.append(label);
-                // The night turns under a heading of their own.
-                const first = duties.some((x) => x.night) && (i === 0 || !!d.night !== !!duties[i - 1].night);
-                return first ? [heading(d.night ? 'Night turns' : 'Day turns'), li] : [li];
-              }),
-            );
-            sheet.hidden = false;
-            set(0.12, 'Choose your turn, then book on');
-            book.focus();
-            return new Promise((resolve) => {
-              const done = () => {
-                window.removeEventListener('keydown', onKey, true);
-                sheet.hidden = true;
-                const picked = list.querySelector('input:checked');
-                resolve({ id: picked ? picked.value : chosen, prepare: document.getElementById('splash-prepare').checked });
-              };
-              const onKey = (e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  done();
-                }
-              };
-              window.addEventListener('keydown', onKey, true);
-              book.addEventListener('click', done, { once: true });
-            });
-          },
           // Full pressure: wait for the driver to give the right away, then clear.
           ready() {
             set(1, 'Blowing off at 175 lb. All aboard!');

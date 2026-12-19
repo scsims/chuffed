@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { chooseDuty, ready, stage } from './ui/splash';
+import { bookOn, offerOf } from './ui/booking';
+import { ready, stage } from './ui/splash';
 import { renderDuty, renderTicket } from './ui/duty';
 import {
   SMALL_YARD,
@@ -80,7 +81,7 @@ import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Air, allYards, bookedPast, CANAL, canalOutline, Shipping, CrossingKeepers, Countryside, dockVehicles, generateTowns, generateNetwork, internalRailwaySpec, LineFrame, mulberry32, dayTimetable, mineralSidingsSpec, worksPilotSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
+import { Air, allYards, bookedPast, CANAL, canalOutline, Shipping, CrossingKeepers, Countryside, dockVehicles, generateTowns, internalRailwaySpec, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -119,9 +120,14 @@ import { NetworkMap } from './ui/networkMap';
  */
 
 // The same seed always builds the same railway and city (?seed=N for another).
+// It and the turn are chosen on the start screen (or ?seed=N&duty=pilot|DS1320|...&prepare=1 to skip it).
+const params = new URLSearchParams(location.search);
 await stage(0.12, 'Laying the permanent way…');
-const seed = Number(new URLSearchParams(location.search).get('seed') ?? 1930);
-const network = generateNetwork(seed);
+const asked = Number(params.get('seed') ?? 1930);
+const choice = params.has('duty') ? { ...offerOf(asked), id: params.get('duty')!, prepare: params.get('prepare') === '1' } : await bookOn(asked);
+const { seed, network, day, offered } = choice;
+// So that loading the page again comes back to the same country.
+if (!params.has('duty')) history.replaceState(null, '', `?${new URLSearchParams([...[...params].filter(([k]) => k !== 'seed'), ['seed', String(seed)]])}`);
 const { track } = network;
 const railway = new Railway(track);
 /** Each yard with its signal box and signalman, west to east; the branch's last. */
@@ -154,17 +160,6 @@ type Yard = (typeof yards)[number];
 
 // ---- The turn of duty ----------------------------------------------------------
 
-/** The day's working timetable. */
-const day = dayTimetable(network);
-const offered = playerDuties(network, day);
-// Chosen on the start screen (or ?duty=pilot|DS1320|...&prepare=1 to skip it).
-const params = new URLSearchParams(location.search);
-const choice = params.has('duty')
-  ? { id: params.get('duty')!, prepare: params.get('prepare') === '1' }
-  : await chooseDuty(
-      offered.map((d) => ({ id: d.id, time: railwayTime(d.bookOn), title: d.title, summary: d.summary, night: d.night })),
-      'pilot',
-    );
 let duty = offered.find((d) => d.id === choice.id) ?? offered[0]!;
 
 // ---- Stock ------------------------------------------------------------------
@@ -1301,7 +1296,7 @@ world.renderer.setAnimationLoop(() => {
   mapRedraw -= dt;
   if (networkMap.shown && mapRedraw <= 0) {
     mapRedraw = 0.25;
-    networkMap.draw(loco, traffic.trains.map((t) => ({ vehicles: t.vehicles, name: t.name })));
+    networkMap.draw(loco, traffic.trains.map((t) => ({ vehicles: t.vehicles, name: t.name })), selected);
   }
   let stepTime = gameClock.time - gameDt;
   for (const h of steps) {

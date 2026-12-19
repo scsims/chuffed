@@ -2740,6 +2740,8 @@ const CROSS_COUNTRY_LINE = {
   shallow: 5,
   /** How many ways are tried. */
   attempts: 800,
+  /** It never turns through more than this in all from one way to the other, rad: it would be going round on itself, and over its own rails. */
+  swing: 3.5,
   /** Kept off a village's middle, and the ground there level, m. */
   village: 260,
 } as const;
@@ -2896,7 +2898,7 @@ function layCrossCountry(
       tried.length += q.length;
     }
     tried.profile.push({ c: tried.length, h: 0 });
-    if (tried.length > 1.5 * direct) continue;
+    if (tried.length > 1.5 * direct || swingOf(tried.pieces) > K.swing) continue;
     const deep = depth(tried);
     if (deep < (best?.deep ?? Infinity)) best = { plan: tried, names, deep };
   }
@@ -2951,6 +2953,17 @@ function layCrossCountry(
     // The ground cut down along it, and along the junctions' curves.
     cuts: [...centreline, ...curves].map((p) => ({ x: p.x, z: p.z, w: CUTTING_HALF_WIDTH })),
   };
+}
+
+/** How far round a way turns between its furthest one way and its furthest the other, rad. */
+function swingOf(pieces: Piece[]): number {
+  let [turned, left, right] = [0, 0, 0];
+  for (const p of pieces) {
+    turned += p.curvature * p.length;
+    left = Math.min(left, turned);
+    right = Math.max(right, turned);
+  }
+  return right - left;
 }
 
 /** There's nowhere for the line across the country to go. */

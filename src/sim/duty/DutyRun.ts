@@ -116,7 +116,9 @@ export class DutyRun {
       const refuge = c.call.work.find((w) => w.type === 'refuge');
       if (refuge?.type === 'refuge' && c.arrived !== undefined && c.inside === undefined && speed < 0.1 && [refuge.exit.seg, refuge.headshunt].includes(this.engine.position.seg)) c.inside = now;
       if (stops) {
-        if (c.arrived === undefined && speed < 0.1 && there(i)) {
+        // Where the train's made up it's there to begin with, however far a short one stands from the mark.
+        const startsHere = i === 0 && this.duty.train!.enters.place === c.call.place;
+        if (c.arrived === undefined && speed < 0.1 && (startsHere || there(i))) {
           c.arrived = now;
           if (c.call.depart !== undefined || i === 0) news.push(`At ${c.call.name}`);
         } else if (c.arrived !== undefined && c.departed === undefined && c.call.depart !== undefined) {

@@ -120,8 +120,11 @@ some have a tall chimney. The centre is built plot by plot, warehouses,
 offices, banks and stores of differing heights. A slowly varying
 neighbourhood character makes streets differ: house widths and heights,
 three-storey rows, brick or stone colour, and small works among the houses
-where the streets are older and poorer. The same seed always builds the same city; add `?seed=N` to the URL
-for another.
+where the streets are older and poorer. The same seed always builds the same city; for
+another, type a seed on the booking-on sheet or step through them: each
+shows a rough map of its country, its lines and works, with the turn you
+pick drawn on it (`ui/booking.ts`, `ui/surveyMap.ts`). `?seed=N` in the URL
+starts there.
 
 In a dev build, `window.chuffed` exposes the railway, track and engine for poking at
 from the browser console.
@@ -269,12 +272,15 @@ quay.
   lining and a masonry headwall at each mouth. The hills are left unbuilt,
   rough grass with gorse and trees; the colliery sinks its shafts at the
   foot of one, and pylons and plants stand on the ground's real height.
-  The map of the line (P; `world/blocks.ts`, `ui/networkMap.ts`): a
-  signal-box diagram, the Down line above the Up straightened out by
-  chainage, each block section lit red while occupied, the signals'
+  The map of the line (P; `world/lines.ts`, `world/blocks.ts`,
+  `ui/networkMap.ts`): a signal-box diagram of whichever line the vehicle
+  you're looking at is on, the main, the branch, the line across the
+  country or a mineral branch, with a label wherever another joins it
+  (click it to look along that one). The Down line above the Up
+  straightened out by chainage, each block section lit red while occupied, the signals'
   lamps showing their aspects, stations, yards, docks and tunnels marked,
-  and every train where it is, yours picked out. Below it the nearest
-  yard, drawn from its real track with the roads opened out: each set of
+  and every train where it is, yours picked out. Below it the yard or works
+  nearest what you're looking at, drawn from its real track with the roads opened out: each set of
   points showing which way it lies, each signal its aspect, every vehicle
   in place. Points and signals on the map, and out in the world
   (`render/worldPick.ts`, `sim/signalling/handWork.ts`), can be clicked to

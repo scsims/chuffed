@@ -119,7 +119,7 @@ describe('the railway network', () => {
     expect(track.poseAt(back.position).x).toBeLessThan(-1500);
   });
 
-  it.each([...SEEDS, 5, 7, 35])('runs across the country from the branch town to the last one and back, not by the city (seed %i)', (seed) => {
+  it.each([...SEEDS, 4, 5, 7, 35])('runs across the country from the branch town to the last one and back, not by the city (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const { track, junctions } = n;
     const x = n.crossCountry!;
@@ -138,6 +138,15 @@ describe('the railway network', () => {
     // A good way, by two villages, clear of the main but at its end; its stations on level ground.
     expect(x.length).toBeGreaterThan(12_000);
     expect(x.stations).toHaveLength(2);
+    // Never round on itself and over its own rails.
+    let [turned, left, right] = [0, 0, 0];
+    x.centreline.forEach((p, i) => {
+      const was = x.centreline[Math.max(0, i - 1)]!.heading;
+      turned += Math.atan2(Math.sin(p.heading - was), Math.cos(p.heading - was));
+      left = Math.min(left, turned);
+      right = Math.max(right, turned);
+    });
+    expect(right - left).toBeLessThan(3.6);
     for (const p of x.centreline.filter((p) => p.chainage < x.length - 3000 && p.chainage % 50 === 0)) expect(Math.abs(n.terrain.line.locate(p.x, p.z)?.t ?? Infinity)).toBeGreaterThan(150);
     // The ground never over its rails, nor the water.
     for (const p of x.centreline.filter((p) => p.chainage % 25 === 0)) {

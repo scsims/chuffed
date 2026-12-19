@@ -38,3 +38,4 @@ export function sampleTrack(track: Track, step = 5): Vec2[] {
   }
   return out;
 }
+export * from './lines';
