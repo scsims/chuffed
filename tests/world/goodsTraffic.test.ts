@@ -73,10 +73,12 @@ describe('the goods traffic', () => {
       if (y.works!.kind === 'gasWorks') expect(forWorks.every((c) => c.cargo === 'coal' && c.label.startsWith(y.works!.name))).toBe(true);
     }
     // The trips carry what their works sends, or burns.
-    const kinds = { colliery: 'coal', powerStation: 'coal', quarry: 'stone', brickworks: 'bricks', steelworks: 'coal' } as const;
+    const kinds = { colliery: 'coal', powerStation: 'coal', quarry: 'stone', brickworks: 'bricks' } as const;
     for (const t of trains.filter((x) => x.kind === 'mineral')) {
       const m = n.minerals.find((x) => x.description === t.route)!;
-      expect(t.formation.filter((c) => c.for).every((c) => c.cargo === kinds[m.kind])).toBe(true);
+      const cargos = [...new Set(t.formation.filter((c) => c.for).map((c) => c.cargo))].sort();
+      if (m.kind === 'steelworks') expect([['ore', 'stone'], ['steel'], ['coal']]).toContainEqual(cargos);
+      else expect(cargos).toEqual([kinds[m.kind]]);
     }
   });
 });

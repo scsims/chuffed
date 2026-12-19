@@ -5,12 +5,12 @@ import { allYards, generateNetwork, mineralSidingsSpec, playerDuties, workingDay
 const DT = 1 / 30;
 
 describe('the mineral trips', () => {
-  it.each([1930, 42, 7])('times two a day to each works, out and back clear of the other trains (seed %i)', (seed) => {
+  it.each([1930, 42, 7])('times two a day to each works, and three to a steelworks, out and back clear of the other trains (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const { trains, diagrams } = workingDay(n);
     for (const m of n.minerals) {
       const trips = trains.filter((t) => t.kind === 'mineral' && t.route === m.description);
-      expect(trips, m.name).toHaveLength(2);
+      expect(trips, m.name).toHaveLength(m.kind === 'steelworks' ? 3 : 2);
       for (const t of trips) {
         const at = t.calls.find((c) => c.work.some((w) => w.type === 'exchange'))!;
         expect(at.name).toBe(m.name);
@@ -19,10 +19,12 @@ describe('the mineral trips', () => {
         expect(diagrams.some((d) => d.trains.includes(t.id))).toBe(true);
         expect(t.formation.filter((c) => c.for === at.place).length).toBeGreaterThan(5);
       }
-      // One engine in steam: the second doesn't go up the branch before the first is off it.
-      const [a, b] = trips;
-      const off = a!.calls.find((c) => c.place === a!.calls.find((x) => x.work.length)!.place && c.depart !== undefined)!;
-      expect(b!.calls[0]!.depart!).toBeGreaterThan(off.depart!);
+      // One engine in steam: the next doesn't go up the branch before the last is off it.
+      trips.slice(1).forEach((b, k) => {
+        const a = trips[k]!;
+        const off = a.calls.find((c) => c.place === a.calls.find((x) => x.work.length)!.place && c.depart !== undefined)!;
+        expect(b.calls[0]!.depart!).toBeGreaterThan(off.depart!);
+      });
     }
   });
 

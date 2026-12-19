@@ -98,6 +98,13 @@ export abstract class LineShunter {
     e.bunkerCoal = e.spec.bunkerCapacity;
   }
 
+  /** How fast to go with `left` metres to go: slowing for it, and no faster than her brake can stop all she has with her, using half of it. */
+  private approach(left: number, top?: number): number {
+    const mass = this.set.reduce((sum, v) => sum + v.mass, 0);
+    const brake = (0.5 * this.engine.spec.traction!.brakeForce) / mass;
+    return Math.min(easing(left, top), Math.max(easing(0), Math.sqrt(2 * brake * left)));
+  }
+
   protected work(dt: number): void {
     const step = this.steps[0];
     if (!step) return;
@@ -121,7 +128,7 @@ export abstract class LineShunter {
           if (this.hands.stopped) next();
           return;
         }
-        this.hands.drive(Math.sign(left) * easing(Math.abs(left), step.top), dt);
+        this.hands.drive(Math.sign(left) * this.approach(Math.abs(left), step.top), dt);
         return;
       }
       case 'couple': {
@@ -140,7 +147,7 @@ export abstract class LineShunter {
           next();
           return;
         }
-        this.hands.drive(-easing(Math.max(0, gap - 0.1), LONG_MOVES), dt);
+        this.hands.drive(-this.approach(Math.max(0, gap - 0.1), LONG_MOVES), dt);
         return;
       }
       case 'do':

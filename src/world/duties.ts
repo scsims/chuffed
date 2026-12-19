@@ -1,5 +1,5 @@
 import { pilotLabel, PSI, railwayTime, RECEPTION_ROADS, type Duty, type DutyTask, type GameTime, type TimetabledTrain } from '../sim';
-import { marshallingRoads, mineralSidingsSpec } from './dayTimetable';
+import { marshallingRoads, mineralSidingsSpec, tripWaiting } from './dayTimetable';
 import type { Network } from './network';
 import { roadOf } from './places';
 
@@ -227,7 +227,9 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     const depot = t.calls[0]!.name;
     const back = t.calls.at(-1)!;
     const brought = t.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender')).map((c) => c.label);
-    const waiting = mineralSidingsSpec(network, m).waiting.map((w) => w.label);
+    const waiting = mineralSidingsSpec(network, m, day, t.enters.time).waiting.map((w) => w.label);
+    const away = tripWaiting(network, m, day, t)[0]!;
+    const brings = t.formation.find((c) => c.for)!.cargo;
     const wagons = brought.length - 1;
     const loaded = t.formation.some((c) => c.for && c.load > 0);
     const engine = t.formation.find((c) => c.spec.traction)!;
@@ -236,11 +238,11 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     return {
       ...base,
       summary:
-        `${engine.label} (${engine.spec.name}), ${wagons} ${loaded ? 'wagons of coal' : 'empties'} and a van made up in the headshunt at ${depot}, the goods depot. Whistle at the exit signal for the road out. ` +
+        `${engine.label} (${engine.spec.name}), ${wagons} ${brings === 'ore' || brings === 'stone' ? (loaded ? 'hoppers of iron ore and limestone' : 'empties') : brings === 'steel' ? 'empty bolster wagons' : loaded ? 'wagons of coal' : 'empties'} and a van made up in the headshunt at ${depot}, the goods depot. Whistle at the exit signal for the road out. ` +
         `Out along the main to ${m.junction}, where the signalman hands you the staff for the branch, and up it to ${m.name}: due ${railwayTime(x.arrive!)}. ` +
         `Stand on Road 1 of the exchange sidings and uncouple behind the engine. Run forward on to the works line clear of the far points, and throw them (${east}, key 3). ` +
         `Come back along Road 2, with ${road3} normal (key 2) and ${west} reversed (key 1), out on to the single line clear of ${west}. ` +
-        `Then reverse ${road3} (key 2) and go forward into Road 3 on to the ${waiting.length - 1} wagons waiting. ` +
+        `Then reverse ${road3} (key 2) and go forward into Road 3 on to the ${waiting.length - 1} wagons waiting${away.cargo === 'steel' ? ', loaded with steel' : ''}. ` +
         `Couple up, and at ${railwayTime(x.depart!)} bring them back tender first, giving up the staff at the junction, to stand on the Up main at ${depot} short of the crossover, due ${railwayTime(back.arrive!)}: the yard's pilot takes them in from there.`,
       tasks: [
         { text: `Leave your wagons and van on Road 1 at ${m.name}`, check: { type: 'stand', labels: brought, segments: [roadOf(works, 'Road 1').at.seg], detached: true }, call: works.id },

@@ -15,6 +15,8 @@ export type VehicleKind =
   | 'cattle-wagon'
   /** A flat truck: a container flat or a bolster wagon. */
   | 'flat-wagon'
+  /** An iron hopper, emptied by a grab or through its bottom doors: ore. */
+  | 'hopper-wagon'
   /** A great iron pot on wheels, for molten iron or slag. */
   | 'ladle-wagon'
   /** A low truck with a row of ingot moulds stood on it. */
@@ -29,10 +31,10 @@ export type VehicleEnd = 'front' | 'rear';
 
 /**
  * What an open wagon carries, as it's seen: coal; merchandise under a
- * sheet; timber, bricks, stone or scrap. And in a steelworks's own wagons,
+ * sheet; timber, bricks, stone or scrap; iron ore, and finished steel. And in a steelworks's own wagons,
  * molten iron or slag, or ingots still red.
  */
-export type Cargo = 'coal' | 'merchandise' | 'timber' | 'bricks' | 'stone' | 'scrap' | 'dirt' | 'ash' | 'iron' | 'slag' | 'ingots';
+export type Cargo = 'coal' | 'merchandise' | 'timber' | 'bricks' | 'stone' | 'scrap' | 'dirt' | 'ash' | 'iron' | 'slag' | 'ingots' | 'ore' | 'steel';
 
 /**
  * An engine's whistle. Fowler's engines kept the Midland's shrill brass

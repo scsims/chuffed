@@ -1242,6 +1242,23 @@ Some works are big enough to need a railway of their own:
     and whether it's tipped.
   - The ore, plate and rail roads stay empty till 16e brings the main
     line's wagons to them.
+- *Done (16e, the main line's traffic to match):*
+  - A steelworks has up to three trips a day from the depot: iron ore and
+    limestone (off the ships at the docks) in 20-ton hoppers, empty bolster
+    wagons for its steel, and coal for its ovens. It cokes its own coal,
+    so no coke comes by rail.
+  - Each trip takes home what the one before it brought, turned round, so
+    the finished steel goes out on the trip after the bolsters. With paths
+    for fewer than three, the ore comes first, then the bolsters: 22 of 38
+    steelworks have all three, 14 have one or two, and two have none.
+  - They're planned after the other works's trips and the branch's goods,
+    which run as they would without them. The marshalling yard's trains
+    take what's left, and lose a few.
+  - The engine at the exchange sidings takes the ore to the ore road under
+    the stockyard's crane, and the bolsters to the rail road by the mills.
+    Wagons at every works are now loaded and emptied one after another.
+  - The works's engines slow in time for the weight they have with them;
+    a loaded train was pushed into the buffers at 4 mph before.
 
 ## Where to begin
 

@@ -166,11 +166,18 @@ export interface MineralSidingsSpec {
   /** Just short of Road 3's buffers, facing them. */
   road3Stand: TrackPosition;
   /** The wagons waiting at the start of the day, along Road 3 from the loop end: the brake van last, by the buffers. */
-  waiting: Array<{ spec: VehicleSpec; label: string }>;
+  waiting: Array<{ spec: VehicleSpec; label: string; load?: number; cargo?: Cargo }>;
   /** How full what goes away is, as a fraction of what each wagon carries. */
   load: number;
   /** What the works's wagons carry. */
   cargo: Cargo;
+  /** Each wagon that comes loaded goes empty, and each that comes empty goes loaded, with what it's for: at a steelworks. */
+  swaps?: boolean;
+}
+
+/** How much a wagon a trip has brought is to have in it when it goes away, kg. */
+export function turnedLoad(spec: MineralSidingsSpec, w: Vehicle): number {
+  return w.spec.capacity * (spec.swaps ? (w.load > 0 ? 0 : 1) : spec.load);
 }
 
 /**
@@ -194,9 +201,10 @@ export class MineralSidings {
     const length = spec.waiting.reduce((sum, w) => sum + w.spec.lengthOverBuffers + w.spec.couplingSlack / 2, 0);
     const rearOf = track.move(spec.road3Stand, -length).position;
     const placed = railway.placeRake(rearOf, spec.waiting.map((w) => [w.spec, w.label]));
-    for (const v of placed) {
-      v.load = v.spec.capacity * spec.load;
-      v.cargo = spec.cargo;
+    for (const [i, v] of placed.entries()) {
+      const w = spec.waiting[i]!;
+      v.load = v.spec.capacity * (w.load ?? spec.load);
+      v.cargo = w.cargo ?? spec.cargo;
       if (v.spec.kind === 'brake-van') v.handBrakeOn = true;
     }
   }
@@ -226,8 +234,8 @@ export class MineralSidings {
     for (let i = 0; i < order.length - 1; i++) r.couple(order[i]!, 'front');
     for (const v of order) {
       if (!vans.includes(v)) {
-        v.load = v.spec.capacity * this.spec.load;
-        v.cargo = this.spec.cargo;
+        v.load = turnedLoad(this.spec, v);
+        if (!this.spec.swaps) v.cargo = this.spec.cargo;
       } else v.handBrakeOn = true;
     }
     for (const p of Object.values(this.spec.points)) r.track.setPoints(p, 'normal');

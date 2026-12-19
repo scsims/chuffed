@@ -1,4 +1,5 @@
 import {
+  BOGIE_BOLSTER,
   BRAKE_VAN_20T,
   type Cargo,
   type YardTraffic,
@@ -12,6 +13,7 @@ import {
   INGOT_CAR,
   MPH,
   OPEN_WAGON_12T,
+  ORE_HOPPER,
   parcelsTrain,
   fishTrain,
   railwayTime,
@@ -28,6 +30,8 @@ import {
   type VehicleSpec,
   type Work,
   type InternalRailwaySpec,
+  type InternalRoad,
+  type WorksBerth,
   type WorksPilotSpec,
 } from '../sim';
 import { planDiagrams, type Diagram } from './diagrams';
@@ -714,8 +718,10 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
   };
   pattern.goods.forEach((hour, i) => runGoods(hour, i, false));
   pattern.through.forEach((hour, i) => runThrough(hour, i, false));
-  planTrips(network, trains, pattern, yardUse, downMainUse);
+  planTrips(network, trains, pattern, yardUse, downMainUse, (m) => m.kind !== 'steelworks');
   planBranchGoods(network, trains, yardUse, downMainUse);
+  // A steelworks's trips after the other works's and the branch's goods, which run as they would without it.
+  planTrips(network, trains, pattern, yardUse, downMainUse, (m) => m.kind === 'steelworks');
   // The night's, after everything else has its path.
   pattern.nightGoods.forEach((hour, i) => runGoods(hour, pattern.goods.length + i, true));
   pattern.nightThrough.forEach((hour, i) => runThrough(hour, pattern.through.length + i, true));
@@ -1079,6 +1085,8 @@ const EXCHANGE_TIME = 20 * 60;
 const TRIP_EARLIEST = 5 * 3600;
 /** How long it may wait at the works for a path back, s. */
 const TRIP_WAIT = 3 * 3600;
+/** How long a steelworks has to turn round what a trip left before the next gets there, s: it's a long way to some of its roads. */
+const TURN_ROUND = 65 * 60;
 /** Trips run out of the terminus between these hours. */
 const TRIP_HOURS = [6.5, 13];
 /** Wagons on a trip, by the kind of works. */
@@ -1087,14 +1095,14 @@ const TRIP_WAGONS: Record<NetworkMineral['kind'], number> = { colliery: 14, powe
 /**
  * What a trip brings and what it takes away, as fractions of what a wagon
  * carries: empties out to a colliery, quarry or brickworks and loads back;
- * coal out to a power station or a steelworks and its empties back.
+ * coal out to a power station or a steelworks and its empties back. (A
+ * steelworks's other trips are in `STEEL_TRIPS`.)
  */
 const TRIP_LOADS: Record<NetworkMineral['kind'], { out: number; back: number; cargo: Cargo }> = {
   colliery: { out: 0, back: 1, cargo: 'coal' },
   quarry: { out: 0, back: 1, cargo: 'stone' },
   brickworks: { out: 0, back: 0.8, cargo: 'bricks' },
   powerStation: { out: 1, back: 0, cargo: 'coal' },
-  // Coal for its coke ovens. (Its ore and its steel don't run yet.)
   steelworks: { out: 1, back: 0, cargo: 'coal' },
 };
 
@@ -1109,8 +1117,52 @@ function tripWagons(m: NetworkMineral, n: number): Array<{ spec: typeof OPEN_WAG
   }));
 }
 
-/** A works's exchange sidings as the day starts: what the first trip will take away, waiting in Road 3. */
-export function mineralSidingsSpec(network: Network, m: NetworkMineral): MineralSidingsSpec {
+/** A wagon on a trip, how full it is, and what it's for. */
+type TripWagon = { spec: VehicleSpec; label: string; cargo: Cargo; load: number };
+
+/** What a steelworks's trips bring it. */
+type SteelTraffic = 'ore' | 'steel' | 'coal';
+
+/**
+ * What a steelworks's trips bring, in order through the day, as many as
+ * there are paths for: iron ore and limestone, landed at the docks; empty
+ * bolster wagons for its steel; and coal for its coke ovens. Each takes away
+ * what the one before it brought, turned round: so the steel goes out on the
+ * one after the bolsters, or the next morning's first. And when they'd like
+ * to run, h.
+ */
+const STEEL_TRIPS: SteelTraffic[] = ['ore', 'steel', 'coal'];
+const STEEL_HOURS = [6.5, 9.5, 13];
+const STEEL_TRAIN = { ore: 8, limestone: 2, bolsters: 6 };
+
+/** The wagons of one of them, as it comes. There are two sets of each: the one that's standing at the works as a day begins is the other. */
+function steelWagons(m: NetworkMineral, what: SteelTraffic, set: 0 | 1): TripWagon[] {
+  const row = (count: number, of: (k: number) => TripWagon) => Array.from({ length: count }, (_, k) => of(k));
+  if (what === 'coal') return tripWagons(m, 2000 + set).map((w) => ({ ...w, load: 1 }));
+  if (what === 'steel') return row(STEEL_TRAIN.bolsters, (k) => ({ spec: BOGIE_BOLSTER, label: `LMS ${729100 + 40 * set + 7 * k}`, cargo: 'steel', load: 0 }));
+  const base = m.name.split(' ')[0]!;
+  return row(STEEL_TRAIN.ore + STEEL_TRAIN.limestone, (k) => ({ spec: ORE_HOPPER, label: `${base} ${201 + 40 * set + 3 * k}`, cargo: k < STEEL_TRAIN.ore ? 'ore' : 'stone', load: 1 }));
+}
+
+/**
+ * What stands in a works's Road 3 for a trip to take away (`trip` is its
+ * next one, of the day's trains), along it from the loop end, all but the van.
+ */
+export function tripWaiting(network: Network, m: NetworkMineral, day: TimetabledTrain[] = [], trip?: TimetabledTrain): TripWagon[] {
+  const { back } = TRIP_LOADS[m.kind];
+  if (m.kind !== 'steelworks') return tripWagons(m, 1000 + network.minerals.indexOf(m)).map((w) => ({ ...w, load: back }));
+  const trips = day.filter((t) => t.route === m.description).sort((a, b) => a.enters.time - b.enters.time);
+  const k = trip ? trips.findIndex((t) => t.id === trip.id) : 0;
+  const before = trips.at(k - 1);
+  const cargo = before?.formation.find((c) => c.for)?.cargo ?? 'steel';
+  return steelWagons(m, cargo === 'steel' || cargo === 'coal' ? cargo : 'ore', 1).map((w) => ({ ...w, load: w.load ? 0 : 1 }));
+}
+
+/**
+ * A works's exchange sidings as play starts, at `from` in the day: what the
+ * next trip will take away, waiting in Road 3.
+ */
+export function mineralSidingsSpec(network: Network, m: NetworkMineral, day: TimetabledTrain[] = [], from: GameTime = 0): MineralSidingsSpec {
   const works = network.places.find((p) => p.kind === 'works' && p.branch === m.name)!;
   const i = network.minerals.indexOf(m);
   return {
@@ -1118,9 +1170,10 @@ export function mineralSidingsSpec(network: Network, m: NetworkMineral): Mineral
     points: m.exchange,
     road1: roadOf(works, 'Road 1').at.seg,
     road3Stand: roadOf(works, 'Road 3').at,
-    waiting: [...tripWagons(m, 1000 + i), { spec: BRAKE_VAN_20T, label: `LMS ${731000 + i * 7}` }],
+    waiting: [...tripWaiting(network, m, day, day.filter((t) => t.route === m.description && t.enters.time >= from).sort((a, b) => a.enters.time - b.enters.time)[0]), { spec: BRAKE_VAN_20T, label: `LMS ${731000 + i * 7}` }],
     load: TRIP_LOADS[m.kind].back,
     cargo: TRIP_LOADS[m.kind].cargo,
+    ...(m.kind === 'steelworks' ? { swaps: true } : {}),
   };
 }
 
@@ -1135,7 +1188,18 @@ export function worksPilotSpec(network: Network, m: NetworkMineral): WorksPilotS
     siding1Stand: roadOf(works, 'Works siding 1').at,
     siding2Stand: roadOf(works, 'Works siding 2').at,
     ...(m.tippler ? { tippler: m.tippler } : {}),
+    ...(m.steelworks ? { berths: steelBerths(m.steelworks, (n) => west.replace(/5$/, `${n}`)) } : {}),
   };
+}
+
+/** Where a steelworks's engine takes a trip's wagons: ore and limestone under the stockyard's crane, and bolsters under the mills'. */
+function steelBerths({ iron, steel }: NonNullable<NetworkMineral['steelworks']>, p: (n: number) => string): WorksBerth[] {
+  const berth = (cargo: Cargo[], road: InternalRoad, line: WorksBerth['points']): WorksBerth => ({ cargo, stand: road.stand, points: [...line, ...road.points] });
+  const named = (w: typeof iron, name: string) => w.roads.find((r) => r.name === name)!;
+  return [
+    berth(['ore', 'stone'], named(iron, 'Ore road 1'), [[p(9), 'normal'], [p(10), 'reverse']]),
+    berth(['steel'], named(steel, 'Rail road'), [[p(9), 'reverse']]),
+  ];
 }
 
 /** How many wagons a rake on a colliery's own railway has: of coal from the pit, and of dirt for the tip. */
@@ -1197,9 +1261,14 @@ export function internalRailwaySpecs(m: NetworkMineral): InternalRailwaySpec[] {
     labels: Array.from({ length: t.count }, (_, k) => `${m.name} ${what} ${k + 1}`),
   });
   const { iron, steel } = m.steelworks;
+  // The first two roads of each are worked from the exchange sidings, and their points left to the engine there.
+  const own = ({ roads }: typeof iron): InternalRoad[] => {
+    const theirs = new Set(roads.slice(0, 2).flatMap((r) => r.points.map(([id]) => id)));
+    return roads.slice(2).map((r) => ({ ...r, points: r.points.filter(([id]) => !theirs.has(id)) }));
+  };
   return [
     {
-      roads: iron.roads,
+      roads: own(iron),
       rakes: [
         rake('Ladle', 'Iron road', 'Hot metal road', 'iron', HOT_METAL_LADLE, STEEL_RAKES.iron),
         rake('Slag', 'Slag road', 'Slag tip', 'slag', SLAG_LADLE, STEEL_RAKES.slag),
@@ -1207,7 +1276,7 @@ export function internalRailwaySpecs(m: NetworkMineral): InternalRailwaySpec[] {
       engineRoad: 'Iron engine road',
     },
     {
-      roads: steel.roads,
+      roads: own(steel),
       rakes: [rake('Ingot', 'Casting road', 'Pits road', 'ingots', INGOT_CAR, STEEL_RAKES.ingots)],
       engineRoad: 'Steel engine road',
     },
@@ -1215,12 +1284,13 @@ export function internalRailwaySpecs(m: NetworkMineral): InternalRailwaySpec[] {
 }
 
 /**
- * The mineral trips: two a day to each works, each in the first path at or
+ * The mineral trips: two a day to each works, and three to a steelworks, each in the first path at or
  * after the time it would like that's clear of every other train on the
  * main, out and back. One engine in steam: a works's second trip doesn't go
- * up the branch till its first is off it.
+ * up the branch till its first is off it, nor a steelworks's till it's had
+ * time to turn round what that one left. For the works that are `which`.
  */
-function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern, yardUse: Uses, downMainUse: Uses): void {
+function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern, yardUse: Uses, downMainUse: Uses, which: (m: NetworkMineral) => boolean): void {
   const depot = depotOf(network);
   const home = depot.place;
   const along = network.places.filter((p) => (p.kind === 'station' || p.kind === 'yard') && !p.branch && p.chainage > home.chainage).sort((a, b) => a.chainage - b.chainage);
@@ -1228,14 +1298,21 @@ function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern
   /** The Down trains by the depot: a trip back crosses the Down main to go in. */
   const downByDepot = trains.filter((t) => t.id[0] === 'D').map((t) => timeAt(onMain(network, t), chainage, home.chainage)).filter((x): x is number => x !== null).flatMap((x) => [x - DAY, x, x + DAY]);
   const lineOf = (t: TimetabledTrain) => (t.id[0] === 'D' ? 'Down' : 'Up');
+  /** What of a train runs on a line: of another trip, its way out, or back. */
+  const running = (t: TimetabledTrain, line: 'Down' | 'Up'): TimetabledTrain[] => {
+    if (t.kind !== 'mineral') return lineOf(t) === line ? [onMain(network, t)] : [];
+    const x = t.calls.findIndex((c) => c.work.some((w) => w.type === 'exchange'));
+    return [{ ...t, calls: line === 'Down' ? t.calls.slice(0, x) : t.calls.slice(x + 1) }];
+  };
   const others = {
-    Down: trains.filter((t) => t.kind !== 'mineral' && lineOf(t) === 'Down').map((t) => onMain(network, t)).map((t) => withRunBy(passing(t), t, network)),
-    Up: trains.filter((t) => t.kind !== 'mineral' && lineOf(t) === 'Up').map((t) => onMain(network, t)).map((t) => withRunBy(passing(t), t, network)),
+    Down: trains.flatMap((t) => running(t, 'Down')).map((t) => withRunBy(passing(t), t, network)),
+    Up: trains.flatMap((t) => running(t, 'Up')).map((t) => withRunBy(passing(t), t, network)),
   };
   let n = 0;
-  // A steelworks's after the rest: they have the paths they'd have without it.
-  const inOrder = [...network.minerals.filter((m) => m.kind !== 'steelworks'), ...network.minerals.filter((m) => m.kind === 'steelworks')];
-  inOrder.forEach((m, i) => {
+  const mine = network.minerals.filter(which);
+  const planned = network.minerals.filter((m) => !which(m) && trains.some((t) => t.route === m.description)).length;
+  mine.forEach((m, k) => {
+    const i = planned + k;
     const works = network.places.find((p) => p.kind === 'works' && p.branch === m.name)!;
     const junction = network.places.find((p) => p.kind === 'junction' && p.name === m.junction)!;
     const short = along.filter((p) => p.chainage < junction.chainage);
@@ -1276,16 +1353,25 @@ function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern
     const moves = REFUGE.Up;
     /** Off the branch: a later trip to the same works can't go up it before. */
     let offBranch = 0;
-    for (const hour of TRIP_HOURS) {
+    /** When what the last one left is ready to go. */
+    let turned = 0;
+    /** What the last one brought a steelworks; and the first one's place to stop, back at the depot, when it's known what it takes from the day before. */
+    let before: SteelTraffic | null = null;
+    let settle: ((last: SteelTraffic) => void) | null = null;
+    let run = 0;
+    for (const hour of m.kind === 'steelworks' ? STEEL_HOURS : TRIP_HOURS) {
+      const brings = m.kind === 'steelworks' ? STEEL_TRIPS[run]! : null;
       const preferred = Math.round(hour * 3600 + (pattern.down + 15 + 25 * i) * 60);
       // Made up the same whichever path it gets.
-      const loads = TRIP_LOADS[m.kind];
-      const wagons = tripWagons(m, n);
+      const wagons = brings ? steelWagons(m, brings, 0) : tripWagons(m, n).map((w) => ({ ...w, load: TRIP_LOADS[m.kind].out }));
       const formation: ConsistItem[] = [
         { spec: BRAKE_VAN_20T, label: `LMS ${732000 + n * 11}`, load: 0 },
-        ...[...wagons].reverse().map((w) => ({ ...w, load: loads.out, for: works.id })),
+        ...[...wagons].reverse().map((w) => ({ ...w, for: works.id })),
         ...engineAtFront(FOWLER_4F, engineLabel(FOWLER_4F, n + 40)),
       ];
+      // What a steelworks's takes away: what was left by the last (or, the first, by yesterday's last).
+      const taking = (what: SteelTraffic) => [formation[0]!, ...steelWagons(m, what, 1), ...formation.slice(1 + wagons.length)];
+      const taken = brings ? taking(before ?? STEEL_TRIPS.at(-1)!) : formation;
       let found: TimetabledTrain | null = null;
       // From the time it would like, later; failing that, a little earlier. Every few minutes at first, and if there's
       // no path at any of them, more closely.
@@ -1298,10 +1384,11 @@ function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern
         // Out of the depot: made up inside while nothing else is there.
         if (!free(yardUse, home.id, t0 - READY_BEFORE - 60, t0 + REFUGE.Down.out)) continue;
         const o = out(t0, formation);
+        if (o.arrive < turned) continue;
         const down = legs(o.calls);
         if (!others.Down.every((x) => clear(down, x))) continue;
         for (let d = o.arrive + EXCHANGE_TIME; d <= o.arrive + EXCHANGE_TIME + TRIP_WAIT; d += step) {
-          const b = back(d, formation);
+          const b = back(d, taken);
           const up = legs(b);
           if (!others.Up.every((x) => clear(up, x))) continue;
           // Back into the depot: over the Down main between its trains, and the yard to itself a while.
@@ -1332,12 +1419,20 @@ function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern
           others.Down.push(down);
           others.Up.push(up);
           offBranch = b[0]!.pass!;
+          if (brings) turned = d + TURN_ROUND;
           n++;
           break;
         }
       }
-      if (found) trains.push(found);
+      if (!found) continue;
+      trains.push(found);
+      if (!brings) continue;
+      const { calls } = found;
+      settle ??= (last) => void calls.push(depot.end(taking(last), calls.pop()!.arrive!));
+      before = brings;
+      run++;
     }
+    if (before) settle?.(before);
   });
 }
 

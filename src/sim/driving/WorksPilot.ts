@@ -1,7 +1,7 @@
 import type { Railway } from '../rolling/Railway';
-import type { Vehicle, VehicleEnd, VehicleSpec } from '../rolling/Vehicle';
+import type { Cargo, Vehicle, VehicleEnd, VehicleSpec } from '../rolling/Vehicle';
 import type { PointsId, SegmentId, TrackPosition } from '../track/Track';
-import type { MineralSidings } from './Exchange';
+import { turnedLoad, type MineralSidings } from './Exchange';
 import { CLEAR_OF_TOES as CLEAR, LineShunter, LONG_MOVES as TOP, type ShuntingStep as Step } from './LineShunter';
 
 /**
@@ -19,7 +19,8 @@ import { CLEAR_OF_TOES as CLEAR, LineShunter, LONG_MOVES as TOP, type ShuntingSt
  *  3. comes out, back on to the wagons on Road 1, and pushes them up the
  *     works line into works siding 1, to be loaded (or emptied: at a power
  *     station through the tippler there, each wagon in turn uncoupled in it,
- *     rolled over, and coupled up again);
+ *     rolled over, and coupled up again; at a steelworks, ore and flats for
+ *     the steel go to roads of their own on its other lines);
  *  4. draws them out on to the single line, sets them back into Road 3 on
  *     to the van and couples them to it;
  *  5. and goes home: out, along Road 1, and back into works siding 2.
@@ -40,6 +41,14 @@ export interface WorksPilotSpec {
   siding2Stand: TrackPosition;
   /** A wagon tippler on works siding 1: where a wagon's middle comes to be tipped. */
   tippler?: TrackPosition;
+  /** Where wagons for something else than works siding 1 are taken: just short of its buffers, and how the points lie for it from the loop's far end. */
+  berths?: WorksBerth[];
+}
+
+export interface WorksBerth {
+  cargo: Cargo[];
+  stand: TrackPosition;
+  points: Array<[PointsId, 'normal' | 'reverse']>;
 }
 
 /** A wagon in the tippler: how far it's rolled over, rad; and the time it takes to go over, to empty, and to come back, s. */
@@ -69,6 +78,9 @@ export class WorksPilot extends LineShunter {
   private settled = 0;
   private van: Vehicle | null = null;
   private wagons: Vehicle[] = [];
+  /** What each of them is to have in it when it goes, kg; and whether they're being loaded or emptied now. */
+  private targets = new Map<Vehicle, number>();
+  private turning = false;
   /** The wagon in the tippler, and for how long. */
   private tipping: { wagon: Vehicle; time: number } | null = null;
   /** Not trains about the works, but its own: another engine's and its wagons. */
@@ -94,6 +106,7 @@ export class WorksPilot extends LineShunter {
     }
     this.cycleTime += dt;
     this.tip(dt);
+    this.turn(dt);
     if (this.cycleTime > (this.spec.tippler ? TIPPLER_LIMIT : WORKS_LIMIT)) {
       this.snap();
       return;
@@ -121,7 +134,10 @@ export class WorksPilot extends LineShunter {
     // The van's at the near end; any wagons not on Road 1 with the rest are left be.
     this.van = vans.sort((a, b) => this.x(a.position) - this.x(b.position))[0] ?? null;
     this.wagons = rake.filter((v) => v !== this.van);
+    this.targets = new Map(this.wagons.map((w) => [w, turnedLoad(this.sidings.spec, w)]));
     const { west, road3, east, fan } = this.spec.points;
+    const berth = this.spec.berths?.find((b) => b.cargo.includes(this.wagons[0]!.cargo));
+    const stand = berth?.stand ?? this.spec.siding1Stand;
     const out = () => this.east(this.set) - (-CLEAR);
     const eng = () => [this.engine, ...this.set.filter((v) => v.spec.kind === 'tender')];
     this.steps = [
@@ -143,19 +159,20 @@ export class WorksPilot extends LineShunter {
             { kind: 'set', points: [[west, 'normal']] },
           ] satisfies Step[])
         : []),
-      // On to the wagons, and up into works siding 1 with them.
+      // On to the wagons, and up into works siding 1 with them, or wherever they're for.
       { kind: 'couple' },
-      { kind: 'set', points: [[east, 'normal'], [fan, 'normal']] },
+      { kind: 'set', points: [[east, 'normal'], ...(berth?.points ?? ([[fan, 'normal']] satisfies WorksBerth['points']))] },
       ...(this.spec.tippler
         ? this.throughTippler(this.spec.tippler)
         : ([
-            { kind: 'run', left: () => -(this.x(this.spec.siding1Stand) - this.east(this.set)), top: TOP },
-            { kind: 'wait', seconds: LOADING },
+            { kind: 'run', left: () => -(this.x(stand) - this.east(this.set)), top: TOP },
+            { kind: 'do', act: () => void (this.turning = true) },
+            { kind: 'until', done: () => !this.turning },
           ] satisfies Step[])),
       { kind: 'do', act: () => this.load() },
       // Out on to the single line with them, and back into Road 3 on to the van.
       { kind: 'run', left: () => out(), top: TOP },
-      { kind: 'set', points: [[west, 'reverse'], [road3, 'reverse']] },
+      { kind: 'set', points: [[west, 'reverse'], [road3, 'reverse'], ...(berth?.points.map(([p]): [PointsId, 'normal'] => [p, 'normal']) ?? [])] },
       ...(this.van
         ? ([
             { kind: 'run', left: () => -(this.x(this.spec.road3Stand) - this.east(this.set) - this.van!.spec.lengthOverBuffers - 4), top: TOP },
@@ -248,15 +265,34 @@ export class WorksPilot extends LineShunter {
     (van ?? v).handBrakeOn = true;
   }
 
+  /** The wagons loaded or emptied one after another, from the far end. */
+  private turn(dt: number): void {
+    if (!this.turning) return;
+    const w = [...this.wagons].sort((a, b) => this.x(b.position) - this.x(a.position)).find((v) => v.load !== this.targets.get(v));
+    if (!w) {
+      this.turning = false;
+      return;
+    }
+    const to = this.targets.get(w)!;
+    if (to > 0) this.mark(w);
+    const step = (w.spec.capacity * this.wagons.length * dt) / LOADING;
+    w.load = w.load < to ? Math.min(to, w.load + step) : Math.max(to, w.load - step);
+  }
+
+  private mark(w: Vehicle): void {
+    if (!this.sidings.spec.swaps) w.cargo = this.sidings.spec.cargo;
+  }
+
   private load(): void {
+    this.turning = false;
     for (const w of this.wagons) {
-      w.load = w.spec.capacity * this.sidings.spec.load;
-      w.cargo = this.sidings.spec.cargo;
+      w.load = this.targets.get(w)!;
+      this.mark(w);
     }
   }
 
   private home(): void {
-    for (const p of Object.values(this.spec.points)) this.railway.track.setPoints(p, 'normal');
+    for (const p of [...Object.values(this.spec.points), ...(this.spec.berths ?? []).flatMap((b) => b.points.map(([id]) => id))]) this.railway.track.setPoints(p, 'normal');
     this.phase = 'home';
     this.steps = [];
     this.van = null;

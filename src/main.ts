@@ -730,7 +730,7 @@ for (const y of yards) {
 for (const p of pilots.values()) standing.push(p.engine);
 
 /** Each works's exchange sidings, with the wagons waiting for the day's first trip. */
-const sidings = network.minerals.map((m) => new MineralSidings(railway, mineralSidingsSpec(network, m)));
+const sidings = network.minerals.map((m) => new MineralSidings(railway, mineralSidingsSpec(network, m, day, gameClock.time - 5 * 60)));
 /** And each works's own engine, at the end of its works siding 2, to turn them round between trips. */
 const worksEngines = network.minerals.map((m, i) => {
   const { spec, label } = worksEngine(m.kind, m.name, 1 + ((network.seed + i) % 3));

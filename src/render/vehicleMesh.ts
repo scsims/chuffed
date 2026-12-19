@@ -129,6 +129,7 @@ const MATERIALS = {
   scrap: mat(0x5b3b28, 0.7, 0.4),
   dirt: mat(0x3a3733, 1),
   ash: mat(0x77736c, 1),
+  ore: mat(0x5e2c1c, 1),
   /** An ingot mould, and a ladle: thick cast iron, scaled and splashed. */
   castIron: mat(0x35302c, 0.95, 0.1),
   iron: glowing(0xffa040, 3.2),
@@ -609,6 +610,43 @@ function openLoads(length: number, floorY: number, sides: number): THREE.Group {
 /** Shows the part of an open wagon's load for what it carries. */
 function showLoad(load: THREE.Object3D, cargo: Cargo): void {
   for (const part of load.children) if (part.userData.cargo) part.visible = part.userData.cargo === cargo;
+}
+
+/** An ore hopper: plated sides above, and sloped in below between the wheels; heaped ore, or pale limestone, not up to the top. */
+function hopperWagon(v: Vehicle): { body: THREE.Group; load: THREE.Object3D } {
+  const g = new THREE.Group();
+  const frame = v.spec.lengthOverBuffers - 2 * BUFFER_LENGTH;
+  const [length, width, foot, knee, top] = [frame - 0.5, 2.35, 0.55, 1.6, 2.6];
+  for (const z of [-0.95, 0.95]) g.add(box(frame, 0.3, 0.16, MATERIALS.ironwork, 0, 0.95, z));
+  for (const end of [-1, 1]) g.add(box(0.16, 0.34, 2.2, MATERIALS.ironwork, end * (frame / 2 - 0.08), 0.97, 0));
+  const plate = mat(wagonColour(v.label), 0.8);
+  const sides = mat(0xffffff, 0.85);
+  sides.map = wagonSide(v.label, length, top - knee, 20);
+  for (const z of [-1, 1]) g.add(box(length, top - knee, 0.06, sides, 0, (knee + top) / 2, (z * width) / 2));
+  for (const x of [-1, 1]) g.add(box(0.06, top - knee, width, plate, (x * length) / 2, (knee + top) / 2, 0));
+  // The slopes: a four-sided funnel, seen from inside as well when it's empty.
+  const funnel = new THREE.CylinderGeometry(Math.SQRT1_2, Math.SQRT1_2 * 0.45, knee - foot, 4, 1, false).toNonIndexed().rotateY(Math.PI / 4).scale(length, 1, width);
+  funnel.computeVertexNormals();
+  const slopes = new THREE.Mesh(funnel, plate);
+  slopes.position.y = (foot + knee) / 2;
+  g.add(slopes);
+  // Stanchions up the sides.
+  for (const f of [-0.5, -0.17, 0.17, 0.5]) for (const z of [-1, 1]) g.add(box(0.1, top - 0.9, 0.08, MATERIALS.ironwork, f * (length - 0.1), (top + 0.9) / 2, z * (width / 2 + 0.06)));
+  const load = new THREE.Group();
+  for (const [cargo, material] of [['ore', MATERIALS.ore], ['stone', MATERIALS.stone]] as const) {
+    const part = new THREE.Group();
+    part.userData.cargo = cargo;
+    part.add(box(length - 0.1, 0.6, width - 0.1, material, 0, knee + 0.2, 0));
+    for (let i = 0; i < 16; i++) {
+      const lump = box(0.5 + (i % 3) * 0.2, 0.3, 0.5 + (i % 4) * 0.12, material, ((i * 0.43) % 1 - 0.5) * (length - 1), knee + 0.5 + (i % 2) * 0.1, ((i * 0.71) % 1 - 0.5) * (width - 0.8));
+      lump.rotation.set(i * 0.9, i * 1.7, i * 0.5);
+      part.add(lump);
+    }
+    load.add(part);
+  }
+  g.add(load);
+  buffers(g, v.halfLength, false);
+  return { body: g, load };
 }
 
 /** Above the rails: a ladle's trunnions, which it tips about, m; and how far it's rolled out and up, clear of the frame, when it's right over. */
@@ -2651,6 +2689,12 @@ export function createVehicleView(v: Vehicle, options: ViewOptions = {}): Vehicl
     case 'brake-coach':
       body.add(coach(v, options.vanEnd ?? 'rear'));
       break;
+    case 'hopper-wagon': {
+      const w = hopperWagon(v);
+      body.add(w.body);
+      load = w.load;
+      break;
+    }
     case 'ladle-wagon': {
       const w = ladleWagon(v);
       body.add(w.body);

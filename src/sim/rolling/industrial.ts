@@ -65,6 +65,21 @@ export const BARCLAY_0_4_0ST: VehicleSpec = {
   },
 };
 
+/** A steel company's 20-ton iron ore hopper: short, for so heavy a load, its sides sloped in to the doors in its bottom. */
+export const ORE_HOPPER: VehicleSpec = {
+  kind: 'hopper-wagon',
+  name: '20T ore hopper',
+  lengthOverBuffers: ft(22),
+  axleOffsets: [ft(5, 3), -ft(5, 3)],
+  wheelDiameter: ft(3, 1),
+  tareMass: 9.5 * LONG_TON,
+  capacity: 20 * LONG_TON,
+  rotationalMassFactor: 0.05,
+  rollingResistance: 0.004,
+  handBrakeForce: 0.1 * 9.5 * LONG_TON * 9.81 * 1.5,
+  couplingSlack: ft(0, 6),
+};
+
 /**
  * A steelworks's hot metal ladle: an open iron pot lined with firebrick,
  * slung by its trunnions on a heavy carriage with a bogie at each end; 25

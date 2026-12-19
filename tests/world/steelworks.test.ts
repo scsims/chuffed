@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { InternalRoad } from '../../src/sim';
-import { aboutNetwork, dayTimetable, generateNetwork, type Network } from '../../src/world';
+import { aboutNetwork, dayTimetable, generateNetwork, tripWaiting, type Network } from '../../src/world';
 
 const worksOf = (n: Network) => n.minerals.find((m) => m.kind === 'steelworks');
 const roadsOf = (n: Network) => [worksOf(n)!.steelworks!.iron, worksOf(n)!.steelworks!.steel];
@@ -59,12 +59,37 @@ describe('the steelworks', () => {
     for (const m of n.minerals) if (m.kind !== 'steelworks') expect(near(m.centreline), m.name).toBeGreaterThan(150);
   });
 
-  it.each([3, 11])('has trips of coal for its ovens, and leaves the other works theirs (seed %i)', (seed) => {
+  it.each([[3, 3], [23, 2], [50, 1]])('has ore brought to it, bolsters for its steel and coal, as there are paths, and each trip takes what the last one left (seed %i: %i)', (seed, count) => {
     const n = generateNetwork(seed);
-    const trips = (net: Network, route: string) => dayTimetable(net).filter((t) => t.kind === 'mineral' && t.route === route).map((t) => `${t.name} ${t.enters.time}`);
-    expect(trips(n, worksOf(n)!.description)).toHaveLength(2);
+    const m = worksOf(n)!;
+    const day = dayTimetable(n);
+    const trips = day.filter((t) => t.route === m.description);
+    const brought = (t: (typeof day)[number]) => t.formation.filter((c) => c.for);
+    expect(trips.map((t) => [...new Set(brought(t).map((c) => c.cargo))].sort().join())).toEqual(['ore,stone', 'steel', 'coal'].slice(0, count));
+    trips.forEach((t, k) => {
+      const waiting = tripWaiting(n, m, day, t);
+      const last = brought(trips.at(k - 1)!);
+      // The same wagons as the last one brought: what came loaded empty, and what came empty loaded.
+      const kinds = (list: Array<{ spec: { name: string }; cargo?: string }>) => list.map((c) => `${c.spec.name} ${c.cargo}`).sort();
+      expect(kinds(waiting)).toEqual(kinds(last));
+      const full = last[0]!.load > 0;
+      expect(last.every((c) => c.load > 0 === full)).toBe(true);
+      expect(waiting.every((c) => c.load === (full ? 0 : 1))).toBe(true);
+      expect(waiting.some((w) => trips.some((x) => brought(x).some((c) => c.label === w.label)))).toBe(false);
+      // Time for the works's engine to turn round what the last one left.
+      const at = (x: typeof t) => x.calls.find((c) => c.work.some((w) => w.type === 'exchange'))!;
+      if (k > 0) expect(at(t).arrive! - at(trips[k - 1]!).depart!).toBeGreaterThanOrEqual(60 * 60);
+    });
+  });
+
+  it.each([3, 23])("leaves the other works's trips, the branch's goods and the passenger trains as they'd be without it (seed %i)", (seed) => {
+    const n = generateNetwork(seed);
     const without = { ...n, minerals: n.minerals.filter((m) => m.kind !== 'steelworks') };
-    for (const m of without.minerals) expect(trips(n, m.description), m.name).toEqual(trips(without, m.description));
+    const rest = (net: Network) =>
+      dayTimetable(net)
+        .filter((t) => t.route !== worksOf(n)!.description && (t.kind !== 'goods' || /^[DU]L/.test(t.id)))
+        .map((t) => `${t.name} ${t.enters.time}`);
+    expect(rest(n)).toEqual(rest(without));
   });
 
   it('has its furnaces, ovens, mills and melting shop', () => {
