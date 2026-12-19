@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu';
 import { ENGINE_SIDING, SMALL_YARD, yardJunctionX, YARD_ROAD_SPACING, type SmallYard } from '../sim';
-import { CART_Z, CROSSING_DECK, CROSSING_RAMP, crossingToWorld, PLATFORM_HEIGHT, TRACK_SPACING, STAITHE_BAY, STAITHES, WEIGHBRIDGE, type LevelCrossing, type Material, type Terminus, type YardDressing } from '../world';
+import { CART_Z, CROSSING_DECK, CROSSING_RAMP, crossingToWorld, HUT, mulberry32, PLATFORM_HEIGHT, TRACK_SPACING, STAITHE_BAY, STAITHES, WEIGHBRIDGE, type LevelCrossing, type Material, type PlatelayersHut, type Structure, type Terminus, type Vent, type YardDressing } from '../world';
 import { FACADES, facadeMaterial, MeshBuilder, type V3 } from './cityMesh';
+import { Chunked } from './chunks';
 import { createLamps, GASLIGHT, glowAtNight, OIL, type Lamp } from './lighting';
 
 /**
@@ -21,7 +22,8 @@ import { createLamps, GASLIGHT, glowAtNight, OIL, type Lamp } from './lighting';
  *   the weighbridge and its office, a yard crane, a cattle dock and pens;
  * - the level crossings short of the yards: the road over the line on
  *   timber decking, and the four gates that swing across it;
- * - the signal boxes.
+ * - the signal boxes;
+ * - the platelayers' huts along the line.
  */
 
 type Key =
@@ -47,7 +49,8 @@ type Key =
   | 'ridge'
   | 'white'
   | 'red'
-  | 'setts';
+  | 'setts'
+  | 'concrete';
 
 /** Brick walls are textured with the city's facades: one tile per bay and storey. */
 const FACADE_OF: Partial<Record<Key, { material: Material; windows: boolean }>> = {
@@ -252,12 +255,146 @@ function material(k: Key): THREE.Material {
       white: [0xd8d4c8, 0.8, 0],
       red: [0x9c2018, 0.6, 0],
       setts: [0x4e4b46, 0.95, 0],
+      concrete: [0x9a958a, 0.95, 0],
     };
     const [color, roughness, metalness] = plain[k]!;
     m = new THREE.MeshStandardMaterial({ color, roughness, metalness, vertexColors: true, side: THREE.DoubleSide });
   }
   materials.set(k, m);
   return m;
+}
+
+/**
+ * Where a large works keeps its own engines: a brick shed of one road or
+ * two, open at the front in an arch over each, with smoke vents along the
+ * ridge; the timber staithe they're coaled from; and the iron tank on
+ * columns that feeds their water column.
+ */
+export function createStabling(structures: Structure[]): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'works engine sheds';
+  for (const s of structures) {
+    if (s.kind !== 'locoShed' && s.kind !== 'coalStaithe' && s.kind !== 'waterTank') continue;
+    const g = placed({ x: s.x, y: 0, z: s.z, heading: s.angle }, s.kind);
+    const p = new Parts();
+    if (s.kind === 'locoShed') smallShed(p, s);
+    else if (s.kind === 'coalStaithe') coalStaithe(p, s);
+    else ironTank(p, s);
+    p.build(g);
+    group.add(g);
+  }
+  return group;
+}
+
+/** One pitched roof over it all, its ridge along the roads. */
+function smallShed(p: Parts, s: Structure): void {
+  const [L, W, EAVES] = [s.length! / 2, s.radius, s.height];
+  const T = 0.4;
+  const PITCH = W * 0.55;
+  const w = W - T / 2;
+  const tall = windowsAlong(2 * L, 4, 1.8, 4.4, 1.2);
+  // A wicket in one side wall, for the men.
+  const door: Opening = { u0: 2 * L - 2.6, u1: 2 * L - 1.6, v0: 0, v1: 2.1 };
+  p.wall('sootyPlain', [-L, -w], [L, -w], 0, EAVES, T, tall);
+  p.wall('sootyPlain', [-L, w], [L, w], 0, EAVES, T, [...tall.filter((o) => o.u1 < door.u0 - 0.2), door]);
+  for (const z of [-w, w]) for (const o of tall) if (z < 0 || o.u1 < door.u0 - 0.2) sash(p, -L + (o.u0 + o.u1) / 2, z, o);
+  // The ends, gabled: the back closed, and the front with a way in over each road.
+  for (const front of [true, false]) {
+    const end = new THREE.Shape();
+    end.moveTo(0, -FOOT);
+    end.lineTo(2 * W, -FOOT);
+    end.lineTo(2 * W, EAVES);
+    end.lineTo(W, EAVES + PITCH);
+    end.lineTo(0, EAVES);
+    end.closePath();
+    const x = front ? -L + T / 2 : L - T / 2;
+    if (front) for (const r of s.roads ?? [0]) end.holes.push(openingPath({ u0: W + r - 2.05, u1: W + r + 2.05, v0: 0, v1: 5.2, arched: true }));
+    else end.holes.push(openingPath({ u0: W - 0.9, u1: W + 0.9, v0: 3.2, v1: 5, arched: true }));
+    p.shape('sootyPlain', end, [x, -W], [x, W], T, tileOf('sootyPlain'));
+    // The doors, folded back against the front.
+    if (front) for (const z of [-W, W]) p.box('boarding', [x - T / 2 - 0.07, 2.5, z + Math.sign(z) * 0.35], [0.1, 4.6, 1.7]);
+  }
+  p.box('pane', [L - T / 2, 4.1, 0], [0.06, 1.7, 1.7]);
+  for (const side of [-1, 1]) {
+    p.b('slate').quad([-L - 0.3, EAVES + PITCH + 0.05, 0], [L + 0.3, EAVES + PITCH + 0.05, 0], [L + 0.3, EAVES - 0.12, side * (W + 0.3)], [-L - 0.3, EAVES - 0.12, side * (W + 0.3)], [0, 0, 1, 1], 1);
+    // The gutters.
+    p.box('iron', [0, EAVES - 0.1, side * (W + 0.36)], [2 * L + 0.6, 0.12, 0.14]);
+  }
+  // The louvred smoke vent along the ridge.
+  p.box('timber', [0, EAVES + PITCH + 0.4, 0], [2 * L - 5, 0.8, 1.2]);
+  p.box('slate', [0, EAVES + PITCH + 0.86, 0], [2 * L - 4.6, 0.12, 1.8]);
+  // Roof trusses, for who looks up.
+  for (let x = -L + 4; x < L - 2; x += 4) {
+    p.bar('timber', [x, EAVES - 0.1, -w], [x, EAVES - 0.1, w], 0.2);
+    p.bar('timber', [x, EAVES - 0.1, 0], [x, EAVES + PITCH - 0.1, 0], 0.14);
+  }
+  // Lamps: over each way in, and pendants down one side of each road. A bench along the back.
+  for (const r of s.roads ?? [0]) {
+    p.lantern([-L - 0.4, 5.55, r], 0, 5);
+    for (let x = -L + 5; x < L - 2; x += 7) p.pendant([x, 4.6, r + 1.9], EAVES - 0.1, 0.1, 4.5);
+  }
+  p.box('timber', [L - 1, 0.85, -W + 1.6], [0.7, 0.08, 1.8]);
+  for (const dz of [-0.8, 0.8]) p.box('timber', [L - 1, 0.42, -W + 1.6 + dz], [0.6, 0.84, 0.1]);
+}
+
+/** Small panes in a window, between glazing bars. */
+function sash(p: Parts, x: number, z: number, o: Opening): void {
+  const [w, h] = [o.u1 - o.u0, o.v1 - o.v0];
+  p.b('glass').quad([x - w / 2, o.v0, z], [x + w / 2, o.v0, z], [x + w / 2, o.v1 - 0.15, z], [x - w / 2, o.v1 - 0.15, z], [0, 0, w / GLASS_TILE, h / 2], 1);
+  p.box('coping', [x, o.v0 - 0.06, z], [w + 0.2, 0.12, 0.55]);
+}
+
+/** A deck of old sleepers at the height of a bunker, its back and ends boarded up to hold the coal, the road on its −z side. */
+function coalStaithe(p: Parts, s: Structure): void {
+  const [L, W, H] = [s.length! / 2, s.radius, s.height];
+  const deck = H - 0.9;
+  for (let x = -L + 0.3; x <= L - 0.2; x += (2 * L - 0.6) / 5) {
+    for (const z of [-W + 0.15, W - 0.15]) p.box('timber', [x, (z > 0 ? H + 0.5 : deck) / 2, z], [0.28, z > 0 ? H + 0.5 : deck, 0.28]);
+    p.bar('timber', [x, 0.2, -W + 0.15], [x, deck - 0.2, W - 0.15], 0.14);
+  }
+  p.box('boarding', [0, deck, 0], [2 * L, 0.18, 2 * W]);
+  for (let y = deck + 0.28; y < H + 0.5; y += 0.3) p.box('boarding', [0, y, W - 0.35], [2 * L, 0.26, 0.1]);
+  for (const x of [-L + 0.1, L - 0.1]) for (let y = deck + 0.28; y < H; y += 0.3) p.box('boarding', [x, y, 0.2], [0.1, 0.26, 2 * W - 0.5]);
+  // The coal, banked against the back, and spilt below.
+  const lumps = mulberry32(Math.round(s.x * 31 + s.z * 17) >>> 0);
+  const lump = new THREE.DodecahedronGeometry(1, 0);
+  const drop = (x: number, y: number, z: number, r: number) =>
+    p.b('coal').add(lump, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(lumps() * 6, lumps() * 6, lumps() * 6)), new THREE.Vector3(r * 1.25, r * 0.85, r)), 0.8 + lumps() * 0.5);
+  // (The slack it lies on, sloping up to the back.)
+  p.b('coal').quad([-L + 0.2, deck + 0.1, -W + 0.4], [L - 0.2, deck + 0.1, -W + 0.4], [L - 0.2, H + 0.1, W - 0.42], [-L + 0.2, H + 0.1, W - 0.42], [0, 0, 1, 1], 0.8);
+  for (let i = 0; i < 170; i++) {
+    const t = lumps();
+    drop(-L + 0.4 + lumps() * (2 * L - 0.8), deck + 0.12 + t * (H - deck), -W + 0.45 + t * (2 * W - 1), 0.1 + lumps() * 0.16);
+  }
+  for (let i = 0; i < 40; i++) drop(-L + lumps() * 2 * L, 0.04, -W - 0.5 + lumps() * 1.6, 0.05 + lumps() * 0.1);
+  lump.dispose();
+  // Steps up at the end, and a lamp.
+  for (let i = 0; i < 6; i++) p.box('timber', [L + 1.7 - i * 0.28, ((i + 1) * deck) / 6 - 0.04, W - 0.7], [0.3, 0.06, 0.8]);
+  p.box('timber', [-L + 0.3, (H + 2.2) / 2, W - 0.1], [0.16, H + 2.2, 0.16]);
+  p.lantern([-L + 0.3, H + 2.3, W - 0.35], 0, 5);
+}
+
+/** A sectional iron tank on six cast columns, braced, with the pipe down to the column. */
+function ironTank(p: Parts, s: Structure): void {
+  const [L, W, H] = [s.length! / 2, s.radius, s.height];
+  const base = H - 2.2;
+  for (const x of [-L + 0.4, 0, L - 0.4]) {
+    for (const z of [-W + 0.3, W - 0.3]) {
+      p.box('iron', [x, base / 2, z], [0.24, base, 0.24]);
+      p.box('blueBrick', [x, 0.15, z], [0.6, 0.3, 0.6]);
+    }
+    p.bar('iron', [x, 0.5, -W + 0.3], [x, base - 0.3, W - 0.3], 0.06);
+    p.bar('iron', [x, 0.5, W - 0.3], [x, base - 0.3, -W + 0.3], 0.06);
+  }
+  for (const z of [-W + 0.3, W - 0.3]) p.box('iron', [0, base - 0.12, z], [2 * L, 0.26, 0.2]);
+  p.box('iron', [0, base + 1.1, 0], [2 * L, 2.2, 2 * W]);
+  for (let x = -L; x <= L + 0.01; x += (2 * L) / 6) for (const z of [-W - 0.04, W + 0.04]) p.box('iron', [x, base + 1.1, z], [0.08, 2.2, 0.1]);
+  for (const x of [-L - 0.04, L + 0.04]) for (const z of [-W, 0, W]) p.box('iron', [x, base + 1.1, z], [0.1, 2.2, 0.08]);
+  for (const y of [base + 0.04, base + 1.1, base + 2.16]) p.box('iron', [0, y, 0], [2 * L + 0.14, 0.08, 2 * W + 0.14]);
+  p.box('pane', [0, base + 2.1, 0], [2 * L - 0.2, 0.14, 2 * W - 0.2]);
+  p.box('iron', [0.5, base / 2, 0], [0.16, base, 0.16]);
+  for (const z of [-0.22, 0.22]) p.bar('iron', [L + 0.35, 0, z], [L + 0.35, H + 0.6, z], 0.05);
+  for (let y = 0.3; y < H + 0.4; y += 0.3) p.bar('iron', [L + 0.35, y, -0.22], [L + 0.35, y, 0.22], 0.03);
 }
 
 /** Grimy glazing between iron glazing bars. */
@@ -1215,4 +1352,132 @@ export function createSignalBoxBuilding(name: string, x: number, z: number, faci
   g.position.set(x, 0, z);
   g.rotation.y = THREE.MathUtils.degToRad(facingDeg);
   return g;
+}
+
+// ---- Platelayers' huts -----------------------------------------------------------
+
+/** A hut's stove pipe or chimney top: above the ground, and along and back from its middle, m. */
+const FLUE = { x: 1.25, y: 3.35, z: -0.75 };
+
+/** Where a hut's stove smokes. */
+export function hutVent(h: PlatelayersHut): Vent {
+  const [c, s] = [Math.cos(h.facing), Math.sin(h.facing)];
+  return { x: h.x + FLUE.x * c + FLUE.z * s, z: h.z - FLUE.x * s + FLUE.z * c, y: h.y + FLUE.y, radius: 0.12, plume: 'stove' };
+}
+
+/**
+ * A platelayers' hut, its front (+z) to the line: of old sleepers stood on
+ * end and tarred, under a felted pent roof with a stove pipe; of brick, with
+ * a slate roof and a chimney; or of concrete panels between posts, as the
+ * LMS cast them. A door and one small window, a bench outside, and the
+ * gang's things about it: sleepers, coal for the stove, a barrow.
+ */
+function createHut(h: PlatelayersHut): THREE.Group {
+  const rng = mulberry32(h.seed);
+  const p = new Parts();
+  const { length: L, depth: D } = HUT;
+  const [x0, x1, F] = [-L / 2, L / 2, D / 2];
+  const eaves = 2.15;
+  const door = { u0: 0.45, u1: 1.25, v0: 0, v1: 1.85 };
+  const pane = { u0: 2.05, u1: 2.75, v0: 1.05, v1: 1.65 };
+  const doorX = x0 + (door.u0 + door.u1) / 2;
+  const paneX = x0 + (pane.u0 + pane.u1) / 2;
+  const trim: Key = h.style === 'sleeper' ? 'timber' : rng() < 0.5 ? 'boxBrown' : 'boxCream';
+  p.box('setts', [0, 0.02, 0.1], [L + 0.5, 0.16, D + 0.9]);
+
+  if (h.style === 'sleeper') {
+    // Sleepers on end, each its own width and a little out of line, and boards over the joints inside.
+    const post = (x: number, z: number, high: number, turn: number) => p.box(rng() < 0.6 ? 'boarding' : 'timber', [x, high / 2, z], [0.25 + rng() * 0.02, high, 0.13 + rng() * 0.03], turn);
+    const rise = 0.4;
+    for (let x = x0 + 0.13; x < x1; x += 0.262) {
+      const u = x - x0;
+      post(x, -F, eaves - 0.02, 0);
+      if (u > door.u0 - 0.05 && u < door.u1 + 0.05) continue;
+      if (u > pane.u0 - 0.05 && u < pane.u1 + 0.05) {
+        p.box('boarding', [x, pane.v0 / 2, F], [0.26, pane.v0, 0.14]);
+        p.box('boarding', [x, (pane.v1 + eaves + rise) / 2, F], [0.26, eaves + rise - pane.v1, 0.14]);
+      } else post(x, F, eaves + rise, 0);
+    }
+    p.box('boarding', [doorX, (door.v1 + eaves + rise) / 2, F], [door.u1 - door.u0 + 0.3, eaves + rise - door.v1, 0.14]);
+    for (const x of [x0, x1]) for (let z = -F + 0.15; z < F; z += 0.262) post(x, z, eaves + rise * ((z + F) / D), Math.PI / 2);
+    // The roof falls away from the line: boards, felt and battens.
+    const tilt = Math.atan2(rise, D);
+    const g = new THREE.BoxGeometry(L + 0.5, 0.07, D + 0.7).applyMatrix4(new THREE.Matrix4().makeRotationX(-tilt));
+    p.b('coal').add(g, new THREE.Matrix4().makeTranslation(0, eaves + rise / 2 + 0.06, 0), 1);
+    for (let x = x0; x <= x1 + 0.01; x += L / 4) p.bar('timber', [x, eaves + 0.02, -F - 0.3], [x, eaves + rise + 0.16, F + 0.3], 0.05);
+  } else {
+    const wall: Key = h.style === 'brick' ? 'sootyPlain' : 'concrete';
+    const T = 0.2;
+    p.wall(wall, [x0, F - T / 2], [x1, F - T / 2], 0, eaves, T, [door, pane]);
+    p.wall(wall, [x1, -F + T / 2], [x0, -F + T / 2], 0, eaves, T);
+    const pitch = h.style === 'brick' ? 0.95 : 0.6;
+    for (const x of [x0 + T / 2, x1 - T / 2]) {
+      // Gabled ends.
+      const s = new THREE.Shape();
+      s.moveTo(0, -FOOT);
+      s.lineTo(D, -FOOT);
+      s.lineTo(D, eaves);
+      s.lineTo(D / 2, eaves + pitch);
+      s.lineTo(0, eaves);
+      s.closePath();
+      p.shape(wall, s, [x, -F], [x, F], T, tileOf(wall));
+    }
+    if (h.style === 'concrete') {
+      // The posts the panels drop between, and the panels' joints.
+      for (const x of [x0, x0 + 1.35, x1 - 0.95, x1]) for (const z of [-F, F]) p.box('coping', [x, eaves / 2, z], [0.16, eaves, 0.2]);
+      for (const v of [0.45, 0.9, 1.35, 1.8]) p.box('platformWall', [0, v, -F - 0.005], [L - 0.1, 0.02, 0.02]);
+    }
+    const slope = Math.atan2(pitch, D / 2);
+    const len = Math.hypot(pitch, D / 2) + 0.28;
+    for (const e of [-1, 1]) {
+      const g = new THREE.BoxGeometry(L + 0.36, 0.08, len).applyMatrix4(new THREE.Matrix4().makeRotationX(e * slope));
+      p.b('slate').add(g, new THREE.Matrix4().makeTranslation(0, eaves + pitch / 2 - 0.02, (e * D) / 4 + e * 0.08), 1);
+    }
+    p.bar('ridge', [x0 - 0.18, eaves + pitch + 0.05, 0], [x1 + 0.18, eaves + pitch + 0.05, 0], 0.14, 0.14);
+  }
+  // The stove's flue.
+  if (h.style === 'brick') {
+    p.box('sootyPlain', [FLUE.x, 2.3, FLUE.z], [0.5, 1.9, 0.5]);
+    p.box('ridge', [FLUE.x, 3.28, FLUE.z], [0.2, 0.3, 0.2]);
+  } else {
+    p.bar('iron', [FLUE.x, 1.8, FLUE.z], [FLUE.x, FLUE.y - 0.1, FLUE.z], 0.12);
+    p.box('iron', [FLUE.x, FLUE.y - 0.04, FLUE.z], [0.22, 0.05, 0.22]);
+  }
+  // The door, left ajar as often as not, and the window.
+  const ajar = rng() < 0.45 ? 0.5 + rng() * 0.6 : 0;
+  const w = door.u1 - door.u0;
+  p.box('coal', [doorX, door.v1 / 2, F - 0.14], [w, door.v1, 0.03]);
+  p.box(trim, [x0 + door.u0 + (Math.cos(ajar) * w) / 2, door.v1 / 2, F + 0.04 + (Math.sin(ajar) * w) / 2], [w, door.v1 - 0.06, 0.05], -ajar);
+  p.box('pane', [paneX, (pane.v0 + pane.v1) / 2, F - 0.02], [pane.u1 - pane.u0, pane.v1 - pane.v0, 0.04]);
+  for (const v of [pane.v0, pane.v1]) p.box(trim, [paneX, v, F + 0.05], [pane.u1 - pane.u0 + 0.14, 0.07, 0.1]);
+  for (const u of [pane.u0, (pane.u0 + pane.u1) / 2, pane.u1]) p.box(trim, [x0 + u, (pane.v0 + pane.v1) / 2, F + 0.04], [0.05, pane.v1 - pane.v0, 0.07]);
+
+  // A bench under the window: a sleeper on two blocks.
+  p.box('timber', [paneX + 0.1, 0.44, F + 0.36], [1.5, 0.09, 0.26]);
+  for (const dx of [-0.5, 0.7]) p.box('boarding', [paneX + dx, 0.2, F + 0.36], [0.2, 0.4, 0.24]);
+  // Off one end, sleepers stacked for use; off the other, the stove's coal, and tools against the wall.
+  const end = rng() < 0.5 ? 1 : -1;
+  for (let j = 0; j < 3; j++)
+    for (let i = 0; i < 4; i++) {
+      if (j === 2 && i > 1) continue;
+      p.box(rng() < 0.5 ? 'timber' : 'boarding', [end * 4.4 + (rng() - 0.5) * 0.15, 0.1 + j * 0.15, -0.55 + i * 0.32], [2.6, 0.13, 0.25], (rng() - 0.5) * 0.06);
+    }
+  const heap = new THREE.ConeGeometry(0.6, 0.45, 8);
+  p.b('coal').add(heap, new THREE.Matrix4().makeTranslation(-end * (L / 2 + 0.8), 0.24, -0.5), 1);
+  for (let i = 0; i < 3; i++) p.bar('timber', [-end * (L / 2 + 0.45), 0.08, 0.3 + i * 0.22], [-end * (L / 2 + 0.1), 1.45, 0.25 + i * 0.22], 0.035);
+  // Spare rails' chairs in a pile.
+  for (let i = 0; i < 7; i++) p.box('iron', [end * (L / 2 + 0.65) + (rng() - 0.5) * 0.6, 0.1 + (i > 4 ? 0.14 : 0), 0.85 + (rng() - 0.5) * 0.4], [0.36, 0.14, 0.18], rng() * 3);
+
+  const group = new THREE.Group();
+  p.build(group);
+  group.position.set(h.x, h.y, h.z);
+  group.rotation.y = h.facing;
+  group.traverse((o) => {
+    if (o instanceof THREE.Mesh) o.castShadow = o.receiveShadow = true;
+  });
+  return group;
+}
+
+export function createPlatelayersHuts(huts: PlatelayersHut[]): Chunked {
+  return new Chunked('platelayers huts', huts, (list) => list.map((i) => createHut(huts[i]!)), 160, 800, 1400);
 }

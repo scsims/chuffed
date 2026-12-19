@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLEAR_OF_TOES, DutyRun, InternalShift, internalPoints, LineShunter, LONG_MOVES, OPEN_WAGON_12T, Railway, type InternalRailwaySpec, type InternalRoad, type VehicleSpec } from '../../src/sim';
+import { CLEAR_OF_TOES, columnInReach, DutyRun, InternalShift, internalPoints, LineShunter, LONG_MOVES, OPEN_WAGON_12T, Railway, type InternalRailwaySpec, type InternalRoad, type VehicleSpec } from '../../src/sim';
 import { generateNetwork, internalEngine, internalRailwaySpecs, playerDuties, workingDay } from '../../src/world';
 
 const DT = 1 / 30;
@@ -85,8 +85,8 @@ describe("a turn on a works's own engine", () => {
     expect(run.ticket()).toMatchObject({ tasksDone: jobs + 1, tasksTotal: jobs + 1, roughShunts: 0 });
     expect(t / 60).toBeGreaterThan(8);
     expect(t / 60).toBeLessThan(75);
-    // What's been put back is being filled, with its brake on; and her tank's filled from the hose.
-    const water = hand.engine.engine!.tankWater;
+    // What's been put back is being filled, with its brake on; she's in her shed, away from the coal.
+    const coal = hand.engine.engine!.bunkerCoal;
     for (let k = 0; k < 120 / DT; k++) {
       hand.update(DT);
       shift.update(DT);
@@ -95,7 +95,19 @@ describe("a turn on a works's own engine", () => {
     const last = shift.rakes[jobs / 2 - 1]!;
     expect(last.vehicles[0]!.handBrakeOn).toBe(true);
     expect(last.vehicles.some((v) => v.load > 0)).toBe(true);
-    expect(hand.engine.engine!.tankWater).toBeGreaterThan(water);
+    expect(hand.engine.engine!.bunkerCoal).toBeLessThanOrEqual(coal);
+    // Out by the staithe, she's coaled, with the water column in reach of her tanks too.
+    const stand = spec.roads.find((r) => r.name === spec.engineRoad)!.stand;
+    const w = m.internal ?? [m.steelworks!.iron, m.steelworks!.steel][duty.works!.line]!;
+    const out = railway.addVehicle(own.spec, n.track.move({ ...stand, dir: (-stand.dir) as 1 | -1 }, w.stabling!.ready).position, 'out');
+    const again = new InternalShift(new Railway(n.track), { ...spec, rakes: [] }, OPEN_WAGON_12T, out);
+    out.engine!.bunkerCoal = 100;
+    for (let k = 0; k < 60 / DT; k++) again.update(DT);
+    expect(out.engine!.bunkerCoal).toBeGreaterThan(200);
+    const p = railway.bodyPose(out);
+    // (Her filler's on top of the saddle tank, at its front: 1.39 m ahead of her middle, as `engineFittings` draws it.)
+    const filler = { x: p.x + 1.39 * Math.cos(p.heading), z: p.z + 1.39 * Math.sin(p.heading) };
+    expect(columnInReach(n.waterColumns, [filler])).not.toBeNull();
   }, 900_000);
 
   it.each([1930, 3, 4, 7, 12, 30])('is offered for each large works, with a key for every set of points (seed %i)', (seed) => {

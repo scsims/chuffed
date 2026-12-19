@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { SIGHT, type Clarity } from '../world';
 import { daylightAt, sunDirection, type Daylight } from './daylight';
-import { createGroundMaterial, groundWetness } from './ground';
+import { createGroundMaterial, groundWetness, skyInWater } from './ground';
 import { setLampsLit } from './lighting';
 import { groundWithHole } from './waterMesh';
 
@@ -116,6 +116,7 @@ export async function createWorld(container: HTMLElement): Promise<World> {
     fog.near = (dry.near + (wet.near - dry.near) * w) * nightFog;
     fog.far = (dry.far + (wet.far - dry.far) * w) * nightFog;
     groundWetness.value = w;
+    skyInWater.value.copy(sky);
 
     hemi.color.lerpColors(NIGHT.hemiSky, DAY.hemiSky, d);
     hemi.groundColor.lerpColors(NIGHT.hemiGround, DAY.hemiGround, d);

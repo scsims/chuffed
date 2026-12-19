@@ -48,6 +48,8 @@ export interface InternalRailwaySpec {
   rakes: InternalRake[];
   /** The road the engine stands on between jobs. */
   engineRoad: string;
+  /** The staithe she's coaled from on the way in to it, and how near it she's to stand, m. */
+  coal?: { x: number; z: number; reach: number };
   /** How long he stands between rounds, if not the usual, s. */
   rest?: number;
 }

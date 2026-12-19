@@ -5,6 +5,7 @@ import { SMALL_YARD, yardGround } from '../sim';
 import { TRACK_SPACING } from './network';
 import { mulberry32, type Rng } from './random';
 import { crossingFrom, crossingToWorld } from './levelCrossings';
+import { hutCorners, type PlatelayersHut } from './platelayers';
 
 /**
  * The railway's boundary. By law the line had to be fenced off from the
@@ -133,7 +134,7 @@ function weighted(rng: Rng, list: Array<[BoundaryStyle, number]>): BoundaryStyle
   return list[list.length - 1]![0];
 }
 
-export function planBoundaries(network: Network, city: City, seed = network.seed): Boundaries {
+export function planBoundaries(network: Network, city: City, seed = network.seed, huts: PlatelayersHut[] = []): Boundaries {
   const rng = mulberry32(seed ^ 0xfe9ce);
   const { terrain } = network;
   const frame = terrain.line;
@@ -166,6 +167,8 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
   for (const box of [...network.yards, ...network.junctions, ...network.minerals].map((x) => x.layout.box)) {
     for (let i = 0; i < 12; i++) claim({ x: box.x + Math.cos((i * Math.PI) / 6) * BOX_REACH, z: box.z + Math.sin((i * Math.PI) / 6) * BOX_REACH });
   }
+  // The platelayers' huts.
+  for (const h of huts) if (h.line === 'main') for (const p of hutCorners(h)) claim(p);
   // The yards' cart roads are railway land too, out to the yard's far side.
   const yardSpans: Array<[number, number]> = [];
   for (const y of network.yards) {

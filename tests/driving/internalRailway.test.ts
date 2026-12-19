@@ -22,6 +22,8 @@ describe("a large works's own railway", () => {
       .filter((seg) => own.test(seg.name ?? '') && !far(seg.geometry.start))
       .flatMap((seg) => Array.from({ length: Math.ceil(seg.length / 2) }, (_, k) => n.track.poseAt({ seg: seg.id, s: Math.min(seg.length, k * 2), dir: 1 })));
     expect(track.length).toBeGreaterThan(300);
+    // Every road lies square with the works, out to its buffers.
+    for (const r of m.internal!.roads) expect(Math.abs(Math.sin(n.track.poseAt(r.stand).heading - E.heading)), r.name).toBeLessThan(1e-6);
     for (const p of track) {
       const q = local(p);
       expect(n.terrain.heightAt(p.x, p.z), `ground at ${q.x.toFixed(0)}, ${q.z.toFixed(0)}`).toBeLessThan(0.2);
@@ -32,7 +34,8 @@ describe("a large works's own railway", () => {
         if (Math.abs(at.x - q.x) > 60 || Math.abs(at.z - q.z) > 60 || b.kind === 'conveyor') continue;
         if (b.kind === 'screens' || b.kind === 'washery' || b.kind === 'hopper' || b.kind === 'tippler') {
           if (Math.abs(q.x - at.x) < b.length! / 2 + 1) expect(Math.abs(Math.abs(q.z - at.z) - b.radius), `${b.kind}'s legs at ${q.x.toFixed(0)}, ${q.z.toFixed(1)}`).toBeGreaterThan(2);
-        } else if (b.kind !== 'stockpile' || b.length === undefined) expect(Math.hypot(q.x - at.x, q.z - at.z), b.kind).toBeGreaterThan(b.radius + 1.5);
+        } else if (b.kind === 'locoShed' || b.kind === 'coalStaithe' || b.kind === 'waterTank') continue; // (See stabling.test.ts.)
+        else if (b.kind !== 'stockpile' || b.length === undefined) expect(Math.hypot(q.x - at.x, q.z - at.z), b.kind).toBeGreaterThan(b.radius + 1.5);
       }
       for (const b of n.buildings) {
         const dx = p.x - b.x;

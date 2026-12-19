@@ -7,14 +7,13 @@ import { InternalRakes, type InternalRailwaySpec, type InternalRoad, type Rake }
  * A large works's own railway with the player on its engine: the works's men
  * go by where its rakes stand. One stood on the road it's for is emptied;
  * one put back on its own road and uncoupled has a brake pinned down and is
- * filled again. They stop while it's being moved. On the engine's own road
- * there's a hose and a coal stage.
+ * filled again. They stop while it's being moved. By the staithe outside
+ * the engine's shed, she's coaled. (Her water she takes at the column.)
  */
 
 /** A rake's stood this long before they start on it, s. */
 const SETTLE = 5;
-/** Water from the hose, and coal off the stage, kg/s. */
-const HOSE = 10;
+/** Coal off the staithe, kg/s. */
 const COALING = 2;
 
 /** All of a road's track, from its buffers back to its points. */
@@ -76,9 +75,11 @@ export class InternalShift {
       this.stock.handle(r, dt);
     });
     const { engine } = this;
-    if (this.track.get(this.spec.engineRoad)!.includes(engine.position.seg) && Math.abs(engine.velocity) < 0.02) {
+    const { coal } = this.spec;
+    if (!coal || Math.abs(engine.velocity) >= 0.02) return;
+    const p = this.railway.bodyPose(engine);
+    if (Math.hypot(p.x - coal.x, p.z - coal.z) < coal.reach) {
       const e = engine.engine!;
-      e.takeWater(HOSE, dt);
       e.bunkerCoal = Math.min(e.spec.bunkerCapacity, e.bunkerCoal + COALING * dt);
     }
   }

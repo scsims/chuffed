@@ -47,9 +47,12 @@ export const TIPPLER_ALONG = 20;
 function builder(f: Pick<WorksFrame, 'at' | 'heading'>, rng: Rng) {
   const site: WorksSite = { buildings: [], structures: [], chimneys: [], vents: [], powerLines: [], cuts: [], knolls: [] };
   const h = f.heading;
+  // The company's own colour, on all its windows.
+  const gate = f.at(0, 0);
+  const paint = Math.abs(gate.x * 0.0137 + gate.z * 0.0291) % 1;
   const put = (x: number, z: number, kind: BuildingKind, length: number, depth: number, height: number, roof: Roof, material: Material, storeys = 1, turn = 0) => {
     const p = f.at(x, z);
-    site.buildings.push({ kind, x: p.x, z: p.z, length, depth, angle: h + turn, height, storeys, roof, material, tint: rng() });
+    site.buildings.push({ kind, x: p.x, z: p.z, length, depth, angle: h + turn, height, storeys, roof, material, tint: rng(), paint });
   };
   const structure = (x: number, z: number, kind: StructureKind, height: number, radius: number, extra: Partial<Structure> = {}, angle = h) => {
     const p = f.at(x, z);
@@ -192,11 +195,11 @@ export function planWorks(kind: WorksKind, f: WorksFrame, rng: Rng): WorksSite {
  * What stands along a large colliery's own line: the washery over its two
  * roads, with the washed coal going up a conveyor to the screens over the
  * works sidings; the second pit's screens over its roads, and behind them
- * its shaft, engine house, boilers and chimney; the tip at the end of the
- * line; and the engine's shed and coal by her road.
+ * its shaft, engine house, boilers and chimney; and the tip at the end of
+ * the line. (The engine's shed is planStabling's.)
  */
 export function planSecondPit(
-  f: Pick<WorksFrame, 'at' | 'heading' | 'spacing' | 'sidings'> & { line: { z: number; washery: number; washeryEnd: number; pit: number; pitEnd: number; tipEnd: number; engineEnd: number; over: number; length: number } },
+  f: Pick<WorksFrame, 'at' | 'heading' | 'spacing' | 'sidings'> & { line: { z: number; washery: number; washeryEnd: number; pit: number; pitEnd: number; tipEnd: number; over: number; length: number } },
   rng: Rng,
 ): WorksSite {
   const { site, put, structure, chimney, level } = builder(f, rng);
@@ -232,22 +235,18 @@ export function planSecondPit(
   // The tip, beyond the end of its road.
   const r = range(rng, 38, 46);
   structure(line.tipEnd + r + 3, line.z + line.over, 'stockpile', r * range(rng, 0.5, 0.62), r, { tone: 'spoil' });
-  // By the engine's road, its shed, and coal for it.
-  const ez = line.z + line.over + spacing;
-  put(line.engineEnd - 12, ez + WORKS_CLEAR + 5, 'shed', 18, 7, 5, 'pitched', 'sootyBrick');
-  structure(line.engineEnd - 34, ez + WORKS_CLEAR + 3, 'stockpile', 1.6, 2.6, { length: 10, tone: 'coal' });
-  level(f.sidings[1] - 60, line.length, -60, 50);
+  level(f.sidings[1] - 60, line.length, -60, 60);
   return site;
 }
 
 /**
  * What stands along a power station's ash line: the hoppers over its two
  * ash roads, filled by a belt from the ash house on the end of the boiler
- * house, carried over the end of the sidings; the ash tip at the end of the
- * line; and the engine's shed and coal by her road.
+ * house, carried over the end of the sidings; and the ash tip at the end of
+ * the line.
  */
 export function planAshPlant(
-  f: Pick<WorksFrame, 'at' | 'heading' | 'spacing' | 'sidings'> & { line: { z: number; hopper: number; tipEnd: number; engineEnd: number; over: number; length: number } },
+  f: Pick<WorksFrame, 'at' | 'heading' | 'spacing' | 'sidings'> & { line: { z: number; hopper: number; tipEnd: number; over: number; level: number } },
   rng: Rng,
 ): WorksSite {
   const { site, put, structure, level } = builder(f, rng);
@@ -268,10 +267,7 @@ export function planAshPlant(
   // The tip, beyond the end of its road.
   const r = range(rng, 30, 38);
   structure(line.tipEnd + r * 1.1 + 4, line.z + line.over, 'stockpile', r * range(rng, 0.3, 0.4), r, { tone: 'ash' });
-  const ez = line.z + line.over + spacing;
-  put(line.engineEnd - 12, ez + WORKS_CLEAR + 5, 'shed', 18, 7, 5, 'pitched', 'sootyBrick');
-  structure(line.engineEnd - 34, ez + WORKS_CLEAR + 3, 'stockpile', 1.6, 2.6, { length: 10, tone: 'coal' });
-  level(s1 - 60, line.length, -60, 50);
+  level(s1 - 60, line.level, -60, 60);
   return site;
 }
 
@@ -286,7 +282,7 @@ export function planAshPlant(
  */
 export function planSteelPlant(
   f: Pick<WorksFrame, 'at' | 'heading' | 'spacing' | 'sidings'> & {
-    line: { z: number; over: number; oreEnd: number; furnacesEnd: number; tipEnd: number; millsEnd: number; pitsEnd: number; shopEnd: number; length: number };
+    line: { z: number; over: number; oreEnd: number; furnacesEnd: number; tipEnd: number; tipZ: number; millsEnd: number; pitsEnd: number; shopEnd: number; length: number };
   },
   rng: Rng,
 ): WorksSite {
@@ -329,8 +325,8 @@ export function planSteelPlant(
 
   // The slag: a bank along the outside of its road, where the ladles are tipped, and the old heap beyond the end of it.
   const r = range(rng, 38, 44);
-  const tip = -(line.z + line.over + spacing);
-  structure(line.tipEnd - 34, tip - 11.5, 'stockpile', 5, 8, { length: 66, tone: 'ash' });
+  const tip = -line.tipZ;
+  structure(line.tipEnd - 20, tip - 11.5, 'stockpile', 5, 8, { length: 46, tone: 'ash' });
   structure(line.tipEnd + r * 1.1 + 4, tip, 'stockpile', r * range(rng, 0.4, 0.5), r, { tone: 'ash' });
 
   // The rolling mills, long sheds one after the other, and the crane over the roads beside them.
@@ -350,10 +346,9 @@ export function planSteelPlant(
   for (let i = 0; i < 4; i++) chimney(shop.x - 27 + i * 18, 0, 46);
   fume(shop.x, 8, shop.height + 3, 3);
 
-  // The offices and the laboratory by the gate, and the engines' shed and coal.
+  // The offices and the laboratory by the gate.
   put(s0 - 34, 30, 'office', 40, 12, 10, 'hipped', 'redBrick', 3);
   put(s0 + 4, 30, 'office', 20, 9, 6, 'pitched', 'redBrick', 2);
-  put(line.pitsEnd + 20, pair + 4, 'shed', 24, 14, 6, 'pitched', 'sootyBrick');
   level(s0 - 70, line.length, -125, 95);
   return site;
 }

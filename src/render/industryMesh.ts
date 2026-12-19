@@ -544,6 +544,8 @@ export function createIndustry(city: City, ground: (x: number, z: number) => num
   group.name = 'industry';
   const into: Into = new Map();
   for (const s of city.structures) {
+    // (An engine's shed, coal and water are drawn with the railway's own.)
+    if (s.kind === 'locoShed' || s.kind === 'coalStaithe' || s.kind === 'waterTank') continue;
     if (s.kind === 'coolingTower') coolingTower(into, s);
     else if (s.kind === 'blastFurnace') blastFurnace(into, s);
     else if (s.kind === 'stove') stove(into, s);

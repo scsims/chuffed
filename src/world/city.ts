@@ -95,6 +95,8 @@ export interface Building {
   material: Material;
   /** Colour variation, 0–1. */
   tint: number;
+  /** Whose paint's on its window frames, 0–1: one firm's buildings share it (otherwise it's picked by `tint`). */
+  paint?: number;
   /**
    * A painted front on the ground floor: a shop's fascia and windows, a
    * pub's tiled front and name board, a picture house's canopy. On the
@@ -104,8 +106,8 @@ export interface Building {
   sign?: { kind: SignKind; front: 1 | -1; variant: number };
   /** A tower within the footprint: church or town hall. `offset` is along the length from the centre. */
   tower?: { offset: number; size: number; height: number; spire: boolean };
-  /** A square brick stack against the back wall, `offset` along the length, rising `height` above the eaves. */
-  stack?: { offset: number; height: number };
+  /** A square brick stack against the back wall, `offset` along the length, rising `height` above the ridge; `size` square, if not a works's. */
+  stack?: { offset: number; height: number; size?: number };
   /** A warehouse's hoist (a lucam): a timber box jutting from the top of the street front, `offset` along the length. */
   lucam?: { offset: number };
   /** A ridged roof's number of spans. */
@@ -136,9 +138,11 @@ export interface Chimney {
  * Also, at the mineral branches' works: a colliery's screens and a quarry's
  * loading hopper, each on legs straddling the sidings; a conveyor rising
  * from the ground; a stockpile of coal, stone or spoil; and a brickworks's
- * stacks of finished bricks.
+ * stacks of finished bricks. And where a large works keeps its own engines,
+ * their shed (its doors back along `angle`), and the staithe and tank they
+ * coal and water at, the road on their left looking along `angle`.
  */
-export type StructureKind = 'coolingTower' | 'blastFurnace' | 'stove' | 'headframe' | 'spoilHeap' | 'screens' | 'hopper' | 'conveyor' | 'stockpile' | 'bricks' | 'washery' | 'thickener' | 'tippler' | 'cokeOvens' | 'gantry' | 'meltingShop';
+export type StructureKind = 'coolingTower' | 'blastFurnace' | 'stove' | 'headframe' | 'spoilHeap' | 'screens' | 'hopper' | 'conveyor' | 'stockpile' | 'bricks' | 'washery' | 'thickener' | 'tippler' | 'cokeOvens' | 'gantry' | 'meltingShop' | 'locoShed' | 'coalStaithe' | 'waterTank';
 
 export interface Structure {
   kind: StructureKind;
@@ -161,6 +165,8 @@ export interface Structure {
   legs?: number[];
   /** A stockpile's: what it's a heap of. */
   tone?: 'coal' | 'stone' | 'spoil' | 'ash' | 'ore';
+  /** An engine shed's: how far either side of its middle its roads are, m. */
+  roads?: number[];
 }
 
 /** A line of pylons carrying the grid out of the city from the power station. */
@@ -176,7 +182,7 @@ export interface Vent {
   z: number;
   y: number;
   radius: number;
-  plume: 'steam' | 'fume';
+  plume: 'steam' | 'fume' | 'stove';
 }
 
 export interface Gasholder {

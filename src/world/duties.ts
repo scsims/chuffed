@@ -415,7 +415,7 @@ function worksTurns(network: Network, m: NetworkMineral): Duty[] {
       summary:
         `${label} (${engine.name}), on ${name(home)}, on the works's own railway: no signals, and no other engine on it. All its roads are dead ends opening the same way, and every set of points is thrown by hand. ` +
         rakes.map((r, i) => `The ${r.labels.length} ${RAKE_NAMES[r.cargo]!.wagons} ${rakes.findIndex((x) => x.cargo === r.cargo) < i ? 'after them ' : ''}go from ${name(road(r.home))} (${lie(road(r.home))}) to ${name(road(r.to))} (${lie(road(r.to))}).`).join(' ') +
-        ` Each time, set back on to them, couple up and let off the hand brake on the first; draw out till you're just clear of the points, throw them, and push in. Stand there while they're emptied, then put them back where they came from and uncouple, to be filled. Go gently: the buffers are solid. Last, back to ${name(home)} (${lie(home)}), where there's a hose for the tank.`,
+        ` Each time, set back on to them, couple up and let off the hand brake on the first; draw out till you're just clear of the points, throw them, and push in. Stand there while they're emptied, then put them back where they came from and uncouple, to be filled. Go gently: the buffers are solid. Last, back to ${name(home)} (${lie(home)}), in her shed. There's a water column and a coal staithe just outside it.`,
       bookOn: 8 * 3600,
       engine: label,
       tasks,
@@ -478,7 +478,7 @@ export function withPreparation(duty: Duty, engine: { workingPressure: number; g
     { text: 'Build up the fire', check: { type: 'fire', mass: 150 * engine.grateScale }, preparation: true },
     { text: 'Raise steam to within 15 lb of the red line', check: { type: 'steam', pressure: engine.workingPressure - 15 * PSI }, preparation: true },
     { text: 'Get the water to half a glass', check: { type: 'glass', level: 0.5 }, preparation: true },
-    { text: duty.works ? 'Let the hose fill her tank' : 'Fill the tanks at a water column', check: { type: 'tanks', fraction: 0.95 }, preparation: true },
+    { text: 'Fill the tanks at a water column', check: { type: 'tanks', fraction: 0.95 }, preparation: true },
   ];
   return { ...duty, bookOn: duty.bookOn - PREPARATION_TIME, tasks: [...prep, ...duty.tasks], summary: `${duty.summary} Book on at ${railwayTime(duty.bookOn - PREPARATION_TIME)} to prepare her.` };
 }

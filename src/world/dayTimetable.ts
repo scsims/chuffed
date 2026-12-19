@@ -38,6 +38,7 @@ import {
 import { planDiagrams, type Diagram } from './diagrams';
 import { mulberry32 } from './random';
 import { allYards, type Network, type NetworkBranch, type NetworkMineral } from './network';
+import { COAL_REACH, type Stabling } from './stabling';
 import { roadOf, type Place } from './places';
 
 /**
@@ -1208,6 +1209,8 @@ const INTERNAL_RAKES = { coal: 6, dirt: 4 };
 /** And of ash from a power station's boilers; its engine has long waits between, s. */
 const ASH = { wagons: 4, rest: 15 * 60 };
 
+const coalFor = ({ stabling }: { stabling?: Stabling }): Pick<InternalRailwaySpec, 'coal'> => (stabling ? { coal: { ...stabling.coal, reach: COAL_REACH } } : {});
+
 /**
  * A large works's own railway, as its engine works it: at a colliery, coal
  * from the second pit's two roads to the washery, and the washery's dirt to
@@ -1217,7 +1220,7 @@ export function internalRailwaySpec(m: NetworkMineral): InternalRailwaySpec {
   let n = 900;
   const rake = (home: string, to: string, count: number, cargo: Cargo) => ({ home, to, cargo, labels: Array.from({ length: count }, () => `${m.name} ${++n}`) });
   if (m.kind === 'powerStation') {
-    return { roads: m.internal!.roads, rakes: ['Ash road 1', 'Ash road 2'].map((r) => rake(r, 'Ash tip', ASH.wagons, 'ash')), engineRoad: 'Engine road', rest: ASH.rest };
+    return { roads: m.internal!.roads, rakes: ['Ash road 1', 'Ash road 2'].map((r) => rake(r, 'Ash tip', ASH.wagons, 'ash')), engineRoad: 'Engine road', ...coalFor(m.internal!), rest: ASH.rest };
   }
   return {
     roads: m.internal!.roads,
@@ -1227,6 +1230,7 @@ export function internalRailwaySpec(m: NetworkMineral): InternalRailwaySpec {
       rake('Pit road 2', 'Washery coal', INTERNAL_RAKES.coal, 'coal'),
     ],
     engineRoad: 'Engine road',
+    ...coalFor(m.internal!),
   };
 }
 
@@ -1280,11 +1284,13 @@ export function internalRailwaySpecs(m: NetworkMineral): InternalRailwaySpec[] {
         rake('Slag', 'Slag road', 'Slag tip', 'slag', SLAG_LADLE, STEEL_RAKES.slag),
       ],
       engineRoad: 'Iron engine road',
+      ...coalFor(iron),
     },
     {
       roads: own(steel),
       rakes: [rake('Ingot', 'Casting road', 'Pits road', 'ingots', INGOT_CAR, STEEL_RAKES.ingots)],
       engineRoad: 'Steel engine road',
+      ...coalFor(steel),
     },
   ];
 }

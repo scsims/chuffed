@@ -65,6 +65,28 @@ export class CitySmoke {
           });
           continue;
         }
+        if (c.plume === 'stove') {
+          // A thin grey wisp off a hut's stove.
+          const v = 0.4 + Math.random() * 0.12;
+          this.particles.spawn({
+            x: c.x,
+            y: c.height + 0.5,
+            z: c.z,
+            vx: (Math.random() - 0.5) * 0.15,
+            vy: 0.7 + Math.random() * 0.3,
+            vz: (Math.random() - 0.5) * 0.15,
+            size: 0.22,
+            endSize: 1.8 + Math.random(),
+            life: 4 + Math.random() * 2,
+            alpha: 0.3,
+            r: v,
+            g: v,
+            b: v * 1.04,
+            drag: 0.3,
+            buoyancy: 0.12,
+          });
+          continue;
+        }
         const shade = c.plume === 'fume' ? 0.3 + Math.random() * 0.08 : 0.12 + Math.random() * 0.1;
         this.particles.spawn({
           x: c.x + (Math.random() - 0.5) * c.topRadius,

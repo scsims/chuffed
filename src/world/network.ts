@@ -47,6 +47,8 @@ import { CUTTING_HALF_WIDTH, LineFrame, planCountry, planHills, Terrain, type Cu
 import { planUpland } from './dale';
 import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
 import { planAshPlant, planSecondPit, planSteelPlant, planWorks, TIPPLER_ALONG, type WorksKind, type WorksSite } from './works';
+import { planOutbuildings } from './outbuildings';
+import { planStabling, type Stabling, type StablingSite } from './stabling';
 import { planPrivateWorks, PRIVATE_WORKS_NAME, type PrivateWorks } from './yardKinds';
 import { crossingGround, planLevelCrossing, type LevelCrossing } from './levelCrossings';
 
@@ -263,6 +265,8 @@ export interface WorksRailway {
   roads: InternalRoad[];
   /** How far out along the works's frame it all reaches, m. */
   length: number;
+  /** Where its engine's kept, coaled and watered. */
+  stabling?: Stabling;
 }
 
 export interface Station {
@@ -1104,6 +1108,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
       return { ...yardToWorld(f, -55, -2.7), y: f.y, heading: f.heading };
     }),
     ...branchWater,
+    ...minerals.flatMap((m) => [m.internal, m.steelworks?.iron, m.steelworks?.steel].flatMap((w) => (w?.stabling ? [w.stabling.column] : []))),
   ];
   const towerAt = atTerminus(shedColumnX + 2, t.shedRoads[2] + 7.5);
   const waterTower = { ...towerAt, length: 9, width: 6, height: 9 };
@@ -1572,7 +1577,7 @@ const MINERAL = {
   siding: 160,
 } as const;
 /** The works's track's whole length, along from the end of the single line, m. */
-const WORKS_LENGTH = MINERAL.loopTo + 27 + MINERAL.siding + 30;
+export const WORKS_LENGTH = MINERAL.loopTo + 27 + MINERAL.siding + 30;
 
 /**
  * A large colliery's own line, in the works's frame, m: to the right of the
@@ -1588,11 +1593,13 @@ const PIT_LINE = {
   washeryEnd: 745,
   pit: 800,
   pitEnd: 960,
-  tipEnd: 1000,
-  engineEnd: 985,
+  tipEnd: 1010,
+  engineEnd: 998,
   /** How far over from the line its groups of roads to the right lie, so that what stands astride them is clear of it. */
   over: 10.8,
   swing: 0.2,
+  /** And its engine's road over from the tip's, with room between for her shed. */
+  aside: 9.6,
   length: 1100,
   /** It's laid only where the line's this far from the main and the passenger branch, and the ground's no higher than this, m. */
   fromMain: 85,
@@ -1613,9 +1620,11 @@ const ASH_LINE = {
   hopper: 636,
   ashEnd: 654,
   tip: 675,
-  tipEnd: 830,
-  engineEnd: 815,
+  tipEnd: 878,
+  engineEnd: 868,
   length: 920,
+  /** The ground's level as far as this, under the tip. */
+  level: 965,
 } as const;
 /**
  * A steelworks's two lines, in its frame, m: the iron line to the left of
@@ -1632,13 +1641,20 @@ const STEELWORKS = {
   oreEnd: 765,
   furnaces: 775,
   furnacesEnd: 1065,
-  tip: 1080,
-  tipEnd: 1230,
+  tip: 1040,
+  tipEnd: 1240,
+  /** The slag tip's road, how far over: the iron engines' shed is between it and the melting shop. */
+  tipZ: PIT_LINE.z + PIT_LINE.over + PIT_LINE.aside,
+  ironEngineEnd: 1229,
   /** The steel line's. */
   mills: 520,
   millsEnd: 800,
   pits: 815,
   pitsEnd: 1060,
+  /** Where the steel engines' road opens out into two, so far apart, and the end of them in their shed. */
+  shed: 1054,
+  shedRoads: 6,
+  shedEnd: 1142,
   /** Where both end, in the melting shop. */
   shopEnd: 1200,
   length: 1330,
@@ -1791,7 +1807,7 @@ function roomForLine(length: number, plan: Plan, main: LineFrame, ground: Terrai
  *             ⟍                                  ⟋
  *               ══════P10═══════════════════P12═P13═════════ Pit road 1
  *                       ⟍══P11══ Washery coal  ⟍══P14══════ Tip
- *                             ⟍══ Washery dirt       ⟍═════ Engine road
+ *                             ⟍══ Washery dirt       ⟍═════ Engine road (in her shed)
  */
 function layPitLine(track: Track, leg: TrackCursor, pre: string, xOf: (q: { x: number; z: number }) => number, crossTo: (c: TrackCursor, hand: 'left' | 'right', name: string) => TrackCursor): WorksRailway {
   const name = 'Colliery line';
@@ -1807,7 +1823,7 @@ function layPitLine(track: Track, leg: TrackCursor, pre: string, xOf: (q: { x: n
   const pit2 = to(crossTo(p13.reverse, 'left', 'Pit road 2'), PIT_LINE.pitEnd, 'Pit road 2');
   const p14 = swing(p12.reverse, PIT_LINE.swing, PIT_LINE.over, 'Tip').straight(2, { name: 'Tip' }).points(`${pre}P14`, { hand: 'right', ...YARD_TURNOUT });
   const tip = to(p14.normal, PIT_LINE.tipEnd, 'Tip');
-  const engine = to(crossTo(p14.reverse, 'right', 'Engine road'), PIT_LINE.engineEnd, 'Engine road');
+  const engine = to(swing(p14.reverse, PIT_LINE.swing, PIT_LINE.aside, 'Engine road'), PIT_LINE.engineEnd, 'Engine road');
   const [a, b, c, d, e] = [10, 11, 12, 13, 14].map((k) => `${pre}P${k}`) as [string, string, string, string, string];
   const road = internalRoad(track);
   return {
@@ -1823,11 +1839,11 @@ function layPitLine(track: Track, leg: TrackCursor, pre: string, xOf: (q: { x: n
   };
 }
 
-/** Round to the right (or left) off some points' leg, and back parallel with the sidings `over` from them. */
-function swing(c: TrackCursor, turn: number, over: number, road: string, hand: 'left' | 'right' = 'right'): TrackCursor {
+/** Round to the right (or left) off some points' leg (or plain line), and back parallel with the sidings `over` from them. */
+function swing(c: TrackCursor, turn: number, over: number, road: string, hand: 'left' | 'right' = 'right', off: 'points' | 'plain' = 'points'): TrackCursor {
   const { length: L, radius: R } = YARD_TURNOUT;
   const side = hand === 'right' ? 1 : -1;
-  return c.curve(R, side * radToDeg(turn - L / R), { name: road }).straight((over - 2 * R * (1 - Math.cos(turn))) / Math.sin(turn), { name: road }).curve(R, -side * radToDeg(turn), { name: road });
+  return c.curve(R, side * radToDeg(turn - (off === 'points' ? L / R : 0)), { name: road }).straight((over - 2 * R * (1 - Math.cos(turn))) / Math.sin(turn), { name: road }).curve(R, -side * radToDeg(turn), { name: road });
 }
 
 const internalRoad = (track: Track) => (called: string, end: TrackCursor, group: string, points: InternalRoad['points']): InternalRoad => ({ name: called, stand: toBuffers(track, end.openEnd!.seg), group, points });
@@ -1849,10 +1865,10 @@ function layAshLine(track: Track, leg: TrackCursor, pre: string, xOf: (q: { x: n
   const p11 = swing(p10.reverse, PIT_LINE.swing, ASH_LINE.over, 'Ash road 1').straight(2, { name: 'Ash road 1' }).points(`${pre}P11`, { hand: 'right', ...YARD_TURNOUT });
   const ash1 = to(p11.normal, ASH_LINE.ashEnd, 'Ash road 1');
   const ash2 = to(crossTo(p11.reverse, 'right', 'Ash road 2'), ASH_LINE.ashEnd, 'Ash road 2');
-  const round = swing(to(p10.normal, ASH_LINE.tip), PIT_LINE.swing, ASH_LINE.over, name);
+  const round = swing(to(p10.normal, ASH_LINE.tip), PIT_LINE.swing, ASH_LINE.over, name, 'right', 'plain');
   const p12 = round.straight(2, { name }).points(`${pre}P12`, { hand: 'right', ...YARD_TURNOUT });
   const tip = to(p12.normal, ASH_LINE.tipEnd, 'Ash tip');
-  const engine = to(crossTo(p12.reverse, 'right', 'Engine road'), ASH_LINE.engineEnd, 'Engine road');
+  const engine = to(swing(p12.reverse, PIT_LINE.swing, PIT_LINE.aside, 'Engine road'), ASH_LINE.engineEnd, 'Engine road');
   const [a, b, c] = [10, 11, 12].map((k) => `${pre}P${k}`) as [string, string, string];
   const road = internalRoad(track);
   return {
@@ -1878,7 +1894,7 @@ function layAshLine(track: Track, leg: TrackCursor, pre: string, xOf: (q: { x: n
  *     line                                                (melting shop)
  *     steel ══════════════════════════════════════════ Casting road
  *     line  ⟍═══ Plate road  ⟍═══ Pits road
- *            ⟍══ Rail road    ⟍══ Engine road
+ *            ⟍══ Rail road    ⟍══ Engine road ⟍══ (her shed, of two roads)
  */
 function laySteelLines(
   track: Track,
@@ -1886,41 +1902,47 @@ function laySteelLines(
   pre: string,
   xOf: (q: { x: number; z: number }) => number,
   crossTo: (c: TrackCursor, hand: 'left' | 'right', name: string) => TrackCursor,
-): { iron: WorksRailway; steel: WorksRailway } {
+): { iron: WorksRailway; steel: WorksRailway; spare?: TrackPosition } {
   const S = STEELWORKS;
   const road = internalRoad(track);
   let k = 10;
+  let spare: TrackPosition | undefined;
   /** One of the lines, its pairs of roads off it in order: each pair's toe, end and names. */
-  const lay = (leg: TrackCursor, hand: 'left' | 'right', name: string, last: string, pairs: Array<[toe: number, end: number, near: string, far: string]>): WorksRailway => {
+  const lay = (leg: TrackCursor, hand: 'left' | 'right', name: string, last: string, pairs: Array<[toe: number, end: number, near: string, far: string, apart?: { over: number; end: number }]>): WorksRailway => {
     const to = (c: TrackCursor, x: number, called: string) => c.straight(x - xOf(c.pose), { name: called });
     let line = swing(leg, PIT_LINE.turn, S.z, name, hand);
     const roads: InternalRoad[] = [];
     const past: InternalRoad['points'] = [];
-    for (const [toe, end, near, far] of pairs) {
+    for (const [toe, end, near, far, apart] of pairs) {
       const [a, b] = [`${pre}P${++k}`, `${pre}P${++k}`];
       const off = to(line, toe, name).points(a, { hand, ...YARD_TURNOUT });
       const fork = swing(off.reverse, PIT_LINE.swing, S.over, near, hand).straight(2, { name: near }).points(b, { hand, ...YARD_TURNOUT });
-      roads.push(
-        road(near, to(fork.normal, end, near), a, [...past, [a, 'reverse'], [b, 'normal']]),
-        road(far, to(crossTo(fork.reverse, hand, far), end, far), a, [...past, [a, 'reverse'], [b, 'reverse']]),
-      );
+      roads.push(road(near, to(fork.normal, end, near), a, [...past, [a, 'reverse'], [b, 'normal']]));
+      if (far === 'Steel engine road') {
+        // On past the end of the pits, and into two roads of a shed.
+        const shed = to(crossTo(fork.reverse, hand, far), S.shed, far).points(`${pre}P${k + 1}`, { hand, ...YARD_TURNOUT });
+        roads.push(road(far, to(shed.normal, S.shedEnd, far), a, [...past, [a, 'reverse'], [b, 'reverse'], [`${pre}P${k + 1}`, 'normal']]));
+        spare = toBuffers(track, to(swing(shed.reverse, PIT_LINE.swing, S.shedRoads, 'Steel shed road 2', hand), S.shedEnd, 'Steel shed road 2').openEnd!.seg);
+      } else {
+        const over = apart ? swing(fork.reverse, PIT_LINE.swing, apart.over, far, hand) : crossTo(fork.reverse, hand, far);
+        roads.push(road(far, to(over, apart?.end ?? end, far), a, [...past, [a, 'reverse'], [b, 'reverse']]));
+      }
       past.push([a, 'normal']);
       line = off.normal;
     }
     roads.push(road(last, to(line, S.shopEnd, last), past.at(-1)![0], [...past]));
     return { roads, length: S.length };
   };
-  return {
-    iron: lay(legs.iron, 'left', 'Iron line', 'Hot metal road', [
-      [S.ore, S.oreEnd, 'Ore road 1', 'Ore road 2'],
-      [S.furnaces, S.furnacesEnd, 'Iron road', 'Slag road'],
-      [S.tip, S.tipEnd, 'Iron engine road', 'Slag tip'],
-    ]),
-    steel: lay(legs.steel, 'right', 'Steel line', 'Casting road', [
-      [S.mills, S.millsEnd, 'Plate road', 'Rail road'],
-      [S.pits, S.pitsEnd, 'Pits road', 'Steel engine road'],
-    ]),
-  };
+  const iron = lay(legs.iron, 'left', 'Iron line', 'Hot metal road', [
+    [S.ore, S.oreEnd, 'Ore road 1', 'Ore road 2'],
+    [S.furnaces, S.furnacesEnd, 'Iron road', 'Slag road'],
+    [S.tip, S.ironEngineEnd, 'Iron engine road', 'Slag tip', { over: PIT_LINE.aside, end: S.tipEnd }],
+  ]);
+  const steel = lay(legs.steel, 'right', 'Steel line', 'Casting road', [
+    [S.mills, S.millsEnd, 'Plate road', 'Rail road'],
+    [S.pits, S.pitsEnd, 'Pits road', 'Steel engine road'],
+  ]);
+  return { iron, steel, ...(spare ? { spare } : {}) };
 }
 
 /**
@@ -2090,6 +2112,46 @@ function layMineral(
   }
   cuts.push(...works.cuts);
 
+  // Where its own engines are kept, over the ends of their roads.
+  const zOf = (q: { x: number; z: number }) => (q.x - E.x) * rt.x + (q.z - E.z) * rt.z;
+  const sites: StablingSite[] = [];
+  const stabled = (w: WorksRailway, side: 1 | -1, spare?: TrackPosition): WorksRailway => {
+    const { stand } = w.roads.find((r) => /ngine road$/.test(r.name))!;
+    const end = track.move(stand, 100).position;
+    const p = track.poseAt(end);
+    const road = (back: number): Pose => {
+      const q = track.poseAt(track.move({ ...stand, dir: -stand.dir as Direction }, back).position);
+      return { ...q, heading: q.heading + Math.PI };
+    };
+    const site: StablingSite = { end: xOf(p), z: zOf(p), side, ...(spare ? { second: zOf(track.poseAt(spare)) } : {}) };
+    const { structures, stabling } = planStabling(site, at, road);
+    sites.push(site);
+    works.structures.push(...structures);
+    return { ...w, stabling: spare ? { ...stabling, spare } : stabling };
+  };
+  const own = internal && stabled(internal, 1);
+  const lines = steelworks && { iron: stabled(steelworks.iron, 1), steel: stabled(steelworks.steel, -1, steelworks.spare) };
+
+  // And its outbuildings, wherever there's room on the level.
+  const rails = track.segments.filter((g) => g.id >= firstSeg).flatMap((g) => Array.from({ length: Math.ceil(g.length / 3) + 1 }, (_, k) => poseAlong(g.geometry, Math.min(g.length, k * 3)))).map((p) => ({ x: xOf(p), z: zOf(p) })).filter((p) => p.x > -60);
+  const flat = new Set(works.cuts.filter((q) => q.floor === undefined && q.slope === undefined).map((q) => `${Math.round(xOf(q) / 10)},${Math.round(zOf(q) / 10)}`));
+  const more = planOutbuildings(
+    {
+      kind: m.kind,
+      at,
+      rails,
+      level: (x, z) => flat.has(`${Math.round(x / 10)},${Math.round(z / 10)}`),
+      sidings: [sidingsFrom, xOf(siding1.pose)],
+      length: reach,
+      // (The iron engines' is hemmed in by the melting shop and the slag tip.)
+      sheds: sites.filter((s) => !(steelworks && s.z < 0)).map((s) => ({ x: s.end - 12, z: s.second ?? s.z, half: 3, side: 1 })),
+    },
+    works,
+    mulberry32((Math.round(m.toe * 11) ^ 0x51ed) >>> 0),
+  );
+  works.buildings.push(...more.buildings);
+  works.vents.push(...more.vents);
+
   const along = (s: TrackCursor) => ({ seg: s.openEnd!.seg, s: Math.max(0, track.segment(s.openEnd!.seg).length - 6), dir: 1 as Direction });
   const places: Place[] = [
     place(junction, 'junction', t, [
@@ -2117,8 +2179,8 @@ function layMineral(
       exchange: { west: `${pre}P5`, road3: `${pre}P8`, east: `${pre}P6` },
       length: route!.length,
       ...(m.kind === 'powerStation' ? { tippler: { seg: siding1.openEnd!.seg, s: sidingsFrom + TIPPLER_ALONG - xOf(p7.normal.pose), dir: 1 } } : {}),
-      ...(internal ? { internal } : {}),
-      ...(steelworks ? { steelworks } : {}),
+      ...(own ? { internal: own } : {}),
+      ...(lines ? { steelworks: lines } : {}),
     },
     places,
     works,

@@ -1270,10 +1270,28 @@ Some works are big enough to need a railway of their own:
     keys from 1.
   - The works's men go by where the wagons stand (`InternalShift`): they
     empty a rake on the road it's for, and fill one that's put back and
-    uncoupled, with the same code as for the computer's engines. A hose and
-    coal stage on the engine's road keep her supplied.
+    uncoupled, with the same code as for the computer's engines.
   - The engines at the exchange sidings stay the computer's. A mineral trip
     already has the player work those sidings.
+- *Done (16g, the works's engine sheds, and the ground about them):*
+  - Every large works keeps its own engines in a shed at the end of their
+    road (`world/stabling.ts`), with a coal staithe, a water column and its
+    tank outside, and a fitting shop by it. A steelworks's steel line has a
+    shed of two roads with a spare engine in it, her fire out; its other
+    sheds, and those of collieries and power stations, have one road.
+  - A turn starts with the engine stood at the column and the staithe, and
+    ends in the shed. She takes water there as anywhere else on the line.
+  - A power station's ash tip and engine roads lie square with the works;
+    they came out 6° askew before.
+  - Workshops, smithies, mess rooms, wash-houses, canteens, stores, time
+    offices, bicycle sheds and latrines about all the works
+    (`world/outbuildings.ts`), wherever there's room on the level.
+  - The ground at the works is bare, stained by what's handled there, with
+    weeds, puddles, scrap and worn-out machinery (`world/worksGround.ts`).
+  - Platelayers' huts about every 1,900 m along the lines, of sleepers,
+    brick or concrete (`world/platelayers.ts`).
+  - Window frames painted in different colours, house by house in the towns
+    and one colour to each firm.
 
 ## Where to begin
 

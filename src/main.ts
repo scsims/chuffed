@@ -84,7 +84,7 @@ import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Air, allYards, bookedPast, CANAL, canalOutline, Shipping, CrossingKeepers, Countryside, dockVehicles, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
+import { Air, allYards, bookedPast, CANAL, canalOutline, Shipping, CrossingKeepers, Countryside, dockVehicles, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -98,7 +98,9 @@ import { SignalViews } from './render/signalMesh';
 import { pointsHitBoxes, WorldPicker } from './render/worldPick';
 import { createRailwayMesh } from './render/railwayMesh';
 import { createBoundaries } from './render/boundaryMesh';
-import { createCrossingGates, createGoodsShedMesh, createLevelCrossing, createSignalBoxBuilding, createTerminusMesh, createWaterTower, createYardDressingMesh, createYardLamps } from './render/railwayBuildings';
+import { createLitter } from './render/litterMesh';
+import { createWorksGround } from './render/ground';
+import { createCrossingGates, createGoodsShedMesh, createLevelCrossing, createPlatelayersHuts, createSignalBoxBuilding, createStabling, createTerminusMesh, createWaterTower, createYardDressingMesh, createYardLamps, hutVent } from './render/railwayBuildings';
 import { createWaterColumns } from './render/waterColumnMesh';
 import { RAIL_TOP } from './render/trackMesh';
 import { createDocksMesh } from './render/dockMesh';
@@ -180,10 +182,13 @@ const loco = (() => {
   // The marshalling yard's pilot, at the buffer end of its neck facing the fan.
   const sorting = duty.sorting && yards.find((y) => `${y.name} Sidings` === duty.sorting!.yard);
   if (sorting) return railway.addVehicle(JINTY, { seg: sorting.layout.headshunt, s: 2 + JINTY.lengthOverBuffers / 2, dir: 1 }, duty.engine);
-  // A large works's own engine, on the engine road of its line.
+  // A large works's own engine, brought out of her shed and stood by the water column, ready to go.
   if (worksLine) {
     const { spec } = internalEngine(network, worksLine.mineral, duty.works!.line);
-    return railway.addVehicle(spec, standingAtHome(track, worksLine.spec.roads.find((r) => r.name === worksLine.spec.engineRoad)!.stand, spec), duty.engine);
+    const { stand } = worksLine.spec.roads.find((r) => r.name === worksLine.spec.engineRoad)!;
+    const { internal, steelworks } = worksLine.mineral;
+    const ready = (internal ?? [steelworks?.iron, steelworks?.steel][duty.works!.line])!.stabling!.ready;
+    return railway.addVehicle(spec, track.move({ ...stand, dir: (-stand.dir) as 1 | -1 }, ready).position, duty.engine);
   }
   if (!t) return railway.addVehicle(JINTY, { seg: home.layout.headshunt, s: 40, dir: 1 }, 'LMS 7456');
   // Made up in the depot's headshunt: its hand points set for the way out, under the train.
@@ -653,18 +658,30 @@ const crossingGates = network.levelCrossings.map((c) => {
 });
 const crossingKeepers = new CrossingKeepers(network.levelCrossings, network.terrain.line, new Map(network.branches.map((b) => [b.name, new LineFrame(b.centreline)])));
 world.scene.add(freeze(createIndustry(city, groundAt)));
+world.scene.add(freeze(createStabling(network.industry.structures)));
 // Weeds and scrub; carts, lorries and the like at the kerbs, in the yards' cart roads and along the dock road.
 // Each is split into chunks, shown only near the camera.
 await stage(0.74, 'Sowing the lineside…');
+const closeRail = sampleTrack(track, 3);
+// The platelayers' huts, and the trodden, littered ground about the works out in the country.
+const huts = planPlatelayersHuts(network, city, closeRail);
+const worksGrounds = planAllWorksGround(network, closeRail);
+world.scene.add(freeze(createWorksGround(worksGrounds)));
+const greenery = planVegetation({ city, rail: closeRail, reserved: [...network.reserved, ...huts.flatMap(hutCorners)], yards: yards.map((y) => y.layout.frame), rng: mulberry32(seed ^ 0x9ee7), ground: groundAt });
+for (const g of worksGrounds) {
+  for (const p of g.grass) greenery.grass.push(p);
+  for (const p of g.bushes) greenery.bushes.push(p);
+}
 const scattered = [
-  ...createVegetation(
-    planVegetation({ city, rail: sampleTrack(track, 3), reserved: network.reserved, yards: yards.map((y) => y.layout.frame), rng: mulberry32(seed ^ 0x9ee7), ground: groundAt }),
-  ),
+  ...createVegetation(greenery),
+  createLitter(worksGrounds.flatMap((g) => g.litter)),
+  createPlatelayersHuts(huts),
   (() => {
     const rng = mulberry32(seed ^ 0x5ca1e);
     return createRoadVehicles([...parkInStreets(city, rng), ...allYards(network).filter((y) => y.kind !== 'marshalling').flatMap((y) => yardVehicles(y.layout.frame, yardDressing(y.kind), rng)), ...dockVehicles(network.docks, rng)]);
-  })(),  // The railway's boundary: fences and walls keeping the public off the line.
-  createBoundaries(planBoundaries(network, city)),
+  })(),
+  // The railway's boundary: fences and walls keeping the public off the line.
+  createBoundaries(planBoundaries(network, city, seed, huts)),
 ];
 for (const c of scattered) world.scene.add(freeze(c.group));
 const signalViews = signalling.map((y) => {
@@ -715,7 +732,7 @@ shadeTunnels([particles.mesh.material as THREE.Material]);
 world.scene.add(particles.mesh);
 const locoEffects = new LocoEffects(particles, railway, loco);
 const exhaustBeats = new ExhaustBeats();
-const citySmoke = new CitySmoke(particles, city.chimneys, city.vents);
+const citySmoke = new CitySmoke(particles, city.chimneys, [...city.vents, ...huts.map(hutVent)]);
 
 // ---- The timetabled trains ----------------------------------------------------
 
@@ -767,6 +784,15 @@ const internalPilots = network.minerals.flatMap((m, i) => {
   return pilots;
 });
 for (const w of [...worksEngines, ...internalPilots]) if (w.engine !== loco) standing.push(w.engine);
+// And where they've a shed with another road, a spare engine in it, her fire out.
+network.minerals.forEach((m, i) => {
+  const spare = m.steelworks?.steel.stabling?.spare;
+  if (!spare) return;
+  const { spec, label } = worksEngine(m.kind, m.name, 12 + ((network.seed + i) % 3));
+  const cold = railway.addVehicle(spec, standingAtHome(track, spare, spec), label);
+  cold.engine!.standCold(0, 0, 0.1, 0.1);
+  cold.handBrakeOn = true;
+});
 // The pilots and the works's wagons were put on after the stock was drawn: draw them too.
 for (const v of railway.vehicles) if (!views.has(v)) addView(v);
 

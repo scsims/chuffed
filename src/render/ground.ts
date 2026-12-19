@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu';
-import { cameraPosition, cameraViewMatrix, float, Fn, If, max, mix, normalWorldGeometry, positionWorld, smoothstep, texture, uniform, uv, vec2, vec3, vec4, vertexColor } from 'three/tsl';
+import { attribute, cameraPosition, cameraViewMatrix, float, Fn, If, log2, max, mix, normalWorldGeometry, positionWorld, smoothstep, texture, uniform, uv, vec2, vec3, vec4, vertexColor } from 'three/tsl';
 import { SMALL_YARD, yardGround, yardToWorld, type Pose, type SmallYard } from '../sim';
 import { mulberry32, range, type Rng } from '../world/random';
+import type { GroundTone, WorksGround } from '../world/worksGround';
 import { smoothNoise } from './noise';
 import { normalMap } from './surfaceDetail';
 
@@ -24,6 +25,8 @@ import { normalMap } from './surfaceDetail';
 
 /** 0 dry, 1 soaked: set by the weather. */
 export const groundWetness = uniform(0);
+/** The sky's colour now, for standing water to show. */
+export const skyInWater = uniform(new THREE.Color(0xb4b9b7));
 
 const wetDarkening = (amount: number) => float(1).sub(groundWetness.mul(amount));
 
@@ -355,9 +358,11 @@ function surfaceShading(s: Surface, tile: number, depth: Depth, amount: number |
   // The patches are metres across and the parallax shifts by centimetres, so
   // which reading shows is settled once, where the ray enters.
   const second = secondReading(tile);
+  // Within the branch below the GPU can't tell how finely to read (it left a hairline all round where the branch ends), so it's told.
+  const detail = log2(max(distance.mul(256 / tile / 1100), 1));
   const heightAt = (at: Vec2Node) => {
     const w = twoWays(tile, at);
-    return mix(texture(s.height, w.p).r, texture(s.height, w.q).r, second);
+    return mix(texture(s.height, w.p).level(detail).r, texture(s.height, w.q).level(detail).r, second);
   };
   const at = Fn(() => {
     const at = positionWorld.xz.toVar();
@@ -740,4 +745,104 @@ export function onYardGround(frame: SmallYard['frame'], p: { x: number; z: numbe
   const z = dx * s - dz * c;
   const g = yardGround(frame.size ?? SMALL_YARD);
   return x > g.x0 + inset && x < g.x1 - inset && z > g.z0 + inset && z < g.z1 - inset;
+}
+
+// ---- The ground about a works --------------------------------------------------
+
+/** What each tone does to the colour of the ash it's drawn with (red, green, blue). */
+const TONES: Record<GroundTone, [number, number, number]> = {
+  cinder: [0.95, 0.87, 0.78],
+  coal: [0.3, 0.3, 0.32],
+  ore: [1.75, 0.66, 0.42],
+  ash: [1.35, 1.3, 1.24],
+  clay: [1.95, 1.2, 0.74],
+  stone: [2.1, 2.05, 1.88],
+  brick: [1.85, 0.85, 0.6],
+  spoil: [0.68, 0.66, 0.66],
+};
+
+/**
+ * The ground about the works in the country (see world/worksGround.ts):
+ * cinders and ash, stained with what's handled there, oil and coal dust in
+ * patches; weeds coming through where nobody walks; and puddles that never
+ * quite dry, rusty or black. Its edge is ragged, the bare ground giving out
+ * in patches to the grass beyond.
+ */
+export function createWorksGround(grounds: WorksGround[]): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'works ground';
+  // Opaque, its edge stippled (as the yards').
+  const m = new THREE.MeshStandardNodeMaterial({ alphaToCoverage: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const p = positionWorld.xz;
+  const look = attribute('look', 'vec3') as unknown as THREE.Node<'vec3'>;
+  const broad = smoothNoise(p, 13, 0);
+  const mid = smoothNoise(p, 3.1, 1);
+  const fine = smoothNoise(p, 0.45, 2);
+  // Standing water: in hollows a few metres across, more and wider in the rain.
+  const depth = smoothNoise(p.add(vec2(71, 33)), 5.3, 2).add(mid.mul(0.18)).add(look.z.mul(0.5)).add(groundWetness.mul(0.16));
+  const puddle = smoothstep(0.83, 0.87, depth);
+  const damp = smoothstep(0.66, 0.85, depth);
+  const ash = surfaceShading(ashSurface(), ASH_TILE, ASH_DEPTH, float(1).sub(puddle));
+  const tone = vertexColor().rgb;
+  // Oil, soot and coal dust trodden in.
+  const foul = smoothstep(0.12, 0.42, smoothNoise(p.add(vec2(19, 57)), 7.7, 1).add(fine.mul(0.15)));
+  const dirt = ash.colour.mul(tone).mul(broad.mul(0.55).add(1)).mul(float(1).sub(foul.mul(0.5)));
+  // Weeds and moss, thin and sooty.
+  const weeds = smoothstep(0.42, 0.72, look.y.add(mid.mul(0.45)).add(fine.mul(0.65)).add(broad.mul(0.25)));
+  const green = mix(vec3(0.075, 0.085, 0.035), vec3(0.12, 0.115, 0.055), smoothstep(-0.3, 0.3, mid)).mul(fine.mul(0.5).add(1));
+  const grown = mix(dirt, green, weeds.mul(0.8));
+  // The water takes the colour of what's in it, over black.
+  const water = tone.mul(vec3(0.02, 0.016, 0.012));
+  m.colorNode = mix(grown.mul(float(1).sub(damp.mul(0.45))).mul(wetDarkening(0.35)), water, puddle);
+  m.normalNode = ash.normal;
+  m.roughnessNode = mix(mix(float(0.97), float(0.5), groundWetness), float(0.35), puddle);
+  // Looked across rather than down into, it shows the sky.
+  const glancing = float(1).sub(cameraPosition.sub(positionWorld).normalize().y.clamp(0, 1));
+  m.emissiveNode = skyInWater.mul(puddle).mul(glancing.pow(5).mul(0.8).add(0.03));
+  m.opacityNode = smoothstep(0.44, 0.54, look.x.add(mid.mul(0.28)).add(fine.mul(0.2)).add(broad.mul(0.2)));
+  for (const g of grounds) {
+    const pos: number[] = [];
+    const normal: number[] = [];
+    const colour: number[] = [];
+    const looks: number[] = [];
+    for (const q of g.points) {
+      pos.push(q.x, 0.015, q.z);
+      normal.push(0, 1, 0);
+      const c = [0, 0, 0];
+      for (const [t, w] of Object.entries(q.tones) as Array<[GroundTone, number]>) TONES[t].forEach((v, i) => (c[i]! += v * w));
+      colour.push(...c);
+      looks.push(q.cover, q.weeds, q.wet);
+    }
+    // In pieces, so that what's behind you isn't drawn, and only where there's any of it.
+    const PIECE = 32;
+    for (let i0 = 0; i0 < g.nx - 1; i0 += PIECE) {
+      const index: number[] = [];
+      for (let i = i0; i < Math.min(g.nx - 1, i0 + PIECE); i++) {
+        for (let j = 0; j < g.nz - 1; j++) {
+          const a = j * g.nx + i;
+          const b = a + 1;
+          const d = a + g.nx;
+          const e = d + 1;
+          if (Math.max(...[a, b, d, e].map((k) => g.points[k]!.cover)) > 0.05) index.push(a, d, b, b, d, e);
+        }
+      }
+      if (index.length === 0) continue;
+      // Only its own points, renumbered.
+      const own = [...new Set(index)];
+      const at = new Map(own.map((k, n) => [k, n]));
+      const pick = (from: number[]) => new THREE.Float32BufferAttribute(own.flatMap((k) => [from[k * 3]!, from[k * 3 + 1]!, from[k * 3 + 2]!]), 3);
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', pick(pos));
+      geometry.setAttribute('normal', pick(normal));
+      geometry.setAttribute('color', pick(colour));
+      geometry.setAttribute('look', pick(looks));
+      geometry.setIndex(index.map((k) => at.get(k)!));
+      geometry.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geometry, m);
+      mesh.name = `works ground:${g.name}`;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+  }
+  return group;
 }

@@ -383,8 +383,8 @@ describe('the docks', () => {
 
 describe('water', () => {
   const network = generateNetwork(1234);
-  it('has a column at each platform end, the shed, every yard and each branch terminus', () => {
-    expect(network.waterColumns.length).toBe(3 + network.yards.length + network.branches.length);
+  it('has a column at each platform end, the shed, every yard, each branch terminus and each shed of a works\'s own', () => {
+    expect(network.waterColumns.length).toBe(3 + network.yards.length + network.branches.length + network.minerals.reduce((k, m) => k + (m.steelworks ? 2 : m.internal ? 1 : 0), 0));
   });
 
   it('stands its columns clear of the track', () => {

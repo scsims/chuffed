@@ -221,6 +221,11 @@ quay.
   back from the line. Grass is crossed cards of painted blades. Vegetation
   and road vehicles are split into chunks (`chunks.ts`) so each can be
   culled, and hidden beyond the fog.
+  About the works (`world/stabling.ts`, `outbuildings.ts`, `worksGround.ts`;
+  `railwayBuildings.ts`, `ground.ts`, `litterMesh.ts`): sheds, coal and
+  water for a large works's own engines, the men's and fitters' small
+  buildings, and stained ground with weeds, puddles and scrap.
+  Platelayers' huts (`world/platelayers.ts`) stand along all the lines.
   The railway's boundary (`world/boundaries.ts`, `boundaryMesh.ts`): the
   line is fenced off from the public both sides, a few metres beyond its
   outermost track or building, out round the yards (with a gate on to the

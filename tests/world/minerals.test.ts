@@ -182,7 +182,8 @@ describe('the works at the end of the mineral branches', () => {
             const d = Math.hypot(Math.max(0, Math.abs(u) - half), v);
             const reach = s.kind === 'stockpile' ? s.radius * 1.1 : Math.hypot(1, s.radius);
             expect(d, what).toBeGreaterThan(reach + CLEAR);
-          } else {
+          } else if (s.kind !== 'locoShed' && s.kind !== 'coalStaithe' && s.kind !== 'waterTank') {
+            // (An engine's shed and what's about it: see stabling.test.ts.)
             expect(Math.hypot(u, v), what).toBeGreaterThan(s.radius * (s.kind === 'headframe' ? 1.5 : 1.1) + CLEAR);
             if (s.kind === 'headframe') expect(Math.hypot(u + s.height * 0.55, v), what).toBeGreaterThan(2 * s.radius + CLEAR);
           }
