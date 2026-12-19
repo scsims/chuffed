@@ -1208,6 +1208,25 @@ Some works are big enough to need a railway of their own:
     ash tip, and a road for an engine of its own, which carries the ash out
     to the tip all day as the colliery's carries its dirt.
   - Like the colliery's, it can be seen but not driven yet: that's 16f.
+- *Done (16c, the steelworks's site and track):*
+  - A region with room for one (38 of 81 seeds) has a steelworks on a
+    mineral branch of its own, besides the other works. It's the largest,
+    1.3 km long, so it needs a long stretch of low, open country clear of
+    the other branches, the river and the line across the country.
+  - Two lines run on from its sidings. The iron line has two ore roads
+    under a travelling crane, an iron road and a slag road by the blast
+    furnaces, the slag tip and an engine road. The steel line has a plate
+    road and a rail road by the mills, a road by the soaking pits, and an
+    engine road. Both end in the melting shop, hot metal coming in on one
+    side and ingots going out on the other.
+  - Along them stand the coke ovens, the ore stockyard, three blast
+    furnaces with their stoves, cast houses and blowing engines, the
+    rolling mills, the soaking pits and the melting shop.
+  - The roads are laid in the form the colliery's and power station's
+    engines work from, ready for 16d. Nothing runs on them yet. The
+    steelworks has trips of coal for its ovens from the depot, planned
+    after the other works's so that theirs don't change; on a few busy
+    seeds there's a path for only one, and on one for none.
 
 ## Where to begin
 

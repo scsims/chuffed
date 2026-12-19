@@ -4,7 +4,7 @@ import type { Cut, Knoll } from './terrain';
 import { range, type Rng } from './random';
 
 /** What a mineral branch serves. */
-export type WorksKind = 'colliery' | 'powerStation' | 'brickworks' | 'quarry';
+export type WorksKind = 'colliery' | 'powerStation' | 'brickworks' | 'quarry' | 'steelworks';
 
 /** A works at the end of its branch: what the city draws for it, and the ground it stands on. */
 export interface WorksSite {
@@ -142,6 +142,10 @@ export function planWorks(kind: WorksKind, f: WorksFrame, rng: Rng): WorksSite {
       level(towers[1]! - r - 20, s1 + 50, -130, 30);
       break;
     }
+    case 'steelworks':
+      // All of it along its own lines (planSteelPlant); here, only the ground about its sidings.
+      level(s0 - 60, s1 + 50, -70, 40);
+      break;
     case 'brickworks': {
       // The clay is dug in the pit and burnt in the Hoffmann kiln, its
       // chimney rising from the middle of it; the green bricks dry in the
@@ -268,6 +272,89 @@ export function planAshPlant(
   put(line.engineEnd - 12, ez + WORKS_CLEAR + 5, 'shed', 18, 7, 5, 'pitched', 'sootyBrick');
   structure(line.engineEnd - 34, ez + WORKS_CLEAR + 3, 'stockpile', 1.6, 2.6, { length: 10, tone: 'coal' });
   level(s1 - 60, line.length, -60, 50);
+  return site;
+}
+
+/**
+ * A steelworks, along its two lines. On the left, the coke ovens by the
+ * sidings, coal going up a conveyor to their tower; the ore in its
+ * stockyard under a travelling crane; the blast furnaces, each with its cast
+ * house by the iron road and its stoves behind, and the house of the
+ * engines that blow them; and the slag tip out at the end. On the right,
+ * the rolling mills with a crane over the roads they load on, and the
+ * soaking pits. At the end of both lines, the melting shop.
+ */
+export function planSteelPlant(
+  f: Pick<WorksFrame, 'at' | 'heading' | 'spacing' | 'sidings'> & {
+    line: { z: number; over: number; oreEnd: number; furnacesEnd: number; tipEnd: number; millsEnd: number; pitsEnd: number; shopEnd: number; length: number };
+  },
+  rng: Rng,
+): WorksSite {
+  const { site, put, structure, chimney, level } = builder(f, rng);
+  const { line, spacing } = f;
+  const [s0] = f.sidings;
+  const across = f.heading + Math.PI / 2;
+  const fume = (x: number, z: number, y: number, radius: number) => site.vents.push({ ...xz(f.at(x, z)), y, radius, plume: 'fume' });
+  /** Midway between the two roads of a pair, off either line. */
+  const pair = line.z + line.over + spacing / 2;
+
+  // The coke ovens: the battery, its coal tower at the end, and the chimney behind.
+  const ovens = { x: s0 + 22, z: -48, length: 100 };
+  structure(ovens.x, ovens.z, 'cokeOvens', 8, 6.5, { length: ovens.length });
+  const tower = { x: ovens.x + ovens.length / 2 + 9, z: ovens.z };
+  put(tower.x, tower.z, 'works', 12, 14, 21, 'flat', 'sootyBrick');
+  structure(tower.x, -5, 'conveyor', 18, -5 - (tower.z + 7), {}, across + Math.PI);
+  chimney(ovens.x + 10, ovens.z - 18, range(rng, 52, 60));
+  fume(ovens.x - 20, ovens.z, 9, 2.5);
+
+  // The ore stockyard, under its crane with the two ore roads.
+  const ore = { from: line.oreEnd - 105, to: line.oreEnd - 5 };
+  const yard = { near: -pair + spacing / 2 + 4, far: -78 };
+  structure((ore.from + ore.to) / 2, (yard.near + yard.far) / 2, 'gantry', 15, (yard.near - yard.far) / 2, { length: ore.to - ore.from });
+  for (let i = 0; i < 4; i++) structure(ore.from + 14 + i * 24, -55, 'stockpile', range(rng, 5.5, 7.5), range(rng, 10.5, 12), { tone: i === 3 ? 'stone' : 'ore' });
+
+  // The blast furnaces.
+  const height = range(rng, 28, 32);
+  for (let i = 0; i < 3; i++) {
+    const x = line.furnacesEnd - 148 + i * 62;
+    structure(x, -60, 'blastFurnace', height, 5);
+    fume(x, -60, height + 1, 2.5);
+    for (let k = 0; k < 3; k++) structure(x - 9 + k * 9, -81, 'stove', height - 4, 3.6);
+    put(x, -44.5, 'works', 30, 15, 10, 'pitched', 'sootyBrick');
+  }
+  const blowing = line.furnacesEnd - 85;
+  put(blowing, -103, 'engineHouse', 54, 16, 15, 'pitched', 'redBrick', 3);
+  put(blowing + 44, -103, 'works', 26, 16, 9, 'pitched', 'sootyBrick');
+  chimney(blowing + 64, -103, range(rng, 48, 56));
+
+  // The slag: a bank along the outside of its road, where the ladles are tipped, and the old heap beyond the end of it.
+  const r = range(rng, 38, 44);
+  const tip = -(line.z + line.over + spacing);
+  structure(line.tipEnd - 34, tip - 11.5, 'stockpile', 5, 8, { length: 66, tone: 'ash' });
+  structure(line.tipEnd + r * 1.1 + 4, tip, 'stockpile', r * range(rng, 0.4, 0.5), r, { tone: 'ash' });
+
+  // The rolling mills, long sheds one after the other, and the crane over the roads beside them.
+  const mill = { x: line.millsEnd - 75, z: pair + 22 };
+  structure(line.millsEnd - 72, pair, 'gantry', 11, spacing / 2 + 4.4, { length: 110 });
+  put(mill.x, mill.z, 'works', 150, 26, 14, 'pitched', 'sootyBrick');
+  put(mill.x - 10, mill.z + 25, 'works', 120, 22, 12, 'pitched', 'redBrick');
+  put(mill.x + 66, mill.z + 25, 'engineHouse', 24, 18, 15, 'pitched', 'redBrick', 3);
+  for (const dx of [-30, 10]) chimney(mill.x + dx, mill.z + 40, range(rng, 34, 42));
+  // The soaking pits, where the ingots are brought to an even heat.
+  put(line.pitsEnd - 60, pair + 20, 'works', 90, 22, 13, 'pitched', 'sootyBrick');
+  chimney(line.pitsEnd - 60, pair + 37, range(rng, 36, 44));
+
+  // The melting shop over the ends of both lines, its furnaces' chimneys in a row down the middle.
+  const shop = { x: line.shopEnd - 28, length: 76, height: 21 };
+  structure(shop.x, 0, 'meltingShop', shop.height, line.z + 5, { length: shop.length });
+  for (let i = 0; i < 4; i++) chimney(shop.x - 27 + i * 18, 0, 46);
+  fume(shop.x, 8, shop.height + 3, 3);
+
+  // The offices and the laboratory by the gate, and the engines' shed and coal.
+  put(s0 - 34, 30, 'office', 40, 12, 10, 'hipped', 'redBrick', 3);
+  put(s0 + 4, 30, 'office', 20, 9, 6, 'pitched', 'redBrick', 2);
+  put(line.pitsEnd + 20, pair + 4, 'shed', 24, 14, 6, 'pitched', 'sootyBrick');
+  level(s0 - 70, line.length, -125, 95);
   return site;
 }
 

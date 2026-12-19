@@ -17,7 +17,8 @@ import type { City, PowerLine, Structure } from '../world';
  *   loading hopper, on steel legs over the sidings; conveyors on trestles;
  *   stockpiles of coal, stone and spoil; stacks of new bricks; and a large
  *   colliery's washery, with its settling tank; and the house over a power
- *   station's wagon tippler (its cage turns: see tipplerMesh.ts).
+ *   station's wagon tippler (its cage turns: see tipplerMesh.ts); and a
+ *   steelworks's coke ovens, travelling cranes and melting shop.
  */
 
 const CONCRETE = new THREE.MeshStandardMaterial({ color: 0x8d8a82, roughness: 0.95, side: THREE.DoubleSide });
@@ -33,8 +34,13 @@ const HEAP: Record<NonNullable<Structure['tone']>, THREE.Material> = {
   coal: new THREE.MeshStandardMaterial({ color: 0x141312, roughness: 0.85, flatShading: true }),
   stone: new THREE.MeshStandardMaterial({ color: 0x8b877e, roughness: 1, flatShading: true }),
   ash: new THREE.MeshStandardMaterial({ color: 0x6f6b64, roughness: 1, flatShading: true }),
+  ore: new THREE.MeshStandardMaterial({ color: 0x5a2a1c, roughness: 1, flatShading: true }),
 };
 const BRICKS = new THREE.MeshStandardMaterial({ color: 0x8c4a36, roughness: 0.95 });
+
+const FIREBRICK = new THREE.MeshStandardMaterial({ color: 0x5c3a2c, roughness: 0.95 });
+/** Seen through a furnace's doors. */
+const MOLTEN = new THREE.MeshStandardMaterial({ color: 0x3a1206, emissive: 0xff7a26, emissiveIntensity: 3, roughness: 1 });
 
 type Into = Map<THREE.Material, THREE.BufferGeometry[]>;
 
@@ -321,6 +327,112 @@ function tippler(into: Into, s: Structure): void {
   for (const z of [-2.5, -1.15]) block(into, IRON, at, [0, 0.16, z - W + 3.2 + (z < -2 ? 0 : 2.3)], [5.4, 0.1, 1.1]);
 }
 
+/** A pitched roof over `length` by `width`, its eaves at `y`. */
+function pitched(into: Into, m: THREE.Material, at: THREE.Matrix4, length: number, width: number, y: number, rise: number, z = 0): void {
+  const shape = new THREE.Shape([new THREE.Vector2(-width / 2, 0), new THREE.Vector2(width / 2, 0), new THREE.Vector2(0, rise)]);
+  put(into, m, new THREE.ExtrudeGeometry(shape, { depth: length, bevelEnabled: false }).translate(0, 0, -length / 2).rotateY(-Math.PI / 2).translate(0, y, z), at);
+}
+
+/**
+ * A battery of coke ovens: a long brick block of narrow ovens side by side,
+ * an iron door at each end of every one, buttressed between; the gas main
+ * along its top on stands, the charging car on its rails there, and the ram
+ * that pushes the coke out on its own track along one side.
+ */
+function cokeOvens(into: Into, s: Structure): void {
+  const at = placed(s);
+  const L = s.length ?? 80;
+  const W = s.radius;
+  const H = s.height;
+  block(into, FIREBRICK, at, [0, H / 2, 0], [L, H, 2 * W - 1.2]);
+  const n = Math.floor(L / 1.5);
+  for (let i = 0; i < n; i++) {
+    const x = -L / 2 + 0.75 + (i * L) / n;
+    for (const z of [-1, 1]) {
+      block(into, RUSTY, at, [x, H * 0.5, z * (W - 0.5)], [0.6, H * 0.72, 0.2]);
+      block(into, IRON, at, [x + L / n / 2, H * 0.5, z * (W - 0.4)], [0.25, H, 0.5]);
+    }
+  }
+  for (const z of [-1, 1]) block(into, CONCRETE, at, [0, H * 0.1, z * (W - 0.1)], [L, 0.3, 1.2]);
+  // The gas main, and the car that fills the ovens from the tower.
+  put(into, RUSTY, bar(new THREE.Vector3(-L / 2, H + 1.8, -W + 1.6), new THREE.Vector3(L / 2, H + 1.8, -W + 1.6), 1.1), at);
+  for (let x = -L / 2 + 2; x < L / 2; x += 6) block(into, IRON, at, [x, H + 0.7, -W + 1.6], [0.3, 1.4, 0.3]);
+  block(into, CLADDING, at, [L * 0.2, H + 1.9, 0.8], [4, 3, 5]);
+  for (const z of [-1.2, 2.8]) block(into, STEEL, at, [0, H + 0.12, z], [L, 0.15, 0.12]);
+  // The ram, in its house on wheels.
+  block(into, CLADDING, at, [-L * 0.12, 3, -W - 3.4], [6, 5.4, 4.4]);
+  block(into, STEEL, at, [-L * 0.12, H * 0.5, -W - 2], [0.5, 0.8, 4.4]);
+}
+
+/**
+ * A travelling crane over roads and a stockyard: a girder across on two
+ * long runways, held up on rows of posts, with its crab and grab along it.
+ */
+function gantry(into: Into, s: Structure): void {
+  const at = placed(s);
+  const L = s.length ?? 80;
+  const W = s.radius;
+  const H = s.height;
+  const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  const n = Math.max(2, Math.round(L / 14) + 1);
+  for (const z of [-W, W]) {
+    for (let i = 0; i < n; i++) {
+      const x = -L / 2 + (L * i) / (n - 1);
+      put(into, STEEL, bar(v(x, 0, z), v(x, H - 1.4, z), 0.45), at);
+      if (i > 0 && i % 2 === 1) put(into, STEEL, bar(v(x - L / (n - 1), 0.4, z), v(x, H - 1.8, z), 0.16), at);
+    }
+    block(into, STEEL, at, [0, H - 0.9, z], [L + 1, 1.1, 0.5]);
+  }
+  // The crane, part of the way along: two girders, latticed, and the cab hung beneath at one side.
+  const x = L * 0.18;
+  for (const dx of [-1.3, 1.3]) {
+    block(into, RUSTY, at, [x + dx, H + 1.5, 0], [0.35, 0.35, 2 * W + 1]);
+    block(into, RUSTY, at, [x + dx, H, 0], [0.35, 0.35, 2 * W + 1]);
+    const bays = Math.max(4, Math.round(W));
+    for (let i = 0; i < bays; i++) {
+      const z = -W + (2 * W * i) / bays;
+      put(into, RUSTY, bar(v(x + dx, i % 2 ? H + 1.5 : H, z), v(x + dx, i % 2 ? H : H + 1.5, z + (2 * W) / bays), 0.14), at);
+    }
+  }
+  block(into, CLADDING, at, [x, H + 2.2, -W * 0.3], [3.4, 1.4, 2.6]);
+  block(into, CLADDING, at, [x, H - 1.3, W - 2], [2, 2, 1.8]);
+  for (const dz of [-0.5, 0.5]) put(into, IRON, bar(v(x, H + 1.5, -W * 0.3 + dz), v(x, H * 0.62, -W * 0.3 + dz), 0.07), at);
+  block(into, IRON, at, [x, H * 0.62 - 0.6, -W * 0.3], [1.6, 1.2, 1.8]);
+}
+
+/**
+ * A steelworks's melting shop: a great shed of black corrugated iron over
+ * the ends of two lines, its ends open below for the trains, with a
+ * raised ventilator along the ridge and a glow from the furnaces within.
+ */
+function meltingShop(into: Into, s: Structure): void {
+  const at = placed(s);
+  const L = s.length ?? 70;
+  const W = s.radius;
+  const H = s.height;
+  const under = 6.2;
+  for (const z of [-W, W]) block(into, CLADDING, at, [0, H / 2, z], [L, H, 0.3]);
+  // Ribs down the sides, and a band of glass black with smoke.
+  for (let x = -L / 2; x <= L / 2 + 0.1; x += L / 10) for (const z of [-W - 0.25, W + 0.25]) block(into, STEEL, at, [x, H / 2, z], [0.4, H, 0.3]);
+  for (const z of [-W - 0.2, W + 0.2]) block(into, IRON, at, [0, H - 3.5, z], [L - 1, 2, 0.12]);
+  for (const x of [-L / 2, L / 2]) {
+    block(into, CLADDING, at, [x, (under + H) / 2, 0], [0.3, H - under, 2 * W]);
+    // Walled between the two doorways at the near end, and right across at the far one.
+    block(into, CLADDING, at, [x, under / 2, 0], [0.3, under, x < 0 ? 2 * (W - 10) : 2 * W]);
+  }
+  pitched(into, IRON, at, L + 1, 2 * W + 1.6, H, 6);
+  block(into, CLADDING, at, [0, H + 6, 0], [L * 0.8, 3, 5]);
+  pitched(into, IRON, at, L * 0.8 + 0.6, 6, H + 7.5, 1.4);
+  // The furnaces, back to back down the middle, their doors alight.
+  for (let i = 0; i < 4; i++) {
+    const x = -27 + i * 18;
+    for (const z of [-1, 1]) {
+      block(into, FIREBRICK, at, [x, 3, z * 6], [13, 6, 5]);
+      for (const dx of [-4, 0, 4]) block(into, MOLTEN, at, [x + dx, 2.8, z * 8.55], [1.6, 1.5, 0.1]);
+    }
+  }
+}
+
 /**
  * A coal washery: a tall blank concrete box on legs over its roads, wagons
  * running beneath, with a band of glass near the top, the head of its
@@ -443,6 +555,9 @@ export function createIndustry(city: City, ground: (x: number, z: number) => num
     else if (s.kind === 'washery') washery(into, s);
     else if (s.kind === 'thickener') thickener(into, s);
     else if (s.kind === 'tippler') tippler(into, s);
+    else if (s.kind === 'cokeOvens') cokeOvens(into, s);
+    else if (s.kind === 'gantry') gantry(into, s);
+    else if (s.kind === 'meltingShop') meltingShop(into, s);
     else spoilHeap(into, s);
   }
   for (const line of city.powerLines) {

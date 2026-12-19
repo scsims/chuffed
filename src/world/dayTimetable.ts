@@ -1078,18 +1078,20 @@ const TRIP_WAIT = 3 * 3600;
 /** Trips run out of the terminus between these hours. */
 const TRIP_HOURS = [6.5, 13];
 /** Wagons on a trip, by the kind of works. */
-const TRIP_WAGONS: Record<NetworkMineral['kind'], number> = { colliery: 14, powerStation: 16, brickworks: 8, quarry: 12 };
+const TRIP_WAGONS: Record<NetworkMineral['kind'], number> = { colliery: 14, powerStation: 16, brickworks: 8, quarry: 12, steelworks: 14 };
 
 /**
  * What a trip brings and what it takes away, as fractions of what a wagon
  * carries: empties out to a colliery, quarry or brickworks and loads back;
- * coal out to a power station and its empties back.
+ * coal out to a power station or a steelworks and its empties back.
  */
 const TRIP_LOADS: Record<NetworkMineral['kind'], { out: number; back: number; cargo: Cargo }> = {
   colliery: { out: 0, back: 1, cargo: 'coal' },
   quarry: { out: 0, back: 1, cargo: 'stone' },
   brickworks: { out: 0, back: 0.8, cargo: 'bricks' },
   powerStation: { out: 1, back: 0, cargo: 'coal' },
+  // Coal for its coke ovens. (Its ore and its steel don't run yet.)
+  steelworks: { out: 1, back: 0, cargo: 'coal' },
 };
 
 /** A trip's or the works's wagons, along the train from the engine: owners' wagons from a colliery or quarry, the company's opens else. */
@@ -1178,7 +1180,9 @@ function planTrips(network: Network, trains: TimetabledTrain[], pattern: Pattern
     Up: trains.filter((t) => t.kind !== 'mineral' && lineOf(t) === 'Up').map((t) => onMain(network, t)).map((t) => withRunBy(passing(t), t, network)),
   };
   let n = 0;
-  network.minerals.forEach((m, i) => {
+  // A steelworks's after the rest: they have the paths they'd have without it.
+  const inOrder = [...network.minerals.filter((m) => m.kind !== 'steelworks'), ...network.minerals.filter((m) => m.kind === 'steelworks')];
+  inOrder.forEach((m, i) => {
     const works = network.places.find((p) => p.kind === 'works' && p.branch === m.name)!;
     const junction = network.places.find((p) => p.kind === 'junction' && p.name === m.junction)!;
     const short = along.filter((p) => p.chainage < junction.chainage);

@@ -29,9 +29,11 @@ describe('the mineral trips', () => {
   it.each([1930, 42, 7])('runs out to the works, swaps its wagons, and brings the others back into the goods depot (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const { trains } = workingDay(n);
-    const m = n.minerals[0]!;
-    // The player's turn on it, kept as the timetable's driver works it: the jobs are the ones he does.
-    const duty = playerDuties(n, trains).find((d) => d.train?.route === m.description) ?? null;
+    // The first works along the line whose trip is a player's turn, kept as the timetable's driver works it: the jobs
+    // are the ones he does.
+    const duties = playerDuties(n, trains);
+    const m = n.minerals.find((x) => duties.some((d) => d.train?.route === x.description))!;
+    const duty = duties.find((d) => d.train?.route === m.description) ?? null;
     // The trip that's a turn, if one is; else the works's first.
     const trip = trains.find((t) => t.id === duty?.train?.id) ?? trains.find((t) => t.kind === 'mineral' && t.route === m.description)!;
     const railway = new Railway(n.track);
@@ -42,7 +44,7 @@ describe('the mineral trips', () => {
       ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
       ...n.minerals.map((x) => buildJunctionBox(railway, x.layout, x.junction, { ...describe, branch: x.description })),
     ];
-    const junction = boxes[allYards(n).length + n.junctions.length]!.signalman;
+    const junction = boxes[allYards(n).length + n.junctions.length + n.minerals.indexOf(m)]!.signalman;
     const intoBranch = junction.routes.find((r) => r.staff === 'give')!;
     let run: DutyRun | null = null;
     let engine: Vehicle | null = null;

@@ -428,7 +428,7 @@ export function coachLettering(label: string, length: number, height: number, do
 }
 
 /** The kinds of works that keep an engine (as `IndustrialOwner` in the simulation). */
-export type WorksKindName = 'colliery' | 'powerStation' | 'brickworks' | 'quarry';
+export type WorksKindName = 'colliery' | 'powerStation' | 'brickworks' | 'quarry' | 'steelworks';
 
 /**
  * A works engine's paint: the body colour (for the materials), the lining
@@ -460,6 +460,10 @@ const WORKS_LIVERIES: Record<WorksKindName, WorksLivery[]> = {
   brickworks: [
     { body: 0x6c2a1b, lining: '#141414', letters: '#e3cf8a', shade: '#1a0c08' },
     { body: 0x26402a, lining: '#c8b070', letters: '#e3cf8a', shade: '#10180f' },
+  ],
+  steelworks: [
+    { body: 0x1b2a44, lining: '#b8402c', letters: '#e3cf8a', shade: '#0a101c' },
+    { body: 0x3c1a18, lining: '#d8b45a', letters: '#ece4cc', shade: '#140808' },
   ],
   quarry: [
     { body: 0x35502f, lining: '#d8b45a', letters: '#e3cf8a', shade: '#141a10' },

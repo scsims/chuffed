@@ -261,7 +261,10 @@ quay.
   skip inclines, downcomers and hot-blast stoves, fuming; a colliery out
   at the edge of town, two headframes with their sheave wheels, winding
   engine houses, screens and a spoil heap; and a waterworks pumping
-  station with an ornamental chimney.
+  station with an ornamental chimney. Out in the country, where there's
+  room, a steelworks on a branch of its own: coke ovens, an ore stockyard
+  under a travelling crane, blast furnaces, rolling mills and a melting
+  shop, its furnaces glowing.
   The lie of the land (`world/terrain.ts`, `terrainMesh.ts`): the town
   stands on a valley floor, the docks lowest of all at the river. North
   of the line, in its longest open stretches, hills rise to 25–40 m,

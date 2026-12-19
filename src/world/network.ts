@@ -46,7 +46,7 @@ import { bridgeClearance, type Bridge } from './bridges';
 import { CUTTING_HALF_WIDTH, LineFrame, planCountry, planHills, Terrain, type Cut, type Knoll } from './terrain';
 import { planUpland } from './dale';
 import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
-import { planAshPlant, planSecondPit, planWorks, TIPPLER_ALONG, type WorksKind, type WorksSite } from './works';
+import { planAshPlant, planSecondPit, planSteelPlant, planWorks, TIPPLER_ALONG, type WorksKind, type WorksSite } from './works';
 import { planPrivateWorks, PRIVATE_WORKS_NAME, type PrivateWorks } from './yardKinds';
 import { crossingGround, planLevelCrossing, type LevelCrossing } from './levelCrossings';
 
@@ -225,7 +225,7 @@ export interface CrossCountryLine {
 
 /** What a mineral branch serves. */
 export type { WorksKind };
-const WORKS_SUFFIX: Record<WorksKind, string> = { colliery: 'Colliery', powerStation: 'Power Station', brickworks: 'Brickworks', quarry: 'Quarry' };
+const WORKS_SUFFIX: Record<WorksKind, string> = { colliery: 'Colliery', powerStation: 'Power Station', brickworks: 'Brickworks', quarry: 'Quarry', steelworks: 'Steelworks' };
 
 /**
  * A mineral branch: a single line from a single lead off the main, out
@@ -254,6 +254,8 @@ export interface NetworkMineral {
   tippler?: TrackPosition;
   /** A large works's own railway, beyond its sidings. */
   internal?: WorksRailway;
+  /** A steelworks's two lines, either side of its sidings: the furnaces', and the mills'. */
+  steelworks?: { iron: WorksRailway; steel: WorksRailway };
 }
 
 /** A large works's own railway: a line on from its sidings, with roads off it, all opening back the way it came. */
@@ -532,6 +534,13 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
     for (let c = 0; c <= plan.length; c += 5) centreline.push({ ...centreAt(plan.pieces, c), y: heightAt(c), chainage: c });
     const frame = new LineFrame(centreline);
     const mineralSites = planMinerals(plan, new Terrain([], frame, country), mulberry32((seed ^ 0x6d1e7a) >>> 0), used, riverCrossing);
+    // And a steelworks besides, where there's room: named from a stream of its own, so that the rest are as they were.
+    const steel = planSteelworks(plan, frame, new Terrain([], frame, country), mineralSites, riverCrossing);
+    if (steel) {
+      const base = placeName(mulberry32((seed ^ 0x57ee1) >>> 0), used);
+      mineralSites.push({ ...steel, base, name: `${base} ${WORKS_SUFFIX.steelworks}` });
+      mineralSites.sort((a, b) => a.toe - b.toe);
+    }
     return { riverCrossing, heightAt, centreline, frame, mineralSites, ground: new Terrain([], frame, country) };
   };
   // Rarely, the river's a wide estuary, and the bridge a great one; but neither crowds out the mineral branches.
@@ -854,8 +863,8 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
   const routeRng = mulberry32((seed ^ 0x3c79ab) >>> 0);
   mineralSites.forEach((m, i) => {
     const own = OWN_LINES[m.kind];
-    const large = own !== undefined && roomForLine(own.length, plan, frame, ground, m, mineralSites[i + 1], riverCrossing, branches.map((b) => b.centreline));
-    const r = layMineral(track, routeRng, used, m, mineralLegs[i]!, plan, frame, down, up, large);
+    const large = m.kind === 'steelworks' || (own !== undefined && roomForLine(own.length, plan, frame, ground, m, mineralSites[i + 1], riverCrossing, branches.map((b) => b.centreline)));
+    const r = layMineral(track, m.kind === 'steelworks' ? mulberry32((seed ^ 0x2be11f) >>> 0) : routeRng, used, m, mineralLegs[i]!, plan, frame, down, up, large);
     minerals.push(r.mineral);
     mineralPlaces.push(...r.places);
     mineralBuildings.push(...r.works.buildings);
@@ -1608,6 +1617,40 @@ const ASH_LINE = {
   engineEnd: 815,
   length: 920,
 } as const;
+/**
+ * A steelworks's two lines, in its frame, m: the iron line to the left of
+ * the works sidings, by the ore roads and the blast furnaces, and the steel
+ * line to the right, by the mills and the soaking pits. They end one each
+ * side of the melting shop, the hot metal coming in by the one and the
+ * ingots going out by the other.
+ */
+const STEELWORKS = {
+  z: PIT_LINE.z,
+  over: PIT_LINE.over,
+  /** The iron line's points' toes, and its roads' ends. */
+  ore: 530,
+  oreEnd: 765,
+  furnaces: 775,
+  furnacesEnd: 1065,
+  tip: 1080,
+  tipEnd: 1230,
+  /** The steel line's. */
+  mills: 520,
+  millsEnd: 800,
+  pits: 815,
+  pitsEnd: 1060,
+  /** Where both end, in the melting shop. */
+  shopEnd: 1200,
+  length: 1330,
+  /** How far along the main from its junction it may be, how far north of the main, and how far either side of its own line its ground goes, m. */
+  along: [800, 1100, 1500, 2000],
+  offset: 210,
+  north: -150,
+  south: 100,
+  shortOfLast: 950,
+  /** The ground's no higher than this, m. */
+  above: 32,
+} as const;
 /** The lines a works big enough for a railway of its own may have, by its kind. */
 const OWN_LINES: Partial<Record<WorksKind, { length: number }>> = { colliery: PIT_LINE, powerStation: ASH_LINE };
 
@@ -1667,6 +1710,54 @@ function planMinerals(plan: Plan, probe: Terrain, rng: Rng, used: Set<string>, c
       const kind = kinds[i]!;
       return { toe: c.toe, kind, base, name: `${base} ${WORKS_SUFFIX[kind]}`, along: c.along, offset: c.offset };
     });
+}
+
+/**
+ * Where a steelworks can stand, besides the other mineral branches and their
+ * works: on a branch of its own off a level straight in the open country,
+ * with room for the whole of it alongside the main, on the lowest ground
+ * there is. Null if there's nowhere.
+ */
+function planSteelworks(plan: Plan, main: LineFrame, probe: Terrain, others: MineralSite[], crossing: CrossingPlan | null): Omit<MineralSite, 'base' | 'name'> | null {
+  const S = STEELWORKS;
+  let best: { toe: number; along: number; cost: number } | null = null;
+  /** The main taken up by each of the others, with any line of its own. */
+  const taken = others.map((o) => [o.toe, o.toe + o.along + Math.max(WORKS_LENGTH, OWN_LINES[o.kind]?.length ?? 0)] as const);
+  for (const [i, [k0, k1]] of plan.country.entries()) {
+    // Short of the last town by enough for the line across the country to come down to the main between.
+    const end = k1 - (i === plan.country.length - 1 ? S.shortOfLast : 500);
+    for (const along of S.along) {
+      const all = along + S.length;
+      for (let toe = k0 + MINERAL.fromEnds; toe + all < end; toe += 50) {
+        if (!plan.pieces.some((p) => p.curvature === 0 && p.c0 <= toe - MINERAL.straightBefore && p.c0 + p.length >= toe + MINERAL.straightAfter)) continue;
+        if (crossing && toe - 400 < crossing.c1 + crossing.ramp && toe + all + 300 > crossing.c0 - crossing.ramp) continue;
+        // Clear of the others, and the signals at their junctions.
+        if (!taken.every(([a, b]) => toe + all + 100 < a ? a + JUNCTION_SIGNAL_OFFSETS.downDistant > toe + JUNCTION_SIGNAL_OFFSETS.upHome + MINERAL.apart : toe > b + MINERAL.apart && toe + JUNCTION_SIGNAL_OFFSETS.downDistant > a + JUNCTION_SIGNAL_OFFSETS.upHome + MINERAL.apart)) continue;
+        let tunnel = false;
+        for (let c = toe - 150; c <= toe + 350 && !tunnel; c += 25) tunnel = probe.inTunnel(c);
+        if (tunnel) continue;
+        let cost = 0;
+        for (let d = 0; d < along && cost < S.above; d += 40) {
+          const p = centreAt(plan.pieces, toe + d);
+          const t = Math.min(S.offset, d * Math.tan(BRANCH_ANGLE));
+          cost = Math.max(cost, probe.heightAt(p.x + Math.sin(p.heading) * t, p.z - Math.cos(p.heading) * t));
+        }
+        const p = centreAt(plan.pieces, toe + along);
+        const [cos, sin] = [Math.cos(p.heading), Math.sin(p.heading)];
+        for (let x = 0; x <= S.length && cost < S.above; x += 50) {
+          for (let z = S.north; z <= S.south; z += 50) {
+            const across = z - S.offset;
+            const q = { x: p.x + cos * x - sin * across, z: p.z + sin * x + cos * across };
+            const f = main.locate(q.x, q.z);
+            if (!f || f.t < PIT_LINE.fromMain) cost = Infinity;
+            else cost = Math.max(cost, probe.heightAt(q.x, q.z));
+          }
+        }
+        if (cost < S.above && cost < (best?.cost ?? Infinity)) best = { toe, along, cost };
+      }
+    }
+  }
+  return best && { toe: best.toe, along: best.along, offset: S.offset, kind: 'steelworks' };
 }
 
 /** Whether there's room beyond a works's sidings for a line of its own reaching `length` along, clear of the main, the passenger branches, the river and the next branch, and not too far into a hillside. */
@@ -1732,10 +1823,11 @@ function layPitLine(track: Track, leg: TrackCursor, pre: string, xOf: (q: { x: n
   };
 }
 
-/** Round to the right off some points' leg, and back parallel with the sidings `over` from them. */
-function swing(c: TrackCursor, turn: number, over: number, road: string): TrackCursor {
+/** Round to the right (or left) off some points' leg, and back parallel with the sidings `over` from them. */
+function swing(c: TrackCursor, turn: number, over: number, road: string, hand: 'left' | 'right' = 'right'): TrackCursor {
   const { length: L, radius: R } = YARD_TURNOUT;
-  return c.curve(R, radToDeg(turn - L / R), { name: road }).straight((over - 2 * R * (1 - Math.cos(turn))) / Math.sin(turn), { name: road }).curve(R, -radToDeg(turn), { name: road });
+  const side = hand === 'right' ? 1 : -1;
+  return c.curve(R, side * radToDeg(turn - L / R), { name: road }).straight((over - 2 * R * (1 - Math.cos(turn))) / Math.sin(turn), { name: road }).curve(R, -side * radToDeg(turn), { name: road });
 }
 
 const internalRoad = (track: Track) => (called: string, end: TrackCursor, group: string, points: InternalRoad['points']): InternalRoad => ({ name: called, stand: toBuffers(track, end.openEnd!.seg), group, points });
@@ -1771,6 +1863,63 @@ function layAshLine(track: Track, leg: TrackCursor, pre: string, xOf: (q: { x: n
       road('Engine road', engine, c, [[a, 'normal'], [c, 'reverse']]),
     ],
     length: ASH_LINE.length,
+  };
+}
+
+/**
+ * Lay a steelworks's two lines, from their points off the works line: on
+ * each, pairs of roads off to the side away from the sidings, all opening
+ * back the way they came, and the line itself on into the melting shop.
+ *
+ *                       ⟋══ Slag road          ⟋══ Slag tip
+ *            ⟋══ Ore 2 ⟋═══ Iron road         ⟋═══ Engine road
+ *           ⟋═══ Ore 1 ⟋                     ⟋
+ *     iron ═══════════════════════════════════════════ Hot metal road
+ *     line                                                (melting shop)
+ *     steel ══════════════════════════════════════════ Casting road
+ *     line  ⟍═══ Plate road  ⟍═══ Pits road
+ *            ⟍══ Rail road    ⟍══ Engine road
+ */
+function laySteelLines(
+  track: Track,
+  legs: { iron: TrackCursor; steel: TrackCursor },
+  pre: string,
+  xOf: (q: { x: number; z: number }) => number,
+  crossTo: (c: TrackCursor, hand: 'left' | 'right', name: string) => TrackCursor,
+): { iron: WorksRailway; steel: WorksRailway } {
+  const S = STEELWORKS;
+  const road = internalRoad(track);
+  let k = 10;
+  /** One of the lines, its pairs of roads off it in order: each pair's toe, end and names. */
+  const lay = (leg: TrackCursor, hand: 'left' | 'right', name: string, last: string, pairs: Array<[toe: number, end: number, near: string, far: string]>): WorksRailway => {
+    const to = (c: TrackCursor, x: number, called: string) => c.straight(x - xOf(c.pose), { name: called });
+    let line = swing(leg, PIT_LINE.turn, S.z, name, hand);
+    const roads: InternalRoad[] = [];
+    const past: InternalRoad['points'] = [];
+    for (const [toe, end, near, far] of pairs) {
+      const [a, b] = [`${pre}P${++k}`, `${pre}P${++k}`];
+      const off = to(line, toe, name).points(a, { hand, ...YARD_TURNOUT });
+      const fork = swing(off.reverse, PIT_LINE.swing, S.over, near, hand).straight(2, { name: near }).points(b, { hand, ...YARD_TURNOUT });
+      roads.push(
+        road(near, to(fork.normal, end, near), a, [...past, [a, 'reverse'], [b, 'normal']]),
+        road(far, to(crossTo(fork.reverse, hand, far), end, far), a, [...past, [a, 'reverse'], [b, 'reverse']]),
+      );
+      past.push([a, 'normal']);
+      line = off.normal;
+    }
+    roads.push(road(last, to(line, S.shopEnd, last), past.at(-1)![0], [...past]));
+    return { roads, length: S.length };
+  };
+  return {
+    iron: lay(legs.iron, 'left', 'Iron line', 'Hot metal road', [
+      [S.ore, S.oreEnd, 'Ore road 1', 'Ore road 2'],
+      [S.furnaces, S.furnacesEnd, 'Iron road', 'Slag road'],
+      [S.tip, S.tipEnd, 'Iron engine road', 'Slag tip'],
+    ]),
+    steel: lay(legs.steel, 'right', 'Steel line', 'Casting road', [
+      [S.mills, S.millsEnd, 'Plate road', 'Rail road'],
+      [S.pits, S.pitsEnd, 'Pits road', 'Steel engine road'],
+    ]),
   };
 }
 
@@ -1871,15 +2020,18 @@ function layMineral(
   meet(road2, crossTo(p6.leg, 'right', 'Road 2'), 'the run-round loop');
   // A large works's own line leaves between the loop and the works sidings.
   const p9 = large ? p6.line.straight(PIT_LINE.off, { name: 'Works line' }).points(`${pre}P9`, { hand: 'right', ...YARD_TURNOUT }) : null;
-  const p7 = (p9 ? p9.normal : p6.line.straight(25, { name: 'Works line' })).points(`${pre}P7`, { hand: 'right', ...YARD_TURNOUT });
+  // (A steelworks's other line, the other way.)
+  const p10 = p9 && m.kind === 'steelworks' ? p9.normal.straight(2, { name: 'Works line' }).points(`${pre}P10`, { hand: 'left', ...YARD_TURNOUT }) : null;
+  const p7 = (p10 ? p10.normal.straight(2, { name: 'Works line' }) : p9 ? p9.normal : p6.line.straight(25, { name: 'Works line' })).points(`${pre}P7`, { hand: 'right', ...YARD_TURNOUT });
   const siding1 = p7.normal.straight(MINERAL.siding, { name: 'Works siding 1' });
   const over = crossTo(p7.reverse, 'right', 'Works siding 2');
   /** Along the works's frame. */
   const xOf = (q: { x: number; z: number }) => (q.x - E.x) * fw.x + (q.z - E.z) * fw.z;
   const sidingsFrom = xOf(over.pose);
   const siding2 = over.straight(MINERAL.siding - X, { name: 'Works siding 2' });
-  const internal = p9 ? (m.kind === 'powerStation' ? layAshLine : layPitLine)(track, p9.reverse, pre, xOf, crossTo) : undefined;
-  const reach = internal?.length ?? WORKS_LENGTH;
+  const steelworks = p9 && p10 ? laySteelLines(track, { iron: p10.reverse, steel: p9.reverse }, pre, xOf, crossTo) : undefined;
+  const internal = p9 && !p10 ? (m.kind === 'powerStation' ? layAshLine : layPitLine)(track, p9.reverse, pre, xOf, crossTo) : undefined;
+  const reach = internal?.length ?? steelworks?.iron.length ?? WORKS_LENGTH;
 
   // The signals: the main's as at a double junction, the branch's home and distant on the single line.
   const t = m.toe;
@@ -1927,6 +2079,10 @@ function layMineral(
 
   // The works itself, about its sidings.
   const works = planWorks(m.kind, { at, heading: E.heading, loop: MINERAL.loopTo, sidings: [sidingsFrom, xOf(siding1.pose)], spacing: TRACK_SPACING }, rng);
+  if (steelworks) {
+    const more = planSteelPlant({ at, heading: E.heading, spacing: TRACK_SPACING, sidings: [sidingsFrom, xOf(siding1.pose)], line: STEELWORKS }, rng);
+    for (const k of ['buildings', 'structures', 'chimneys', 'vents', 'powerLines', 'cuts', 'knolls'] as const) (works[k] as unknown[]).push(...more[k]);
+  }
   if (internal) {
     const about = { at, heading: E.heading, spacing: TRACK_SPACING, sidings: [sidingsFrom, xOf(siding1.pose)] as [number, number] };
     const more = m.kind === 'powerStation' ? planAshPlant({ ...about, line: ASH_LINE }, mulberry32(Math.round(m.toe * 7) >>> 0)) : planSecondPit({ ...about, line: PIT_LINE }, mulberry32(Math.round(m.toe * 7) >>> 0));
@@ -1962,6 +2118,7 @@ function layMineral(
       length: route!.length,
       ...(m.kind === 'powerStation' ? { tippler: { seg: siding1.openEnd!.seg, s: sidingsFrom + TIPPLER_ALONG - xOf(p7.normal.pose), dir: 1 } } : {}),
       ...(internal ? { internal } : {}),
+      ...(steelworks ? { steelworks } : {}),
     },
     places,
     works,

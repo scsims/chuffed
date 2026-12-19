@@ -13,10 +13,10 @@ function walkFrom(n: Network, from: TrackPosition, distance: number): { names: s
 }
 
 describe('mineral branches', () => {
-  it.each([1930, 42, 7, 1])('lays two or three, each to a different kind of works, off the open country (seed %i)', (seed) => {
+  it.each([1930, 42, 7, 1])('lays two or three, and a steelworks if there\'s room, each to a different kind of works, off the open country (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     expect(n.minerals.length).toBeGreaterThanOrEqual(2);
-    expect(n.minerals.length).toBeLessThanOrEqual(3);
+    expect(n.minerals.filter((m) => m.kind !== 'steelworks').length).toBeLessThanOrEqual(3);
     expect(new Set(n.minerals.map((m) => m.kind)).size).toBe(n.minerals.length);
     for (const m of n.minerals) {
       expect(n.country.some(([a, b]) => m.chainage > a && m.chainage < b)).toBe(true);
@@ -93,7 +93,7 @@ describe('mineral branches', () => {
 
 /** Each mineral branch's works's own buildings and structures: those within its reach. */
 function worksOf(n: Network, m: Network['minerals'][number]) {
-  const near = (p: { x: number; z: number }) => Math.hypot(p.x - m.works.x, p.z - m.works.z) < 900;
+  const near = (p: { x: number; z: number }) => Math.hypot(p.x - m.works.x, p.z - m.works.z) < (m.kind === 'steelworks' ? 1400 : 900);
   return {
     buildings: n.buildings.filter(near),
     structures: n.industry.structures.filter(near),
@@ -114,7 +114,7 @@ describe('the works at the end of the mineral branches', () => {
 
   it('builds every kind of works across these seeds', () => {
     const kinds = new Set(SEEDS.flatMap((seed) => generateNetwork(seed).minerals.map((m) => m.kind)));
-    expect([...kinds].sort()).toEqual(['brickworks', 'colliery', 'powerStation', 'quarry']);
+    expect([...kinds].sort()).toEqual(['brickworks', 'colliery', 'powerStation', 'quarry', 'steelworks']);
   });
 
   it.each(SEEDS)('gives each works what its kind needs (seed %i)', (seed) => {
@@ -137,6 +137,9 @@ describe('the works at the end of the mineral branches', () => {
       } else if (m.kind === 'brickworks') {
         expect(w.buildings.some((b) => b.kind === 'kiln')).toBe(true);
         expect(count('bricks')).toBe(1);
+      } else if (m.kind === 'steelworks') {
+        expect(count('blastFurnace')).toBe(3);
+        expect(count('meltingShop')).toBe(1);
       } else {
         expect(count('hopper')).toBe(1);
         expect(w.structures.some((s) => s.kind === 'stockpile' && s.tone === 'stone')).toBe(true);
@@ -144,7 +147,7 @@ describe('the works at the end of the mineral branches', () => {
     }
   });
 
-  it.each(SEEDS)('keeps the buildings and structures off the track, and sidings clear under what straddles them (seed %i)', (seed) => {
+  it.each([...SEEDS, 3, 11, 30])('keeps the buildings and structures off the track, and sidings clear under what straddles them (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const rails = n.track.segments.flatMap((s) => {
       const k = Math.ceil(s.length / 2);
@@ -154,7 +157,7 @@ describe('the works at the end of the mineral branches', () => {
     const CLEAR = 2.4;
     for (const m of n.minerals) {
       const w = worksOf(n, m);
-      const near = rails.filter((r) => Math.hypot(r.x - m.works.x, r.z - m.works.z) < 1200);
+      const near = rails.filter((r) => Math.hypot(r.x - m.works.x, r.z - m.works.z) < 1600);
       for (const b of w.buildings) {
         for (const r of near) {
           const { u, v } = local(r, b);
@@ -165,7 +168,7 @@ describe('the works at the end of the mineral branches', () => {
         for (const r of near) {
           const { u, v } = local(r, s);
           const what = `${m.name}: its ${s.kind} on the track`;
-          if (s.kind === 'screens' || s.kind === 'hopper' || s.kind === 'washery' || s.kind === 'tippler') {
+          if (s.kind === 'screens' || s.kind === 'hopper' || s.kind === 'washery' || s.kind === 'tippler' || s.kind === 'gantry' || s.kind === 'meltingShop') {
             if (Math.abs(u) > (s.length ?? 0) / 2 + 1) continue;
             // Under it, or clear of its legs.
             expect(Math.abs(Math.abs(v) - s.radius), what).toBeGreaterThan(CLEAR);
@@ -174,7 +177,7 @@ describe('the works at the end of the mineral branches', () => {
             const low = s.from ?? 1.2;
             const high = low + ((s.height - low) * Math.max(0, u)) / s.radius;
             if (u > -1 && u < s.radius + 1 && Math.abs(v) < 1.6 + CLEAR) expect(high, what).toBeGreaterThan(5);
-          } else if (s.kind === 'stockpile' || s.kind === 'bricks') {
+          } else if (s.kind === 'stockpile' || s.kind === 'bricks' || s.kind === 'cokeOvens') {
             const half = Math.max(0, (s.length ?? 0) / 2 - (s.kind === 'stockpile' ? s.radius : 0));
             const d = Math.hypot(Math.max(0, Math.abs(u) - half), v);
             const reach = s.kind === 'stockpile' ? s.radius * 1.1 : Math.hypot(1, s.radius);

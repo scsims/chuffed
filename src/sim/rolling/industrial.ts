@@ -3,7 +3,7 @@ import type { VehicleSpec } from './Vehicle';
 
 /**
  * The works's own engine: a small industrial saddle tank, as the
- * collieries, power stations, brickworks and quarries bought by the dozen
+ * collieries, power stations, brickworks, quarries and steelworks bought by the dozen
  * to shunt their sidings and work wagons to and from the railway's
  * exchange sidings. Each works painted its engines in its own colours and
  * lettered its name on the tank.
@@ -12,10 +12,10 @@ import type { VehicleSpec } from './Vehicle';
 const ft = (feet: number, inches = 0) => feet * FOOT + inches * INCH;
 
 /** The kinds of works with a mineral branch (as `WorksKind` in src/world). */
-export type IndustrialOwner = 'colliery' | 'powerStation' | 'brickworks' | 'quarry';
+export type IndustrialOwner = 'colliery' | 'powerStation' | 'brickworks' | 'quarry' | 'steelworks';
 
 /** How a works of each kind is named: "Hollinwood Colliery". */
-const SUFFIX: Record<IndustrialOwner, string> = { colliery: 'Colliery', powerStation: 'Power Station', brickworks: 'Brickworks', quarry: 'Quarry' };
+const SUFFIX: Record<IndustrialOwner, string> = { colliery: 'Colliery', powerStation: 'Power Station', brickworks: 'Brickworks', quarry: 'Quarry', steelworks: 'Steelworks' };
 
 /**
  * Andrew Barclay 14 in 0-4-0ST, Kilmarnock's standard industrial shunter:
