@@ -657,6 +657,8 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
   const dockPrefix = `${initials(dockFeature.name)} `;
   let basinX0 = 0;
   const quays = { north: -1, warehouse: -1, south: -1 };
+  /** The dock branch's first segment off the main. */
+  let dockBranch = -1;
   /**
    * From a turnout's diverging leg (or a plain straight, `fromLeg` false): on
    * round a curve to `angle`°, along a diagonal and back, ending `offset`
@@ -680,6 +682,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
     consumed: legLength,
     lay: (cursor) => {
       const p = cursor.points(`${dockPrefix}P1`, { hand: 'right', ...YARD_TURNOUT });
+      dockBranch = track.segments.length;
       const line = swing(p.reverse, DOCK.roads.line - HALF, 'right', 'Dock branch', 30).straight(15, { name: 'Dock branch' });
       // The fan: the north quay off to the left, the south quay to the right, a headshunt between.
       const a = line.points(`${dockPrefix}P2`, { hand: 'left', ...YARD_TURNOUT });
@@ -1049,12 +1052,48 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
       box: { x: cabin.x, z: cabin.z, heading: cabin.heading },
     };
   }
+  /** The docks' connection: its signals on the Up main and the branch; and its roads, for a train that calls. */
+  const dockJunction = () => {
+    const toe = dockFeature.c0 + DOCK.toe;
+    // The exit signal stands at the foot of the curve off the main, on the straight down to the quays.
+    const diagonal = track.segments.slice(dockBranch).find((s) => s.name === 'Dock branch' && s.geometry.shape.kind === 'straight')!;
+    const curves = track.segments.slice(dockBranch, diagonal.id).reduce((sum, s) => sum + s.length, 0);
+    const exit: TrackPosition = { seg: diagonal.id, s: Math.min(8, diagonal.length / 2), dir: -1 };
+    const at = centreAt(plan.pieces, toe + DOCK.box.x);
+    const r = rightOf(at.heading);
+    const P = (n: number) => `${dockPrefix}P${n}`;
+    /** Facing the buffers, abreast of the basin's middle: a train's rear stands there. */
+    const stand = (seg: SegmentId): TrackPosition => {
+      const a = dockAlong(track.poseAt({ seg, s: 0, dir: 1 }));
+      return { seg, s: basinX0 + DOCK.stand - a, dir: 1 };
+    };
+    return {
+      junction: {
+        points: P(1),
+        sites: { upDistant: up(toe + DOCK.signals.distant, -1), upHome: up(toe + DOCK.signals.home, -1), disc: up(toe - DOCK.signals.disc, 1), exit },
+        exitToToe: legLength + curves + exit.s,
+        toeToDisc: DOCK.signals.disc,
+        box: { x: at.x + r.x * DOCK.box.z, z: at.z + r.z * DOCK.box.z, heading: at.heading + Math.PI },
+      },
+      working: {
+        type: 'quays' as const,
+        disc: up(toe - DOCK.signals.disc, 1),
+        fan: P(2),
+        roads: [
+          { name: 'North quay', stand: stand(quays.north), points: [[P(2), 'reverse'], [P(4), 'normal']] as Array<[string, 'normal' | 'reverse']> },
+          { name: 'South quay', stand: stand(quays.south), points: [[P(2), 'normal'], [P(3), 'reverse']] as Array<[string, 'normal' | 'reverse']> },
+        ],
+      },
+    };
+  };
   const dockPlan = planDocks({
     name: dockFeature.name,
     origin: dockOrigin,
     chainage: dockFeature.c0,
     basinX0,
     quays,
+    ...dockJunction(),
+    seed,
     centreline,
     rng,
     ...(crossingRiver ? { tributary: crossingRiver } : {}),
@@ -1239,7 +1278,9 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
       const { toe } = yards.find((f) => f.name === y.name)!;
       return place(`${y.name} Sidings`, 'yard', toe, yardRoads(track, y, toe, down, up));
     }),
-    place(`${docks.name} Docks`, 'docks', dockFeature.c0, [
+    place(`${docks.name} Docks`, 'docks', dockFeature.c0 + DOCK.toe, [
+      // Where a train to set back in stands on the main, beyond the connection, its rear clear of the disc.
+      { name: 'Up main', at: track.move({ ...docks.working.disc, dir: -docks.working.disc.dir as Direction }, DOCK.train + DOCK.clear).position },
       { name: 'North quay', at: toBuffers(track, docks.quays.north) },
       { name: 'Warehouse siding', at: toBuffers(track, docks.quays.warehouse) },
       { name: 'South quay', at: toBuffers(track, docks.quays.south) },

@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { attribute, float, mix, step, vec3 } from 'three/tsl';
-import { CANAL, type Allotments, type Building, type City, type Material, type Park, type Vec2 } from '../world';
+import { CANAL, type Allotments, type Building, type Canal, type CanalArm, type City, type Material, type Park, type Vec2 } from '../world';
 import { signAtlas, signUV } from './signs';
 import { createLamps, GASLIGHT, glowAtNight, windowGlow, type Lamp } from './lighting';
 import { normalMap } from './surfaceDetail';
@@ -575,7 +575,7 @@ function buildCanal(city: City, materials: CityMaterials): THREE.Group {
     if (!m) builders.set(k, (m = new MeshBuilder()));
     return m;
   };
-  for (const canal of city.canals) addCanal(b, canal.path, canal.width);
+  for (const canal of city.canals) addCanal(b, canal);
   return meshesOf(builders, materials, 'city:canal');
 }
 
@@ -1287,7 +1287,10 @@ function addGasholder(b: (k: Key) => MeshBuilder, g: { x: number; z: number; rad
   column.dispose();
 }
 
-function addCanal(b: (k: Key) => MeshBuilder, path: Vec2[], width: number): void {
+function addCanal(b: (k: Key) => MeshBuilder, canal: Canal): void {
+  const { path, width, mouth } = canal;
+  // An arm's towpaths run from the canal it leaves to its lock.
+  const { from: first, to: last } = (canal as Partial<CanalArm>).wide ?? { from: 0, to: path.length - 1 };
   const tow = b('towpath');
   // Right of the way along at each point, mitred between its two lengths: (-dz, dx).
   const right = path.map((_, i) => {
@@ -1301,14 +1304,18 @@ function addCanal(b: (k: Key) => MeshBuilder, path: Vec2[], width: number): void
   // walls, and their stone edges down into the water.
   const top = CANAL.level + CANAL.towpathAbove;
   const lo = CANAL.level - 1;
-  for (let i = 0; i < path.length - 1; i++) {
+  for (let i = first; i < last; i++) {
+    // Open on the right where an arm goes off.
+    const open = mouth !== undefined && i >= mouth.from && i < mouth.to;
     for (const [from, to] of [
       [width / 2, width / 2 + CANAL.towpath],
       [-width / 2 - CANAL.towpath, -width / 2],
     ] as const) {
+      if (open && from > 0) continue;
       tow.quad(at(i, to, top), at(i + 1, to, top), at(i + 1, from, top), at(i, from, top), [0, 0, 1, 1], 1);
     }
     for (const side of [-1, 1]) {
+      if (open && side > 0) continue;
       const t = (side * width) / 2;
       const quad: [V3, V3, V3, V3] = [at(i, t, lo), at(i + 1, t, lo), at(i + 1, t, top), at(i, t, top)];
       // (Both faces: seen from the water, and from the far towpath.)

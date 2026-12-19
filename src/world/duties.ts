@@ -364,7 +364,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   const goods = day
     // Nor a through goods: in to the marshalling yard, it's put on a reception road and its engine off by the computer's moves;
     // nor a trip out of there to the depot, which sets back out on to the Down main to cross over.
-    .filter((t) => t.kind === 'goods' && atNight(t.enters.time) && !(t.id.startsWith('U') && refuges(t)) && !t.id.startsWith('UT') && !t.id.startsWith('UM') && !trains.some((d) => d.id === t.id))
+    .filter((t) => t.kind === 'goods' && atNight(t.enters.time) && !(t.id.startsWith('U') && refuges(t)) && !t.id.startsWith('UT') && !t.id.startsWith('UM') && !t.id.startsWith('UQ') && !trains.some((d) => d.id === t.id))
     .sort((a, b) => ((a.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)) - ((b.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)))
     .map((t) => ({ ...turn(t, true), night: true }));
   // A fishing harbour's: the empty vans out to it in the morning, and the catch away of an evening.
@@ -415,7 +415,7 @@ function worksTurns(network: Network, m: NetworkMineral): Duty[] {
       summary:
         `${label} (${engine.name}), on ${name(home)}, on the works's own railway: no signals, and no other engine on it. All its roads are dead ends opening the same way, and every set of points is thrown by hand. ` +
         rakes.map((r, i) => `The ${r.labels.length} ${RAKE_NAMES[r.cargo]!.wagons} ${rakes.findIndex((x) => x.cargo === r.cargo) < i ? 'after them ' : ''}go from ${name(road(r.home))} (${lie(road(r.home))}) to ${name(road(r.to))} (${lie(road(r.to))}).`).join(' ') +
-        ` Each time, set back on to them, couple up and let off the hand brake on the first; draw out till you're just clear of the points, throw them, and push in. Stand there while they're emptied, then put them back where they came from and uncouple, to be filled. Go gently: the buffers are solid. Last, back to ${name(home)} (${lie(home)}), in her shed. There's a water column and a coal staithe just outside it.`,
+        ` Each time, set back on to them, couple up (X, behind the engine) and let off the hand brake on the one furthest from you (select it with the up and down arrow keys, or click it on the map, then H); draw out till you're just clear of the points, throw them, and push in. Stand there while they're emptied, then put them back where they came from and uncouple (Tab back to the engine, then X), to be filled. Go gently: the buffers are solid. Last, back to ${name(home)} (${lie(home)}), in her shed. There's a water column and a coal staithe just outside it.`,
       bookOn: 8 * 3600,
       engine: label,
       tasks,

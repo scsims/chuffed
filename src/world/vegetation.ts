@@ -80,9 +80,14 @@ export interface VegetationOptions {
   rng: Rng;
   /** The ground's height, for the hills. */
   ground?: (x: number, z: number) => number;
+  /** How far a place is from the sea or a river, m: negative out on it. */
+  fromWater?: (x: number, z: number) => number;
 }
 
-export function planVegetation({ city, rail, reserved, yards, rng, ground }: VegetationOptions): Vegetation {
+/** Nothing grows nearer the water than this, m. */
+const FROM_WATER = 3;
+
+export function planVegetation({ city, rail, reserved, yards, rng, ground, fromWater }: VegetationOptions): Vegetation {
   const out: Vegetation = { grass: [], bushes: [], trees: [] };
   const railField = new PointField(20);
   for (const p of rail) railField.add(p.x, p.z);
@@ -117,7 +122,7 @@ export function planVegetation({ city, rail, reserved, yards, rng, ground }: Veg
       const toRail = railField.distance(p.x, p.z, 20);
       // Not on the ballast and cess, the railway's or docks' ground, the canal and its towpaths, or a block.
       const clear = (q: Vec2) =>
-        railField.distance(q.x, q.z, 6) >= 5.5 && !keep.near(q.x, q.z, 9) && !canal.near(q.x, q.z, (city.canals[0]?.width ?? 0) / 2 + 4.5) && !built.covers(q) && !inYard(q);
+        railField.distance(q.x, q.z, 6) >= 5.5 && !keep.near(q.x, q.z, 9) && !canal.near(q.x, q.z, (city.canals[0]?.width ?? 0) / 2 + 4.5) && !built.covers(q) && !inYard(q) && (!fromWater || fromWater(q.x, q.z) > FROM_WATER);
       if (!clear(p)) continue;
       // Ground nobody's built on: the railway's banks, or waste land.
       const bank = toRail < 16;

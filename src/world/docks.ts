@@ -1,6 +1,7 @@
-import type { Pose, SegmentId } from '../sim';
+import type { DockJunction, Pose, QuaysWork, SegmentId } from '../sim';
 import type { Building, Material, Vec2 } from './city';
-import { pick, range, type Rng } from './random';
+import { planMoorings, type BasinBoat, type MooredShip } from './moorings';
+import { mulberry32, pick, range, type Rng } from './random';
 
 /**
  * The docks: a wet basin, low down south of the main line, opening by a
@@ -26,6 +27,15 @@ export const DOCK = {
   straight: 900,
   /** Chainage of the branch's toe on the Up main, from the straight's start. */
   toe: 40,
+  /** Its signals on the Up main, m from the toe: the distant and home short of it, the disc beyond. */
+  signals: { distant: 650, home: 110, disc: 10 },
+  /** Its box, from the toe: just beyond it, on the docks' side of the line. */
+  box: { x: -12, z: 9.5 },
+  /** The longest train that calls, engine to van, and how far its rear stands clear of the disc, m. */
+  train: 140,
+  clear: 15,
+  /** How far along the basin its rear goes, m: its wagons stood under the cranes. */
+  stand: 190,
   /** The branch's curves: tight, as dock lines were. */
   curveRadius: 150,
   /** Offsets of the dock roads. */
@@ -52,6 +62,13 @@ export interface Docks {
   roads: { line: number; north: number; warehouse: number; south: number };
   /** The quays' rail roads. */
   quays: { north: SegmentId; warehouse: SegmentId; south: SegmentId };
+  /** What lies in the basin: ships along the quays, and narrow boats. */
+  ships: MooredShip[];
+  boats: BasinBoat[];
+  /** The connection off the Up main, its signals and its box. */
+  junction: DockJunction;
+  /** The work of a train that calls: the quay roads it can use, and their hand points. */
+  working: QuaysWork;
   /** The cobbled road along the south quay, over the swing bridge and away. */
   quayRoad: { x0: number; x1: number; z: number; width: number };
   /** The swing bridge carrying the quay road over the channel. */
@@ -85,6 +102,9 @@ export function planDocks(o: {
   chainage: number;
   basinX0: number;
   quays: Docks['quays'];
+  junction: DockJunction;
+  working: QuaysWork;
+  seed: number;
   /** The main line's centre line, west to east, every few metres. */
   centreline: Array<Pose & { chainage: number }>;
   rng: Rng;
@@ -184,6 +204,9 @@ export function planDocks(o: {
       channel,
       roads: { ...DOCK.roads },
       quays: o.quays,
+      ...planMoorings({ basin, channel }, mulberry32((o.seed ^ 0x2d0c5) >>> 0)),
+      junction: o.junction,
+      working: o.working,
       quayRoad: { x0: x0 - 30, x1: channel.x1 + 70, z: DOCK.quayRoad.z, width: DOCK.quayRoad.width },
       bridge: { x0: bridgeX0, x1: channel.x1 + 2, z: DOCK.quayRoad.z },
       waterLevel: DOCK.waterLevel,

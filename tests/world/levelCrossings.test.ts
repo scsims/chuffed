@@ -33,7 +33,7 @@ describe('level crossings', () => {
 
   describe('the railway fence', () => {
     const network = generateNetwork(1930);
-    const plan = planBoundaries(network, { districts: [] } as never);
+    const plan = planBoundaries(network, { districts: [], canals: [] } as never);
 
     it('stops at the gate posts each side of the road, and has the yard gate on the lane', () => {
       // (The fence is the main line's only.)

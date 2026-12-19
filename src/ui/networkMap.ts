@@ -1,4 +1,4 @@
-import { workPoints, workSignal, type Aspect, type PointsId, type Railway, type SegmentId, type SignalBox, type SignalSpec, type SmallYard, type Vehicle } from '../sim';
+import { workPoints, workSignal, type Aspect, type PointsId, type Railway, type SegmentId, type SignalBox, type SignalSpec, type SmallYard, type Vehicle, type WagonJob } from '../sim';
 import { blockSections, lineAt, lineSignals, linesOf, occupied, placeVehicle, type BlockSection, type LineSignal, type Network, type RailwayLine } from '../world';
 
 /**
@@ -16,7 +16,11 @@ import { blockSections, lineAt, lineSignals, linesOf, occupied, placeVehicle, ty
  * sideways spacing opened out so the roads read: each set of points showing
  * the way it lies, every signal its aspect. Click points to move them over
  * and signals to clear them or put them back, by the box's levers where the
- * box works them, so the interlocking still has its say.
+ * box works them, so the interlocking still has its say. Click a vehicle to select it.
+ *
+ * The wagons for the player's next job are ringed, on the line and in the
+ * yard, and the road they're to go to lit up, with the job itself along the
+ * bottom.
  */
 
 const COLOURS = {
@@ -30,6 +34,10 @@ const COLOURS = {
   you: '#f2c14e',
   train: '#7fb0d6',
   wagons: '#b79b77',
+  /** The wagons for the next job. */
+  job: '#ff7ad9',
+  /** And the road they're to be left on. */
+  to: '#3fd6d0',
   /** The leg a set of points isn't lying for. */
   unset: '#4f493f',
   hover: '#ffffff',
@@ -106,7 +114,7 @@ export class NetworkMap {
   private visible = false;
   private targets: Target[] = [];
   private hovered: Target | null = null;
-  private last: { you: Vehicle; trains: MapTrain[]; focus: Vehicle } | null = null;
+  private last: { you: Vehicle; trains: MapTrain[]; focus: Vehicle; job: WagonJob | null } | null = null;
 
   constructor(
     private readonly network: Network,
@@ -115,6 +123,8 @@ export class NetworkMap {
     yards: MapYard[],
     /** Tell the player what came of a click. */
     private readonly say: (text: string) => void,
+    /** A vehicle's been clicked. */
+    private readonly select: (v: Vehicle) => void,
   ) {
     this.element = document.createElement('canvas');
     this.element.id = 'map';
@@ -172,7 +182,7 @@ export class NetworkMap {
   }
 
   private redraw(): void {
-    if (this.last) this.draw(this.last.you, this.last.trains, this.last.focus);
+    if (this.last) this.draw(this.last.you, this.last.trains, this.last.focus, this.last.job);
   }
 
   private target(x: number, y: number, r: number, tip: string, act: () => void, box?: Target['box']): void {
@@ -196,10 +206,10 @@ export class NetworkMap {
     this.element.style.display = this.visible ? 'block' : 'none';
   }
 
-  /** Redraw: `you` is the player's engine, `trains` the services running, and `focus` the vehicle being looked at. */
-  draw(you: Vehicle, trains: MapTrain[], focus: Vehicle = you): void {
+  /** Redraw: `you` is the player's engine, `trains` the services running, `focus` the vehicle being looked at, and `job` the wagons to shunt next. */
+  draw(you: Vehicle, trains: MapTrain[], focus: Vehicle = you, job: WagonJob | null = null): void {
     if (!this.visible) return;
-    this.last = { you, trains, focus };
+    this.last = { you, trains, focus, job };
     const hovered = this.hovered;
     this.targets = [];
     const canvas = this.element;
@@ -241,8 +251,11 @@ export class NetworkMap {
       names.push({ text: s.name, x: (X(s.from) + X(s.to)) / 2 });
     }
     labelRow(ctx, names, STATION_NAMES);
-    this.drawLine(ctx, line, X, you, services);
-    this.drawYard(ctx, you, focus, w, h);
+    const wanted = new Set(job?.wagons);
+    const to = new Set(job?.to);
+    this.drawLine(ctx, line, X, you, services, wanted, to);
+    this.drawYard(ctx, you, focus, wanted, to, w, h);
+    if (job) drawJob(ctx, job, w, h);
 
     // Ring whatever the pointer is over.
     const ring = hovered && this.targets.find((t) => t.tip === hovered.tip);
@@ -401,7 +414,7 @@ export class NetworkMap {
   }
 
   /** The line itself: its block sections, its signals, and the trains on it and beside it. */
-  private drawLine(ctx: CanvasRenderingContext2D, line: RailwayLine, X: (c: number) => number, you: Vehicle, names: Map<Vehicle, string>): void {
+  private drawLine(ctx: CanvasRenderingContext2D, line: RailwayLine, X: (c: number) => number, you: Vehicle, names: Map<Vehicle, string>, wanted: ReadonlySet<Vehicle>, to: ReadonlySet<SegmentId>): void {
     const { railway } = this;
     // Every train whose line this is: each coupled set by its first vehicle.
     const seen = new Set<Vehicle>();
@@ -446,6 +459,22 @@ export class NetworkMap {
       this.target(x, y + up * 14, 8, `${s.box.name}: ${s.spec.lever} ${s.spec.name}`, () => this.workSignal(s.box, s.spec));
     }
 
+    // Where the next job's wagons are to go: a stretch beside the line, under the trains.
+    const ends = [...to].flatMap((seg) => {
+      const { length } = railway.track.segment(seg);
+      return [0, length].flatMap((s) => {
+        const p = railway.track.poseAt({ seg, s, dir: 1 });
+        return lineAt(this.lines, p.x, p.z)?.line === line ? (line.frame.locate(p.x, p.z) ?? []) : [];
+      });
+    });
+    if (ends.length) {
+      const x0 = X(Math.min(...ends.map((e) => e.c)));
+      const x1 = Math.max(X(Math.max(...ends.map((e) => e.c))), x0 + 8);
+      const across = ends.reduce((a, e) => a + e.t, 0) / ends.length;
+      ctx.fillStyle = COLOURS.to;
+      ctx.fillRect(x0, (signalling ? (across > 0 ? Y.north : Y.south) : SINGLE) - 9, x1 - x0, 18);
+    }
+
     // Trains: each a bar along its line or siding, the services and yours named.
     for (const { set, at } of placed) {
       const { line: road, t } = at[0]!;
@@ -457,6 +486,11 @@ export class NetworkMap {
       const x0 = X(Math.min(...at.map((p) => p.from)));
       const x1 = Math.max(X(Math.max(...at.map((p) => p.to))), x0 + 4);
       ctx.fillRect(x0, y - 4, x1 - x0, 8);
+      if (set.some((v) => wanted.has(v))) {
+        ctx.strokeStyle = COLOURS.job;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x0 - 3, y - 7, x1 - x0 + 6, 14);
+      }
       // In a yard on the north, to its left: its name's over it.
       if (name && signalling && y === Y.north) label(ctx, name, x0 - 6 - ctx.measureText(name).width / 2, y, mine ? COLOURS.you : COLOURS.text);
       else if (name) label(ctx, name, (x0 + x1) / 2, above ? y - 24 : y + 26, mine ? COLOURS.you : COLOURS.text);
@@ -464,7 +498,7 @@ export class NetworkMap {
   }
 
   /** The yard nearest what's looked at, from its real track. */
-  private drawYard(ctx: CanvasRenderingContext2D, you: Vehicle, focus: Vehicle, w: number, h: number): void {
+  private drawYard(ctx: CanvasRenderingContext2D, you: Vehicle, focus: Vehicle, wanted: ReadonlySet<Vehicle>, to: ReadonlySet<SegmentId>, w: number, h: number): void {
     if (this.yards.length === 0) return;
     const { railway } = this;
     const at = railway.bodyPose(focus);
@@ -474,11 +508,13 @@ export class NetworkMap {
     const { yard, view } = plan;
     const { box } = yard;
     const top = YARD_TOP;
-    const bottom = h - 14;
+    const bottom = h - (wanted.size ? 30 : 14);
     const left = 70;
     const right = w - 30;
     const X = (x: number) => left + ((x - view.x0) / (view.x1 - view.x0)) * (right - left);
-    const Y = (z: number) => top + ((view.z1 - z) / (view.z1 - view.z0)) * (bottom - top);
+    // (A works's roads reach right up to the edge of its view: below the heading.)
+    const from = box ? top : top + 24;
+    const Y = (z: number) => from + ((view.z1 - z) / (view.z1 - view.z0)) * (bottom - from);
 
     ctx.strokeStyle = '#4a4134';
     ctx.lineWidth = 1;
@@ -497,6 +533,18 @@ export class NetworkMap {
       const p = railway.track.points(id);
       unset.add(p.setting === 'normal' ? p.reverse.seg : p.normal.seg);
     }
+    // The road the wagons are to go to, lit up behind its rails.
+    ctx.strokeStyle = COLOURS.to;
+    ctx.lineWidth = 12;
+    ctx.lineCap = 'butt';
+    for (const path of plan.paths) {
+      if (!to.has(path.seg)) continue;
+      for (const run of path.runs) {
+        ctx.beginPath();
+        run.forEach(([x, z], i) => (i ? ctx.lineTo(X(x), Y(z)) : ctx.moveTo(X(x), Y(z))));
+        ctx.stroke();
+      }
+    }
     for (const pass of [true, false]) {
       for (const path of plan.paths) {
         if (unset.has(path.seg) !== pass) continue;
@@ -512,6 +560,8 @@ export class NetworkMap {
 
     // Vehicles, each as a bar along its track.
     const toFrame = frameOf(yard.frame);
+    /** Round each lot of wagons for the next job that stand together: left, top, right and bottom. */
+    const lots = new Map<Vehicle, [number, number, number, number]>();
     for (const v of railway.vehicles) {
       const p = railway.bodyPose(v);
       const half = v.halfLength;
@@ -519,15 +569,29 @@ export class NetworkMap {
       const b = toFrame(p.x + Math.cos(p.heading) * half, p.z + Math.sin(p.heading) * half);
       if (!inView(a, view) && !inView(b, view)) continue;
       const mine = railway.coupledSet(v).includes(you);
-      ctx.strokeStyle = mine ? COLOURS.you : v.engine ? COLOURS.train : COLOURS.wagons;
-      ctx.lineWidth = 7;
-      ctx.lineCap = 'butt';
-      ctx.beginPath();
       // Leave a gap at the buffers so each vehicle shows.
       const gap = 0.6 / (2 * half);
-      ctx.moveTo(X(a[0] + (b[0] - a[0]) * gap), Y(a[1] + (b[1] - a[1]) * gap));
-      ctx.lineTo(X(b[0] - (b[0] - a[0]) * gap), Y(b[1] - (b[1] - a[1]) * gap));
-      ctx.stroke();
+      const bar = () => {
+        ctx.beginPath();
+        ctx.moveTo(X(a[0] + (b[0] - a[0]) * gap), Y(a[1] + (b[1] - a[1]) * gap));
+        ctx.lineTo(X(b[0] - (b[0] - a[0]) * gap), Y(b[1] - (b[1] - a[1]) * gap));
+        ctx.stroke();
+      };
+      ctx.lineCap = 'butt';
+      if (v === focus && v !== you) {
+        ctx.strokeStyle = COLOURS.hover;
+        ctx.lineWidth = 11;
+        bar();
+      }
+      if (wanted.has(v)) {
+        const lot = railway.coupledSet(v).find((u) => lots.has(u)) ?? v;
+        const [x0, y0, x1, y1] = lots.get(lot) ?? [Infinity, Infinity, -Infinity, -Infinity];
+        lots.set(lot, [Math.min(x0, X(a[0]), X(b[0])), Math.min(y0, Y(a[1]), Y(b[1])), Math.max(x1, X(a[0]), X(b[0])), Math.max(y1, Y(a[1]), Y(b[1]))]);
+      }
+      ctx.strokeStyle = mine ? COLOURS.you : v.engine ? COLOURS.train : COLOURS.wagons;
+      ctx.lineWidth = 7;
+      bar();
+      this.target(X((a[0] + b[0]) / 2), Y((a[1] + b[1]) / 2), 7, `${v.label}${v.handBrakeOn ? ', hand brake on' : ''}. Click to select`, () => this.select(v));
     }
 
     // Points: a knob at the toe, named, filled when lying reverse.
@@ -573,11 +637,36 @@ export class NetworkMap {
         this.workSignal(box, spec),
       );
     }
+    // Over the points' names and all: what's wanted next is to be seen at a glance.
+    ctx.strokeStyle = COLOURS.job;
+    ctx.lineWidth = 2.5;
+    for (const [x0, y0, x1, y1] of lots.values()) ctx.strokeRect(x0 - 5, y0 - 8, x1 - x0 + 10, y1 - y0 + 16);
     ctx.fillStyle = COLOURS.dim;
     ctx.textAlign = 'right';
     ctx.fillText('Points: white by lever, gold by hand, filled when lying reverse', w - 12, top);
     ctx.textAlign = 'left';
   }
+}
+
+/** The next job along the bottom, after a patch of the colour its wagons are ringed in (cut short if it won't go in), and what the lit road is. */
+function drawJob(ctx: CanvasRenderingContext2D, { text, to }: WagonJob, w: number, h: number): void {
+  const y = h - 11;
+  ctx.strokeStyle = COLOURS.job;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(13, y - 4, 12, 8);
+  let room = w - 46;
+  if (to.length) {
+    const width = ctx.measureText('Leave them here').width;
+    ctx.fillStyle = COLOURS.to;
+    ctx.fillRect(w - 32 - width, y - 5, 14, 10);
+    ctx.fillStyle = COLOURS.text;
+    ctx.fillText('Leave them here', w - 12 - width, y);
+    room -= width + 36;
+  }
+  let shown = `Next: ${text}`;
+  while (ctx.measureText(shown).width > room) shown = `${shown.replace(/…$/, '').slice(0, -1).trimEnd()}…`;
+  ctx.fillStyle = COLOURS.text;
+  ctx.fillText(shown, 32, y);
 }
 
 /** World (x, z) to a yard's frame. */

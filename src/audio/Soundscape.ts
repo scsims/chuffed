@@ -1,4 +1,5 @@
-import { raindrops, railJointClip } from './clips';
+import type { IndustryKind, IndustryPlace } from '../world';
+import { girderClip, machineClip, raindrops, railJointClip, type MachineLoop } from './clips';
 import { createWhistle, townImpulse, type WhistleSound } from './Whistle';
 
 /**
@@ -48,6 +49,8 @@ const LEAD = 0.06;
 /** A whistle's nodes are kept this long after it shuts, s. */
 const WHISTLE_IDLE = 3;
 
+/** The small sounds of the footplate are only at their full level to somebody on it, m. */
+const IN_THE_CAB = 4;
 const REFERENCE_DISTANCE = 15; // m at which a sound is at full level
 
 /** A place where work goes on and makes itself heard: where, over how wide an area, and how busy. */
@@ -59,6 +62,40 @@ export interface AmbientPlace {
   /** 1 for usual. */
   busy?: number;
 }
+/** A crane, for hearing: where its machinery is, how hard its motors are working, what it's lifted in all, and whether there's a load on. */
+export interface CraneHeard {
+  at: Vec3;
+  motor: number;
+  lifts: number;
+  loaded: boolean;
+}
+
+/** What each sort of works sounds like the whole time: its machinery, how loud at the wall, and within how far it's at its loudest, m. */
+const HUMMING: Record<IndustryKind, readonly [MachineLoop, number, number]> = {
+  docks: ['water', 0.16, 14],
+  harbour: ['water', 0.2, 14],
+  colliery: ['steamEngine', 0.3, 28],
+  screens: ['screens', 0.36, 32],
+  quarry: ['crushing', 0.42, 36],
+  brickworks: ['steamEngine', 0.26, 22],
+  powerStation: ['turbines', 0.3, 45],
+  furnace: ['blast', 0.42, 50],
+  steelworks: ['blast', 0.34, 42],
+  mill: ['looms', 0.26, 20],
+  foundry: ['shafting', 0.26, 20],
+  workshop: ['shafting', 0.17, 14],
+  gasworks: ['steamEngine', 0.24, 20],
+  brewery: ['steamEngine', 0.16, 14],
+};
+const MACHINES: readonly MachineLoop[] = ['looms', 'screens', 'crushing', 'turbines', 'blast', 'shafting', 'steamEngine', 'craneMotor', 'water'];
+/** Beyond this nothing of a works is heard but its hooter, m; and how far that is. */
+const INDUSTRY_HEARD = 420;
+const HOOTER_HEARD = 1400;
+/** When the hooters go: a start, dinner, back from it, and knocking off. */
+const HOOTERS = [7.5, 12, 13, 17.5];
+/** Who has one. */
+const HAS_HOOTER: ReadonlySet<IndustryKind> = new Set(['mill', 'foundry', 'colliery', 'steelworks', 'brickworks', 'docks']);
+
 /** A whistle carries: it's heard at full strength much further off. */
 const WHISTLE_REFERENCE = 60;
 /** The note of each engine's whistle, Hz: the small engine's shriller. (Each engine's own is in its spec, `traction.whistle`.) */
@@ -75,6 +112,7 @@ export class Soundscape {
   /** What each level's been set towards, so it's only set again when that changes. */
   private readonly targets = new WeakMap<AudioParam, number>();
   private joints: AudioBuffer[] = [];
+  private booms: AudioBuffer[] = [];
   /** Rain and voices: round the compressor, or every beat of the exhaust would push them down. */
   private background!: GainNode;
   /** Everything, after the compressor: shut when muted. */
@@ -181,7 +219,10 @@ export class Soundscape {
       this.makeLoop(`drops${name}Thin`, [], { to: this.background, buffer: raindrops(ctx, 7.3, rate * 0.3, roof) });
       this.makeLoop(`drops${name}Thick`, [], { to: this.background, buffer: raindrops(ctx, 9.1, rate * 0.7, roof) });
     }
-    this.joints = [0, 1, 2, 3].map(() => railJointClip(ctx));
+    this.joints = [0, 1, 2, 3, 4, 5].map(() => railJointClip(ctx));
+    this.booms = [0, 1, 2].map(() => girderClip(ctx));
+    this.makeLoop('girders', [], { buffer: machineClip(ctx, 'girders') });
+    for (const kind of MACHINES) this.makeLoop(kind, [], { to: this.background, buffer: machineClip(ctx, kind) });
   }
 
   setMuted(muted: boolean): void {
@@ -267,10 +308,10 @@ export class Soundscape {
   // ---- Building blocks ---------------------------------------------------------
 
   /** A way out for one sound, or null if it wouldn't be heard. `ago` is how long before this frame it happened, s. */
-  private output(at: Vec3, echo = 0, ago = 0): { input: GainNode; when: number } | null {
+  private output(at: Vec3, echo = 0, ago = 0, reference = REFERENCE_DISTANCE): { input: GainNode; when: number } | null {
     const ctx = this.ctx;
     if (!ctx || this._muted) return null;
-    const { gain, pan } = this.placement(at);
+    const { gain, pan } = this.placement(at, reference);
     if (gain < 0.02) return null;
     if (this.voices.length > FULL || (this.voices.length > CROWDED && gain < FAINT)) return null;
     const g = ctx.createGain();
@@ -354,7 +395,7 @@ export class Soundscape {
   ): void {
     const ctx = this.ctx!;
     const src = ctx.createBufferSource();
-    src.buffer = this.noise;
+    src.buffer = buffer;
     src.loop = true;
     let node: AudioNode = src;
     for (const [type, freq, q, boost] of filters) {
@@ -404,37 +445,151 @@ export class Soundscape {
     this.noiseBurst(out.input, out.when, [['highpass', 700, 0.6], ['bandpass', 2100, 0.5]], 0.4 * strength, 0.05, length);
   }
 
-  /** Buffers striking, or a coupling snatching tight. Speed in m/s. */
-  clank(at: Vec3, speed: number, kind: 'buffer' | 'snatch'): void {
+  /** Buffers striking. Speed in m/s. */
+  clank(at: Vec3, speed: number): void {
     const out = this.output(at);
     if (!out) return;
-    const s = Math.min(1, speed / 1.5);
+    const s = Math.min(1, Math.sqrt(speed / 1.5));
     const when = out.when;
-    if (kind === 'buffer') {
-      this.noiseBurst(out.input, when, [['lowpass', 380, 0.8]], 1.2 * s, 0.003, 0.18);
-      for (const f of [173, 389, 611, 1047]) this.ring(out.input, when, f * (0.95 + Math.random() * 0.1), 0.18 * s, 0.25 + Math.random() * 0.3);
-    } else {
-      // Three links of chain snapping taut.
-      for (let i = 0; i < 3; i++) {
-        const t = when + i * 0.025;
-        this.noiseBurst(out.input, t, [['bandpass', 1400 + 400 * i, 2]], 0.5 * s, 0.002, 0.06);
-        this.ring(out.input, t, 820 + 230 * i, 0.12 * s, 0.12);
+    this.noiseBurst(out.input, when, [['lowpass', 380, 0.8]], 1.2 * s, 0.003, 0.18);
+    for (const f of [173, 389, 611, 1047]) this.ring(out.input, when, f * (0.95 + Math.random() * 0.1), 0.18 * s, 0.25 + Math.random() * 0.3);
+  }
+
+  /** A coupling's chain, its ends parting or closing at `speed`, m/s: its links rattled out and pulled up tight, or falling slack. */
+  chain(at: Vec3, speed: number, how: 'tight' | 'loose'): void {
+    const out = this.output(at, 0.05);
+    if (!out) return;
+    const { input, when } = out;
+    const s = Math.min(1, 0.22 + Math.sqrt(speed / 1.2));
+    const pitch = 0.9 + Math.random() * 0.2;
+    if (how === 'loose') {
+      for (let i = 0; i < 4; i++) {
+        const t = when + i * (0.04 + Math.random() * 0.03);
+        this.noiseBurst(input, t, [['bandpass', (2000 + Math.random() * 1400) * pitch, 4]], 0.2 * s, 0.001, 0.035);
+        this.ring(input, t, (1150 + 260 * i) * pitch, 0.03 * s, 0.09);
       }
+      return;
+    }
+    // Three links, one after another, then the whole of it taking the weight: the hook and the drawbar ring.
+    for (let i = 0; i < 3; i++) {
+      const t = when + i * 0.028;
+      this.noiseBurst(input, t, [['bandpass', (1400 + 420 * i) * pitch, 2]], 0.45 * s, 0.002, 0.05);
+      this.ring(input, t, (820 + 230 * i) * pitch, 0.1 * s, 0.14);
+    }
+    const tight = when + 0.09;
+    this.noiseBurst(input, tight, [['bandpass', 640 * pitch, 1.1]], 0.8 * s, 0.002, 0.1);
+    for (const [f, peak, decay] of [[236, 0.16, 0.32], [557, 0.14, 0.4], [1013, 0.09, 0.5], [1689, 0.05, 0.35]] as const) this.ring(input, tight, f * pitch, peak * s, decay);
+  }
+
+  /** A wheel crossing a rail joint: `heft` is how heavily, about 0.5–1.2; on an iron bridge, the girders boom under it. */
+  railJoint(at: Vec3, speed: number, heft = 1, iron = false): void {
+    if (Math.abs(speed) < 0.3) return;
+    const out = this.output(at);
+    if (!out) return;
+    out.input.gain.value *= heft * Math.min(1, 0.25 + Math.abs(speed) / 14);
+    const play = (clips: AudioBuffer[]) => {
+      const src = this.ctx!.createBufferSource();
+      src.buffer = clips[Math.floor(Math.random() * clips.length)]!;
+      src.connect(out.input);
+      src.start(out.when);
+      this.runsTill(out.input, out.when + src.buffer.duration);
+    };
+    play(this.joints);
+    if (iron) play(this.booms);
+  }
+
+  /** The roar of an iron bridge with a train on it, 0–1, from the nearest of it; null when there's none. */
+  girders(at: Vec3 | null, level: number): void {
+    const loop = this.loops.get('girders');
+    if (!loop) return;
+    const place = at && this.placement(at, 25);
+    this.glide(loop.gain.gain, place ? 1.5 * level * place.gain : 0, place ? 0.12 : 0.5);
+    if (place) this.glide(loop.pan.pan, place.pan, 0.1);
+  }
+
+  // ---- On the footplate -------------------------------------------------------------
+
+  /** Dry iron turning in iron: it sticks and slips, so its note wavers and breaks up. `pitch` Hz, for `length` s. */
+  squeak(at: Vec3, pitch: number, length: number, level: number): void {
+    const out = this.output(at, 0, 0, IN_THE_CAB);
+    if (!out) return;
+    const ctx = this.ctx!;
+    const { input, when } = out;
+    const n = Math.max(6, Math.round(length * 45));
+    const notes = new Float32Array(n);
+    const loud = new Float32Array(n);
+    let f = pitch * (0.88 + Math.random() * 0.24);
+    const bend = (Math.random() - 0.3) * 0.5;
+    for (let i = 0; i < n; i++) {
+      f *= 1 + (Math.random() - 0.5) * 0.07;
+      notes[i] = f * (1 + (bend * i) / n);
+      // Catching and letting go, more than half the time singing.
+      loud[i] = i === 0 || i === n - 1 ? 0 : level * 0.2 * (Math.random() < 0.3 ? 0.15 : 0.6 + 0.4 * Math.random());
+    }
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueCurveAtTime(notes, when, length);
+    const body = ctx.createBiquadFilter();
+    body.type = 'bandpass';
+    body.frequency.value = pitch * 2.4;
+    body.Q.value = 1.6;
+    const env = ctx.createGain();
+    env.gain.value = 0;
+    env.gain.setValueCurveAtTime(loud, when, length);
+    osc.connect(body).connect(env).connect(input);
+    osc.start(when);
+    osc.stop(when + length + 0.01);
+    this.noiseBurst(input, when, [['bandpass', pitch * 4, 2]], 0.06 * level, length * 0.3, length * 0.7);
+    this.runsTill(input, when + length);
+  }
+
+  /** An iron handle knocking home, `late` s from now: the heavier (0–1), the lower and the longer it rings. */
+  lever(at: Vec3, weight: number, late = 0): void {
+    const out = this.output(at, 0.02, 0, IN_THE_CAB);
+    if (!out) return;
+    const { input } = out;
+    const when = out.when + late;
+    const pitch = (1.5 - 0.65 * weight) * (0.94 + Math.random() * 0.12);
+    const s = 0.35 + 0.65 * weight;
+    this.noiseBurst(input, when, [['bandpass', 950 * pitch, 1.1]], 0.75 * s, 0.001, 0.05);
+    this.noiseBurst(input, when, [['lowpass', 240, 0.8]], 0.6 * weight, 0.002, 0.09);
+    for (const [f, peak, decay] of [[287, 0.12, 0.16], [713, 0.15, 0.26], [1321, 0.1, 0.34], [2243, 0.05, 0.28]] as const) this.ring(input, when, f * pitch, peak * s, decay * (0.6 + 0.6 * weight));
+    // It bounces, once.
+    this.noiseBurst(input, when + 0.045, [['bandpass', 1300 * pitch, 1.5]], 0.2 * s, 0.001, 0.03);
+  }
+
+  /** A pawl, or a screw's backlash: so many clicks over so long, s. */
+  ratchet(at: Vec3, clicks: number, length: number): void {
+    const out = this.output(at, 0, 0, IN_THE_CAB);
+    if (!out) return;
+    for (let i = 0; i < clicks; i++) {
+      const t = out.when + ((i + Math.random() * 0.3) * length) / clicks;
+      this.noiseBurst(out.input, t, [['bandpass', 2300 + Math.random() * 500, 2.5]], 0.3, 0.001, 0.02);
+      this.ring(out.input, t, 1480, 0.05, 0.05);
     }
   }
 
-  /** A wheel crossing a rail joint. */
-  railJoint(at: Vec3, speed: number): void {
-    const s = Math.min(1, Math.abs(speed) / 12);
-    if (s < 0.02) return;
-    const out = this.output(at);
+  /** The firehole doors slid along their runners, and brought up short: a thick plate's clang. */
+  fireDoors(at: Vec3, open: boolean): void {
+    const out = this.output(at, 0.05, 0, IN_THE_CAB);
     if (!out) return;
-    out.input.gain.value *= s;
-    const src = this.ctx!.createBufferSource();
-    src.buffer = this.joints[Math.floor(Math.random() * this.joints.length)]!;
-    src.connect(out.input);
-    src.start(out.when);
-    this.runsTill(out.input, out.when + src.buffer.duration);
+    const { input, when } = out;
+    this.noiseBurst(input, when, [['bandpass', 1500, 1.2]], 0.28, 0.04, 0.16);
+    const home = when + 0.17;
+    this.noiseBurst(input, home, [['lowpass', 420, 0.8]], 0.9, 0.002, 0.12);
+    for (const [f, peak, decay] of [[164, 0.2, 0.3], [433, 0.2, 0.5], [871, 0.14, 0.6], [1467, 0.07, 0.5]] as const) this.ring(input, home, f * (open ? 1.06 : 1), peak, decay);
+  }
+
+  /** Points thrown over by hand: the weighted lever, and the blades across against the rail. */
+  points(at: Vec3): void {
+    const out = this.output(at, 0.05);
+    if (!out) return;
+    const { input, when } = out;
+    this.noiseBurst(input, when, [['bandpass', 1100, 1.2]], 0.5, 0.002, 0.07);
+    this.noiseBurst(input, when + 0.1, [['bandpass', 1900, 1.5]], 0.14, 0.05, 0.2);
+    const home = when + 0.36;
+    this.noiseBurst(input, home, [['lowpass', 500, 0.8]], 0.9, 0.002, 0.12);
+    for (const f of [271, 642, 1187]) this.ring(input, home, f, 0.13, 0.35);
   }
 
   /** The shovel: a scrape in the bunker then coal landing on the fire. */
@@ -550,6 +705,297 @@ export class Soundscape {
     }
     const crowd = this.loops.get('crowd');
     if (crowd) this.glide(crowd.gain.gain, 0.05 * murmur, 0.8);
+  }
+
+  // ---- Industry ------------------------------------------------------------------------
+
+  /** The works near enough to be heard, looked for now and then. */
+  private nearby: IndustryPlace[] = [];
+  private lookAgain = 0;
+  private lastHour: number | null = null;
+
+  /**
+   * The works, the towns' mills and the docks, for this frame: the steady
+   * noise of whatever machinery's nearest, and what happens now and then at
+   * each. `activity` is how busy they are; `hour` the time of day, for the hooters.
+   */
+  industry(dt: number, places: readonly IndustryPlace[], activity: number, hour: number): void {
+    const ctx = this.ctx;
+    if (!ctx || this._muted || dt <= 0) return;
+    const { x, z } = this.listener;
+    const off = (p: IndustryPlace) => Math.max(0, Math.hypot(p.x - x, p.z - z) - p.radius);
+    this.lookAgain -= dt;
+    if (this.lookAgain <= 0) {
+      this.lookAgain = 1;
+      this.nearby = places.filter((p) => off(p) < INDUSTRY_HEARD);
+    }
+    // Each sort of machinery sounds once, from wherever it's loudest.
+    const loudest = new Map<MachineLoop, { level: number; pan: number }>();
+    const span = Math.min(dt, 0.1);
+    for (const p of this.nearby) {
+      const [loop, level, reference] = HUMMING[p.kind];
+      const d = off(p);
+      const at = { x: p.x, y: this.listener.y, z: p.z };
+      const there = level * activity ** 0.5 / (1 + (Math.max(0, d - reference) / reference) ** 1.35);
+      const best = loudest.get(loop);
+      // (Less to one side the nearer in among it.)
+      if (!best || there > best.level) loudest.set(loop, { level: there, pan: this.placement(at).pan * Math.min(1, d / 30) });
+      const happen = (perMinute: number) => poisson((perMinute / 60) * activity * span);
+      const near = (y = 3): Vec3 => {
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.sqrt(Math.random()) * p.radius;
+        return { x: p.x + Math.cos(a) * r, y, z: p.z + Math.sin(a) * r };
+      };
+      switch (p.kind) {
+        case 'docks':
+          for (let n = happen(1.6); n > 0; n--) this.gulls(near(16));
+          for (let n = happen(1.2); n > 0; n--) this.riveting(near(5));
+          for (let n = happen(1.4); n > 0; n--) this.cargo(near(1));
+          for (let n = happen(0.8); n > 0; n--) this.barrow(near(1));
+          for (let n = happen(0.07); n > 0; n--) this.shipsHorn(near(14));
+          break;
+        case 'harbour':
+          for (let n = happen(6); n > 0; n--) this.gulls(near(12));
+          for (let n = happen(1.5); n > 0; n--) this.barrow(near(1));
+          for (let n = happen(0.1); n > 0; n--) this.shipsHorn(near(8), true);
+          break;
+        case 'colliery':
+          for (let n = happen(1.1); n > 0; n--) this.winding(near(8));
+          break;
+        case 'screens':
+          for (let n = happen(2.5); n > 0; n--) this.tipping(near(4));
+          break;
+        case 'quarry':
+          for (let n = happen(3); n > 0; n--) this.tipping(near(5));
+          for (let n = happen(1.2); n > 0; n--) this.hammering(near(2));
+          break;
+        case 'powerStation':
+          for (let n = happen(0.7); n > 0; n--) this.tipping(near(4));
+          for (let n = happen(0.15); n > 0; n--) this.blowingOff(near(20));
+          break;
+        case 'furnace':
+          for (let n = happen(0.5); n > 0; n--) this.tipping(near(18));
+          for (let n = happen(0.35); n > 0; n--) this.blowingOff(near(16));
+          break;
+        case 'steelworks':
+          for (let n = happen(1.6); n > 0; n--) this.steamHammer(near(4));
+          for (let n = happen(1.2); n > 0; n--) this.droppedTool(near(4));
+          break;
+        case 'foundry':
+          for (let n = happen(0.9); n > 0; n--) this.steamHammer(near(3));
+          for (let n = happen(1.5); n > 0; n--) this.hammering(near(3));
+          break;
+        case 'brickworks':
+          for (let n = happen(1.5); n > 0; n--) this.barrow(near(1));
+          break;
+        case 'workshop':
+          for (let n = happen(0.7); n > 0; n--) this.hammering(near(3));
+          break;
+        case 'gasworks':
+          for (let n = happen(1.2); n > 0; n--) this.shovel(near(2));
+          for (let n = happen(0.4); n > 0; n--) this.droppedTool(near(2));
+          break;
+        case 'brewery':
+          for (let n = happen(0.8); n > 0; n--) this.cargo(near(1));
+          break;
+        case 'mill':
+          break;
+      }
+    }
+    for (const loop of MACHINES) {
+      if (loop === 'craneMotor') continue;
+      const { gain, pan } = this.loops.get(loop)!;
+      const is = loudest.get(loop);
+      this.glide(gain.gain, is && is.level > 0.004 ? is.level : 0, 0.6);
+      if (is) this.glide(pan.pan, is.pan, 0.2);
+    }
+    // The hooters, one after another across the town: no two clocks agree.
+    const last = this.lastHour;
+    this.lastHour = hour;
+    if (last !== null && hour > last && hour - last < 0.1 && HOOTERS.some((t) => last < t && hour >= t)) {
+      const those = places.filter((p) => HAS_HOOTER.has(p.kind) && off(p) < HOOTER_HEARD).sort((a, b) => off(a) - off(b));
+      those.slice(0, 6).forEach((p, i) => this.hooter({ x: p.x, y: 20, z: p.z }, i === 0 ? 0 : Math.random() * 9, 150 + (Math.abs(Math.round(p.x * 7 + p.z * 13)) % 170)));
+    }
+  }
+
+  private readonly cranesBefore: Array<{ lifts: number; loaded: boolean }> = [];
+  /** The quays' cranes, for this frame: the motors of the nearest at work, and each load hooked on and set down. */
+  cranes(cranes: readonly CraneHeard[]): void {
+    if (!this.ctx || this._muted) return;
+    let level = 0;
+    let pan = 0;
+    cranes.forEach((c, i) => {
+      const was = this.cranesBefore[i];
+      if (was && c.lifts > was.lifts) this.cargo({ ...c.at, y: 1 });
+      if (was && c.loaded && !was.loaded) this.chainRattle({ ...c.at, y: 4 });
+      this.cranesBefore[i] = { lifts: c.lifts, loaded: c.loaded };
+      const place = this.placement(c.at, 18);
+      if (place.gain * c.motor > level) {
+        level = place.gain * c.motor;
+        pan = place.pan;
+      }
+    });
+    const loop = this.loops.get('craneMotor')!;
+    this.glide(loop.gain.gain, level > 0.02 ? level * 0.22 : 0, 0.25);
+    this.glide(loop.pan.pan, pan, 0.1);
+  }
+
+  /** A works's hooter, a steam siren sounding for a few seconds, `late` s from now. */
+  private hooter(at: Vec3, late: number, note: number): void {
+    const length = 4 + Math.random() * 2.5;
+    this.blast(at, note, length, 0.2, 160, late, [1, 1.26]);
+  }
+
+  /** A ship's horn: a steamer's deep one, or a drifter's. */
+  shipsHorn(at: Vec3, small = false): void {
+    const note = small ? 290 + Math.random() * 60 : 104 + Math.random() * 30;
+    const blasts = Math.random() < 0.5 ? [2.4] : [1, 1];
+    let t = 0;
+    for (const length of blasts) {
+      this.blast(at, note, length, small ? 0.14 : 0.3, small ? 60 : 110, t, [1, 1.01, 1.5]);
+      t += length + 0.9;
+    }
+  }
+
+  /** Steam through a horn: its reed's notes, rising as it speaks and sagging as it's shut off, and the breath in it. */
+  private blast(at: Vec3, note: number, length: number, level: number, reference: number, late: number, chord: number[]): void {
+    const out = this.output(at, 0.35, 0, reference);
+    if (!out) return;
+    const ctx = this.ctx!;
+    const when = out.when + late;
+    const end = when + length;
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.frequency.value = note * 5;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, when);
+    env.gain.linearRampToValueAtTime(level, when + 0.25);
+    env.gain.setValueAtTime(level, end - 0.1);
+    env.gain.linearRampToValueAtTime(0, end + 0.3);
+    tone.connect(env).connect(out.input);
+    for (const ratio of chord) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      const f = note * ratio;
+      osc.frequency.setValueAtTime(f * 0.9, when);
+      osc.frequency.linearRampToValueAtTime(f, when + 0.3);
+      osc.frequency.setValueAtTime(f, end - 0.05);
+      osc.frequency.linearRampToValueAtTime(f * 0.88, end + 0.3);
+      const part = ctx.createGain();
+      part.gain.value = 0.5 / chord.length;
+      osc.connect(part).connect(tone);
+      osc.start(when);
+      osc.stop(end + 0.35);
+    }
+    this.noiseBurst(out.input, when, [['bandpass', note * 6, 0.8]], level * 0.12, 0.2, length);
+    this.runsTill(out.input, end + 0.35);
+  }
+
+  /** Gulls: one, or a few quarrelling, each cry falling away. */
+  private gulls(at: Vec3): void {
+    const out = this.output(at, 0.1, 0, 25);
+    if (!out) return;
+    const ctx = this.ctx!;
+    const cries = 2 + Math.floor(Math.random() * 5);
+    const pitch = 900 + Math.random() * 350;
+    let t = out.when;
+    for (let i = 0; i < cries; i++) {
+      const length = 0.16 + Math.random() * 0.2;
+      const f = pitch * (1 + 0.12 * Math.random());
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f * 0.85, t);
+      osc.frequency.linearRampToValueAtTime(f * 1.25, t + length * 0.3);
+      osc.frequency.linearRampToValueAtTime(f * 0.8, t + length);
+      const throat = ctx.createBiquadFilter();
+      throat.type = 'bandpass';
+      throat.frequency.value = f * 1.9;
+      throat.Q.value = 2.5;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0, t);
+      env.gain.linearRampToValueAtTime(0.1, t + 0.03);
+      env.gain.linearRampToValueAtTime(0, t + length);
+      osc.connect(throat).connect(env).connect(out.input);
+      osc.start(t);
+      osc.stop(t + length + 0.02);
+      this.runsTill(out.input, t + length);
+      t += length + 0.05 + Math.random() * 0.2;
+    }
+  }
+
+  /** A riveting hammer on a ship's plates: a burst as hard as a machine gun, ringing through her. */
+  private riveting(at: Vec3): void {
+    const out = this.output(at, 0.35, 0, 22);
+    if (!out) return;
+    const { input, when } = out;
+    const pitch = 420 + Math.random() * 300;
+    let t = when;
+    for (let rivet = 1 + Math.floor(Math.random() * 3); rivet > 0; rivet--) {
+      const blows = 12 + Math.floor(Math.random() * 14);
+      for (let i = 0; i < blows; i++) {
+        this.noiseBurst(input, t, [['bandpass', 2100, 1]], 0.14, 0.001, 0.03);
+        if (i % 2 === 0) this.ring(input, t, pitch, 0.05, 0.12);
+        t += 0.058;
+      }
+      t += 0.6 + Math.random() * 0.9;
+    }
+  }
+
+  /** A load set down on the stones, its chains slackening. */
+  private cargo(at: Vec3): void {
+    const out = this.output(at, 0.2);
+    if (!out) return;
+    const { input, when } = out;
+    this.noiseBurst(input, when, [['lowpass', 190, 0.9]], 0.9, 0.004, 0.28);
+    this.noiseBurst(input, when + 0.02, [['bandpass', 620, 1.2]], 0.2, 0.002, 0.09);
+    for (let t = 0.12; t < 0.5; t += 0.04 + Math.random() * 0.05) this.noiseBurst(input, when + t, [['bandpass', 2600 + Math.random() * 1500, 3]], 0.04, 0.001, 0.02);
+  }
+
+  /** A tub or a wagon of coal or stone tipped: the rush of it, and the last few lumps. */
+  private tipping(at: Vec3): void {
+    const out = this.output(at, 0.2, 0, 22);
+    if (!out) return;
+    const { input, when } = out;
+    const length = 1.2 + Math.random() * 1.4;
+    this.noiseBurst(input, when, [['bandpass', 520, 0.6], ['lowpass', 1800, 0.7]], 0.5, length * 0.25, length * 0.75);
+    for (let i = 0; i < 10; i++) this.noiseBurst(input, when + length * (0.4 + Math.random() * 0.8), [['bandpass', 500 + Math.random() * 900, 1.5]], 0.14, 0.002, 0.05);
+  }
+
+  /** The cage sent up: the banksman's bell, and the winding engine gathering speed, running, and slowing. */
+  private winding(at: Vec3): void {
+    const out = this.output(at, 0.25, 0, 30);
+    if (!out) return;
+    const { input, when } = out;
+    const raps = Math.random() < 0.5 ? 2 : 3;
+    for (let i = 0; i < raps; i++) {
+      this.ring(input, when + i * 0.45, 1320, 0.07, 0.7);
+      this.ring(input, when + i * 0.45, 3470, 0.025, 0.3);
+    }
+    let t = when + 2.2;
+    const strokes = 34;
+    for (let i = 0; i < strokes; i++) {
+      // Slow away, quickest in the middle, and slowing into the top.
+      const u = i / (strokes - 1);
+      const gap = 0.72 - 0.5 * Math.sin(Math.PI * Math.min(1, u * 1.02));
+      this.noiseBurst(input, t, [['bandpass', 330, 0.9], ['lowpass', 1500, 0.7]], 0.34 * (1 - 0.5 * u), 0.015, Math.min(0.32, gap * 0.8));
+      t += gap;
+    }
+  }
+
+  /** A steam hammer: the forging struck five or six times, shaking the ground, and the steam let go after each. */
+  private steamHammer(at: Vec3): void {
+    const out = this.output(at, 0.3, 0, 35);
+    if (!out) return;
+    const { input, when } = out;
+    const blows = 4 + Math.floor(Math.random() * 4);
+    const gap = 0.85 + Math.random() * 0.35;
+    for (let i = 0; i < blows; i++) {
+      const t = when + i * gap;
+      this.ring(input, t, 46, 0.9, 0.4, 'sine');
+      this.noiseBurst(input, t, [['lowpass', 260, 0.8]], 0.8, 0.003, 0.22);
+      this.ring(input, t, 510, 0.07, 0.22);
+      this.noiseBurst(input, t + 0.12, [['highpass', 1500, 0.6]], 0.05, 0.05, 0.3);
+    }
   }
 
   /** A carriage door slammed (or a wagon's door, heavier): the thud, and the latch. */

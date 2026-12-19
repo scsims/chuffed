@@ -93,14 +93,25 @@ describe('turns of duty', () => {
     ['Hulme Gas Works 9', 'Irwell Chemical 33', 'Pendlebury Coal 270'].forEach((l, i) => railway.addVehicle(OPEN_WAGON_12T, { seg: road(3), s: 70 + i * 7, dir: 1 }, l));
     const cattle = ['LMS 14402', 'LMS 14517'].map((l, i) => railway.addVehicle(CATTLE_WAGON, { seg: road(1), s: 50 + i * 8, dir: 1 }, l));
     expect(run.update(0)).toEqual([]);
+    // The first job's wagons are the ones to find, wherever they are.
+    const next = () => run.wagonJob?.wagons.map((v) => v.label).sort();
+    expect(next()).toEqual(['Hulme Gas Works 9', 'Irwell Chemical 33', 'Pendlebury Coal 270']);
+    expect(run.wagonJob).toMatchObject({ text: "Road 3's wagons on to Road 2", to: [road(2)] });
     // Shunted (here, simply put) on to Road 2.
     railway.removeVehicles(railway.vehicles.filter((v) => /Hulme|Irwell|Pendlebury/.test(v.label)));
     ['Hulme Gas Works 9', 'Irwell Chemical 33', 'Pendlebury Coal 270'].forEach((l, i) => railway.addVehicle(OPEN_WAGON_12T, { seg: road(2), s: 70 + i * 7, dir: 1 }, l));
     expect(run.update(60)).toEqual(["Done: Road 3's wagons on to Road 2"]);
     expect(run.finished).toBe(false);
-    railway.removeVehicles(cattle);
+    expect(next()).toEqual(['LMS 14402', 'LMS 14517']);
+    expect(run.wagonJob!.to).toEqual([road(3)]);
+    railway.removeVehicles([cattle[0]!]);
+    railway.addVehicle(CATTLE_WAGON, { seg: road(3), s: 50, dir: 1 }, 'LMS 14402');
+    // One there already: only the other's left to find.
+    expect(next()).toEqual(['LMS 14517']);
+    railway.removeVehicles(railway.vehicles.filter((v) => /^LMS 14/.test(v.label)));
     ['LMS 14402', 'LMS 14517'].forEach((l, i) => railway.addVehicle(CATTLE_WAGON, { seg: road(3), s: 50 + i * 8, dir: 1 }, l));
     expect(run.update(120)).toContain('Turn finished');
+    expect(run.wagonJob).toBeNull();
     const ticket = run.ticket();
     expect(ticket.tasksDone).toBe(2);
     expect(ticket.lines).toEqual([]);

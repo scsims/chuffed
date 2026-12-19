@@ -1,8 +1,8 @@
 import type { Railway } from '../rolling/Railway';
 import type { Vehicle } from '../rolling/Vehicle';
-import type { Track, TrackPosition } from '../track/Track';
+import type { SegmentId, Track, TrackPosition } from '../track/Track';
 import type { Call, GameTime } from '../timetable/types';
-import type { Duty, DutyTask } from './types';
+import type { Duty, DutyTask, TaskCheck } from './types';
 
 /**
  * The player's turn as it goes: which jobs are done, when the train got to
@@ -32,6 +32,14 @@ export interface Ticket {
   /** Minutes late at the last call, if there was a train. */
   finalLate: number | null;
   remark: string;
+}
+
+/** The next job with wagons in it: what it is, and those of them not yet where, or as, it wants them. */
+export interface WagonJob {
+  text: string;
+  wagons: Vehicle[];
+  /** The track they're to be left on, anywhere on any of it; none if it's only to couple on to them. */
+  to: SegmentId[];
 }
 
 /** Near enough a call's mark to count as being there, m, either way along the line. */
@@ -81,6 +89,20 @@ export class DutyRun {
   /** Jobs still to do, in order. */
   get openTasks(): DutyTask[] {
     return this.duty.tasks.filter((_, i) => !this.done[i]);
+  }
+
+  /** What to shunt next, for the player to find: null once there's nothing left to move. */
+  get wagonJob(): WagonJob | null {
+    const ours = new Set(this.train);
+    for (const t of this.openTasks) {
+      const k = t.check;
+      if (k.type !== 'stand' && k.type !== 'coupled' && k.type !== 'run-round') continue;
+      // Running round, it's the far end of the train she's to go to.
+      const labels = k.type === 'run-round' ? [k.next] : k.labels;
+      const wagons = this.railway.vehicles.filter((v) => labels.includes(v.label) && (k.type === 'stand' ? !standsAs(k, v, ours) : k.type === 'run-round' || !ours.has(v)));
+      if (wagons.length) return { text: t.text, wagons, to: k.type === 'stand' ? k.segments : [] };
+    }
+    return null;
   }
 
   /** A train vehicle of ours passed a signal at danger, or buffered up hard: tell the run. */
@@ -174,7 +196,7 @@ export class DutyRun {
         const ours = new Set(this.train);
         return k.labels.every((label) => {
           const v = this.railway.vehicles.find((x) => x.label === label);
-          return v !== undefined && k.segments.includes(v.position.seg) && (!k.detached || !ours.has(v)) && (!k.empty || (v.load === 0 && v.tilt === 0));
+          return v !== undefined && standsAs(k, v, ours);
         });
       }
       case 'engine':
@@ -227,6 +249,11 @@ export class DutyRun {
       remark: remark(this.spads, this.roughShunts, finalLate, tasksDone === this.done.length),
     };
   }
+}
+
+/** Whether a vehicle stands where and as a job wants it, `ours` being what's coupled to the engine. */
+function standsAs(k: Extract<TaskCheck, { type: 'stand' }>, v: Vehicle, ours: ReadonlySet<Vehicle>): boolean {
+  return k.segments.includes(v.position.seg) && (!k.detached || !ours.has(v)) && (!k.empty || (v.load === 0 && v.tilt === 0));
 }
 
 /** The stretch of line within `d` metres of a position, both ways. */

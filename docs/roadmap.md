@@ -1293,6 +1293,65 @@ Some works are big enough to need a railway of their own:
   - Window frames painted in different colours, house by house in the towns
     and one colour to each firm.
 
+## Step 17 (W + T): The docks at work
+
+The docks have had quays, cranes, ships and a rail connection since the
+start, and none of it moved. What comes in over the sea should go on by
+rail and canal, and what the town makes should go out.
+
+- *Done (17a, the docks by rail):*
+  - The connection off the Up main has a box of its own
+    (`signalling/dockBox.ts`): distant and home on the Up, a disc to set
+    back by, and an exit signal with a small arm. Trains for anywhere else
+    run by as before.
+  - Through goods bring wagons for the docks to the marshalling yard, with a
+    road of their own there. A goods takes them down, sets back on to
+    whichever quay road is empty, leaves them, and brings away the loaded
+    ones from the other (`driving/QuayWork.ts`). Every seed tried has at
+    least one a day.
+- *Done (17b, the cranes):*
+  - Ten electric portal cranes along the two quays. Each travels, slews,
+    luffs and hoists at its own speeds with the load swinging on its rope,
+    about two minutes to a lift, and empties what came for export and loads
+    it again with imports before the next train (`world/dockWork.ts`).
+    With no wagons to see to, they work between the ships, the quayside and
+    the narrow boats.
+- *Done (17c, the ships):*
+  - Steamers and coasters with plated, riveted and rust-streaked hulls,
+    planked decks, hatches, derricks, boats, ventilators and their names at
+    bow and stern. Ports, wheelhouse and deck lamps are lit at night, and
+    those with steam up smoke at the funnel. The coasters through the swing
+    bridge are the same.
+- *Done (17d, the canal):*
+  - An arm of the city's canal goes under the main line on a girder bridge
+    and up a lock into the basin, with a bridge for the towpath over its
+    mouth (`world/dockArm.ts`). The ground is let down for canal and arm as
+    one outline.
+  - Narrow boats drawn to shape, seventy feet by seven, each in the colours
+    and lettering of one of sixteen owners: carrying companies, and boatmen
+    who own their boats, with roses and castles.
+- *Done (17e, sound):*
+  - Machinery at every works, mill, foundry and gasworks, and the docks and
+    fishing harbour, with hooters four times a day. The cranes are heard
+    lifting and setting down.
+  - Raindrops are heard as drops. They had been playing as plain noise.
+
+## Step 18 (T): The computer works the private sidings
+
+- The private works on the yards' sidings (mills, foundries, gasworks and
+  breweries) get their wagons from the yard's pilot or the goods's own
+  engine, not only on the player's turns.
+
+## Step 19 (T): Cargoes joined end to end
+
+- A wagon goes on being the same wagon: ore off a ship to the steelworks,
+  steel from there to a foundry or a ship, coal from a pit to a gasworks.
+
+## Step 20 (T): Turns at the docks
+
+- The player takes the docks' goods down to the quays, or works the docks
+  for a shift with an engine that stays there.
+
 ## Where to begin
 
 Step 1. It's small, it changes nothing the player relies on, and time

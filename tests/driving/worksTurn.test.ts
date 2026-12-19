@@ -67,6 +67,17 @@ describe("a turn on a works's own engine", () => {
     expect(duty.tasks).toHaveLength(jobs + 1);
     expect(run.update(0)).toEqual([]);
     expect(run.done.some(Boolean)).toBe(false);
+    // C or X, whichever the player presses with her up against the wagons behind, couples them.
+    const beside = new Railway(n.track);
+    const { vehicles: rake } = new InternalShift(beside, spec, OPEN_WAGON_12T, beside.addVehicle(own.spec, hand.engine.position, 'shed')).rakes[0]!;
+    const engineAt = [rake[0]!, rake.at(-1)!].flatMap((w) =>
+      ([1, -1] as const).map((way) => ({ w, way, at: n.track.move({ ...w.position, dir: (w.position.dir * way) as 1 | -1 }, w.halfLength + own.spec.lengthOverBuffers / 2 + 0.05).position })),
+    );
+    const clear = engineAt.filter(({ at }) => rake.every((w) => w.position.seg !== at.seg || Math.abs(w.position.s - at.s) > w.halfLength + own.spec.lengthOverBuffers / 2));
+    expect(clear.length).toBeGreaterThan(0);
+    // (Facing away from them, as she stands on every road here.)
+    const her = beside.addVehicle(own.spec, clear[0]!.at, 'her');
+    expect(beside.coupleEitherEnd(her, 'front')).toMatchObject({ ok: true, end: 'rear' });
     hand.plan(run);
     const trouble: string[] = [];
     let t = 0;

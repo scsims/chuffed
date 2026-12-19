@@ -51,7 +51,7 @@ describe('the river across the country', () => {
         expect(n.terrain.heightAt(p.x, p.z)).toBeLessThanOrEqual(0);
         expect(side.farmland(p.x, p.z)).toBe(false);
       }
-      const fences = planBoundaries(n, { buildings: [], districts: [] } as never, seed);
+      const fences = planBoundaries(n, { buildings: [], districts: [], canals: [] } as never, seed);
       for (const run of fences.runs) for (const p of run.points) expect(signedDistance(p, outline)).toBeGreaterThan(1);
     }
   }, 120_000);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CANAL, canalOutline, generateCity, generateNetwork, sampleTrack, townOptions, type Vec2 } from '../../src/world';
+import { CANAL, canalCuts, canalOutline, dockToWorld, generateCity, generateNetwork, inPolygon, planTown, sampleTrack, townOptions, type CanalArm, type Vec2 } from '../../src/world';
 
 /** How far a point is from a polyline. */
 function fromPath(p: Vec2, path: Vec2[]): number {
@@ -102,4 +102,58 @@ describe('the canal', () => {
       }
     }
   });
-}, 300_000);
+
+  // (Eight seeds' first towns, planned but not built.)
+  const arms = [...seeds, 2, 4, 6, 1924, 30].map((seed) => {
+    const network = generateNetwork(seed);
+    const plan = planTown(townOptions(network, seed, [...sampleTrack(network.track), ...network.reserved])[0]!);
+    return { seed, network, plan };
+  });
+
+  it('has an arm under the main line and up a lock to the docks', () => {
+    for (const { seed, network, plan } of arms) {
+      const arm = plan.arm!;
+      expect(arm, `${seed}`).toBeTruthy();
+      const { docks } = network;
+      // Its lock's head at the basin's end, with only the gate's thickness of ground between.
+      const { lock } = arm;
+      const head = { x: lock.x + Math.cos(lock.angle) * lock.length, z: lock.z + Math.sin(lock.angle) * lock.length };
+      const end = dockToWorld(docks, docks.basin.x1, 75);
+      expect(Math.hypot(head.x - end.x, head.z - end.z)).toBeLessThan(0.7);
+      expect(lock.upper).toBe(docks.waterLevel);
+      // Every track over it is on its bridge.
+      const cut = canalCuts([plan.canal, arm]);
+      expect(cut).toHaveLength(1);
+      const b = arm.underRail[0]!;
+      const over = sampleTrack(network.track, 1).filter((p) => inPolygon(p, cut[0]!) && Math.hypot(p.x - b.x, p.z - b.z) < 400 && Math.min(...arm.path.map((q) => Math.hypot(p.x - q.x, p.z - q.z))) < 15);
+      expect(over.length).toBeGreaterThan(20);
+      for (const p of over) {
+        const dx = p.x - b.x;
+        const dz = p.z - b.z;
+        expect(Math.abs(dx * Math.cos(b.angle) + dz * Math.sin(b.angle))).toBeLessThan(b.length / 2);
+        expect(Math.abs(-dx * Math.sin(b.angle) + dz * Math.cos(b.angle))).toBeLessThan(b.width / 2);
+      }
+    }
+  });
+
+  it('is cut with its arm as one outline, crossing neither itself nor the docks', () => {
+    const cross = (a: Vec2, b: Vec2, c: Vec2, d: Vec2) => {
+      const o = (p: Vec2, q: Vec2, r: Vec2) => Math.sign((q.x - p.x) * (r.z - p.z) - (q.z - p.z) * (r.x - p.x));
+      return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
+    };
+    for (const { seed, network, plan } of arms) {
+      const [cut] = canalCuts([plan.canal, plan.arm!]);
+      const edges = (w: Vec2[]) => w.map((p, i) => [p, w[(i + 1) % w.length]!] as const);
+      const own = edges(cut!);
+      let crossings = 0;
+      for (let i = 0; i < own.length; i++) for (let j = i + 2; j < own.length; j++) if (cross(...own[i]!, ...own[j]!)) crossings++;
+      const near = network.docks.water.some((p) => inPolygon(p, cut!));
+      for (const a of own) for (const b of edges(network.docks.water)) if (cross(...a, ...b)) crossings++;
+      expect([crossings, near], `${seed}`).toEqual([0, false]);
+      // The whole arm's in it, and so is what's afloat there.
+      for (const p of plan.arm!.path.slice(0, -1)) expect(inPolygon(p, cut!), `${seed}`).toBe(true);
+      for (const p of plan.arm!.boats) expect(inPolygon(p, cut!), `${seed}`).toBe(true);
+    }
+    expect(arms.reduce((n, a) => n + a.plan.arm!.boats.length, 0)).toBeGreaterThan(arms.length);
+  });
+});

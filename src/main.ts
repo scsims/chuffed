@@ -12,6 +12,7 @@ import {
   BRAKE_VAN_20T,
   buildJunctionBox,
   SwingBridge,
+  buildDockBox,
   buildYardBox,
   CATTLE_WAGON,
   describeRunning,
@@ -69,6 +70,8 @@ import {
 import { createWorld } from './render/scene';
 import { createTrackMesh } from './render/trackMesh';
 import { ShipViews } from './render/shipMesh';
+import { funnelTop } from './render/shipModel';
+import { CraneViews } from './render/craneMesh';
 import { CouplingViews, createVehicleView, engineFittings, disposeVehicleView, setStockEnvironment, setStockReflection, updateVehicleView, type VehicleView } from './render/vehicleMesh';
 import { clockText, wrapHours } from './render/daylight';
 import { describeSteamEvent, renderFootplate } from './ui/footplate';
@@ -77,6 +80,8 @@ import { ExhaustBeats } from './render/exhaustBeats';
 import { LocoEffects } from './render/locoEffects';
 import { Soundscape, type AmbientPlace } from './audio/Soundscape';
 import { RailJoints } from './audio/RailJoints';
+import { CabSounds } from './audio/CabSounds';
+import { CouplingSounds } from './audio/CouplingSounds';
 import { Rain } from './render/rain';
 import { CityStreamer, createStreetLamps } from './render/cityMesh';
 import { CountryStreamer } from './render/countryMesh';
@@ -84,7 +89,7 @@ import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Air, allYards, bookedPast, CANAL, canalOutline, Shipping, CrossingKeepers, Countryside, dockVehicles, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
+import { Air, allYards, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockWaiting, DockWork, industryPlaces, ironBridges, keelAt, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -149,6 +154,8 @@ const mineralJunctions = network.minerals.map((m) => ({
   layout: m.layout,
   ...buildJunctionBox(railway, m.layout, m.junction, { describe: (v) => describeTrain(v), branch: m.description, staff: `the ${m.name} branch` }),
 }));
+/** The docks' connection with the main, and the box that works it. */
+const dockJunction = { at: network.docks.junction.box, ...buildDockBox(railway, network.docks.junction, network.docks.name, { describe: (v) => describeTrain(v) }) };
 /** The swing bridge over an estuary, if there is one, and its bridgeman. */
 const great = network.river?.great;
 const swingBridge = great ? new SwingBridge(railway, great.signals, 'Swing Bridge', { describe: (v) => describeTrain(v) }) : null;
@@ -157,6 +164,7 @@ const signalling = [
   ...yards.map((y) => ({ box: y.box, signalman: y.signalman, at: y.layout.box })),
   ...junctions.map((j) => ({ box: j.box, signalman: j.signalman, at: j.layout.box })),
   ...mineralJunctions.map((j) => ({ box: j.box, signalman: j.signalman, at: j.layout.box })),
+  dockJunction,
   ...(swingBridge ? [{ box: swingBridge.box, signalman: swingBridge.signalman, at: great!.signals.box }] : []),
 ];
 /** Every box on the line, for working points by their levers. */
@@ -442,33 +450,22 @@ railway.placeRake({ seg: network.terminus.bay, s: 120, dir: 1 }, [
   [FISH_VAN, 'LMS 40377'],
 ]);
 
-// Wagons on the quays: coal for the ships' bunkers, and others waiting to load.
+// On the siding behind the warehouses: coal for the ships' bunkers, and fish vans for the catch landed on the north quay.
+// (What's on the quays themselves comes and goes by train, worked by the cranes.)
 const dockName = network.docks.name;
-railway.placeRake({ seg: network.docks.quays.north, s: 120, dir: 1 }, [
+railway.placeRake({ seg: network.docks.quays.warehouse, s: 60, dir: 1 }, [
   [OPEN_WAGON_12T, `${dockName} Bunkering 7`],
   [OPEN_WAGON_12T, 'Ashworth Coal Co. 140'],
-  [OPEN_WAGON_12T, 'Ashworth Coal Co. 141'],
-  [OPEN_WAGON_12T, 'LMS 300217'],
+  [OPEN_WAGON_12T, `${dockName} Dock Co. 3`],
 ]).forEach((v, i) => {
   loaded(v);
   if (i === 0) v.handBrakeOn = true;
 });
-railway.placeRake({ seg: network.docks.quays.south, s: 90, dir: 1 }, [
-  [OPEN_WAGON_12T, 'LMS 297731'],
-  [OPEN_WAGON_12T, `${dockName} Dock Co. 3`],
-  [BRAKE_VAN_20T, 'LMS brake van 284377'],
-])[0]!.handBrakeOn = true;
-// Fish vans for the catch landed on the north quay; vans and a container for the ships' cargo on the south.
-railway.placeRake({ seg: network.docks.quays.north, s: 200, dir: 1 }, [
+railway.placeRake({ seg: network.docks.quays.warehouse, s: 130, dir: 1 }, [
   [FISH_VAN, 'LMS 40108'],
   [FISH_VAN, 'LMS 40121'],
   [FISH_VAN, 'LMS 40156'],
-]);
-railway.placeRake({ seg: network.docks.quays.south, s: 160, dir: 1 }, [
-  [COVERED_VAN, 'LMS 508133'],
-  [COVERED_VAN, 'LMS 512740'],
-  [CONFLAT, 'LMS 300488'],
-])[2]!.load = CONFLAT.capacity * 0.5;
+])[0]!.handBrakeOn = true;
 
 // ---- Scene ------------------------------------------------------------------
 
@@ -518,8 +515,6 @@ if (network.river && !great) world.scene.add(freeze(createRiverBridge(network.ri
 const greatBridge = great ? createGreatBridge(network.river!, network.centreline) : null;
 const spanParts = greatBridge ? [greatBridge.span, trackMesh.span].map((group) => ({ group, from: group.rotation.y })) : [];
 if (greatBridge) world.scene.add(freeze(greatBridge.group), greatBridge.span, trackMesh.span);
-const shipViews = great ? new ShipViews(seed, network.river!.waterLevel) : null;
-if (shipViews) world.scene.add(shipViews.group);
 const views = new Map<Vehicle, VehicleView>();
 function addView(v: Vehicle) {
   // A brake coach's van goes at the end away from the rest of its set.
@@ -614,8 +609,8 @@ await stage(0.42, 'Raising the towns…');
 const city = generateTowns(network, seed, [...sampleTrack(track), ...network.reserved]);
 network.terrain.setCanals(city.canals.map((c) => c.path));
 // The canals, down in their cuttings, let into the ground with the river, docks and sea.
-const canalWater = createWater(city.canals.map((c) => ({ water: canalOutline(c), waterLevel: CANAL.level })));
-world.cutGround([...waters.map((w) => w.water), ...city.canals.map(canalOutline)]);
+const canalWater = createWater(canalCuts(city.canals).map((water) => ({ water, waterLevel: CANAL.level })));
+world.cutGround([...waters.map((w) => w.water), ...canalCuts(city.canals)]);
 world.scene.add(freeze(canalWater.group), freeze(createCanalFeatures(city.canals)));
 const groundAt = (x: number, z: number) => network.terrain.heightAt(x, z);
 const countryside = new Countryside(network.terrain, seed ^ 0xf1e1d);
@@ -667,7 +662,7 @@ const closeRail = sampleTrack(track, 3);
 const huts = planPlatelayersHuts(network, city, closeRail);
 const worksGrounds = planAllWorksGround(network, closeRail);
 world.scene.add(freeze(createWorksGround(worksGrounds)));
-const greenery = planVegetation({ city, rail: closeRail, reserved: [...network.reserved, ...huts.flatMap(hutCorners)], yards: yards.map((y) => y.layout.frame), rng: mulberry32(seed ^ 0x9ee7), ground: groundAt });
+const greenery = planVegetation({ city, rail: closeRail, reserved: [...network.reserved, ...huts.flatMap(hutCorners)], yards: yards.map((y) => y.layout.frame), rng: mulberry32(seed ^ 0x9ee7), ground: groundAt, fromWater: (x, z) => network.terrain.fromWater(x, z) });
 for (const g of worksGrounds) {
   for (const p of g.grass) greenery.grass.push(p);
   for (const p of g.bushes) greenery.bushes.push(p);
@@ -733,6 +728,16 @@ world.scene.add(particles.mesh);
 const locoEffects = new LocoEffects(particles, railway, loco);
 const exhaustBeats = new ExhaustBeats();
 const citySmoke = new CitySmoke(particles, city.chimneys, [...city.vents, ...huts.map(hutVent)]);
+// The ships with steam up at the quays: their funnels, and the waste pipe beside, blowing a little.
+for (const s of network.docks.ships) {
+  if (!s.steaming) continue;
+  const f = funnelTop(s.spec);
+  const vent = (along: number, y: number, radius: number, plume: 'funnel' | 'wisp') => citySmoke.add({ ...dockToWorld(network.docks, s.x + (s.west ? -1 : 1) * along, s.z), y: keelAt(s.spec) + y, radius, plume });
+  vent(f.x, f.y, f.radius, 'funnel');
+  vent(f.x + f.radius + 0.25, f.y - 0.3, 0.08, 'wisp');
+}
+const shipViews = great ? new ShipViews(seed, network.river!.waterLevel, citySmoke) : null;
+if (shipViews) world.scene.add(shipViews.group);
 
 // ---- The timetabled trains ----------------------------------------------------
 
@@ -793,6 +798,10 @@ network.minerals.forEach((m, i) => {
   cold.engine!.standCold(0, 0, 0.1, 0.1);
   cold.handBrakeOn = true;
 });
+/** The docks' cranes, and the wagons on the quays for them to work: fewer hands about at night. */
+const dockWork = new DockWork(railway, network.docks, mulberry32((seed ^ 0xd0c5) >>> 0), dockWaiting(network), () => (clock > 6 && clock < 19 ? 1 : clock > 5 && clock < 22 ? 0.6 : 0.3));
+const craneViews = new CraneViews(network.docks, dockWork);
+world.scene.add(craneViews.group);
 // The pilots and the works's wagons were put on after the stock was drawn: draw them too.
 for (const v of railway.vehicles) if (!views.has(v)) addView(v);
 
@@ -814,6 +823,7 @@ const networkMap = new NetworkMap(
   boxes,
   yards.map((y) => ({ name: y.name, frame: y.layout.frame, box: y.box })),
   (text) => note(text),
+  (v) => (selected = v),
 );
 document.body.appendChild(networkMap.element);
 let mapRedraw = 0;
@@ -893,6 +903,11 @@ function ambientPlaces(): AmbientPlace[] {
   return out;
 }
 
+/** And every works and mill, the docks and the harbour, for their machinery. */
+const industries = industryPlaces(network, city);
+/** The last ship heard to sound her horn. */
+let blownFor: number | undefined;
+
 /** How hard it's raining, 0–1: for the rain drawn and heard. */
 let rainfall = 0;
 function setWeather(condition: RailCondition) {
@@ -905,7 +920,19 @@ function setWeather(condition: RailCondition) {
 // ---- Sound ------------------------------------------------------------------
 
 const sound = new Soundscape();
-const railJoints = new RailJoints();
+const railJoints = new RailJoints(ironBridges(network, city));
+const couplingSounds = new CouplingSounds();
+const cabSounds = new CabSounds(loco, sound, tenderVehicle ?? loco);
+/** Which way each set of points lies, to hear the near ones go over. */
+const lying = new Map(track.allPoints.map((p) => [p.id, p.setting]));
+function hearPoints(ear: { x: number; y: number; z: number }) {
+  for (const p of track.allPoints) {
+    if (lying.get(p.id) === p.setting) continue;
+    lying.set(p.id, p.setting);
+    const at = track.endPoseOutward(p.normal);
+    if (Math.hypot(at.x - ear.x, at.z - ear.z) < 200) sound.points({ x: at.x, y: ear.y - 1.5, z: at.z });
+  }
+}
 // Browsers only allow audio after a gesture: start on the first key or click.
 const startSound = () => sound.start();
 window.addEventListener('keydown', startSound, { once: true });
@@ -1015,10 +1042,12 @@ const cycle = (value: number, steps: number[]) => steps[(steps.findIndex((s) => 
 function toggleCoupling(end: VehicleEnd) {
   if (railway.couplingAt(selected, end)) {
     railway.uncouple(selected, end);
+    sound.chain(centreOf(selected), 0.3, 'loose');
     note(`Uncoupled ${selected.label} (${end})`);
   } else {
-    const r = railway.couple(selected, end);
-    note(r.ok ? `Coupled ${r.coupling.a.label} to ${r.coupling.b.label}` : `Can't couple: ${r.reason}`);
+    const r = railway.coupleEitherEnd(selected, end);
+    if (r.ok) sound.chain(centreOf(selected), 0.3, 'loose');
+    note(r.ok ? `Coupled ${r.coupling.a.label} (${r.end}) to ${r.coupling.b.label}` : `Can't couple: ${r.reason}`);
   }
 }
 
@@ -1040,9 +1069,20 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'Tab': {
       e.preventDefault();
-      const i = railway.vehicles.indexOf(selected);
-      const n = railway.vehicles.length;
-      selected = railway.vehicles[(i + (e.shiftKey ? n - 1 : 1)) % n]!;
+      // Round the engines, wherever they are; from anything else, back to your own.
+      const engines = railway.vehicles.filter((v) => v.engine);
+      const n = engines.length;
+      selected = selected.engine ? engines[(engines.indexOf(selected) + (e.shiftKey ? n - 1 : 1)) % n]! : loco;
+      break;
+    }
+    case 'ArrowUp':
+    case 'ArrowDown': {
+      // Along the track, vehicle by vehicle, the way your engine faces or the other.
+      e.preventDefault();
+      const ahead = e.code === 'ArrowUp';
+      const next = railway.nextAlong(selected, loco, ahead);
+      if (next) selected = next;
+      else note(`Nothing more ${ahead ? 'ahead' : 'behind'} on this road`);
       break;
     }
     case 'KeyC':
@@ -1054,6 +1094,11 @@ window.addEventListener('keydown', (e) => {
     case 'KeyH':
       if (!e.repeat && selected.spec.handBrakeForce > 0) {
         selected.handBrakeOn = !selected.handBrakeOn;
+        // (The engine's own is heard with the rest of her cab.)
+        if (selected !== (tenderVehicle ?? loco)) {
+          sound.ratchet(centreOf(selected), 5, 0.5);
+          sound.lever(centreOf(selected), 0.8, 0.5);
+        }
         note(`${selected.label}: hand brake ${selected.handBrakeOn ? 'on' : 'off'}`);
       }
       break;
@@ -1172,17 +1217,14 @@ window.addEventListener('blur', () => held.clear());
 function hear(e: RailwayEvent) {
   switch (e.type) {
     case 'buffer-impact':
-      sound.clank(centreOf(e.a), e.speed, 'buffer');
-      break;
-    case 'coupling-snatch':
-      sound.clank(centreOf(e.a), e.speed, 'snatch');
+      sound.clank(centreOf(e.a), e.speed);
       break;
     case 'coupling-broken':
-      sound.clank(centreOf(e.a), 2, 'snatch');
+      sound.chain(centreOf(e.a), 2, 'tight');
       break;
     case 'engine':
       if (e.event.type === 'fired') sound.shovel(centreOf(e.vehicle));
-      if (e.event.type === 'water-in-cylinders') sound.clank(centreOf(e.vehicle), 1, 'buffer');
+      if (e.event.type === 'water-in-cylinders') sound.clank(centreOf(e.vehicle), 1);
       break;
   }
 }
@@ -1243,8 +1285,8 @@ function drawHud() {
     <div>rear: ${endState(s, 'rear')}</div>
     <div class="keys">
       W/S regulator · A/D reverser · Space steam brake · . (full stop) cylinder cocks<br>
-      0–4 throw hand points · Tab select vehicle<br>
-      C/X couple or uncouple front/rear · H hand brake · L load<br>
+      0–4 throw hand points · ↑/↓ next vehicle ahead or behind · Tab next engine<br>
+      C/X couple (either end) or uncouple front/rear · H hand brake · L load<br>
       [ / ] run time slower or faster · T / Shift+T time of day ±1 hour · K weather<br>
       N take water at a column · Q whistle (at a signal: ask for the road) · M sound ${sound.muted ? 'off' : sound.started ? 'on' : '(press any key)'}<br>
       V outside / driver / fireman · Z lean out · U hide panels · P map of the line · J shading on/off<br>
@@ -1353,7 +1395,7 @@ world.renderer.setAnimationLoop(() => {
   mapRedraw -= dt;
   if (networkMap.shown && mapRedraw <= 0) {
     mapRedraw = 0.25;
-    networkMap.draw(loco, traffic.trains.map((t) => ({ vehicles: t.vehicles, name: t.name })), selected);
+    networkMap.draw(loco, traffic.trains.map((t) => ({ vehicles: t.vehicles, name: t.name })), selected, dutyRun.wagonJob);
   }
   let stepTime = gameClock.time - gameDt;
   for (const h of steps) {
@@ -1366,11 +1408,16 @@ world.renderer.setAnimationLoop(() => {
     updateWatering(h);
     for (const e of railway.drainEvents()) {
       if (e.type === 'buffer-impact') dutyRun.impact(e.a, e.b, e.speed);
-      if ('vehicle' in e ? serviceVehicles.has(e.vehicle) : serviceVehicles.has(e.a)) continue;
+      if ('vehicle' in e ? serviceVehicles.has(e.vehicle) : serviceVehicles.has(e.a)) {
+        // Another train's: only its buffers, if it's close by.
+        if (e.type === 'buffer-impact' && Math.hypot(centreOf(e.a).x - world.camera.position.x, centreOf(e.a).z - world.camera.position.z) < 120) hear(e);
+        continue;
+      }
       hear(e);
       const text = describe(e);
       if (text) note(text);
     }
+    dockWork.update(h);
     swingBridge?.update(h);
     shipping?.update(h, stepTime, observer());
     for (const y of signalling) {
@@ -1412,6 +1459,7 @@ world.renderer.setAnimationLoop(() => {
   for (const v of signalViews) v.update(gameDt);
   crossingKeepers.update(gameDt, railway.vehicles.map((v) => ({ key: v, ...railway.bodyPose(v) })));
   crossingGates.forEach((g, i) => g.swing(crossingKeepers.open[i]!));
+  craneViews.update(world.camera.position);
   if (swingBridge) turnSpan(spanParts, swingBridge.turn);
   if (shipping) shipViews!.update(shipping.ship, shipping.ship && shipping.pose(shipping.ship));
 
@@ -1451,6 +1499,11 @@ world.renderer.setAnimationLoop(() => {
   const engineAt = centreOf(loco);
   for (const { steam, ago } of beats) sound.chuff(engineAt, Math.min(1.5, Math.sqrt(steam / 0.4)), loco.velocity, ago * dt);
   railJoints.update(railway, sound, world.camera.position);
+  couplingSounds.update(gameDt, railway, sound, world.camera.position);
+  hearPoints(world.camera.position);
+  const cabAt = (cab.footplate.front + cab.footplate.back) / 2;
+  const { heading } = railway.bodyPose(loco);
+  cabSounds.update(dt, { x: engineAt.x + cabAt * Math.cos(heading), y: engineAt.y, z: engineAt.z + cabAt * Math.sin(heading) });
   sound.update(engineAt, {
     safety: engine.safetyValvesLifted,
     blower: engine.fireman.blower,
@@ -1470,6 +1523,19 @@ world.renderer.setAnimationLoop(() => {
   // Busy by day; a few hands about at night.
   const working = clock > 6 && clock < 20 ? 1 : clock > 5 && clock < 22 ? 0.6 : 0.25;
   sound.ambience(dt, places, working * (rainfall > 0.5 ? 0.7 : 1));
+  sound.industry(dt, industries, working, clock);
+  sound.cranes(
+    dockWork.cranes.map((c) => {
+      const p = dockToWorld(network.docks, c.x.at, c.z);
+      return { at: { x: p.x, y: 10, z: p.z }, motor: c.moving ? 1 : 0, lifts: c.lifts, loaded: c.load !== null };
+    }),
+  );
+  // A ship for the bridge blows for it.
+  if (shipping && shipping.ship?.number !== blownFor) {
+    blownFor = shipping.ship?.number;
+    const p = shipping.ship && shipping.pose(shipping.ship);
+    if (p) sound.shipsHorn({ x: p.x, y: 12, z: p.z });
+  }
   water.update(dt);
   becks.update(dt);
   canalWater.update(dt);

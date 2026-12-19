@@ -49,6 +49,14 @@ export type Work =
    */
   | { type: 'exchange'; points: { west: string; road3: string; east: string } }
   /**
+   * At the docks, off an Up main: set back by the disc (`disc`) down to the
+   * empty one of the quays' `roads`, leave the wagons there, and take the
+   * ones off the other (`QuayWork`). Each road's hand points are set from
+   * `fan`, the first of them; `stand` is how far in a train's rear goes,
+   * facing the buffers.
+   */
+  | { type: 'quays'; disc: TrackPosition; fan: PointsId; roads: Array<{ name: string; stand: TrackPosition; points: Array<[PointsId, 'normal' | 'reverse']> }> }
+  /**
    * Into a yard off the main, out of the way of faster trains: whistle at
    * the disc (`disc`) for the road in, set back into the headshunt (over
    * hand points `points`, segment `headshunt`) until the engine is past the

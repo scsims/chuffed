@@ -31,8 +31,13 @@ signal box:
 - Click points or a signal, out in the world or on the map (P), to work it yourself:
   hand points are thrown, box points and signals moved by their levers, so the
   interlocking still decides (it tells you why a lever won't come)
-- Tab / Shift+Tab select a vehicle; the camera follows it
-- C / X couple or uncouple the selected vehicle's front / rear (buffers must be close)
+- Up / Down arrow select the next vehicle ahead or behind on the same track (ahead
+  is the way your engine faces); Tab / Shift+Tab go round the engines, and from a
+  wagon back to yours. Or click a vehicle on the map. The camera follows it.
+  The map rings the wagons for your next job in pink and lights up the road
+  to leave them on in blue-green, with the job along the bottom.
+- C / X couple or uncouple the selected vehicle's front / rear (buffers must be
+  close). With nothing within reach at that end, either key couples the other.
 - H pin down or release a hand brake, L load or empty a wagon
 - G sanders on or off, K weather (dry, drizzle on a greasy rail, heavy rain).
   You hear the rain: a wash all round and drops pattering close by out in
@@ -47,6 +52,10 @@ signal box:
   try again gently or with sand. Brake too hard and the wheels lock.
 - N take water at a column (stop with a tank filler by one)
 - Q whistle, M sound on or off (sound starts on the first key press or click)
+  Everything you work in the cab is heard, by key or by mouse: levers squeak
+  and clank home, the reverser and hand brake click round, the firehole doors
+  clang. Couplings rattle out tight one after another as a train sets off,
+  wheels clatter over the rail joints, and iron bridges boom under them.
 - Drag to orbit, scroll to zoom
 
 On the fireman's side (the footplate panel, top right):
@@ -81,12 +90,16 @@ coaling stage stand off the Up line.
 
 East of the second yard, the docks lie low on the south side of the line.
 A branch leaves the Up line and fans out to both quays of a wet basin.
-Portal cranes on rails along the quays swing their jibs out over cargo
-steamers and a coaster moored alongside. Brick warehouses line the north
-quay and transit sheds the south. Wagons of bunker coal stand on the quay
-roads. The basin opens on to the river, which follows the railway across
-the city, through a channel crossed by a swing bridge. Nobody works the
-dock branch's points yet: you can look but not shunt there.
+Brick warehouses line the north quay and transit sheds the south, and
+cargo steamers and a coaster lie alongside with smoke at their funnels,
+their ports and wheelhouses lit at night. The dock junction's signalman
+lets goods trains set back off the Up main to leave wagons on one quay and
+take the loaded ones from the other. The electric cranes travel, slew and
+luff between wagons, ships, quayside and narrow boats, emptying what came
+and loading it again. The canal has an arm to the docks, under the main
+line and up a lock, its boats lettered for their carrying companies or the
+boatmen who own them. The basin opens on to the river, which follows the
+railway across the city, through a channel crossed by a swing bridge.
 
 You can also climb aboard. The buttons at the bottom of the screen (or V)
 put you on the footplate at the driver's side (left, as on the LMS) or the
@@ -191,7 +204,10 @@ quay.
   and puddles painted in; all of them darken and shine in the rain.
   The river and basin (`waterMesh.ts`) are cut out of the ground: still,
   rippled water that reflects the sky, between stone walls. The docks'
-  cranes, ships and swing bridge are in `dockMesh.ts`.
+  quays and swing bridge are in `dockMesh.ts`, the cranes (worked by
+  `world/dockWork.ts`) in `craneMesh.ts`, the ships in `shipModel.ts` and
+  `shipTextures.ts`, the narrow boats in `boatMesh.ts` and the lock in
+  `lockMesh.ts`.
   The rolling stock gets its relief from procedural normal maps
   (`surfaceDetail.ts`): riveted, lapped plating and boiler bands on the
   engines, planking and strapping on wagons and vans, sunk windows and
@@ -320,6 +336,11 @@ quay.
   lamps and signal lamps all glow.
 - `src/audio/` – procedural Web Audio sound: chuffs, clanks, rail joints,
   safety valves, blower, injectors, whistle. No recordings.
+  Each works, mill and quay near by is heard too (`world/industryPlaces.ts`
+  says where): its machinery as a loop worked out once at the start
+  (`audio/clips.ts`), and what happens there now and then, from steam
+  hammers and winding engines to gulls and riveters. The hooters go at
+  half past seven, noon, one and half past five.
   Whistles (`audio/Whistle.ts`) are modelled on a bell whistle: a
   fundamental with a slightly detuned second voice so it beats, weak
   harmonics, breath tuned by the bell plus a hiss, a waver in the pitch, a

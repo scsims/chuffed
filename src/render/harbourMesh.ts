@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { HARBOUR, mulberry32, range, type Harbour, type Rng } from '../world';
-import { hull, Kit, M } from './dockMesh';
+import { Kit, M } from './kit';
+import { hull } from './shipModel';
 import { GASLIGHT, glowAtNight } from './lighting';
 
 /**

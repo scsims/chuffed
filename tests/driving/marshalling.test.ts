@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { AutoFireman, BRAKE_VAN_20T, buildJunctionBox, buildSmallYard, buildYardBox, Departure, engineAtFront, FOWLER_4F, MADE_UP_IN, MARSHALLING_YARD, OPEN_WAGON_12T, Railway, Reception, RECEPTION_ROADS, Timetable, yardPilots, type RailwayEvent, type SignallingEvent, type Vehicle } from '../../src/sim';
+import { AutoFireman, BRAKE_VAN_20T, buildDockBox, buildJunctionBox, buildSmallYard, buildYardBox, Departure, engineAtFront, FOWLER_4F, MADE_UP_IN, MARSHALLING_YARD, OPEN_WAGON_12T, Railway, Reception, RECEPTION_ROADS, Timetable, yardPilots, type RailwayEvent, type SignallingEvent, type Vehicle } from '../../src/sim';
 import { allYards, generateNetwork, marshallingRoads, workingDay } from '../../src/world';
 
 const DT = 1 / 30;
@@ -104,6 +104,8 @@ it.each([1930, 42])('the computer through goods comes in, and leaves its train f
   const boxes = [
     ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
     ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
+    // (The docks's goods is about while it's on its way.)
+    buildDockBox(railway, n.docks.junction, 'Docks', describe),
   ];
   const pilots = yardPilots(railway, n.yards.slice(1).map((y) => y.layout));
   const pilot = pilots.get(yard.layout.headshunt)!;

@@ -2,6 +2,8 @@ import { chance, intRange, mulberry32, pick, range, weighted, type Rng } from '.
 import { PointField } from './PointField';
 import { bridgeClearance, type Bridge } from './bridges';
 import type { TownKind } from './network';
+import { layDockArm, type CanalArm, type DockArmSite } from './dockArm';
+import { OWNERS } from './moorings';
 
 /**
  * A fictional northern industrial city, laid out from a seed.
@@ -182,7 +184,8 @@ export interface Vent {
   z: number;
   y: number;
   radius: number;
-  plume: 'steam' | 'fume' | 'stove';
+  /** A cooling tower's steam; a furnace's fume; a hut's stove; a ship's funnel; or a wisp of waste steam from a pipe. */
+  plume: 'steam' | 'fume' | 'stove' | 'funnel' | 'wisp';
 }
 
 export interface Gasholder {
@@ -242,6 +245,8 @@ export interface Canal {
   underRail: CanalRailBridge[];
   /** The narrow boats on it: tied up along the towpath, or under way down the middle. */
   boats: NarrowBoat[];
+  /** Where an arm leaves it, on its right: between these points of its path, and where the arm's walls meet its own. */
+  mouth?: { from: number; to: number; arm: CanalArm; west: Vec2; east: Vec2 };
 }
 
 /** A railway's bridge over the canal: at x, z, the rails running along `angle`, `length` along them and `width` across. */
@@ -254,8 +259,8 @@ export interface CanalRailBridge extends Vec2 {
 export interface NarrowBoat extends Vec2 {
   angle: number;
   length: number;
-  /** Its owner's colours, by index into the renderer's paints. */
-  livery: number;
+  /** Whose it is: by index into the boats' owners. */
+  owner: number;
   /** Laden down to her gunwales, or riding high and empty. */
   loaded: boolean;
 }
@@ -277,11 +282,38 @@ export const CANAL = {
 
 /** The canal's cutting, wall to wall: its outline, anticlockwise, for letting it into the ground. */
 export function canalOutline(canal: Canal): Vec2[] {
-  const half = canal.width / 2 + CANAL.towpath;
+  const { left, right } = canalWalls(canal.path, (canal as Partial<CanalArm>).half);
+  const { mouth } = canal;
+  if (!mouth) return [...right, ...left.reverse()];
+  // The arm's walls let in to the right-hand one: out along its west side, round its end and back.
+  const { arm, west, east } = mouth;
+  const u = { x: arm.path[1]!.x - arm.path[0]!.x, z: arm.path[1]!.z - arm.path[0]!.z };
+  const len = Math.hypot(u.x, u.z);
+  const out = (p: Vec2) => ((p.x - arm.path[0]!.x) * u.x + (p.z - arm.path[0]!.z) * u.z) / len;
+  const along = (p: Vec2) => ((p.x - arm.path[0]!.x) * u.z - (p.z - arm.path[0]!.z) * u.x) / len;
+  const from = arm.path.findIndex((p) => out(p) > Math.max(out(west), out(east)) + 1);
+  const sides = canalWalls(arm.path, arm.half);
+  return [
+    ...right.filter((p) => along(p) < along(west) - 0.01),
+    west,
+    ...sides.right.slice(from),
+    ...sides.left.slice(from).reverse(),
+    east,
+    ...right.filter((p) => along(p) > along(east) + 0.01),
+    ...left.reverse(),
+  ];
+}
+
+/** The canals' cuttings to let into the ground: an arm's is part of the canal's it leaves. */
+export function canalCuts(canals: readonly Canal[]): Vec2[][] {
+  return canals.filter((c) => !('lock' in c)).map(canalOutline);
+}
+
+function canalWalls(path: Vec2[], halves?: number[]): { left: Vec2[]; right: Vec2[] } {
   const left: Vec2[] = [];
   const right: Vec2[] = [];
-  const path = canal.path;
   for (let i = 0; i < path.length; i++) {
+    const half = halves?.[i] ?? CANAL_WIDTH / 2 + CANAL.towpath;
     const a = path[Math.max(0, i - 1)]!;
     const b = path[Math.min(path.length - 1, i + 1)]!;
     const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
@@ -292,7 +324,7 @@ export function canalOutline(canal: Canal): Vec2[] {
     right.push({ x: p.x + rx * half, z: p.z + rz * half });
     left.push({ x: p.x - rx * half, z: p.z - rz * half });
   }
-  return [...right, ...left.reverse()];
+  return { left, right };
 }
 
 export interface Bounds {
@@ -342,6 +374,10 @@ export interface CityOptions {
   suburbs?: Vec2[];
   /** What the town is: it sets the mix of its districts and what its works are. Left out, a city. */
   kind?: TownKind;
+  /** The docks, if they're by the town: the canal has an arm to them. */
+  docks?: DockArmSite;
+  /** Points out on the sea (every 12 m), where it comes into the town: the canal ends short of it. */
+  sea?: Vec2[];
   /** Points along the running lines (every few metres) the canal may pass under, on a bridge: the branches. */
   through?: Vec2[];
 }
@@ -349,6 +385,8 @@ export interface CityOptions {
 /** Nothing built closer than this to a track centre line, m. */
 export const RAIL_CLEARANCE = 16;
 const CANAL_WIDTH = 14;
+/** The canal's cutting ends at least this far short of the sea, m. */
+const SEA_CLEARANCE = 40;
 /** Nothing built closer than this to the canal's centre line, m: water, towpaths, wharf edge. */
 export const CANAL_CLEARANCE = CANAL_WIDTH / 2 + 6;
 
@@ -399,6 +437,8 @@ export interface TownPlan {
   bounds: Bounds;
   districts: District[];
   canal: Canal;
+  /** The canal's arm to the docks, if it has one. */
+  arm: CanalArm | null;
   bridges: Bridge[];
   /** What a block is given over to, by its frame's id, where it isn't its district's usual. */
   special: Map<string, Special>;
@@ -432,11 +472,13 @@ export function planTown(options: CityOptions): TownPlan {
   for (const p of options.open ?? []) open.add(p.x, p.z);
 
   const line = options.line && options.line.length > 1 ? options.line : null;
-  const canal = clearOfRail(layCanal(rng, bounds, line), options.rail, options.through ?? []);
+  const laid = clearOfRail(layCanal(rng, bounds, line), options.rail, options.through ?? [], options.sea ?? []);
+  const withArm = options.docks ? layDockArm(laid, options.docks, options.rail, laid.width / 2 + CANAL.towpath) : null;
+  const { canal, arm } = withArm ?? { canal: laid, arm: null };
   const canalField = new PointField(20);
-  for (let i = 0; i < canal.path.length - 1; i++) {
-    const a = canal.path[i]!;
-    const b = canal.path[i + 1]!;
+  for (const { path } of arm ? [laid, arm] : [laid]) for (let i = 0; i < path.length - 1; i++) {
+    const a = path[i]!;
+    const b = path[i + 1]!;
     const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 4);
     for (let k = 0; k < n; k++) canalField.add(a.x + ((b.x - a.x) * k) / n, a.z + ((b.z - a.z) * k) / n);
   }
@@ -445,16 +487,28 @@ export function planTown(options: CityOptions): TownPlan {
   // railway; the streets are kept off their approaches.
   const bridges: Bridge[] = [];
   const bridgeField = new PointField(20);
-  for (let i = 8; i < canal.path.length - 8; i += 16) {
-    const a = canal.path[i - 1]!;
-    const b = canal.path[i + 1]!;
-    const p = canal.path[i]!;
+  const crossings: Array<{ path: Vec2[]; i: number }> = [];
+  for (let i = 8; i < laid.path.length - 8; i += 16) if (!arm || Math.hypot(laid.path[i]!.x - arm.path[0]!.x, laid.path[i]!.z - arm.path[0]!.z) > 45) crossings.push({ path: laid.path, i });
+  // And one over the arm, between the canal and the line, if there's the room.
+  if (arm) {
+    const i = arm.path.findIndex((p, k) => k > 0 && Math.hypot(p.x - arm.path[0]!.x, p.z - arm.path[0]!.z) > 48);
+    crossings.push({ path: arm.path, i });
+  }
+  for (const { path, i } of crossings) {
+    const a = path[i - 1]!;
+    const b = path[i + 1]!;
+    const p = path[i]!;
     if (!inBounds(p, bounds) || rail.near(p.x, p.z, 45)) continue;
     const bridge: Bridge = { kind: 'humpback', x: p.x, z: p.z, angle: Math.atan2(b.z - a.z, b.x - a.x) + Math.PI / 2, length: CANAL_WIDTH + 26, width: 7, waterLevel: CANAL.level, span: CANAL_WIDTH + 2 * CANAL.towpath };
     bridges.push(bridge);
     for (const q of bridgeClearance(bridge, 6, 6)) bridgeField.add(q.x, q.z);
   }
-  canal.boats = mooredBoats(mulberry32((options.seed ^ 0xb0a7) >>> 0), canal, [...bridges, ...canal.underRail]);
+  canal.boats = mooredBoats(mulberry32((options.seed ^ 0xb0a7) >>> 0), laid, [...bridges, ...canal.underRail, ...(arm ? [arm.path[0]!] : [])]);
+  if (arm) {
+    // The docks' traffic, waiting its turn below the lock.
+    const wide = { ...arm, path: arm.path.slice(0, arm.wide.to + 1) };
+    arm.boats = mooredBoats(mulberry32((options.seed ^ 0xa4b0) >>> 0), wide, [...bridges, ...arm.underRail, arm.path[0]!], { every: [30, 55], ends: 26, clear: 24 });
+  }
 
   const town = options.kind ?? 'city';
   const districts = placeDistricts(options.seed, rng, bounds, rail, canalField, line, canal, options.station, options.suburbs ?? [], town);
@@ -653,7 +707,7 @@ export function planTown(options: CityOptions): TownPlan {
     ? planPowerLine({ x: power.x, z: power.z, radius: Math.hypot(power.length, power.depth) / 2 - 10 }, centreDistrict, bounds, rail, canalField)
     : null;
 
-  return { seed: options.seed, bounds, districts, canal, bridges, special, frames, rail, canalField, centre: centreDistrict, powerLine, kind: town };
+  return { seed: options.seed, bounds, districts, canal, arm, bridges, special, frames, rail, canalField, centre: centreDistrict, powerLine, kind: town };
 }
 
 /**
@@ -667,7 +721,7 @@ export function generateCityTile(plan: TownPlan, tx: number, tz: number): CityTi
   const z0 = tz * CITY_TILE;
   const tile: CityTile = { blocks: [], buildings: [], chimneys: [], gasholders: [], tanks: [], allotments: [], parks: [], structures: [], vents: [] };
   // The fill functions add to a city; this one holds just the tile.
-  const city = { ...tile, seed: plan.seed, bounds: plan.bounds, areas: [plan.bounds], districts: plan.districts, canals: [plan.canal], bridges: plan.bridges, powerLines: [] } as City;
+  const city = { ...tile, seed: plan.seed, bounds: plan.bounds, areas: [plan.bounds], districts: plan.districts, canals: townCanals(plan), bridges: plan.bridges, powerLines: [] } as City;
   const { districts, rail, canalField } = plan;
   for (const f of plan.frames) {
     if (f.x < x0 || f.x >= x0 + CITY_TILE || f.z < z0 || f.z >= z0 + CITY_TILE) continue;
@@ -774,6 +828,9 @@ export function cityTiles(b: Bounds): Array<[number, number]> {
   return out;
 }
 
+/** A town's canal, and its arm to the docks. */
+const townCanals = (plan: TownPlan): Canal[] => (plan.canal.path.length > 1 ? [plan.canal, ...(plan.arm ? [plan.arm] : [])] : []);
+
 /** The whole town: its plan, and every tile of it. */
 export function generateCity(options: CityOptions): City {
   const plan = planTown(options);
@@ -789,7 +846,7 @@ export function generateCity(options: CityOptions): City {
     tanks: [],
     allotments: [],
     parks: [],
-    canals: plan.canal.path.length > 1 ? [plan.canal] : [],
+    canals: townCanals(plan),
     bridges: plan.bridges,
     structures: [],
     powerLines: [],
@@ -821,15 +878,17 @@ function layCanal(rng: Rng, b: Bounds, line: Vec2[] | null): Canal {
 /**
  * The canal keeps beside the main line. A branch going off across its
  * course crosses it on a bridge, the canal down in its cutting beneath; but
- * where it would run into a yard or a station, it ends short, as at a
- * wharf. The longest stretch clear of those is kept.
+ * where it would run into a yard or a station, or out into the sea, it ends
+ * short, as at a wharf. The longest stretch clear of those is kept.
  */
-function clearOfRail(canal: Canal, rail: Vec2[], through: Vec2[]): Canal {
+function clearOfRail(canal: Canal, rail: Vec2[], through: Vec2[], sea: Vec2[]): Canal {
   const lines = new PointField(20);
   for (const p of through) lines.add(p.x, p.z);
   const others = new PointField(20);
   for (const p of rail) if (lines.distance(p.x, p.z, 4) > 3) others.add(p.x, p.z);
-  const blocked = (p: Vec2) => others.near(p.x, p.z, RAIL_CLEARANCE + canal.width);
+  const water = new PointField(20);
+  for (const p of sea) water.add(p.x, p.z);
+  const blocked = (p: Vec2) => others.near(p.x, p.z, RAIL_CLEARANCE + canal.width) || water.near(p.x, p.z, SEA_CLEARANCE);
   const runs: Vec2[][] = [[]];
   for (const p of canal.path) {
     if (blocked(p)) {
@@ -951,7 +1010,7 @@ function railBridge(path: Vec2[], i: number, width: number, through: Vec2[]): Ca
 }
 
 /** The boats: a pair or a few tied up along the towpath here and there, now and then one under way, clear of the bridges. */
-function mooredBoats(rng: Rng, canal: Canal, bridges: Vec2[]): NarrowBoat[] {
+function mooredBoats(rng: Rng, canal: Canal, bridges: Vec2[], { every, ends, clear }: { every: readonly [number, number]; ends: number; clear: number } = { every: [150, 420], ends: 60, clear: 50 }): NarrowBoat[] {
   const out: NarrowBoat[] = [];
   const path = canal.path;
   const LENGTH = 21;
@@ -978,19 +1037,19 @@ function mooredBoats(rng: Rng, canal: Canal, bridges: Vec2[]): NarrowBoat[] {
       }),
     );
   };
-  for (let d = range(rng, 60, 200); d < total - 60; d += range(rng, 150, 420)) {
+  for (let d = range(rng, ends, ends + every[0] - 10); d < total - ends; d += range(rng, ...every)) {
     const underWay = rng() < 0.2;
     const side = rng() < 0.5 ? -1 : 1;
     const count = underWay ? 1 : 1 + Math.floor(rng() * 3);
     // Tied up nose to tail, the third abreast of the first; under way, in the middle, either way.
     for (let k = 0; k < count; k++) {
       const c = at(d + (underWay || k === 2 ? 0 : k * (LENGTH + 1.5)));
-      if (bridges.some((q) => Math.hypot(q.x - c.x, q.z - c.z) < 50)) continue;
+      if (bridges.some((q) => Math.hypot(q.x - c.x, q.z - c.z) < clear)) continue;
       const off = underWay ? side * 1.6 : side * (canal.width / 2 - 1.3 - (k === 2 ? BEAM + 0.15 : 0));
       const x = c.x - Math.sin(c.angle) * off;
       const z = c.z + Math.cos(c.angle) * off;
       if (!fits(x, z, c.angle)) continue;
-      out.push({ x, z, angle: c.angle + (rng() < 0.5 ? 0 : Math.PI), length: LENGTH, livery: Math.floor(rng() * 4), loaded: rng() < 0.55 });
+      out.push({ x, z, angle: c.angle + (rng() < 0.5 ? 0 : Math.PI), length: LENGTH, owner: Math.floor(rng() * OWNERS), loaded: rng() < 0.55 });
     }
   }
   return out;

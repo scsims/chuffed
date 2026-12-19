@@ -9,6 +9,7 @@ import { Reception } from '../driving/Reception';
 import { Departure } from '../driving/Departure';
 import { PutOff } from '../driving/PutOff';
 import { Exchange, type MineralSidings } from '../driving/Exchange';
+import { QuayWork } from '../driving/QuayWork';
 import { RunRound } from '../driving/RunRound';
 import type { YardPilot } from '../driving/YardPilot';
 import type { WorksPilot } from '../driving/WorksPilot';
@@ -39,7 +40,7 @@ export interface RunningTrain {
   /** In the van at the back, if it's a goods. */
   guard?: Guard;
   /** A mineral trip swapping its wagons at a works: the driver waits meanwhile. */
-  exchange?: Exchange | RunRound;
+  exchange?: Exchange | RunRound | QuayWork;
   /** In to a marshalling yard at the end of its run: its train left on a reception road, its engine off to the engine siding. */
   reception?: Reception;
   /** Made up in a marshalling yard by its pilot, its engine getting on to it: only the engine's on the railway till then. */
@@ -81,6 +82,8 @@ const PILOT_OUT_AHEAD = 10 * 60;
 const SIDINGS_EVERY = 20;
 /** A train made up in a marshalling yard not standing at the exit signal this long before its time is put there straight, s. */
 const MADE_UP_BY = 5 * 60;
+/** Off the quays this long before its time on the main, to draw up to the dock's exit signal and whistle there, s. */
+const UP_FROM_QUAYS = 3 * 60;
 /** Its engine stands this far in from the engine siding's points, or short of what's at its buffers, m. */
 const SIDING_IN = 5;
 
@@ -234,6 +237,9 @@ export class Timetable {
         // At a works's exchange sidings, the swap.
         const exchange = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'exchange') : undefined;
         if (exchange?.type === 'exchange') r.exchange = new Exchange(this.railway, r.vehicles, exchange);
+        // At the docks, down to the quays to swap its wagons.
+        const quays = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'quays') : undefined;
+        if (quays?.type === 'quays') r.exchange = new QuayWork(this.railway, r.vehicles, quays, this.options.boxes);
         // At a terminus, round to the other end of its coaches to take them back.
         const round = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'run-round') : undefined;
         if (round?.type === 'run-round') r.exchange = new RunRound(this.railway, r.vehicles, round);
@@ -327,17 +333,17 @@ export class Timetable {
     const old = r.driver;
     const i = old.options.stops.indexOf(old.nextStop!);
     const entry = r.record.find((e) => e.call.at === old.nextStop!.at)!;
-    if (entry.call.depart !== undefined && now < entry.call.depart) return;
+    if (entry.call.depart !== undefined && now < entry.call.depart - (x instanceof QuayWork ? UP_FROM_QUAYS : 0)) return;
     if (x instanceof RunRound && !x.setOut()) return;
     const train = x.train;
     r.vehicles.splice(0, r.vehicles.length, ...train);
     if (x instanceof RunRound && x.work.route !== undefined) r.train = { ...r.train, route: x.work.route };
-    if (x instanceof Exchange) {
+    if (x instanceof Exchange || (x instanceof QuayWork && train.at(-1)!.spec.kind === 'brake-van')) {
       const van = train.at(-1)!;
       van.handBrakeOn = false;
       r.guard = new Guard(this.railway, van);
     }
-    r.driver = new Driver(this.railway, r.vehicles, { ...old.options, stops: old.options.stops.slice(i + 1), backwards: !old.backwards });
+    r.driver = new Driver(this.railway, r.vehicles, { ...old.options, stops: old.options.stops.slice(i + 1), backwards: x instanceof QuayWork ? old.backwards : !old.backwards });
     r.exchange = undefined;
     entry.departed = now;
     this.events.push({ type: 'departed', train: r, call: entry.call, time: now, late: entry.call.depart === undefined ? 0 : now - entry.call.depart });

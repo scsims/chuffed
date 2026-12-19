@@ -6,6 +6,7 @@ import { TRACK_SPACING } from './network';
 import { mulberry32, type Rng } from './random';
 import { crossingFrom, crossingToWorld } from './levelCrossings';
 import { hutCorners, type PlatelayersHut } from './platelayers';
+import { PointField } from './PointField';
 
 /**
  * The railway's boundary. By law the line had to be fenced off from the
@@ -77,6 +78,8 @@ const ESTATE = 70;
 const BOX_REACH = 6.5;
 /** Below this formation height the line is on the ground; above, a viaduct's walls fence it, m. */
 const ON_GROUND = 0.3;
+/** From a canal's middle to the top of its cutting, and a little more, m. */
+const CANAL_REACH = 12;
 /** Each style holds for at least this far along before the neighbourhood may change it, m. */
 const RUN_MIN = 60;
 /** Even in one neighbourhood the boundary changes with whose land is next door: every so far, m. */
@@ -163,8 +166,14 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
     const s = Math.sin(b.angle);
     for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) claim({ x: b.x + (u * b.length * c) / 2 - (v * b.depth * s) / 2, z: b.z + (u * b.length * s) / 2 + (v * b.depth * c) / 2 });
   }
+  // The canals' cuttings.
+  const cutting = new PointField(20);
+  for (const { path } of city.canals) path.forEach((a, i) => {
+    const b = path[i + 1] ?? a;
+    for (let k = 0; k < 6; k++) cutting.add(a.x + ((b.x - a.x) * k) / 6, a.z + ((b.z - a.z) * k) / 6);
+  });
   // The signal boxes, with the stairs up their backs.
-  for (const box of [...network.yards, ...network.junctions, ...network.minerals].map((x) => x.layout.box)) {
+  for (const box of [...[...network.yards, ...network.junctions, ...network.minerals].map((x) => x.layout.box), network.docks.junction.box]) {
     for (let i = 0; i < 12; i++) claim({ x: box.x + Math.cos((i * Math.PI) / 6) * BOX_REACH, z: box.z + Math.sin((i * Math.PI) / 6) * BOX_REACH });
   }
   // The platelayers' huts.
@@ -297,7 +306,8 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
       }
       const p = { x: line.x + Math.sin(line.heading) * offset * side, z: line.z - Math.cos(line.heading) * offset * side };
       // Down to a river's bank, and on again beyond it: not across the water.
-      if (terrain.fromWater(p.x, p.z) < 3) {
+      // (Nor over the canal where it goes under the line: the bridge's girders are the parapet there.)
+      if (terrain.fromWater(p.x, p.z) < 3 || cutting.near(p.x, p.z, CANAL_REACH)) {
         end();
         passing = null;
         continue;

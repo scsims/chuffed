@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Countryside, dayTimetable, generateNetwork, generateTowns, inPolygon, sampleTrack, signedDistance, type Vec2 } from '../../src/world';
+import { canalOutline, Countryside, dayTimetable, generateCity, generateNetwork, generateTowns, inPolygon, mulberry32, planVegetation, sampleTrack, signedDistance, townOptions, type Vec2 } from '../../src/world';
 
 describe('the fishing harbour', () => {
   const seeds = Array.from({ length: 14 }, (_, i) => i + 1);
@@ -54,6 +54,23 @@ describe('the fishing harbour', () => {
     const city = generateTowns(n, seed, [...sampleTrack(n.track), ...n.reserved]);
     for (const b of city.buildings) expect(signedDistance(b, n.harbour!.water)).toBeGreaterThan(0);
   }, 120_000);
+
+  // (Where one outline let into the ground crosses another, neither's cut out: the drifters lay on the grass.)
+  it('has no canal run into the sea, and nothing growing on it', () => {
+    for (const seed of [1924, ...seeds.filter((s) => networks.get(s)!.harbour)]) {
+      const n = networks.get(seed) ?? generateNetwork(seed);
+      const sea = n.harbour!.water;
+      const rail = [...sampleTrack(n.track), ...n.reserved];
+      const town = generateCity(townOptions(n, seed, rail).at(-1)!);
+      for (const c of town.canals) {
+        expect(c.path.length, `${seed}`).toBeGreaterThan(1);
+        for (const p of canalOutline(c)) expect(signedDistance(p, sea), `${seed}`).toBeGreaterThan(10);
+      }
+      const plants = planVegetation({ city: town, rail, reserved: n.reserved, yards: [], rng: mulberry32(seed), fromWater: (x, z) => n.terrain.fromWater(x, z) });
+      expect(plants.trees.length).toBeGreaterThan(100);
+      for (const list of [plants.trees, plants.bushes, plants.grass]) expect(list.filter((p) => inPolygon(p, sea)), `${seed}`).toEqual([]);
+    }
+  }, 300_000);
 
   it('sends its fish inland every evening, the empties back in the morning, behind the same engine', () => {
     for (const seed of seeds) {

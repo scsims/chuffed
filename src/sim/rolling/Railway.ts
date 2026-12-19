@@ -213,6 +213,16 @@ export class Railway {
   }
 
   /**
+   * The next vehicle along the track from one, coupled to it or not, the
+   * points as they lie: `ahead` the way `way`'s front faces, or behind. Null
+   * if there's none within `lookAhead` metres.
+   */
+  nextAlong(v: Vehicle, way: Vehicle, ahead: boolean, lookAhead = 1500): Vehicle | null {
+    const same = Math.cos(this.bodyPose(v).heading - this.bodyPose(way).heading) >= 0;
+    return this.neighbourAt(v, same === ahead ? 'front' : 'rear', lookAhead)?.b ?? null;
+  }
+
+  /**
    * Couple a vehicle to whatever stands beyond the given end, as a shunter
    * with a pole would: only if the buffers are close enough to reach.
    */
@@ -225,6 +235,30 @@ export class Railway {
       return { ok: false, reason: `Too far apart (${link.gap.toFixed(2)} m)` };
     }
     return { ok: true, coupling: this.addCoupling(v, end, link.b, link.bEnd) };
+  }
+
+  /**
+   * Couple a vehicle at the end asked for or, if there's nothing within
+   * reach there, at the other: whichever has something up against it.
+   * If neither has, the reason is for the end that's nearest to it.
+   */
+  coupleEitherEnd(v: Vehicle, end: VehicleEnd): { ok: true; coupling: Coupling; end: VehicleEnd } | { ok: false; reason: string } {
+    const other: VehicleEnd = end === 'front' ? 'rear' : 'front';
+    const first = this.couple(v, end);
+    if (first.ok) return { ...first, end };
+    const coupled = this.couplingAt(v, other) !== undefined;
+    if (!coupled) {
+      const second = this.couple(v, other);
+      if (second.ok) return { ...second, end: other };
+    }
+    const gaps = ([end, other] as const).flatMap((e) => {
+      const link = this.couplingAt(v, e) ? undefined : this.neighbourAt(v, e);
+      return link?.b ? [{ e, gap: link.gap }] : [];
+    });
+    const nearest = gaps.sort((a, b) => a.gap - b.gap)[0];
+    const also = coupled ? `; its ${other} is coupled already` : '';
+    if (!nearest) return { ok: false, reason: `nothing at the ${end} of ${v.label} to couple to${also}` };
+    return { ok: false, reason: `${nearest.gap.toFixed(1)} m too far from the next vehicle at the ${nearest.e} of ${v.label}${also}` };
   }
 
   uncouple(v: Vehicle, end: VehicleEnd): boolean {

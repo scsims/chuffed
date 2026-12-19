@@ -62,6 +62,7 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
     const main = mainStation(network, k);
     const inside = (p: Vec2) => p.x > bounds.minX - 60 && p.x < bounds.maxX + 60 && p.z > bounds.minZ - 60 && p.z < bounds.maxZ + 60;
     return {
+      docks: { origin: network.docks.origin, basinEast: network.docks.basin.x1 },
       seed: k === 0 ? seed : (seed ^ Math.imul(k, 0x9e3779b1)) >>> 0,
       rail: rail.filter(inside),
       through: through.filter(inside),
@@ -69,6 +70,7 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
       bounds,
       // Nobody builds on the hills, nor out on the sea.
       open: [...open.filter(inside), ...seaWithin(network, bounds)],
+      sea: seaWithin(network, bounds, 100),
       station: main,
       kind: t.kind,
       // The smaller stations well out from the main one, which the better-off settled round.
@@ -89,6 +91,7 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
       line: b.centreline,
       bounds,
       open: [...open.filter(inside), ...seaWithin(network, bounds)],
+      sea: seaWithin(network, bounds, 100),
       station: { x: office.x, z: office.z, angle: mid.heading - Math.PI / 2 },
       kind: b.town.kind,
     };
@@ -96,11 +99,12 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
   return [...onMain, ...atEnds];
 }
 
-/** The sea within a town's bounds, every 12 m, if it reaches them. */
-function seaWithin(network: Network, b: { minX: number; maxX: number; minZ: number; maxZ: number }): Vec2[] {
+/** The sea within a town's bounds (and `beyond` them, m), every 12 m, if it reaches them. */
+function seaWithin(network: Network, town: { minX: number; maxX: number; minZ: number; maxZ: number }, beyond = 0): Vec2[] {
   if (!network.harbour) return [];
   const out: Vec2[] = [];
   const step = 12;
+  const b = { minX: town.minX - beyond, maxX: town.maxX + beyond, minZ: town.minZ - beyond, maxZ: town.maxZ + beyond };
   for (let x = Math.floor(b.minX / step) * step; x <= b.maxX; x += step) {
     for (let z = Math.floor(b.minZ / step) * step; z <= b.maxZ; z += step) if (network.terrain.fromWater(x, z) < 6) out.push({ x, z });
   }

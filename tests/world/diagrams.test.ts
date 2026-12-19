@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { RECEPTION_ROADS } from '../../src/sim';
-import { depotOf, generateNetwork, marshallingRoads, workingDay } from '../../src/world';
+import { depotOf, generateNetwork, marshallingRoads, THROUGH_LENGTH, workingDay } from '../../src/world';
 
 describe('the generated day', () => {
   it.each([1930, 42, 7])('is the same each time from the same seed, in one of the patterns (seed %i)', (seed) => {
@@ -29,10 +29,14 @@ describe('the generated day', () => {
     const depot = depotOf(n).place;
     const sorting = n.places.find((p) => marshalling.has(p.name))!;
     const roads = marshallingRoads(n);
+    const docks = n.places.find((p) => p.kind === 'docks')!.id;
+    // The docks's goods, out of the marshalling yard, by way of the quays.
+    expect(goods.some((g) => g.id.startsWith('UQ'))).toBe(true);
     for (const g of goods) {
       const through = g.id.startsWith('UT');
       // Made up in the marshalling yard: away east, calling at the yards beyond it; or back towards the city, into the depot.
-      const made = g.id.startsWith('DM') || g.id.startsWith('UM');
+      const toDocks = g.id.startsWith('UQ');
+      const made = g.id.startsWith('DM') || g.id.startsWith('UM') || toDocks;
       const beyond = n.places.filter((p) => goodsYards.includes(p.id) && p.chainage > sorting.chainage).map((p) => p.id);
       const short = n.places.filter((p) => goodsYards.includes(p.id) && p.chainage < sorting.chainage).map((p) => p.id);
       // Into a yard on the way out of the way: not the depot it's made up in, or goes into at the end.
@@ -53,9 +57,11 @@ describe('the generated day', () => {
       expect(g.calls.some((c) => c.place === sorting.id && refuge(c))).toBe(false);
       const calls = g.calls.filter((c) => c.arrive !== undefined && yards.includes(c.place) && c.place !== depot.id && c.place !== sorting.id && !refuge(c));
       if (through) {
-        // Wagons for every goods yard, mixed, each labelled with its road in the marshalling yard; the van for the vans' road.
+        // Short enough to set back over the crossover at the marshalling yard without passing the Down starter.
+        expect(g.formation.reduce((a, c) => a + c.spec.lengthOverBuffers, 0)).toBeLessThanOrEqual(THROUGH_LENGTH);
+        // Wagons for every goods yard and the docks, mixed, each labelled with its road in the marshalling yard; the van for the vans' road.
         expect(calls).toEqual([]);
-        expect(new Set(g.formation.filter((v) => v.for).map((v) => v.for))).toEqual(new Set(goodsYards));
+        expect(new Set(g.formation.filter((v) => v.for).map((v) => v.for))).toEqual(new Set([...goodsYards, docks]));
         for (const v of g.formation.filter((v) => v.for)) expect(v.sortTo).toBe(roads.place.get(v.for!) ?? roads.other);
         expect(g.formation[0]).toMatchObject({ spec: { kind: 'brake-van' }, sortTo: roads.vans });
       } else if (made) {
@@ -63,7 +69,7 @@ describe('the generated day', () => {
         // engine in turn, after a van and what's for further afield; the Up's for those back towards the city, and a van last.
         const w = g.calls[0]!.work[0]!;
         const makeUp = w.type === 'refuge' ? w.makeUp! : undefined;
-        const mine = g.id[0] === 'D' ? beyond : short;
+        const mine = toDocks ? [docks] : g.id[0] === 'D' ? beyond : short;
         expect(makeUp!.roads.filter((r) => r.place).map((r) => r.place).sort()).toEqual([...mine].sort());
         for (const r of makeUp!.roads) expect(r.road + 1).toBe(r.place ? roads.place.get(r.place) : roads.other);
         expect(makeUp!.vans + 1).toBe(roads.vans);
@@ -76,6 +82,7 @@ describe('the generated day', () => {
         } else {
           expect(calls).toEqual([]);
           expect(makeUp).toMatchObject({ van: 'last', stow: RECEPTION_ROADS - 1 });
+          expect(g.calls.some((c) => c.place === docks && c.arrive !== undefined)).toBe(toDocks);
         }
         expect(new Set(g.formation.filter((v) => v.for).map((v) => v.for))).toEqual(new Set(mine));
       } else if (g.id[0] === 'U') {

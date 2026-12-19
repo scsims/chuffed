@@ -140,6 +140,43 @@ describe('buffers and couplings', () => {
     expect(b).toBeDefined();
   });
 
+  it('steps along the track from vehicle to vehicle, ahead and behind as the engine faces', () => {
+    const { railway } = line();
+    const at = (s: number, dir: 1 | -1) => railway.addVehicle(OPEN_WAGON_12T, { seg: 0, s, dir });
+    // Facing down the line, whichever way the wagons do, and coupled or not.
+    const me = at(400, -1);
+    const near = at(440, 1);
+    const far = at(600, -1);
+    const ahead = at(350, 1);
+    expect(railway.nextAlong(me, me, false)).toBe(near);
+    expect(railway.nextAlong(near, me, false)).toBe(far);
+    expect(railway.nextAlong(far, me, false)).toBeNull();
+    expect(railway.nextAlong(far, me, true)).toBe(near);
+    expect(railway.nextAlong(near, me, true)).toBe(me);
+    expect(railway.nextAlong(me, me, true)).toBe(ahead);
+    expect(railway.nextAlong(me, me, true, 20)).toBeNull();
+  });
+
+  it('couples whichever end has something against it, and says which end has nothing', () => {
+    const { railway } = line();
+    const at = (s: number) => railway.addVehicle(OPEN_WAGON_12T, { seg: 0, s, dir: 1 });
+    const length = OPEN_WAGON_12T.lengthOverBuffers;
+    const a = at(100);
+    const b = at(100 + length + 0.1);
+    // B's rear is against A; nothing's ahead of it.
+    expect(railway.coupleEitherEnd(b, 'front')).toMatchObject({ ok: true, end: 'rear', coupling: { b: a } });
+    expect(railway.coupleEitherEnd(b, 'front')).toMatchObject({ ok: false, reason: expect.stringMatching(/nothing at the front .* rear is coupled already/) });
+    // With something in reach at both, the end asked for.
+    const c = at(300);
+    const d = at(300 + length + 0.1);
+    at(300 + 2 * (length + 0.1));
+    expect(railway.coupleEitherEnd(d, 'rear')).toMatchObject({ ok: true, end: 'rear', coupling: { b: c } });
+    // Too far off at either: how far, at the nearer.
+    const e = at(500);
+    at(500 + length + 6);
+    expect(railway.coupleEitherEnd(e, 'rear')).toMatchObject({ ok: false, reason: expect.stringMatching(/^6\.0 m too far .* at the front/) });
+  });
+
   it('takes up the slack wagon by wagon when an engine starts a loose-coupled train', () => {
     const { railway } = line();
     const rake = railway.placeRake({ seg: 0, s: 10, dir: 1 }, [

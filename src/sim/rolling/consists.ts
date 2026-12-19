@@ -227,9 +227,30 @@ const TO_WORKS: Record<WorksTraffic, WagonKind[]> = {
   ],
 };
 
+/**
+ * Down to the docks, to go away by sea: cloth and machinery in vans and
+ * crates, steel on bolsters, containers, and coal for the ships' bunkers.
+ */
+const TO_DOCKS: WagonKind[] = [
+  { spec: OPEN_WAGON_12T, often: 0.28, load: 0.95, cargo: 'coal', owner: true },
+  { spec: COVERED_VAN, often: 0.27, load: 0.7 },
+  { spec: OPEN_WAGON_12T, often: 0.22, load: 0.7, cargo: 'merchandise' },
+  { spec: BOGIE_BOLSTER, often: 0.12, load: 0.8, cargo: 'steel' },
+  { spec: CONFLAT, often: 0.11, load: 0.6 },
+];
+
+/** What a wagon emptied on the quays goes away with, off the ships, and how full: timber and bales in the opens; a coal owner's wagon goes home empty. */
+export function importFor(spec: VehicleSpec, label: string, k: number): { cargo: Cargo; load: number } {
+  if (spec === OPEN_WAGON_12T && !label.startsWith('LMS')) return { cargo: 'coal', load: 0 };
+  if (spec === OPEN_WAGON_12T) return k % 2 ? { cargo: 'timber', load: 0.75 } : { cargo: 'merchandise', load: 0.7 };
+  if (spec === BOGIE_BOLSTER) return { cargo: 'timber', load: 0.6 };
+  if (spec.kind === 'brake-van') return { cargo: 'merchandise', load: 0 };
+  return { cargo: 'merchandise', load: 0.65 };
+}
+
 /** What a yard takes, by its kind: a town's yard takes a bit of everything. */
-export type YardTraffic = 'town' | 'coal' | 'country';
-const OUTWARD_TO: Record<YardTraffic, WagonKind[]> = { town: OUTWARD, coal: TO_COAL_YARD, country: TO_COUNTRY_YARD };
+export type YardTraffic = 'town' | 'coal' | 'country' | 'docks';
+const OUTWARD_TO: Record<YardTraffic, WagonKind[]> = { town: OUTWARD, coal: TO_COAL_YARD, country: TO_COUNTRY_YARD, docks: TO_DOCKS };
 const INWARD: WagonKind[] = [
   { spec: COVERED_VAN, often: 0.25, load: 0.6 },
   { spec: OPEN_WAGON_12T, often: 0.2, load: 0, cargo: 'coal', owner: true },
