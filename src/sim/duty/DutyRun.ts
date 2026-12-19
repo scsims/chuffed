@@ -98,7 +98,7 @@ export class DutyRun {
     const news: string[] = [];
     if (this.finishedAt !== null) return news;
     this.duty.tasks.forEach((t, i) => {
-      if (!this.done[i] && this.check(t)) {
+      if (!this.done[i] && (!t.last || this.done.every((d, k) => d || k === i)) && this.check(t)) {
         this.done[i] = true;
         news.push(`Done: ${t.text}`);
       }
@@ -174,9 +174,11 @@ export class DutyRun {
         const ours = new Set(this.train);
         return k.labels.every((label) => {
           const v = this.railway.vehicles.find((x) => x.label === label);
-          return v !== undefined && k.segments.includes(v.position.seg) && (!k.detached || !ours.has(v));
+          return v !== undefined && k.segments.includes(v.position.seg) && (!k.detached || !ours.has(v)) && (!k.empty || (v.load === 0 && v.tilt === 0));
         });
       }
+      case 'engine':
+        return k.segments.includes(this.engine.position.seg) && Math.abs(this.engine.velocity) < 0.1;
       case 'coupled': {
         const ours = this.train;
         return k.labels.every((label) => ours.some((v) => v.label === label));

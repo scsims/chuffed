@@ -33,6 +33,7 @@ import {
   workPoints,
   workSignal,
   JINTY,
+  standingAtHome,
   LMS_BRAKE_THIRD,
   LMS_THIRD,
   LONG_TON,
@@ -44,6 +45,8 @@ import {
   RAIL_CONDITIONS,
   MineralSidings,
   InternalPilot,
+  internalPoints,
+  InternalShift,
   WorksPilot,
   worksEngine,
   Timetable,
@@ -81,7 +84,7 @@ import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Air, allYards, bookedPast, CANAL, canalOutline, Shipping, CrossingKeepers, Countryside, dockVehicles, generateTowns, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
+import { Air, allYards, bookedPast, CANAL, canalOutline, Shipping, CrossingKeepers, Countryside, dockVehicles, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -166,12 +169,22 @@ let duty = offered.find((d) => d.id === choice.id) ?? offered[0]!;
 // ---- Stock ------------------------------------------------------------------
 
 const road = (yard: Yard, n: number) => yard.layout.roadSegments[n - 1]!;
-/** The player's engine: the yard pilot on the headshunt, or at the head of the train of the turn. */
+/** The works's own railway the turn's on, if it's on one. */
+const worksLine = (() => {
+  const mineral = network.minerals.find((m) => m.name === duty.works?.name);
+  return mineral ? { mineral, spec: internalRailwaySpecs(mineral)[duty.works!.line]! } : null;
+})();
+/** The player's engine: the yard pilot on the headshunt, a works's engine on her own road, or at the head of the train of the turn. */
 const loco = (() => {
   const t = duty.train;
   // The marshalling yard's pilot, at the buffer end of its neck facing the fan.
   const sorting = duty.sorting && yards.find((y) => `${y.name} Sidings` === duty.sorting!.yard);
   if (sorting) return railway.addVehicle(JINTY, { seg: sorting.layout.headshunt, s: 2 + JINTY.lengthOverBuffers / 2, dir: 1 }, duty.engine);
+  // A large works's own engine, on the engine road of its line.
+  if (worksLine) {
+    const { spec } = internalEngine(network, worksLine.mineral, duty.works!.line);
+    return railway.addVehicle(spec, standingAtHome(track, worksLine.spec.roads.find((r) => r.name === worksLine.spec.engineRoad)!.stand, spec), duty.engine);
+  }
   if (!t) return railway.addVehicle(JINTY, { seg: home.layout.headshunt, s: 40, dir: 1 }, 'LMS 7456');
   // Made up in the depot's headshunt: its hand points set for the way out, under the train.
   const made = t.calls[0]?.work.find((w) => w.type === 'refuge' && w.start);
@@ -743,16 +756,17 @@ const tipplers = network.minerals.flatMap((m, i) => {
   world.scene.add(cage.group);
   return [{ cage, pilot: worksEngines[i]! }];
 });
-/** A large works's own railways, each with an engine and wagons of its own. */
+/** A large works's own railways, each with an engine and wagons of its own; or the player's engine. */
 const internalPilots = network.minerals.flatMap((m, i) => {
   const pilots = internalRailwaySpecs(m).map((own, k) => {
-    const { spec, label } = worksEngine(m.kind, m.name, 4 + 3 * k + ((network.seed + i) % 3));
+    if (worksLine?.mineral === m && duty.works!.line === k) return new InternalShift(railway, own, OPEN_WAGON_12T, loco);
+    const { spec, label } = internalEngine(network, m, k);
     return new InternalPilot(railway, own, OPEN_WAGON_12T, spec, label);
   });
   if (pilots.length) worksEngines[i]!.ignore = (v) => pilots.some((p) => p.owns(v));
   return pilots;
 });
-for (const w of [...worksEngines, ...internalPilots]) standing.push(w.engine);
+for (const w of [...worksEngines, ...internalPilots]) if (w.engine !== loco) standing.push(w.engine);
 // The pilots and the works's wagons were put on after the stock was drawn: draw them too.
 for (const v of railway.vehicles) if (!views.has(v)) addView(v);
 
@@ -908,9 +922,10 @@ function nearestYard(): Yard {
 /**
  * The hand points on the number keys: the nearest yard's ladder (and 4, a town yard's works siding's), or at a
  * works the exchange sidings' (1 the near end's, 2 Road 3's, 3 the far end's, 0 the works line's), or at a
- * branch's terminus its crossovers (1 the throat's, 2 the release).
+ * branch's terminus its crossovers (1 the throat's, 2 the release). On a works's own railway, its points from 1.
  */
 function handPoints(): string[] {
+  if (worksLine) return ['', ...internalPoints(worksLine.spec)];
   const crossovers = crossoverHands.find((x) => x.inReach)?.crossovers;
   if (crossovers) return ['', crossovers.throat.arrival, crossovers.release.arrival];
   const p = railway.bodyPose(loco);
@@ -1278,6 +1293,13 @@ try {
   await world.renderer.compileAsync(world.scene, world.camera);
 } catch (e) {
   console.warn('Shaders not compiled ahead', e);
+}
+// Among a works's buildings, she's seen first from over the track ahead of her, which is clear.
+if (worksLine) {
+  const { x, z, heading } = railway.bodyPose(loco);
+  const [ahead, up, side] = [24, 9, 3];
+  world.controls.target.set(x, 0, z);
+  world.camera.position.set(x + Math.cos(heading) * ahead - Math.sin(heading) * side, up, z + Math.sin(heading) * ahead + Math.cos(heading) * side);
 }
 // The clock stands still until the player gives the right away.
 let started = false;

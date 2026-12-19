@@ -33,6 +33,7 @@ export * from './driving/RunRound';
 export * from './driving/LineShunter';
 export * from './driving/WorksPilot';
 export * from './driving/InternalPilot';
+export * from './driving/InternalShift';
 export * from './driving/YardPilot';
 export * from './driving/shunting';
 export * from './driving/lookahead';

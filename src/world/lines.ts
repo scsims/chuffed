@@ -138,6 +138,9 @@ export interface TurnOnMap {
 
 export function turnOnMap(network: Network, lines: RailwayLine[], duty: Duty): TurnOnMap {
   const t = duty.train;
+  // A works engine's is only its works.
+  const works = network.minerals.find((m) => m.name === duty.works?.name)?.works;
+  if (works) return { spans: [], start: { x: works.x, z: works.z }, stops: [] };
   if (!t) {
     const yard = network.yards.find((y) => `${y.name} Sidings` === duty.sorting?.yard) ?? network.yards[0]!;
     const { x, z } = yard.layout.frame;

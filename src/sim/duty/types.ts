@@ -9,8 +9,10 @@ import type { GameTime, TimetabledTrain } from '../timetable/types';
  */
 
 export type TaskCheck =
-  /** These vehicles all stand on these segments; `detached`: and not coupled to the engine. */
-  | { type: 'stand'; labels: string[]; segments: SegmentId[]; detached: boolean }
+  /** These vehicles all stand on these segments; `detached`: and not coupled to the engine; `empty`: with nothing in them. */
+  | { type: 'stand'; labels: string[]; segments: SegmentId[]; detached: boolean; empty?: boolean }
+  /** The engine stands on one of these segments. */
+  | { type: 'engine'; segments: SegmentId[] }
   /** These vehicles all coupled on behind the engine. */
   | { type: 'coupled'; labels: string[] }
   /** The engine's run round: coupled next to `next`, the vehicle that was at the far end, with all of these on. */
@@ -31,6 +33,8 @@ export interface DutyTask {
   preparation?: boolean;
   /** Work at a call (the place's id): the train isn't away from there until it's done. */
   call?: string;
+  /** Only counts once every other job's done. */
+  last?: boolean;
 }
 
 export interface Duty {
@@ -63,4 +67,6 @@ export interface Duty {
    * (by segment) to be sorted.
    */
   sorting?: { yard: string; train: string; road: SegmentId };
+  /** A turn on the engine of a large works's own railway: the works, and which of its lines (from 0). */
+  works?: { name: string; line: number };
 }

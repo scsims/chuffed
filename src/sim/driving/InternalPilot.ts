@@ -62,7 +62,7 @@ const REST = 4 * 60;
 /** A trip with a rake, there and back, not done in this long, s, is finished at a stroke. */
 export const INTERNAL_LIMIT = 45 * 60;
 
-interface Rake {
+export interface Rake {
   spec: InternalRake;
   vehicles: Vehicle[];
   /** Being filled or emptied: how much each wagon's to have, as a fraction of what it holds. */
@@ -71,35 +71,18 @@ interface Rake {
   tipping: number;
 }
 
-export class InternalPilot extends LineShunter {
-  phase: 'home' | 'working' = 'home';
-  /** Trips finished at a stroke. */
-  snaps = 0;
-  /** Trips done, by rake. */
-  readonly trips: number[];
+/** The rakes of a works's own railway, and its men who fill and empty them where they stand. */
+export class InternalRakes {
   readonly rakes: Rake[];
-  private readonly roads: Map<string, InternalRoad>;
-  private at: InternalRoad;
-  private next = 0;
-  private time = 0;
 
   constructor(
-    railway: Railway,
+    readonly railway: Railway,
     readonly spec: InternalRailwaySpec,
     wagon: VehicleSpec,
-    engineSpec: VehicleSpec,
-    label: string,
   ) {
-    const roads = new Map(spec.roads.map((r) => [r.name, r]));
-    const home = roads.get(spec.engineRoad)!;
-    super(railway, { from: spec.roads[0]!.group, to: spec.roads.at(-1)!.stand, home: home.stand, engine: engineSpec, label });
-    this.roads = roads;
-    this.at = home;
-    this.setFor(home);
-    this.trips = spec.rakes.map(() => 0);
     // Each rake on its own road, full.
     this.rakes = spec.rakes.map((r) => {
-      const stand = roads.get(r.home)!.stand;
+      const stand = spec.roads.find((x) => x.name === r.home)!.stand;
       const its = r.wagon ?? wagon;
       const length = r.labels.length * (its.lengthOverBuffers + its.couplingSlack / 2);
       const vehicles = railway.placeRake(railway.track.move(stand, -length).position, r.labels.map((l) => [its, l]));
@@ -112,31 +95,8 @@ export class InternalPilot extends LineShunter {
     });
   }
 
-  /** The points as they lie after he's gone in to a road: so that he can come out again. */
-  private setFor(road: InternalRoad): void {
-    for (const [id, s] of road.points) this.railway.track.setPoints(id, s);
-  }
-
-  /** Everything of the works's own here: the engine and its wagons. */
-  owns(v: Vehicle): boolean {
-    return v === this.engine || this.rakes.some((r) => r.vehicles.includes(v));
-  }
-
-  update(dt: number): void {
-    for (const r of this.rakes) this.handle(r, dt);
-    this.time += dt;
-    if (this.phase === 'home') {
-      this.hands.stand();
-      const rake = this.rakes[this.next]!;
-      if (this.time > (this.spec.rest ?? REST) && !rake.working) this.begin(rake);
-      return;
-    }
-    if (this.time > INTERNAL_LIMIT) return this.snap();
-    this.work(dt);
-  }
-
   /** The wagons filled or emptied one after another from the far end, as they come under the chutes. */
-  private handle(r: Rake, dt: number): void {
+  handle(r: Rake, dt: number): void {
     if (!r.working) return;
     if (r.working === 'emptying' && r.spec.tips) return this.pour(r, dt);
     const filling = r.working === 'filling';
@@ -169,6 +129,61 @@ export class InternalPilot extends LineShunter {
       w.tilt = 0;
       r.tipping = 0;
     }
+  }
+}
+
+export class InternalPilot extends LineShunter {
+  phase: 'home' | 'working' = 'home';
+  /** Trips finished at a stroke. */
+  snaps = 0;
+  /** Trips done, by rake. */
+  readonly trips: number[];
+  readonly rakes: Rake[];
+  private readonly stock: InternalRakes;
+  private readonly roads: Map<string, InternalRoad>;
+  private at: InternalRoad;
+  private next = 0;
+  private time = 0;
+
+  constructor(
+    railway: Railway,
+    readonly spec: InternalRailwaySpec,
+    wagon: VehicleSpec,
+    engineSpec: VehicleSpec,
+    label: string,
+  ) {
+    const roads = new Map(spec.roads.map((r) => [r.name, r]));
+    const home = roads.get(spec.engineRoad)!;
+    super(railway, { from: spec.roads[0]!.group, to: spec.roads.at(-1)!.stand, home: home.stand, engine: engineSpec, label });
+    this.roads = roads;
+    this.at = home;
+    this.setFor(home);
+    this.trips = spec.rakes.map(() => 0);
+    this.stock = new InternalRakes(railway, spec, wagon);
+    this.rakes = this.stock.rakes;
+  }
+
+  /** The points as they lie after he's gone in to a road: so that he can come out again. */
+  private setFor(road: InternalRoad): void {
+    for (const [id, s] of road.points) this.railway.track.setPoints(id, s);
+  }
+
+  /** Everything of the works's own here: the engine and its wagons. */
+  owns(v: Vehicle): boolean {
+    return v === this.engine || this.rakes.some((r) => r.vehicles.includes(v));
+  }
+
+  update(dt: number): void {
+    for (const r of this.rakes) this.stock.handle(r, dt);
+    this.time += dt;
+    if (this.phase === 'home') {
+      this.hands.stand();
+      const rake = this.rakes[this.next]!;
+      if (this.time > (this.spec.rest ?? REST) && !rake.working) this.begin(rake);
+      return;
+    }
+    if (this.time > INTERNAL_LIMIT) return this.snap();
+    this.work(dt);
   }
 
   /** Points and moves to get from where he is to `road`, pushing whatever he has in to `left` from the stand. */

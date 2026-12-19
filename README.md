@@ -26,7 +26,8 @@ signal box:
   the water's blown out and the cylinders are warm, then shut them, or
   you're wasting steam. Left shut on a cold engine the water knocks in the
   cylinders, and she loses a good part of her pull till it's gone.
-- 0–3 throw the nearest yard's hand points P0–P3 (refused while a vehicle stands on them)
+- 0–3 throw the nearest yard's hand points P0–P3 (refused while a vehicle stands on them).
+  On a works's own railway its points are on the keys from 1, as the turn's card says.
 - Click points or a signal, out in the world or on the map (P), to work it yourself:
   hand points are thrown, box points and signals moved by their levers, so the
   interlocking still decides (it tells you why a lever won't come)

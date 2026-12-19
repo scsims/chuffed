@@ -11,7 +11,6 @@ import { PutOff } from '../driving/PutOff';
 import { Exchange, type MineralSidings } from '../driving/Exchange';
 import { RunRound } from '../driving/RunRound';
 import type { YardPilot } from '../driving/YardPilot';
-import type { InternalPilot } from '../driving/InternalPilot';
 import type { WorksPilot } from '../driving/WorksPilot';
 import { Guard } from '../driving/Guard';
 import { stoppingCalls, type Call, type GameTime, type TimetabledTrain, type Work } from './types';
@@ -67,7 +66,7 @@ export interface TimetableOptions {
   /** The works's own engines, each turning its sidings round between trips (instead of its being done at a stroke). */
   works?: WorksPilot[];
   /** The engines on the large works's own railways. */
-  internal?: InternalPilot[];
+  internal?: Array<{ update(dt: number): void }>;
 }
 
 /** Trains appear and vanish only this far from the observer, m: beyond the smog. Further, where the observer can see further. */

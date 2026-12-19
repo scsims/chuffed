@@ -28,6 +28,7 @@ import {
   type TrainKind,
   type TrackPosition,
   type VehicleSpec,
+  worksEngine,
   type Work,
   type InternalRailwaySpec,
   type InternalRoad,
@@ -1227,6 +1228,11 @@ export function internalRailwaySpec(m: NetworkMineral): InternalRailwaySpec {
     ],
     engineRoad: 'Engine road',
   };
+}
+
+/** The engine on the `line`th (from 0) of a large works's own railways. */
+export function internalEngine(network: Network, m: NetworkMineral, line: number): { spec: VehicleSpec; label: string } {
+  return worksEngine(m.kind, m.name, 4 + 3 * line + ((network.seed + network.minerals.indexOf(m)) % 3));
 }
 
 /**

@@ -1,7 +1,7 @@
 import { AutoFireman } from '../steam/AutoFireman';
 import type { Railway } from '../rolling/Railway';
 import type { Vehicle, VehicleEnd, VehicleSpec } from '../rolling/Vehicle';
-import type { PointsId, TrackPosition } from '../track/Track';
+import type { PointsId, Track, TrackPosition } from '../track/Track';
 import { easing, ShuntingHands } from './shunting';
 
 /**
@@ -26,6 +26,11 @@ export const CLEAR_OF_TOES = 6;
 /** Speed for the longer moves, m/s (about 8 mph). */
 export const LONG_MOVES = 3.5;
 
+/** Where an engine stands at home, at a road's end (`home` just short of its buffers, facing them): facing out, her back to them. */
+export function standingAtHome(track: Track, home: TrackPosition, engine: VehicleSpec): TrackPosition {
+  return track.move({ ...home, dir: (-home.dir) as 1 | -1 }, engine.lengthOverBuffers / 2 + 1).position;
+}
+
 export abstract class LineShunter {
   readonly engine: Vehicle;
   protected readonly hands: ShuntingHands;
@@ -45,9 +50,7 @@ export abstract class LineShunter {
     const len = Math.hypot(far.x - toe.x, far.z - toe.z);
     this.origin = { x: toe.x, z: toe.z };
     this.axis = { x: (far.x - toe.x) / len, z: (far.z - toe.z) / len };
-    // At home, facing out (west).
-    const at = track.move({ ...line.home, dir: (-line.home.dir) as 1 | -1 }, line.engine.lengthOverBuffers / 2 + 1).position;
-    this.engine = railway.addVehicle(line.engine, at, line.label);
+    this.engine = railway.addVehicle(line.engine, standingAtHome(track, line.home, line.engine), line.label);
     this.engine.autoFireman = new AutoFireman();
     this.hands = new ShuntingHands(this.engine);
     this.hands.stand();

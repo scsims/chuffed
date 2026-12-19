@@ -1,6 +1,6 @@
-import { pilotLabel, PSI, railwayTime, RECEPTION_ROADS, type Duty, type DutyTask, type GameTime, type TimetabledTrain } from '../sim';
-import { marshallingRoads, mineralSidingsSpec, tripWaiting } from './dayTimetable';
-import type { Network } from './network';
+import { internalPoints, pilotLabel, PSI, railwayTime, RECEPTION_ROADS, trackOf, type Cargo, type Duty, type DutyTask, type GameTime, type InternalRoad, type TimetabledTrain } from '../sim';
+import { internalEngine, internalRailwaySpecs, marshallingRoads, mineralSidingsSpec, tripWaiting } from './dayTimetable';
+import type { Network, NetworkMineral } from './network';
 import { roadOf } from './places';
 
 /**
@@ -12,8 +12,9 @@ import { roadOf } from './places';
  * with the branch's train staff to swap wagons; and two long turns, over the
  * hills to the branch's far town and back with the same coaches, and one the
  * length of the region, from there on across the country to the main line's
- * other end. Then the night turns: the yard pilot
- * again, and the goods that run from the evening to the small hours. Each
+ * other end; and a shift on the engine of each large works's own railway.
+ * Then the night turns: the yard pilot
+ * again, a steelworks's iron and slag, and the goods that run from the evening to the small hours. Each
  * can be taken with the engine ready in steam, or found cold to be
  * prepared first.
  */
@@ -368,7 +369,61 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     .map((t) => ({ ...turn(t, true), night: true }));
   // A fishing harbour's: the empty vans out to it in the morning, and the catch away of an evening.
   const fish = day.filter((t) => /^[DU]F\d/.test(t.id)).map((t) => fishTurn(t));
-  return [pilot, ...trains, ...fish.filter((d) => !d.night), ...marshallingPilot(network, day), ...tripTurns, ...longTurns, nightPilot, ...fish.filter((d) => d.night), ...goods];
+  const works = network.minerals.flatMap((m) => worksTurns(network, m));
+  return [pilot, ...trains, ...fish.filter((d) => !d.night), ...marshallingPilot(network, day), ...tripTurns, ...works.filter((d) => !d.night), ...longTurns, nightPilot, ...works.filter((d) => d.night), ...fish.filter((d) => d.night), ...goods];
+}
+
+/** What a works's own wagons are called, by what's in them; and what's done with it, where they're taken. */
+const RAKE_NAMES: Partial<Record<Cargo, { wagons: string; emptied: string }>> = {
+  coal: { wagons: 'wagons of coal', emptied: "they're emptied for washing" },
+  dirt: { wagons: 'wagons of dirt', emptied: "they're emptied over the tip" },
+  ash: { wagons: 'wagons of ash', emptied: "they're emptied over the tip" },
+  iron: { wagons: 'ladles of molten iron', emptied: "they're charged into the steel furnaces" },
+  slag: { wagons: 'ladles of slag', emptied: "they're tipped one by one down the bank" },
+  ingots: { wagons: 'casting cars', emptied: 'the ingots are drawn for the soaking pits' },
+};
+/** A turn takes this many of a line's rakes, the first of them. */
+const WORKS_ROUND = 2;
+
+/**
+ * A shift on the engine of each of a large works's own railways: its rakes
+ * taken one at a time to be emptied, and put back to be filled. The iron
+ * and slag of a steelworks by night too, when they light up the sky.
+ */
+function worksTurns(network: Network, m: NetworkMineral): Duty[] {
+  return internalRailwaySpecs(m).flatMap((spec, line): Duty[] => {
+    const keys = internalPoints(spec);
+    const road = (name: string) => spec.roads.find((r) => r.name === name)!;
+    const name = (r: InternalRoad) => ({ 'Washery coal': "the washery's coal road", 'Washery dirt': "the washery's dirt road", Tip: 'the tip', 'Ash tip': 'the ash tip', 'Slag tip': 'the slag tip' })[r.name] ?? (/ \d$/.test(r.name) ? r.name : `the ${r.name[0]!.toLowerCase()}${r.name.slice(1)}`);
+    const lie = (r: InternalRoad) => r.points.map(([id, s]) => `${id} ${s === 'normal' ? 'normal' : 'reversed'}, key ${keys.indexOf(id) + 1}`).join('; ');
+    const rakes = spec.rakes.slice(0, WORKS_ROUND);
+    const home = road(spec.engineRoad);
+    const { spec: engine, label } = internalEngine(network, m, line);
+    const iron = rakes.some((r) => r.cargo === 'iron');
+    const [id, what] = m.kind === 'colliery' ? ['pit', 'pit engine'] : m.kind === 'powerStation' ? ['ash', 'ash engine'] : iron ? ['iron', 'iron and slag engine'] : ['ingots', 'ingot engine'];
+    const tasks: DutyTask[] = rakes.flatMap((r): DutyTask[] => {
+      const names = RAKE_NAMES[r.cargo]!;
+      return [
+        { text: `The ${r.labels.length} ${names.wagons} from ${name(road(r.home))} to ${name(road(r.to))}, and wait while ${names.emptied}`, check: { type: 'stand', labels: r.labels, segments: trackOf(network.track, road(r.to)), detached: false, empty: true } },
+        { text: `Put them back empty on ${name(road(r.home))}, to be filled`, check: { type: 'stand', labels: r.labels, segments: trackOf(network.track, road(r.home)), detached: true, empty: true } },
+      ];
+    });
+    tasks.push({ text: `Stand the engine on ${name(home)}`, check: { type: 'engine', segments: trackOf(network.track, home) }, last: true });
+    const duty: Duty = {
+      id: `works-${id}`,
+      title: `${m.name} ${what}`,
+      summary:
+        `${label} (${engine.name}), on ${name(home)}, on the works's own railway: no signals, and no other engine on it. All its roads are dead ends opening the same way, and every set of points is thrown by hand. ` +
+        rakes.map((r, i) => `The ${r.labels.length} ${RAKE_NAMES[r.cargo]!.wagons} ${rakes.findIndex((x) => x.cargo === r.cargo) < i ? 'after them ' : ''}go from ${name(road(r.home))} (${lie(road(r.home))}) to ${name(road(r.to))} (${lie(road(r.to))}).`).join(' ') +
+        ` Each time, set back on to them, couple up and let off the hand brake on the first; draw out till you're just clear of the points, throw them, and push in. Stand there while they're emptied, then put them back where they came from and uncouple, to be filled. Go gently: the buffers are solid. Last, back to ${name(home)} (${lie(home)}), where there's a hose for the tank.`,
+      bookOn: 8 * 3600,
+      engine: label,
+      tasks,
+      destinations: Object.fromEntries(rakes.flatMap((r) => r.labels.map((l) => [l, r.to]))),
+      works: { name: m.name, line },
+    };
+    return iron ? [duty, { ...duty, id: `${duty.id}-night`, title: `${duty.title}, by night`, bookOn: 22 * 3600, night: true }] : [duty];
+  });
 }
 
 /** The marshalling yard's pilot is on duty this long after a through goods is in, s: it's been put on a reception road. */
@@ -423,7 +478,7 @@ export function withPreparation(duty: Duty, engine: { workingPressure: number; g
     { text: 'Build up the fire', check: { type: 'fire', mass: 150 * engine.grateScale }, preparation: true },
     { text: 'Raise steam to within 15 lb of the red line', check: { type: 'steam', pressure: engine.workingPressure - 15 * PSI }, preparation: true },
     { text: 'Get the water to half a glass', check: { type: 'glass', level: 0.5 }, preparation: true },
-    { text: 'Fill the tanks at a water column', check: { type: 'tanks', fraction: 0.95 }, preparation: true },
+    { text: duty.works ? 'Let the hose fill her tank' : 'Fill the tanks at a water column', check: { type: 'tanks', fraction: 0.95 }, preparation: true },
   ];
   return { ...duty, bookOn: duty.bookOn - PREPARATION_TIME, tasks: [...prep, ...duty.tasks], summary: `${duty.summary} Book on at ${railwayTime(duty.bookOn - PREPARATION_TIME)} to prepare her.` };
 }

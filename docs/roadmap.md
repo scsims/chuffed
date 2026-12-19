@@ -1259,6 +1259,21 @@ Some works are big enough to need a railway of their own:
     Wagons at every works are now loaded and emptied one after another.
   - The works's engines slow in time for the weight they have with them;
     a loaded train was pushed into the buffers at 4 mph before.
+- *Done (16f, turns on the works's engines):*
+  - Every large works offers a shift on the engine of its own railway: coal
+    to the washery and dirt to the tip at a colliery, ash at a power
+    station, and at a steelworks iron and slag on one line (by night too)
+    and ingots on the other. The player drives the works's Barclay saddle
+    tank, from her own footplate.
+  - Each takes two rakes there and back (one of ingots), then the engine
+    home. There are no signals; the line's hand points are on the number
+    keys from 1.
+  - The works's men go by where the wagons stand (`InternalShift`): they
+    empty a rake on the road it's for, and fill one that's put back and
+    uncoupled, with the same code as for the computer's engines. A hose and
+    coal stage on the engine's road keep her supplied.
+  - The engines at the exchange sidings stay the computer's. A mineral trip
+    already has the player work those sidings.
 
 ## Where to begin
 
