@@ -15,7 +15,7 @@ const GROUND_HALF = 10000;
 /** How far the walls go below the water, so their foot is never seen. */
 const WALL_FOOT = 2.5;
 /** Size of one tile of ripples on the water, m. */
-const RIPPLE_TILE = 7;
+export const RIPPLE_TILE = 7;
 
 /** The ground: a great square with the water (each outline of it) cut out of it. */
 export function groundWithHole(waters: Vec2[][]): THREE.BufferGeometry {
@@ -33,7 +33,7 @@ export function groundWithHole(waters: Vec2[][]): THREE.BufferGeometry {
 }
 
 /** A tile of wind ripples on still water. */
-function ripples(): THREE.Texture {
+export function ripples(): THREE.Texture {
   const t = normalMap(256, 256, 3, (ctx, w, h) => {
     let seed = 7;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);

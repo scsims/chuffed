@@ -1,5 +1,7 @@
 import type { Bounds, Vec2 } from './city';
+import { Dale, type Upland, type Water } from './dale';
 import { signedDistance } from './harbour';
+import { fbm, noise, smoothstep } from './relief';
 
 /**
  * The lie of the land. The town stands on a valley floor beside its river,
@@ -108,32 +110,6 @@ const SHORE = 160;
 /** How far off the line the country's ground is shaped, m: within the line frame's search. */
 export const COUNTRY_REACH = 1150;
 
-/**
- * Where a branch goes over the hills: up a dale, over the summit at its head
- * and down another. The line climbs with the dale's floor, in a cutting
- * where the ground comes up and on a bank where it falls away; a fell rises
- * on one side, and on the other the ground drops to a beck before it rises.
- */
-export interface Upland {
-  /** Along the line, chainage. */
-  c0: number;
-  c1: number;
-  /** The beck's side of the line: 1 to its left (north), -1 to its right. */
-  beck: 1 | -1;
-  /** How high the fells stand over the line, each side, m. */
-  fells: { left: number; right: number };
-  seed: number;
-}
-
-/** The upland's ground comes up from the valley floor in this distance at either end, m. */
-const UPLAND_FADE = 700;
-/** How far the ground at the line wanders above and below its rails, m. */
-const UPLAND_SWELL = 9;
-
-export function planUpland([c0, c1]: [number, number], rng: () => number): Upland {
-  return { c0, c1, beck: rng() < 0.5 ? 1 : -1, fells: { left: 55 + rng() * 60, right: 55 + rng() * 60 }, seed: Math.floor(rng() * 1e6) };
-}
-
 /** A branch's strip of farmland: along its line from c0 to c1, round the villages on it and outside the towns, across the valley floor and over the hills. */
 export interface Valley {
   line: LineFrame;
@@ -171,31 +147,6 @@ export function planCountry(stretches: Array<[number, number]>, rng: () => numbe
     };
   });
 }
-
-const smoothstep = (a: number, b: number, x: number) => {
-  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
-
-/** Smooth value noise, about −1..1. */
-function noise(x: number, z: number): number {
-  const hash = (i: number, j: number) => {
-    let h = (i * 374761393 + j * 668265263) | 0;
-    h = Math.imul(h ^ (h >>> 13), 1274126177);
-    return ((h ^ (h >>> 16)) & 0xffff) / 0x8000 - 1;
-  };
-  const i = Math.floor(x);
-  const j = Math.floor(z);
-  const fx = x - i;
-  const fz = z - j;
-  const u = fx * fx * (3 - 2 * fx);
-  const v = fz * fz * (3 - 2 * fz);
-  const a = hash(i, j) + (hash(i + 1, j) - hash(i, j)) * u;
-  const b = hash(i, j + 1) + (hash(i + 1, j + 1) - hash(i, j + 1)) * u;
-  return a + (b - a) * v;
-}
-
-const fbm = (x: number, z: number) => noise(x / 180, z / 180) * 0.6 + noise(x / 70, z / 70) * 0.3 + noise(x / 25, z / 25) * 0.1;
 
 /**
  * The main line as a frame of reference: any point on the ground as a
@@ -355,41 +306,34 @@ export class Terrain {
 
   /** The branches' strips of country. */
   readonly valleys: Valley[] = [];
-  /** Each valley's upland's box on the ground. */
-  private readonly uplands: Array<{ v: Valley; minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+  /** The hills each branch goes over, with its box on the ground. */
+  readonly dales: Array<{ dale: Dale; minX: number; maxX: number; minZ: number; maxZ: number }> = [];
   addValley(v: Valley): void {
     this.valleys.push(v);
-    this.uplands.push({ v, ...this.span(v.upland.c0, v.upland.c1, -COUNTRY_REACH, COUNTRY_REACH, v.line) });
+    this.dales.push({ dale: new Dale(v.upland, v.line), ...this.span(v.upland.c0, v.upland.c1, -COUNTRY_REACH, COUNTRY_REACH, v.line) });
   }
 
-  /** The ground where a branch goes over the hills, cut and banked for it; 0 elsewhere. */
+  /** The ground where a branch goes over the hills; 0 elsewhere. */
   private upland(x: number, z: number): number {
     let best = 0;
-    for (const u of this.uplands) {
-      if (x < u.minX || x > u.maxX || z < u.minZ || z > u.maxZ) continue;
-      const { line, upland: k } = u.v;
-      const f = line.locate(x, z);
-      if (!f || f.c <= k.c0 || f.c >= k.c1) continue;
-      const w = smoothstep(k.c0, k.c0 + UPLAND_FADE, f.c) * (1 - smoothstep(k.c1 - UPLAND_FADE, k.c1, f.c));
-      const rails = line.at(f.c).y - 0.3;
-      const d = Math.abs(f.t);
-      const side = f.t >= 0 ? 1 : -1;
-      const wander = (i: number, over: number) => noise(f.c / over + i * 17.3, k.seed * 0.001 + i);
-      // The dale's floor, coming up over the rails and falling away under them.
-      let h = rails + UPLAND_SWELL * wander(0, 230);
-      // Down to the beck, and up the far side; on the other, up the fell from nearer the line.
-      const beck = side === k.beck;
-      if (beck) h -= 11 * smoothstep(18, 70, d) * (1 - smoothstep(90, 170, d));
-      const fell = side > 0 ? k.fells.left : k.fells.right;
-      const foot = (beck ? 125 : 24) + 16 * wander(side > 0 ? 1 : 2, 600);
-      h += fell * (1 + 0.35 * wander(side > 0 ? 3 : 4, 900)) * smoothstep(foot, foot + 280, d) * (1 - smoothstep(COUNTRY_REACH - 400, COUNTRY_REACH, d));
-      h = Math.max(0, w * h * (1 + 0.05 * fbm(x, z))) * (1 - smoothstep(COUNTRY_REACH - 150, COUNTRY_REACH, d));
-      // The railway's bank, where it's above the ground; its cutting, where it's below.
-      h = Math.max(h, rails - Math.max(0, d - EMBANKMENT_HALF_WIDTH) / EMBANKMENT_SLOPE);
-      h = Math.min(h, rails + Math.max(0, d - CUTTING_HALF_WIDTH) / CUTTING_SLOPE);
-      best = Math.max(best, h);
-    }
+    for (const u of this.dales) if (x >= u.minX && x <= u.maxX && z >= u.minZ && z <= u.maxZ) best = Math.max(best, u.dale.heightAt(x, z));
     return best;
+  }
+
+  /** The nearest of the hills' becks and streams, if one's near. */
+  beckNear(x: number, z: number): Water | null {
+    for (const u of this.dales) {
+      if (x < u.minX || x > u.maxX || z < u.minZ || z > u.maxZ) continue;
+      const f = u.dale.line.locate(x, z);
+      const w = f && u.dale.water(f.c, f.t);
+      if (w) return w;
+    }
+    return null;
+  }
+
+  /** Every tunnel, with the line through it: the main's, then the branches'. */
+  get bores(): Array<Tunnel & { line: LineFrame }> {
+    return [...this.tunnels.map((t) => ({ ...t, line: this.line })), ...this.dales.map(({ dale }) => ({ ...dale.tunnel, line: dale.line }))];
   }
 
   /** Lay a stretch of water: the ground falls to it, and nothing's farmed or planted on it. */
@@ -632,8 +576,10 @@ export class Terrain {
 
   /** Whether a point (a camera, an ear) is inside one of the tunnels' bores. */
   underground(x: number, y: number, z: number): boolean {
-    const f = this.line.locate(x, z);
-    return !!f && this.inTunnel(f.c) && Math.abs(f.t) < 8 && y < this.at(f.c).y + 7;
+    return this.bores.some((b) => {
+      const f = b.line.locate(x, z);
+      return !!f && f.c >= b.c0 && f.c <= b.c1 && Math.abs(f.t) < 8 && y < b.line.at(f.c).y + 7;
+    });
   }
 
   /** The line's centre at a chainage. */

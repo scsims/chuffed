@@ -82,7 +82,7 @@ import { bookedPast, CANAL, canalOutline, Shipping, CrossingKeepers, Countryside
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
-import { createTerrain } from './render/terrainMesh';
+import { createBeckGround, createTerrain } from './render/terrainMesh';
 import { litMaterials, tunnelShade } from './render/tunnelShade';
 import { createOcclusion } from './render/postprocess';
 import { freeze } from './render/freeze';
@@ -96,6 +96,8 @@ import { createWaterColumns } from './render/waterColumnMesh';
 import { RAIL_TOP } from './render/trackMesh';
 import { createDocksMesh } from './render/dockMesh';
 import { createWater } from './render/waterMesh';
+import { createBecks } from './render/beckMesh';
+import { createHillWorks } from './render/viaductMesh';
 import { createHarbourMesh } from './render/harbourMesh';
 import { createRiverBridge } from './render/riverBridgeMesh';
 import { createGreatBridge, turnSpan } from './render/greatBridgeMesh';
@@ -597,7 +599,10 @@ const groundAt = (x: number, z: number) => network.terrain.heightAt(x, z);
 const countryside = new Countryside(network.terrain, seed ^ 0xf1e1d);
 const terrainMesh = createTerrain(network.terrain, countryside);
 world.scene.add(freeze(terrainMesh.group));
-world.scene.add(freeze(createBranchGround(network.terrain, network.branches)));
+world.scene.add(freeze(createBranchGround(network.terrain, network.branches)), freeze(createBeckGround(network.terrain, countryside)));
+// The becks in the hills, the viaduct over the side valley, and the boards along the line.
+const becks = createBecks(network.terrain);
+world.scene.add(freeze(becks.group), freeze(createHillWorks(network.terrain, network.branches)));
 // Dark inside the tunnels: the lining and the track through them.
 shadeTunnels([terrainMesh.lining, ...trackMesh.materials]);
 city.buildings.push(...network.buildings);
@@ -1386,6 +1391,7 @@ world.renderer.setAnimationLoop(() => {
   const working = clock > 6 && clock < 20 ? 1 : clock > 5 && clock < 22 ? 0.6 : 0.25;
   sound.ambience(dt, places, working * (rainfall > 0.5 ? 0.7 : 1));
   water.update(dt);
+  becks.update(dt);
   canalWater.update(dt);
 
   const near = cabCamera.inCab || world.camera.position.distanceTo(locoRoot.position) < CAB_DETAIL_RANGE;

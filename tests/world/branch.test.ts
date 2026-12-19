@@ -17,10 +17,12 @@ describe('the branch line', () => {
       for (const p of b.centreline.filter((q) => q.chainage > 400 && q.chainage % 20 === 0)) {
         const f = n.terrain.line.locate(p.x, p.z);
         if (f) expect(n.country.some(([c0, c1]) => f.c > c0 && f.c < c1 && Math.abs(f.t) < COUNTRY_REACH)).toBe(false);
-        // The ground's just under the rails all the way, up hill and down.
+        if (n.river && p.chainage % 200 === 0) expect(signedDistance(p, [...n.river.west, ...[...n.river.east].reverse()])).toBeGreaterThan(250);
+        // The ground's just under the rails all the way, up hill and down, but where there's a viaduct or a tunnel.
+        const { dale } = n.terrain.dales[0]!;
+        if (dale.onViaduct(p.chainage) || dale.inTunnel(p.chainage)) continue;
         expect(n.terrain.heightAt(p.x, p.z)).toBeLessThanOrEqual(Math.max(0.01, p.y - 0.29));
         expect(n.terrain.heightAt(p.x, p.z)).toBeGreaterThanOrEqual(p.y - 0.35);
-        if (n.river && p.chainage % 200 === 0) expect(signedDistance(p, [...n.river.west, ...[...n.river.east].reverse()])).toBeGreaterThan(250);
       }
       // The town's a kind of its own; a port's a small plain one.
       expect(b.town.name).toBe(b.name);
@@ -50,12 +52,15 @@ describe('the branch line', () => {
       let banks = 0;
       let fells = 0;
       let tried = 0;
+      const { viaduct, shoulder } = n.terrain.dales[0]!.dale.plan;
       for (let c = c0 + 1000; c < c1 - 1000; c += 40) {
+        // The works have a test of their own.
+        if (Math.abs(c - viaduct.mid) < 220 || Math.abs(c - shoulder.mid) < shoulder.half + 40) continue;
         for (const side of [-1, 1]) {
           const near = ground(c, side * 18);
           if (near > 1.5) cuttings++;
           if (near < -1.5) banks++;
-          // Never too deep to be cut, nor so high it would want a viaduct.
+          // Elsewhere, never too deep to be cut, nor so high it would want a viaduct.
           expect(near).toBeLessThan(13);
           expect(near).toBeGreaterThan(-16);
         }
@@ -65,6 +70,53 @@ describe('the branch line', () => {
       expect(cuttings).toBeGreaterThan(8);
       expect(banks).toBeGreaterThan(8);
       expect(fells / tried).toBeGreaterThan(0.8);
+    }
+  }, 120_000);
+
+  it('crosses a side valley on a viaduct and tunnels through a shoulder of the fell, either side of the summit', () => {
+    for (const n of networks.values()) {
+      const b = n.branches[0]!;
+      const { dale } = n.terrain.dales[0]!;
+      const { viaduct, summit, beck } = dale.plan;
+      const ground = (c: number, t: number) => {
+        const p = dale.line.at(c);
+        return n.terrain.heightAt(p.x + Math.sin(p.heading) * t, p.z - Math.cos(p.heading) * t);
+      };
+      const over = (c: number) => dale.line.at(c).y - ground(c, 0);
+      expect(dale.line.at(summit).y).toBe(Math.max(...b.centreline.map((p) => p.y)));
+      expect((viaduct.mid - summit) * (dale.tunnel.c0 - summit)).toBeLessThan(0);
+      // A tall viaduct, meeting the hillside at both ends, the stream under its middle arch.
+      expect(viaduct.arches % 2).toBe(1);
+      expect(over(viaduct.mid)).toBeGreaterThan(14);
+      for (const c of [viaduct.c0, viaduct.c1]) expect(over(c)).toBeCloseTo(0.3, 1);
+      for (const r of [-4, 0, 4]) expect(Math.abs(dale.streamAt(r) - viaduct.mid)).toBeLessThan(1);
+      // A tunnel under enough ground, open to the cutting at both ends.
+      const length = dale.tunnel.c1 - dale.tunnel.c0;
+      expect(length).toBeGreaterThan(120);
+      expect(length).toBeLessThan(400);
+      for (let c = dale.tunnel.c0; c <= dale.tunnel.c1; c += 5) expect(over(c)).toBeLessThan(-13);
+      for (const c of [dale.tunnel.c0 - 1, dale.tunnel.c1 + 1]) expect(over(c)).toBeCloseTo(0.3, 1);
+      const mid = dale.line.at((dale.tunnel.c0 + dale.tunnel.c1) / 2);
+      expect(n.terrain.underground(mid.x, mid.y + 3, mid.z)).toBe(true);
+      expect(n.terrain.underground(mid.x, mid.y + 20, mid.z)).toBe(false);
+      const high = dale.line.at(viaduct.mid);
+      expect(n.terrain.underground(high.x, high.y + 3, high.z)).toBe(false);
+      // The becks run downhill in their beds all the way to the fields, and the side stream down to the beck.
+      for (const { from, to } of dale.becks) {
+        const way = Math.sign(to - from);
+        let last = Infinity;
+        for (let c = from + 5 * way; way * (to - c) > 5; c += 5 * way) {
+          const bed = ground(c, beck * dale.beckOff(c));
+          expect(bed).toBeLessThanOrEqual(last + 1e-6);
+          // With banks above the water, but where the side stream comes in.
+          if (Math.abs(c - viaduct.mid) > 30) for (const e of [-5, 5]) expect(ground(c, beck * (dale.beckOff(c) + e))).toBeGreaterThan(bed + 0.5);
+          last = bed;
+        }
+        expect(last).toBeLessThan(2.5);
+      }
+      for (let r = dale.streamHead - 20; r > -dale.beckOff(viaduct.mid) + 10; r -= 5) expect(dale.streamBed(r - 5)).toBeLessThanOrEqual(dale.streamBed(r));
+      // Its gradient posts: the foot of the climb, either end of the summit's level, and the foot of the far side.
+      expect(b.grades.map((g) => [g.before, g.after])).toEqual([[0, 72], [72, 0], [0, -72], [-72, 0]]);
     }
   }, 120_000);
 

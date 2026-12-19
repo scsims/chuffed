@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { PLATFORM_EDGE, PLATFORM_WIDTH, TRACK_SPACING, type NetworkBranch, type Terrain } from '../world';
+import { boreCheck, dalesRows } from './terrainMesh';
 
 /**
  * The ground a branch runs through, between the rails and its fields: a
@@ -48,8 +49,9 @@ class Ground {
   private readonly pos: number[] = [];
   private readonly col: number[] = [];
 
-  quad(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3): void {
+  quad(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, skip?: (...tri: THREE.Vector3[]) => boolean): void {
     for (const [p, q, r] of [[a, b, c], [a, c, d]] as const) {
+      if (skip?.(p, q, r)) continue;
       const up = (q.z - p.z) * (r.x - p.x) - (q.x - p.x) * (r.z - p.z) > 0;
       const [e, g] = [q.clone().sub(p), r.clone().sub(p)];
       const steep = 1 - Math.abs(e.cross(g).normalize().y);
@@ -93,13 +95,17 @@ export function createBranchGround(terrain: Terrain, branches: NetworkBranch[]):
   const dirt = new THREE.MeshStandardMaterial({ color: 0x6e6657, roughness: 1 });
   const add = (m: THREE.Mesh | null) => m && group.add(m);
 
+  const throughBore = boreCheck(terrain);
+
   branches.forEach((b, i) => {
     const { line, towns } = terrain.valleys[i]!;
     const [c0, c1] = b.country;
     /** Where it's the branch's to draw: not in a town, nor by the main line or the water. */
     const ours = (p: THREE.Vector3) =>
       !towns.some((t) => p.x > t.minX && p.x < t.maxX && p.z > t.minZ && p.z < t.maxZ) && Math.abs(terrain.line.locate(p.x, p.z)?.t ?? Infinity) > 26 && terrain.fromWater(p.x, p.z) > 5;
-    const point = (c: number, t: number, h: number) => {
+    const dale = terrain.dales[i]!.dale;
+    const point = (c0: number, t: number, h: number) => {
+      const c = dale.withStream(c0, -t * dale.plan.beck);
       const p = line.at(c);
       const x = p.x + Math.sin(p.heading) * t;
       const z = p.z - Math.cos(p.heading) * t;
@@ -110,15 +116,16 @@ export function createBranchGround(terrain: Terrain, branches: NetworkBranch[]):
       const platform = b.stations.some((s) => c > s.from - STEP && c < s.to + STEP);
       return VERGE.map(({ t, h }, k) => point(c, side * (platform ? t && Math.max(t, PLATFORM_BACK + k * 0.4) : t), h));
     };
-    for (let from = c0; from < c1; from += STEP * LENGTH) {
+    const rows = dalesRows(dale, c0, c1);
+    for (let n = 0; n < rows.length - 1; n += LENGTH) {
       const verge = new Ground();
       for (const side of [1, -1]) {
-        let prev = row(from, side);
-        for (let c = from + STEP; c <= Math.min(c1, from + STEP * LENGTH); c += STEP) {
+        let prev = row(rows[n]!, side);
+        for (const c of rows.slice(n + 1, n + LENGTH + 1)) {
           const next = row(c, side);
           for (let k = 0; k < prev.length - 1; k++) {
             const q = [prev[k]!, prev[k + 1]!, next[k + 1]!, next[k]!] as const;
-            if (q.every(ours)) verge.quad(...q);
+            if (q.every(ours)) verge.quad(...q, throughBore);
           }
           prev = next;
         }

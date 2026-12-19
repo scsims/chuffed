@@ -30,7 +30,9 @@ describe('countryside', () => {
         else hedges++;
       }
       for (const p of [...t.trees, ...t.farms]) {
-        expect(side.farmland(p.x, p.z)).toBe(true);
+        // On the farmland, but for the alders along the becks' own banks.
+        const beck = network.terrain.beckNear(p.x, p.z);
+        if (!(t.trees.includes(p as (typeof t.trees)[number]) && beck && beck.e > 4 && beck.e < 8)) expect(side.farmland(p.x, p.z)).toBe(true);
         // Clear of the branches, their villages and their towns: some fields are theirs, out of the main line's reach.
         const near = branches.map((b) => ({ b, at: b.line.locate(p.x, p.z) }));
         for (const { b, at } of near) {

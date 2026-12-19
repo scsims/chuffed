@@ -1090,9 +1090,18 @@ joined by main lines and branches, with country between.
   - It's in cuttings where the ground comes up, their sides bare earth and
     rock, and on banks where it falls away. The fields turn to rough
     grazing, woods and stone walls as they climb.
-  - Still to come in 15b: a viaduct across a side valley, a tunnel, water
-    in the beck, and a summit board. The fells' tops are lost in the haze
-    till 15c.
+  - The fells' tops are lost in the haze till 15c.
+- *15b, second part:* the works over the hills, one either side of the
+  summit (`Dale`, dale.ts).
+  - On one side a side valley comes down off the fell, and the line crosses
+    it on a stone viaduct of 11 or 13 arches, some 20 m high, with a stream
+    under the middle one.
+  - On the other a shoulder of the fell lies across the line, which tunnels
+    through it for 200 m or so.
+  - A beck runs down each side of the summit, between boulders and alders,
+    to a stone culvert where it's led away under the fields.
+  - There are gradient posts where the gradient changes, and a board at the
+    summit, named for its fell. The map marks viaduct, tunnel and summit.
 - **Tests:** every town can be reached from every other; a long turn can be
   run end to end; the frame rate holds on the longest view.
 

@@ -31,11 +31,11 @@ type FloatNode = THREE.Node<'float'>;
 /** Depth inside the nearest tunnel of the fragment, m: 0 outside every bore. */
 function tunnelDepth(terrain: Terrain): FloatNode {
   let depth: FloatNode = float(0);
-  for (const t of terrain.tunnels) {
+  for (const t of terrain.bores) {
     // The bore's footprint, sampled along the line and across it.
     const spots: Array<{ x: number; z: number; depth: number; y: number }> = [];
     for (let c = t.c0; c <= t.c1; c += CELL / 2) {
-      const p = terrain.at(c);
+      const p = t.line.at(c);
       const left = { x: Math.sin(p.heading), z: -Math.cos(p.heading) };
       for (let s = -BORE_REACH; s <= BORE_REACH; s += CELL / 2) {
         spots.push({ x: p.x + left.x * s, z: p.z + left.z * s, depth: Math.min(c - t.c0, t.c1 - c), y: p.y });
@@ -73,7 +73,7 @@ export type TunnelShade = (materials: Iterable<THREE.Material>) => void;
  * property, the output and fog settings included, when it converts them.
  */
 export function tunnelShade(terrain: Terrain, fog: THREE.Fog): TunnelShade {
-  if (terrain.tunnels.length === 0) return () => {};
+  if (terrain.bores.length === 0) return () => {};
   const depth = tunnelDepth(terrain);
   const light = mix(float(GLOOM), float(1), exp(depth.negate().div(DAYLIGHT_REACH)));
   const through = max(positionView.z.negate().sub(depth), 0);

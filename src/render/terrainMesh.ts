@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { COUNTRY_TILE, CUTTING_HALF_WIDTH, CUTTING_SLOPE, FIELD_LIFT, type Country, type Countryside, type FieldKind, type Terrain } from '../world';
+import { BANK, BED, COUNTRY_TILE, CUTTING_HALF_WIDTH, CUTTING_SLOPE, FIELD_LIFT, type Country, type Countryside, type Dale, type FieldKind, type LineFrame, type Terrain } from '../world';
 
 /**
  * The hills: a height-field mesh over each, coloured by its slope (rough
@@ -22,6 +22,8 @@ const QUARRY_FACE = new THREE.Color(0x9d988c);
 const QUARRY_FLOOR = new THREE.Color(0x6f6b63);
 /** The valley floor's trodden earth (see ground.ts), a little darkened as its blotches darken it: low ground fades into it. */
 const EARTH = new THREE.Color(0x544b3c);
+/** Wet grass and rushes along a beck. */
+const BECKSIDE = new THREE.Color(0x4a5632);
 /** The fields: grazed grass, hay meadow, plough, rough grazing, and the floor of a wood. */
 const FIELDS: Record<FieldKind, THREE.Color[]> = {
   pasture: [new THREE.Color(0x4f6236), new THREE.Color(0x56683a), new THREE.Color(0x4a5c33)],
@@ -34,15 +36,24 @@ const FIELDS: Record<FieldKind, THREE.Color[]> = {
 /** Within this of a tunnel mouth, the hill's triangles are checked against the bore, m. */
 const MOUTH_REACH = 25;
 
+/** The tunnels' mouths, each with the line through it. */
+type Portals = Array<{ x: number; z: number; line: LineFrame }>;
+const portalsOf = (terrain: Terrain): Portals => terrain.bores.flatMap((t) => [t.c0, t.c1].map((c) => ({ ...t.line.at(c), line: t.line })));
+
+/** Whether a triangle of ground passes through a tunnel's bore (see `throughBore`). */
+export function boreCheck(terrain: Terrain): (...tri: THREE.Vector3[]) => boolean {
+  const portals = portalsOf(terrain);
+  return (...tri) => throughBore(portals, tri.map((p) => [p.x, p.y, p.z] as const));
+}
+
 /**
  * Whether a triangle of the hill passes through a tunnel's bore. The height
  * grid is coarse, so at a mouth it slopes straight from the cutting floor up
  * to the hillside, across the opening: those triangles are left out, and the
  * headwall hides the edges.
  */
-function throughBore(terrain: Terrain, portals: Array<{ x: number; z: number }>, pos: Float32Array, tri: readonly [number, number, number]): boolean {
-  const v = tri.map((k) => [pos[k * 3]!, pos[k * 3 + 1]!, pos[k * 3 + 2]!] as const);
-  const near = portals.some((p) => v.some(([x, , z]) => Math.hypot(x - p.x, z - p.z) < MOUTH_REACH));
+function throughBore(portals: Portals, v: ReadonlyArray<readonly [number, number, number]>): boolean {
+  const near = portals.find((p) => v.some(([x, , z]) => Math.hypot(x - p.x, z - p.z) < MOUTH_REACH));
   if (!near) return false;
   // Sample across the triangle, quarter by quarter.
   for (let i = 0; i <= 4; i++) {
@@ -53,9 +64,9 @@ function throughBore(terrain: Terrain, portals: Array<{ x: number; z: number }>,
       const x = v[0]![0] * wa + v[1]![0] * wb + v[2]![0] * wc;
       const y = v[0]![1] * wa + v[1]![1] * wb + v[2]![1] * wc;
       const z = v[0]![2] * wa + v[1]![2] * wb + v[2]![2] * wc;
-      const f = terrain.line.locate(x, z);
+      const f = near.line.locate(x, z);
       if (!f || Math.abs(f.t) >= BORE_HALF - 0.05) continue;
-      const above = y - terrain.at(f.c).y;
+      const above = y - near.line.at(f.c).y;
       const crown = SPRINGING + Math.sqrt(BORE_HALF * BORE_HALF - f.t * f.t);
       if (above > 0 && above < crown - 0.05) return true;
     }
@@ -76,7 +87,8 @@ function groundMesh(
   skip: (k: number) => boolean = () => false,
   fields?: Countryside,
 ): THREE.BufferGeometry {
-  const portals = terrain.tunnels.flatMap((t) => [terrain.at(t.c0), terrain.at(t.c1)]);
+  const portals = portalsOf(terrain);
+  const corner = (k: number) => [pos[k * 3]!, pos[k * 3 + 1]!, pos[k * 3 + 2]!] as const;
   const pos = new Float32Array(nx * nz * 3);
   const heights = new Float32Array(nx * nz);
   const farmed: Array<ReturnType<Countryside['fieldAt']>> = new Array(nx * nz).fill(null);
@@ -106,7 +118,7 @@ function groundMesh(
         [a, c, b],
         [b, c, d],
       ] as const) {
-        if (!throughBore(terrain, portals, pos, tri)) index.push(...tri);
+        if (!throughBore(portals, tri.map(corner))) index.push(...tri);
       }
     }
   }
@@ -136,7 +148,8 @@ function groundMesh(
     c.multiplyScalar(0.9 + ((k * 2654435761) % 997) / 997 * 0.2);
     // Where it leaves the valley floor, the same earth.
     const h = heights[k]!;
-    if (!field) c.lerp(EARTH, 1 - Math.min(1, Math.max(0, (h - 0.3) / 5.7)));
+    if (!field && terrain.beckNear(x, z)) c.lerp(BECKSIDE, 0.6);
+    else if (!field) c.lerp(EARTH, 1 - Math.min(1, Math.max(0, (h - 0.3) / 5.7)));
     if (!field && terrain.quarried(x, z)) {
       if (h < 0) c.lerp(QUARRY_FLOOR, 0.75);
       else if (steep > 0.3) c.lerp(QUARRY_FACE, Math.min(1, (steep - 0.3) * 3)).multiplyScalar(0.85 + patch * 0.3);
@@ -251,7 +264,6 @@ function bore(): Array<[number, number]> {
   return out;
 }
 
-/** Axes of the line's frame at a chainage: north (left), up, along. */
 /** Within this of a branch, its own strip of ground is drawn instead of the tiles', m. */
 const BRANCH_STRIP = 30;
 const FIELD_GROUND = groundMaterial(true);
@@ -270,6 +282,8 @@ export function createFieldTile(fields: Countryside, tx: number, tz: number): TH
   // Nor by the line itself, whose cuttings and banks are too fine for it: `createBranchGround` draws those.
   const already = (k: number) => {
     const p = at(k % n, Math.floor(k / n));
+    // Nor by the becks, likewise: `createBeckGround`.
+    if (terrain.dales.some(({ dale }) => ((f) => f && dale.byWater(f.c, f.t))(dale.line.locate(p.x, p.z)))) return true;
     if (terrain.valleys.some((v) => Math.abs(v.line.locate(p.x, p.z)?.t ?? Infinity) < BRANCH_STRIP)) return true;
     return drawn.some((b) => p.x >= b.minX && p.x <= b.maxX && p.z >= b.minZ && p.z <= b.maxZ);
   };
@@ -281,19 +295,95 @@ export function createFieldTile(fields: Countryside, tx: number, tz: number): TH
   return mesh;
 }
 
-function frameAt(terrain: Terrain, c: number): THREE.Matrix4 {
-  const p = terrain.at(c);
+/** The places along the line where the ground's drawn across it: every few metres, closer by a stream across it, and at a tunnel's mouths, m. */
+export function dalesRows(dale: Dale | undefined, c0: number, c1: number): number[] {
+  const out = new Set<number>();
+  for (let c = c0; c < c1; c += STEP) out.add(c);
+  out.add(c1);
+  const close: number[] = [];
+  if (dale) {
+    const { mid } = dale.plan.viaduct;
+    for (let c = mid - 32; c <= mid + 32; c += 1) close.push(c);
+    // And right up to the tunnel's mouths, the cutting's end behind their headwalls.
+    close.push(dale.tunnel.c0 - 0.3, dale.tunnel.c1 + 0.3);
+  }
+  for (const c of close) if (c > c0 && c < c1) out.add(c);
+  return [...out].sort((a, b) => a - b);
+}
+
+/** The rows across a beck, m from its middle: close set over its bed and banks, then out past where the fields' ground begins. */
+const BECK_ROWS = [0, BED, BANK, 5, 9, 15, 24, 34];
+/** The ground's drawn this far on past a beck's ends, m. */
+const PAST_END = 25;
+const ACROSS_BECK = [...BECK_ROWS.slice(1).reverse().map((e) => -e), ...BECK_ROWS];
+/** Where the branch's own strip leaves off, m from the line. */
+const VERGE_REACH = 42;
+
+/**
+ * The ground along the becks, drawn finely enough to show them in their
+ * beds, with the fields on it: from the branch's own strip out to beyond
+ * the beck, and up the side valley's stream.
+ */
+export function createBeckGround(terrain: Terrain, fields: Countryside): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'beck ground';
+  const material = groundMaterial();
+  const add = (nx: number, nz: number, at: (i: number, j: number) => { x: number; z: number }) => {
+    const m = new THREE.Mesh(groundMesh(terrain, nx, nz, at, undefined, fields), material);
+    m.name = 'terrain:beck';
+    m.receiveShadow = true;
+    group.add(m);
+  };
+  for (const { dale } of terrain.dales) {
+    const { beck } = dale.plan;
+    const place = (c: number, t: number) => {
+      const p = dale.line.at(c);
+      return { x: p.x + Math.sin(p.heading) * t, z: p.z - Math.cos(p.heading) * t };
+    };
+    for (const b of dale.becks) {
+      const rows = dalesRows(dale, Math.min(b.from, b.to) - PAST_END, Math.max(b.from, b.to) + PAST_END);
+      // Both sides of where the bed starts and stops.
+      for (const end of [b.from, b.to]) rows.push(end - 1.2, end, end + 1.2);
+      rows.sort((x, y) => x - y);
+      const LENGTH = 60;
+      for (let n = 0; n < rows.length - 1; n += LENGTH) {
+        const run = rows.slice(n, n + LENGTH + 1);
+        // Five columns from the strip to the beck, then across it. Left to right is always south to north.
+        const columns = (c: number) => {
+          const off = dale.beckOff(c);
+          const out = [0, 0.2, 0.4, 0.6, 0.8].map((k) => VERGE_REACH + k * Math.max(0, off - 34 - VERGE_REACH)).concat(ACROSS_BECK.map((e) => Math.max(VERGE_REACH, off + e)));
+          return beck > 0 ? out : out.map((t) => -t).reverse();
+        };
+        const ts = run.map(columns);
+        add(ts[0]!.length, run.length, (i, j) => place(dale.withStream(run[j]!, -ts[j]![i]! * beck), ts[j]![i]!));
+      }
+    }
+    // The stream, down from the fell to the strip: along it to the strip's edge, across it along the line.
+    const down = Math.ceil((dale.streamHead - VERGE_REACH) / STEP) + 1;
+    add(down, ACROSS_BECK.length, (i, j) => {
+      const r = beck > 0 ? dale.streamHead - i * STEP : VERGE_REACH + i * STEP;
+      const t = -beck * r;
+      return place(dale.streamAt(r) + ACROSS_BECK[j]!, t);
+    });
+  }
+  return group;
+}
+
+/** Axes of the line's frame at a chainage: north (left), up, along. */
+function frameAt(line: LineFrame, c: number): THREE.Matrix4 {
+  const p = line.at(c);
   const left = new THREE.Vector3(Math.sin(p.heading), 0, -Math.cos(p.heading));
   const along = new THREE.Vector3(Math.cos(p.heading), 0, Math.sin(p.heading));
   return new THREE.Matrix4().makeBasis(left, new THREE.Vector3(0, 1, 0), along).setPosition(p.x, p.y, p.z);
 }
 
-function lining(terrain: Terrain, c0: number, c1: number): THREE.BufferGeometry {
-  const profile = bore();
+function lining(line: LineFrame, c0: number, c1: number): THREE.BufferGeometry {
+  // Closed underneath: up in the hills there's no valley floor below it.
+  const profile = [...bore(), bore()[0]!];
   const pos: number[] = [];
   const v = new THREE.Vector3();
   const ring = (c: number) => {
-    const m = frameAt(terrain, c);
+    const m = frameAt(line, c);
     return profile.map(([t, y]) => v.set(t, y, 0).applyMatrix4(m).toArray());
   };
   let prev = ring(c0);
@@ -315,8 +405,8 @@ function lining(terrain: Terrain, c0: number, c1: number): THREE.BufferGeometry 
 }
 
 /** The headwall: the cutting's cross-section, with the bore through it, to the ground's height. */
-function portal(terrain: Terrain, c: number, inward: number): THREE.BufferGeometry {
-  const p = terrain.at(c + inward * 4);
+function portal(terrain: Terrain, line: LineFrame, c: number, inward: number): THREE.BufferGeometry {
+  const p = line.at(c + inward * 4);
   let top = 0;
   for (let t = -30; t <= 30; t += 5) top = Math.max(top, terrain.heightAt(p.x + Math.sin(p.heading) * t, p.z - Math.cos(p.heading) * t) - p.y);
   const height = Math.max(SPRINGING + BORE_HALF + 2, top + 0.8);
@@ -338,7 +428,7 @@ function portal(terrain: Terrain, c: number, inward: number): THREE.BufferGeomet
   const parts = [g, coping, string].map((x) => (x.index ? x.toNonIndexed() : x));
   for (const x of parts) {
     x.deleteAttribute('uv');
-    x.applyMatrix4(frameAt(terrain, c));
+    x.applyMatrix4(frameAt(line, c));
   }
   const merged = new THREE.BufferGeometry();
   const all = parts.flatMap((x) => Array.from(x.getAttribute('position').array as Float32Array));
@@ -360,15 +450,15 @@ export function createTerrain(terrain: Terrain, fields?: Countryside): { group: 
   }
   const soot = new THREE.MeshStandardNodeMaterial({ color: 0x2a2521, roughness: 0.95, side: THREE.DoubleSide });
   const stone = new THREE.MeshStandardMaterial({ color: 0x5f574b, roughness: 0.92 });
-  for (const t of terrain.tunnels) {
-    const l = new THREE.Mesh(lining(terrain, t.c0, t.c1), soot);
+  for (const t of terrain.bores) {
+    const l = new THREE.Mesh(lining(t.line, t.c0, t.c1), soot);
     l.name = 'terrain:tunnel';
     group.add(l);
     for (const [c, inward] of [
       [t.c0, 1],
       [t.c1, -1],
     ] as const) {
-      const m = new THREE.Mesh(portal(terrain, c, inward), stone);
+      const m = new THREE.Mesh(portal(terrain, t.line, c, inward), stone);
       m.name = 'terrain:portal';
       group.add(m);
     }

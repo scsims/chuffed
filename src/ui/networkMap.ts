@@ -349,6 +349,23 @@ export class NetworkMap {
       ctx.lineTo(right, y);
       ctx.stroke();
       ctx.textAlign = 'center';
+      // Over the hills: the viaduct, its arches under the line; the tunnel; and the summit between.
+      for (const { dale } of network.terrain.dales.slice(i, i + 1)) {
+        const { viaduct, summit, name } = dale.plan;
+        ctx.fillStyle = COLOURS.tunnel;
+        ctx.fillRect(along(dale.tunnel.c0), y - 8, along(dale.tunnel.c1) - along(dale.tunnel.c0), 16);
+        ctx.fillStyle = COLOURS.platform;
+        for (let k = 0; k < 4; k++) ctx.fillRect(along(viaduct.c0 + ((viaduct.c1 - viaduct.c0) * k) / 3) - 1, y + 2, 2, 6);
+        ctx.strokeStyle = COLOURS.rail;
+        ctx.beginPath();
+        ctx.moveTo(left, y);
+        ctx.lineTo(right, y);
+        ctx.stroke();
+        ctx.fillStyle = COLOURS.dim;
+        ctx.fillText('tunnel', along((dale.tunnel.c0 + dale.tunnel.c1) / 2), y + 15);
+        ctx.fillText('viaduct', along(viaduct.mid), y + 15);
+        ctx.fillText(`${name} summit`, along(summit), y - 14);
+      }
       for (const s of [...b.stations, b.terminus]) {
         ctx.fillStyle = COLOURS.platform;
         ctx.fillRect(along(s.from), y - 9, Math.max(6, along(s.to) - along(s.from)), 4);

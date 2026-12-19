@@ -38,7 +38,8 @@ import { DOCK, planDocks, type Docks } from './docks';
 import { planHarbour, signedDistance, type Harbour } from './harbour';
 import { deadEnd, place, placeId, roadOf, toBuffers, type Place } from './places';
 import { bridgeClearance, type Bridge } from './bridges';
-import { CUTTING_HALF_WIDTH, LineFrame, planCountry, planHills, planUpland, Terrain, type Cut, type Knoll } from './terrain';
+import { CUTTING_HALF_WIDTH, LineFrame, planCountry, planHills, Terrain, type Cut, type Knoll } from './terrain';
+import { planUpland } from './dale';
 import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
 import { planWorks, type WorksKind, type WorksSite } from './works';
 import { planPrivateWorks, PRIVATE_WORKS_NAME, type PrivateWorks } from './yardKinds';
@@ -177,6 +178,8 @@ export interface NetworkBranch {
   country: [number, number];
   /** The part of it that's over the hills. */
   upland: [number, number];
+  /** Where its gradient changes, and what it is before and after there: the metres it climbs one in, going out (negative: falls), 0 on the level. */
+  grades: Array<{ c: number; before: number; after: number }>;
   villages: Array<Vec2 & { r: number }>;
   /** Where a train leaving the terminus stands: its rear in Platform 2, facing the way it runs. */
   start: TrackPosition;
@@ -1978,6 +1981,13 @@ function profileFunction(profile: Plan['profile']): (c: number) => number {
   };
 }
 
+/** Where a profile's gradient changes. */
+function gradeChanges(profile: Plan['profile']): NetworkBranch['grades'] {
+  const pts = [...profile].sort((a, b) => a.c - b.c).filter((p, i, all) => i === 0 || p.c - all[i - 1]!.c > 0.01);
+  const oneIn = (i: number) => (pts[i + 1]!.h === pts[i]!.h ? 0 : Math.round((pts[i + 1]!.c - pts[i]!.c) / (pts[i + 1]!.h - pts[i]!.h)));
+  return pts.slice(1, -1).flatMap((p, i) => (oneIn(i) === oneIn(i + 1) ? [] : [{ c: p.c, before: oneIn(i), after: oneIn(i + 1) }]));
+}
+
 /** Centre-line pose at a chainage (height not included). */
 function centreAt(pieces: Piece[], c: number): Pose {
   const piece = pieces.find((p) => c <= p.c0 + p.length) ?? pieces[pieces.length - 1]!;
@@ -2349,6 +2359,7 @@ function layBranch(
       town: { name, size: 'small', c0: routeLength - BRANCH_TOWN, c1: routeLength + T.buffers },
       country: [0, routeLength - BRANCH_TOWN],
       upland: plan.country.at(-1)!,
+      grades: gradeChanges(plan.profile),
       villages,
       start: { seg: platform2, s: T.platformTo - p2From, dir: -1 },
     },

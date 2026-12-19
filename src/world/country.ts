@@ -75,6 +75,8 @@ export const FIELD_LIFT = 0.25;
 const RUN = 4;
 /** Wood is planted on this grid, m, each tree wandering within it. */
 const WOOD_STEP = 9;
+/** The fields stop this far from the middle of a beck, m; alders grow along it. */
+const BECKSIDE = 6;
 
 /** A hash of integers to [0, 1). */
 export function hash(...n: number[]): number {
@@ -139,7 +141,7 @@ export class Countryside {
     if (this.terrain.valleys.length && !(f && Math.abs(f.t) < LINESIDE)) {
       const near = this.terrain.valleys.map((v) => ({ v, at: v.line.locate(x, z) }));
       if (near.some(({ at }) => at && Math.abs(at.t) < LINESIDE)) return false;
-      if ((!f || Math.abs(f.t) > TOWN_OUT) && near.some(({ v, at }) => at && Math.abs(at.t) < BRANCH_REACH && at.c > v.c0 && at.c < v.c1 && v.villages.every((g) => Math.hypot(g.x - x, g.z - z) > g.r) && !v.towns.some((t) => x > t.minX - TOWN_EDGE && x < t.maxX + TOWN_EDGE && z > t.minZ - TOWN_EDGE && z < t.maxZ + TOWN_EDGE))) return true;
+      if ((!f || Math.abs(f.t) > TOWN_OUT) && (this.terrain.beckNear(x, z)?.e ?? Infinity) > BECKSIDE && near.some(({ v, at }) => at && Math.abs(at.t) < BRANCH_REACH && at.c > v.c0 && at.c < v.c1 && v.villages.every((g) => Math.hypot(g.x - x, g.z - z) > g.r) && !v.towns.some((t) => x > t.minX - TOWN_EDGE && x < t.maxX + TOWN_EDGE && z > t.minZ - TOWN_EDGE && z < t.maxZ + TOWN_EDGE))) return true;
     }
     if (!f) return false;
     if (Math.abs(f.t) < LINESIDE || Math.abs(f.t) > COUNTRY_REACH - 40) return false;
@@ -189,7 +191,7 @@ export class Countryside {
     else kind = r < 0.08 ? 'wood' : r < 0.52 ? 'pasture' : r < 0.78 ? 'meadow' : 'ploughed';
     // Farms on the lower, gentler ground, a fair way off the line.
     const farm =
-      (kind === 'pasture' || kind === 'meadow') && height < 22 && steep < 0.12 && hash(i, j, this.seed, 4) < 0.07 && this.farmland(cx, cz) && this.offLine(cx, cz) > 90;
+      (kind === 'pasture' || kind === 'meadow') && height < 22 && steep < 0.12 && hash(i, j, this.seed, 4) < 0.07 && this.farmland(cx, cz) && this.offLine(cx, cz) > 90 && !this.terrain.beckNear(cx, cz);
     const f: Field = { i, j, kind, corners, upland, shade: hash(i, j, this.seed, 5), farm };
     this.fields.set(key, f);
     return f;
@@ -290,7 +292,10 @@ export class Countryside {
       for (let gz = Math.floor(z0 / WOOD_STEP); gz < Math.ceil((z0 + COUNTRY_TILE) / WOOD_STEP); gz++) {
         const x = (gx + 0.1 + 0.8 * hash(gx, gz, this.seed, 12)) * WOOD_STEP;
         const z = (gz + 0.1 + 0.8 * hash(gx, gz, this.seed, 13)) * WOOD_STEP;
-        if (!inTile({ x, z }) || !this.farmland(x, z)) continue;
+        if (!inTile({ x, z })) continue;
+        const beck = this.terrain.beckNear(x, z);
+        if (beck && beck.e > 4 && beck.e < 8 && this.offLine(x, z) > 30 && hash(gx, gz, 17, this.seed) < 0.3) trees.push(this.tree(x, z, hash(gx, gz, 16, this.seed) * 0.5));
+        if (!this.farmland(x, z)) continue;
         const f = this.fieldOf(x, z);
         // Thick in the woods; a thorn or two out on the rough grazing.
         if (f.kind === 'wood' ? hash(gx, gz, 14, this.seed) < 0.85 : f.kind === 'rough' && hash(gx, gz, 15, this.seed) < 0.012) trees.push(this.tree(x, z, hash(gx, gz, 16, this.seed)));
