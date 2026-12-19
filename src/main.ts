@@ -81,7 +81,7 @@ import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Air, allYards, bookedPast, CANAL, canalOutline, Shipping, CrossingKeepers, Countryside, dockVehicles, generateTowns, internalRailwaySpec, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
+import { Air, allYards, bookedPast, CANAL, canalOutline, Shipping, CrossingKeepers, Countryside, dockVehicles, generateTowns, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -743,13 +743,14 @@ const tipplers = network.minerals.flatMap((m, i) => {
   world.scene.add(cage.group);
   return [{ cage, pilot: worksEngines[i]! }];
 });
-/** A large works's own railway, with an engine and wagons of its own. */
+/** A large works's own railways, each with an engine and wagons of its own. */
 const internalPilots = network.minerals.flatMap((m, i) => {
-  if (!m.internal) return [];
-  const { spec, label } = worksEngine(m.kind, m.name, 4 + ((network.seed + i) % 3));
-  const pilot = new InternalPilot(railway, internalRailwaySpec(m), OPEN_WAGON_12T, spec, label);
-  worksEngines[i]!.ignore = (v) => pilot.owns(v);
-  return [pilot];
+  const pilots = internalRailwaySpecs(m).map((own, k) => {
+    const { spec, label } = worksEngine(m.kind, m.name, 4 + 3 * k + ((network.seed + i) % 3));
+    return new InternalPilot(railway, own, OPEN_WAGON_12T, spec, label);
+  });
+  if (pilots.length) worksEngines[i]!.ignore = (v) => pilots.some((p) => p.owns(v));
+  return pilots;
 });
 for (const w of [...worksEngines, ...internalPilots]) standing.push(w.engine);
 // The pilots and the works's wagons were put on after the stock was drawn: draw them too.

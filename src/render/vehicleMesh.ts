@@ -106,6 +106,14 @@ function weather(m: THREE.MeshStandardMaterial): void {
 
 const mat = (color: number, roughness = 0.9, metalness = 0) => register(new THREE.MeshStandardMaterial({ color, roughness, metalness }));
 
+/** Molten, or red hot: seen by its own light. */
+function glowing(colour: number, strength: number): THREE.MeshStandardMaterial {
+  const m = mat(0x2a0f06, 1);
+  m.emissive.setHex(colour);
+  m.emissiveIntensity = strength;
+  return m;
+}
+
 const MATERIALS = {
   black: mat(0x161514, 0.7, 0.2),
   ironwork: mat(0x1f1c19, 0.85),
@@ -121,6 +129,11 @@ const MATERIALS = {
   scrap: mat(0x5b3b28, 0.7, 0.4),
   dirt: mat(0x3a3733, 1),
   ash: mat(0x77736c, 1),
+  /** An ingot mould, and a ladle: thick cast iron, scaled and splashed. */
+  castIron: mat(0x35302c, 0.95, 0.1),
+  iron: glowing(0xffa040, 3.2),
+  slag: glowing(0xff5a1c, 2.4),
+  ingot: glowing(0xe8380f, 1.3),
   van: mat(0x55524d, 0.9),
   roof: mat(0x3b3936, 0.9),
   bufferBeam: mat(0x8c2218, 0.7),
@@ -227,6 +240,8 @@ export interface VehicleView {
   /** How fast each axle turns relative to the driving wheels (carrying wheels are smaller). */
   wheelScale: number[];
   load: THREE.Object3D | null;
+  /** A ladle's pot, that tips by itself with what's in it; and what's running out of it as it does. */
+  pot: { group: THREE.Object3D; pour: THREE.Object3D } | null;
   /** Moves the rods to suit the coupled wheels' angle. */
   motion: ((angle: number) => void) | null;
 }
@@ -594,6 +609,94 @@ function openLoads(length: number, floorY: number, sides: number): THREE.Group {
 /** Shows the part of an open wagon's load for what it carries. */
 function showLoad(load: THREE.Object3D, cargo: Cargo): void {
   for (const part of load.children) if (part.userData.cargo) part.visible = part.userData.cargo === cargo;
+}
+
+/** Above the rails: a ladle's trunnions, which it tips about, m; and how far it's rolled out and up, clear of the frame, when it's right over. */
+const TRUNNION = 2.05;
+const ROLL = { out: 1, up: 0.3, at: 1.75 };
+
+/**
+ * A ladle wagon: a round pot, wider at the lip, hung by its trunnions
+ * between two pedestals on a heavy frame; what's in it glowing at the top,
+ * and running from the lip when it's tipped, to the wagon's left.
+ */
+function ladleWagon(v: Vehicle): { body: THREE.Group; load: THREE.Object3D; pot: { group: THREE.Object3D; pour: THREE.Object3D } } {
+  const g = new THREE.Group();
+  const hot = v.spec.axleOffsets.length > 2;
+  const frame = v.spec.lengthOverBuffers - 2 * BUFFER_LENGTH;
+  const r = hot ? 1.3 : 1.15;
+  const reach = r + 0.35;
+  for (const z of [-0.95, 0.95]) g.add(box(frame, 0.4, 0.22, MATERIALS.ironwork, 0, 1.05, z));
+  // The frame's closed at each end beyond the pot, under a plate platform.
+  for (const end of [-1, 1]) {
+    const inner = reach + 0.35;
+    g.add(box(frame / 2 - inner, 0.12, 2.3, MATERIALS.ironwork, (end * (frame / 2 + inner)) / 2, 1.3, 0));
+    g.add(box(0.5, TRUNNION - 1.2, 1.5, MATERIALS.ironwork, end * reach, (TRUNNION + 1.2) / 2, 0));
+    g.add(cylinderX(0.3, 0.4, MATERIALS.castIron, end * reach, TRUNNION, 0, 14));
+  }
+  // The pot, about its trunnions: so that it can be turned.
+  const group = new THREE.Group();
+  group.position.y = TRUNNION;
+  const [foot, lip] = [-0.95, hot ? 0.95 : 0.75];
+  const wall = new THREE.Mesh(
+    new THREE.LatheGeometry([[0, foot], [r * 0.6, foot], [r * 0.82, foot + 0.3], [r, lip], [r - 0.16, lip], [r * 0.7, foot + 0.4], [0, foot + 0.3]].map(([x, y]) => new THREE.Vector2(x!, y!)), 24),
+    MATERIALS.castIron,
+  );
+  group.add(wall, cylinderX(0.16, 2 * reach, MATERIALS.castIron, 0, 0, 0, 10));
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.04, r + 0.02, 0.28, 24, 1, true), MATERIALS.ironwork);
+  group.add(band);
+  const load = new THREE.Group();
+  for (const cargo of ['iron', 'slag'] as const) {
+    const top = new THREE.Mesh(new THREE.CircleGeometry(r - 0.17, 24).rotateX(-Math.PI / 2), MATERIALS[cargo]);
+    top.position.y = lip - 0.2;
+    top.userData.cargo = cargo;
+    load.add(top);
+  }
+  group.add(load);
+  // What runs out of it: down from where the lip is when it's over, to the foot of the bank beside the line.
+  const pour = new THREE.Group();
+  const [c, s] = [Math.cos(ROLL.at), Math.sin(ROLL.at)];
+  const spout = new THREE.Vector3(0, TRUNNION + ROLL.up + lip * c - r * s + 0.1, -ROLL.out - lip * s - r * c + 0.1);
+  const ground = new THREE.Vector3(0, 0.05, spout.z - 0.45);
+  for (const [a, b, w] of [
+    [spout, ground, 0.45],
+    [ground, new THREE.Vector3(0, 0.05, ground.z - 1.1), 1.1],
+  ] as const) {
+    const run = box(w, 0.12, a.distanceTo(b), MATERIALS.slag, 0, 0, 0);
+    run.position.lerpVectors(a, b, 0.5);
+    run.lookAt(b);
+    pour.add(run);
+  }
+  const glow = haloSprite(0xff7a30, 6, 0.55);
+  glow.position.set(0, 1, spout.z - 0.3);
+  pour.add(glow);
+  pour.visible = false;
+  g.add(group, pour);
+  buffers(g, v.halfLength, false);
+  return { body: g, load, pot: { group, pour } };
+}
+
+/** A casting car: a low thick deck with four ingot moulds stood on it, the steel glowing at the tops of them. */
+function ingotCar(v: Vehicle): { body: THREE.Group; load: THREE.Object3D } {
+  const g = new THREE.Group();
+  const frame = v.spec.lengthOverBuffers - 2 * BUFFER_LENGTH;
+  g.add(box(frame, 0.45, 2.1, MATERIALS.ironwork, 0, 1.0, 0));
+  const load = new THREE.Group();
+  const pitch = (frame - 0.2) / 4;
+  for (let i = 0; i < 4; i++) {
+    const x = (i - 1.5) * pitch;
+    g.add(box(pitch - 0.14, 0.14, 1.2, MATERIALS.castIron, x, 1.29, 0));
+    // Four walls, thick, so that it's hollow when it's empty.
+    const w = pitch - 0.2;
+    for (const s of [-1, 1]) {
+      g.add(box(w, 1.75, 0.14, MATERIALS.castIron, x, 2.2, s * 0.43));
+      g.add(box(0.14, 1.75, 0.8, MATERIALS.castIron, x + s * (w / 2 - 0.07), 2.2, 0));
+    }
+    load.add(box(w - 0.28, 1.6, 0.72, MATERIALS.ingot, x, 2.15, 0));
+  }
+  g.add(load);
+  buffers(g, v.halfLength, false);
+  return { body: g, load };
 }
 
 /**
@@ -2515,6 +2618,7 @@ export function createVehicleView(v: Vehicle, options: ViewOptions = {}): Vehicl
   root.add(body);
 
   let load: THREE.Object3D | null = null;
+  let pot: VehicleView['pot'] = null;
   switch (v.spec.kind) {
     case 'tank-engine':
       body.add(tankEngine(v));
@@ -2547,6 +2651,18 @@ export function createVehicleView(v: Vehicle, options: ViewOptions = {}): Vehicl
     case 'brake-coach':
       body.add(coach(v, options.vanEnd ?? 'rear'));
       break;
+    case 'ladle-wagon': {
+      const w = ladleWagon(v);
+      body.add(w.body);
+      ({ load, pot } = w);
+      break;
+    }
+    case 'ingot-car': {
+      const w = ingotCar(v);
+      body.add(w.body);
+      load = w.load;
+      break;
+    }
     case 'open-wagon': {
       const w = openWagon(v);
       body.add(w.body);
@@ -2563,7 +2679,7 @@ export function createVehicleView(v: Vehicle, options: ViewOptions = {}): Vehicl
   for (const end of lampEnds) for (const side of [-1, 1]) oilLamp(body, end, end * beam, BUFFER_HEIGHT + 0.35, side * 0.75, HEAD_LAMP);
   if (v.spec.kind === 'brake-van') oilLamp(body, -1, -beam, BUFFER_HEIGHT + 0.35, -0.85, TAIL_LAMP);
   // Everything so far stays put on the body: bake it down to a mesh per material.
-  bakeStatic(body, load);
+  bakeStatic(body, pot?.group ?? load);
 
   const style: WheelStyle = engine || v.spec.kind === 'tender' ? 'spoked' : v.spec.kind.endsWith('coach') || v.spec.kind === 'passenger-van' ? 'disc' : 'holed';
   const coupled: number[] = [];
@@ -2585,6 +2701,7 @@ export function createVehicleView(v: Vehicle, options: ViewOptions = {}): Vehicl
     wheelsets: wheelsets.map((w) => w.ws),
     wheelScale: wheelsets.map((w) => w.scale),
     load,
+    pot,
     motion: motion(body, coupled, v.spec.wheelDiameter / 2, outsideMotion(v.spec, coupled)),
   };
 }
@@ -2690,8 +2807,13 @@ export function updateVehicleView(view: VehicleView, railway: Railway): void {
   const pose = railway.bodyPose(v);
   view.root.position.set(pose.x, pose.y, pose.z);
   // (Rolled about its own length first, then turned to lie along the line.)
-  view.root.rotation.set(-v.tilt, -pose.heading, 0, 'YXZ');
-  if (v.tilt) {
+  view.root.rotation.set(view.pot ? 0 : -v.tilt, -pose.heading, 0, 'YXZ');
+  if (view.pot) {
+    const over = v.tilt / ROLL.at;
+    view.pot.group.rotation.x = -v.tilt;
+    view.pot.group.position.set(0, TRUNNION + ROLL.up * over, -ROLL.out * over);
+    view.pot.pour.visible = v.tilt > 1 && v.load > 0;
+  } else if (v.tilt) {
     const side = TIP_AXIS * Math.sin(v.tilt);
     view.root.position.x -= Math.sin(pose.heading) * side;
     view.root.position.z += Math.cos(pose.heading) * side;

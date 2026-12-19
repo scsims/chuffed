@@ -1223,10 +1223,25 @@ Some works are big enough to need a railway of their own:
     furnaces with their stoves, cast houses and blowing engines, the
     rolling mills, the soaking pits and the melting shop.
   - The roads are laid in the form the colliery's and power station's
-    engines work from, ready for 16d. Nothing runs on them yet. The
-    steelworks has trips of coal for its ovens from the depot, planned
+    engines work from, ready for 16d. The steelworks has trips of coal for its ovens from the depot, planned
     after the other works's so that theirs don't change; on a few busy
     seeds there's a path for only one, and on one for none.
+- *Done (16d, the steelworks's internal moves):*
+  - Each of its two lines has an engine of its own, besides the one at the
+    exchange sidings. On the iron line, three ladles are filled at a blast
+    furnace and taken to the melting shop, and four slag ladles are taken
+    to the tip and turned over one by one down the bank. On the steel
+    line, five casting cars take ingots from the melting shop to the
+    soaking pits.
+  - The wagons are new: a 25-ton hot metal ladle on two bogies, a 12-ton
+    slag ladle whose pot turns on its trunnions, and a low casting car
+    with four moulds. What's in them glows. (The "torpedo" ladle came to
+    British works after the 1930s.)
+  - They're worked by the same `InternalPilot` as the other works's, which
+    now takes each rake's own wagon, how long it takes to fill and empty,
+    and whether it's tipped.
+  - The ore, plate and rail roads stay empty till 16e brings the main
+    line's wagons to them.
 
 ## Where to begin
 

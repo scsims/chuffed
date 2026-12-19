@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { InternalPilot, MineralSidings, OPEN_WAGON_12T, Railway, worksEngine, WorksPilot } from '../../src/sim';
-import { generateNetwork, internalRailwaySpec, mineralSidingsSpec, worksPilotSpec } from '../../src/world';
+import { generateNetwork, internalRailwaySpec, internalRailwaySpecs, mineralSidingsSpec, worksPilotSpec } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -120,6 +120,60 @@ describe("a large works's own railway", () => {
     // Never off with the other's wagons.
     for (const r of pilot.rakes) expect(r.vehicles.map((v) => v.label).sort()).toEqual([...r.spec.labels].sort());
   }, 900_000);
+
+  it.each([3, 30])("carries a steelworks's iron, slag and ingots, its three engines never in each other's way (seed %i)", (seed) => {
+    const n = generateNetwork(seed);
+    const m = n.minerals.find((x) => x.kind === 'steelworks')!;
+    const railway = new Railway(n.track);
+    const main = worksEngine(m.kind, m.name, 1);
+    const works = new WorksPilot(railway, worksPilotSpec(n, m), new MineralSidings(railway, mineralSidingsSpec(n, m)), main.spec, main.label);
+    const pilots = internalRailwaySpecs(m).map((spec, k) => {
+      const own = worksEngine(m.kind, m.name, 4 + 3 * k);
+      return new InternalPilot(railway, spec, OPEN_WAGON_12T, own.spec, own.label);
+    });
+    expect(pilots).toHaveLength(2);
+    works.ignore = (v) => pilots.some((p) => p.owns(v));
+    const rakes = pilots.flatMap((p) => p.rakes);
+    expect(rakes.map((r) => r.spec.cargo)).toEqual(['iron', 'slag', 'ingots']);
+    const E = m.works;
+    const shop = n.industry.structures.find((s) => s.kind === 'meltingShop' && Math.hypot(s.x - E.x, s.z - E.z) < 1500)!;
+    const trouble: string[] = [];
+    const tipped = new Set<string>();
+    let atOnce = 0;
+    let longest = 0;
+    const since = pilots.map(() => 0);
+    /** Where the ladles of iron were when they were being emptied: within the melting shop. */
+    let outside = 0;
+    for (let t = 0; t < 4 * 3600 && !trouble.length; t += DT) {
+      for (const p of pilots) p.update(DT);
+      works.update(DT);
+      railway.step(DT);
+      for (const e of railway.drainEvents()) if (e.type === 'points-run-through' || e.type === 'coupling-broken' || (e.type === 'buffer-impact' && e.speed > 1.5)) trouble.push(`${e.type} at ${(t / 3600).toFixed(2)} h`);
+      pilots.forEach((p, k) => {
+        since[k] = p.phase === 'working' ? since[k]! + DT : 0;
+        longest = Math.max(longest, since[k]!);
+      });
+      const over = railway.vehicles.filter((v) => v.tilt > 0);
+      atOnce = Math.max(atOnce, over.length);
+      for (const v of over) tipped.add(v.label);
+      if (rakes[0]!.working === 'emptying') {
+        for (const v of rakes[0]!.vehicles) {
+          const p = n.track.poseAt(v.position);
+          if (Math.abs((p.x - shop.x) * Math.cos(shop.angle) + (p.z - shop.z) * Math.sin(shop.angle)) > shop.length! / 2) outside++;
+        }
+      }
+    }
+    expect(trouble).toEqual([]);
+    expect([...pilots.map((p) => p.snaps), works.snaps]).toEqual([0, 0, 0]);
+    for (const p of pilots) for (const k of p.trips) expect(k).toBeGreaterThanOrEqual(2);
+    // Well inside the time they're allowed.
+    expect(longest).toBeLessThan(35 * 60);
+    expect(outside).toBe(0);
+    // The slag ladles tipped, one at a time, and nothing else.
+    expect([...tipped].sort()).toEqual([...rakes[1]!.spec.labels].sort());
+    expect(atOnce).toBe(1);
+    for (const r of rakes) expect(r.vehicles.map((v) => v.label).sort()).toEqual([...r.spec.labels].sort());
+  }, 1_800_000);
 
   it('goes on after a trip gone wrong, finished at a stroke', () => {
     const n = generateNetwork(1930);

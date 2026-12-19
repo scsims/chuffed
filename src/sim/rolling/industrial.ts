@@ -65,6 +65,56 @@ export const BARCLAY_0_4_0ST: VehicleSpec = {
   },
 };
 
+/**
+ * A steelworks's hot metal ladle: an open iron pot lined with firebrick,
+ * slung by its trunnions on a heavy carriage with a bogie at each end; 25
+ * tons of molten iron from the furnace to the melting shop. (The long closed
+ * "torpedo" came to British works later.)
+ */
+export const HOT_METAL_LADLE: VehicleSpec = {
+  kind: 'ladle-wagon',
+  name: '25T hot metal ladle',
+  lengthOverBuffers: ft(25),
+  axleOffsets: [ft(9, 3), ft(5, 3), -ft(5, 3), -ft(9, 3)],
+  wheelDiameter: ft(2, 9),
+  tareMass: 27 * LONG_TON,
+  capacity: 25 * LONG_TON,
+  rotationalMassFactor: 0.04,
+  rollingResistance: 0.005,
+  handBrakeForce: 24_000,
+  couplingSlack: ft(0, 6),
+};
+
+/** A slag ladle: a smaller pot, on four wheels, that's tipped over sideways to pour the slag down the bank. */
+export const SLAG_LADLE: VehicleSpec = {
+  kind: 'ladle-wagon',
+  name: '12T slag ladle',
+  lengthOverBuffers: ft(17),
+  axleOffsets: [ft(4, 3), -ft(4, 3)],
+  wheelDiameter: ft(2, 9),
+  tareMass: 11 * LONG_TON,
+  capacity: 12 * LONG_TON,
+  rotationalMassFactor: 0.04,
+  rollingResistance: 0.005,
+  handBrakeForce: 18_000,
+  couplingSlack: ft(0, 6),
+};
+
+/** A casting car: a low, thick-framed truck with four iron moulds stood on it, that the steel's poured into. */
+export const INGOT_CAR: VehicleSpec = {
+  kind: 'ingot-car',
+  name: '16T casting car',
+  lengthOverBuffers: ft(15),
+  axleOffsets: [ft(3, 3), -ft(3, 3)],
+  wheelDiameter: ft(2, 6),
+  tareMass: 14 * LONG_TON,
+  capacity: 16 * LONG_TON,
+  rotationalMassFactor: 0.04,
+  rollingResistance: 0.005,
+  handBrakeForce: 18_000,
+  couplingSlack: ft(0, 6),
+};
+
 /** A works's name with its kind: "Hollinwood" or "Hollinwood Colliery" → "Hollinwood Colliery". */
 export function worksName(kind: IndustrialOwner, name: string): string {
   const suffix = SUFFIX[kind];

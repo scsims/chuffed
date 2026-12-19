@@ -172,7 +172,7 @@ export function aboutNetwork(network: Network): string[] {
     out.push(`a ${km(b.centreline.at(-1)!.chainage)} branch${summit ? ` over ${summit} summit` : ''} to ${b.name}${network.harbour?.name === b.name ? ', a fishing harbour with its own fish trains' : ''}`);
   }
   if (network.crossCountry) out.push(`${km(network.crossCountry.length)} across the country from there back to the main at ${network.crossCountry.junctions.main}`);
-  for (const m of network.minerals) out.push(`${m.name}${m.internal ? ', a large one with its own railway' : ''}`);
+  for (const m of network.minerals) out.push(`${m.name}${m.internal || m.steelworks ? ', a large one with its own railway' : ''}`);
   const marshalling = network.yards.find((y) => y.kind === 'marshalling');
   if (marshalling) out.push(`a marshalling yard at ${marshalling.name}`);
   out.push(`${network.docks.name} docks`);

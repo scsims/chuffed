@@ -34,6 +34,13 @@ export interface InternalRake {
   to: string;
   labels: string[];
   cargo: Cargo;
+  /** Its wagons, if not the works's ordinary ones. */
+  wagon?: VehicleSpec;
+  /** Filling each wagon, and emptying it, if not the usual, s. */
+  fill?: number;
+  empty?: number;
+  /** Emptied by tipping each over. */
+  tips?: boolean;
 }
 
 export interface InternalRailwaySpec {
@@ -48,6 +55,8 @@ export interface InternalRailwaySpec {
 /** Filling a wagon, and emptying one, s. */
 const FILL = 150;
 const EMPTY = 60;
+/** How far over a ladle's tipped, rad; and the parts of its time it takes to go over, and to come back up. */
+const POUR = { angle: 1.75, over: 0.3, back: 0.2 };
 /** He stands a while between rounds, s. */
 const REST = 4 * 60;
 /** A trip with a rake, there and back, not done in this long, s, is finished at a stroke. */
@@ -58,6 +67,8 @@ interface Rake {
   vehicles: Vehicle[];
   /** Being filled or emptied: how much each wagon's to have, as a fraction of what it holds. */
   working: 'filling' | 'emptying' | null;
+  /** How long the wagon being tipped has been at it, s. */
+  tipping: number;
 }
 
 export class InternalPilot extends LineShunter {
@@ -89,14 +100,15 @@ export class InternalPilot extends LineShunter {
     // Each rake on its own road, full.
     this.rakes = spec.rakes.map((r) => {
       const stand = roads.get(r.home)!.stand;
-      const length = r.labels.length * (wagon.lengthOverBuffers + wagon.couplingSlack / 2);
-      const vehicles = railway.placeRake(railway.track.move(stand, -length).position, r.labels.map((l) => [wagon, l]));
+      const its = r.wagon ?? wagon;
+      const length = r.labels.length * (its.lengthOverBuffers + its.couplingSlack / 2);
+      const vehicles = railway.placeRake(railway.track.move(stand, -length).position, r.labels.map((l) => [its, l]));
       for (const v of vehicles) {
         v.load = v.spec.capacity;
         v.cargo = r.cargo;
       }
       vehicles[0]!.handBrakeOn = true;
-      return { spec: r, vehicles, working: null };
+      return { spec: r, vehicles, working: null, tipping: 0 };
     });
   }
 
@@ -126,14 +138,37 @@ export class InternalPilot extends LineShunter {
   /** The wagons filled or emptied one after another from the far end, as they come under the chutes. */
   private handle(r: Rake, dt: number): void {
     if (!r.working) return;
+    if (r.working === 'emptying' && r.spec.tips) return this.pour(r, dt);
     const filling = r.working === 'filling';
     const w = [...r.vehicles].reverse().find((v) => (filling ? v.load < v.spec.capacity : v.load > 0));
     if (!w) {
       r.working = null;
       return;
     }
-    const step = (w.spec.capacity * dt) / (filling ? FILL : EMPTY);
+    const step = (w.spec.capacity * dt) / (filling ? (r.spec.fill ?? FILL) : (r.spec.empty ?? EMPTY));
     w.load = Math.max(0, Math.min(w.spec.capacity, w.load + (filling ? step : -step)));
+  }
+
+  /** Ladles tipped one after another from the far end: each over, its load poured out of it, and up again. */
+  private pour(r: Rake, dt: number): void {
+    const w = [...r.vehicles].reverse().find((v) => v.load > 0 || v.tilt > 0);
+    if (!w) {
+      r.working = null;
+      return;
+    }
+    const all = r.spec.empty ?? EMPTY;
+    r.tipping += dt;
+    const u = r.tipping / all;
+    const smooth = (k: number) => k * k * (3 - 2 * k);
+    w.tilt = POUR.angle * smooth(Math.min(1, u / POUR.over)) * smooth(Math.max(0, Math.min(1, (1 - u) / POUR.back)));
+    // It runs once the lip's well down, and has all gone before it comes up.
+    const from = POUR.over * 0.6;
+    if (u > from) w.load = Math.max(0, Math.min(w.load, w.spec.capacity * (1 - (u - from) / (1 - POUR.back - from))));
+    if (u >= 1) {
+      w.load = 0;
+      w.tilt = 0;
+      r.tipping = 0;
+    }
   }
 
   /** Points and moves to get from where he is to `road`, pushing whatever he has in to `left` from the stand. */
@@ -197,7 +232,8 @@ export class InternalPilot extends LineShunter {
     r.uncouple(this.engine, 'rear');
     r.teleport(rake.vehicles, r.track.move(this.roads.get(rake.spec.home)!.stand, -r.layLength(rake.vehicles)).position);
     for (let i = 0; i < rake.vehicles.length - 1; i++) r.couple(rake.vehicles[i]!, 'front');
-    for (const v of rake.vehicles) v.load = 0;
+    for (const v of rake.vehicles) v.load = v.tilt = 0;
+    rake.tipping = 0;
     rake.vehicles[0]!.handBrakeOn = true;
     rake.working = 'filling';
     this.putHome();

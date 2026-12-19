@@ -8,12 +8,15 @@ import {
   FOWLER_4F,
   goodsTrain,
   MARSHALLING_YARD,
+  HOT_METAL_LADLE,
+  INGOT_CAR,
   MPH,
   OPEN_WAGON_12T,
   parcelsTrain,
   fishTrain,
   railwayTime,
   RECEPTION_ROADS,
+  SLAG_LADLE,
   stoppingTrain,
   type Call,
   type ConsistItem,
@@ -22,6 +25,7 @@ import {
   type TimetabledTrain,
   type TrainKind,
   type TrackPosition,
+  type VehicleSpec,
   type Work,
   type InternalRailwaySpec,
   type WorksPilotSpec,
@@ -1159,6 +1163,55 @@ export function internalRailwaySpec(m: NetworkMineral): InternalRailwaySpec {
     ],
     engineRoad: 'Engine road',
   };
+}
+
+/**
+ * A steelworks's rakes, and how long each wagon takes to fill and to empty,
+ * s: ladles of iron run from the furnace at a cast, and charged into the
+ * steel furnaces; slag run off before it, and tipped down the bank; and
+ * ingots cast in their moulds, and drawn out of them at the soaking pits.
+ */
+const STEEL_RAKES = {
+  iron: { count: 3, fill: 8 * 60, empty: 3 * 60 },
+  slag: { count: 4, fill: 5 * 60, empty: 75 },
+  ingots: { count: 5, fill: 4 * 60, empty: 2 * 60 },
+};
+
+/**
+ * Every railway of a large works's own, each worked by an engine of its own:
+ * at a steelworks, hot metal from the blast furnaces to the melting shop and
+ * slag to the tip, on the one; and ingots from the melting shop to the
+ * soaking pits on the other.
+ */
+export function internalRailwaySpecs(m: NetworkMineral): InternalRailwaySpec[] {
+  if (m.internal) return [internalRailwaySpec(m)];
+  if (!m.steelworks) return [];
+  const rake = (what: string, home: string, to: string, cargo: Cargo, wagon: VehicleSpec, t: { count: number; fill: number; empty: number }) => ({
+    home,
+    to,
+    cargo,
+    wagon,
+    fill: t.fill,
+    empty: t.empty,
+    ...(cargo === 'slag' ? { tips: true } : {}),
+    labels: Array.from({ length: t.count }, (_, k) => `${m.name} ${what} ${k + 1}`),
+  });
+  const { iron, steel } = m.steelworks;
+  return [
+    {
+      roads: iron.roads,
+      rakes: [
+        rake('Ladle', 'Iron road', 'Hot metal road', 'iron', HOT_METAL_LADLE, STEEL_RAKES.iron),
+        rake('Slag', 'Slag road', 'Slag tip', 'slag', SLAG_LADLE, STEEL_RAKES.slag),
+      ],
+      engineRoad: 'Iron engine road',
+    },
+    {
+      roads: steel.roads,
+      rakes: [rake('Ingot', 'Casting road', 'Pits road', 'ingots', INGOT_CAR, STEEL_RAKES.ingots)],
+      engineRoad: 'Steel engine road',
+    },
+  ];
 }
 
 /**

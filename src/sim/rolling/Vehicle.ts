@@ -15,6 +15,10 @@ export type VehicleKind =
   | 'cattle-wagon'
   /** A flat truck: a container flat or a bolster wagon. */
   | 'flat-wagon'
+  /** A great iron pot on wheels, for molten iron or slag. */
+  | 'ladle-wagon'
+  /** A low truck with a row of ingot moulds stood on it. */
+  | 'ingot-car'
   | 'brake-van'
   /** A van that runs in passenger trains: parcels, luggage, fish. */
   | 'passenger-van'
@@ -25,9 +29,10 @@ export type VehicleEnd = 'front' | 'rear';
 
 /**
  * What an open wagon carries, as it's seen: coal; merchandise under a
- * sheet; timber, bricks, stone or scrap.
+ * sheet; timber, bricks, stone or scrap. And in a steelworks's own wagons,
+ * molten iron or slag, or ingots still red.
  */
-export type Cargo = 'coal' | 'merchandise' | 'timber' | 'bricks' | 'stone' | 'scrap' | 'dirt' | 'ash';
+export type Cargo = 'coal' | 'merchandise' | 'timber' | 'bricks' | 'stone' | 'scrap' | 'dirt' | 'ash' | 'iron' | 'slag' | 'ingots';
 
 /**
  * An engine's whistle. Fowler's engines kept the Midland's shrill brass
@@ -106,7 +111,7 @@ export class Vehicle {
   /** What the load is, for an open wagon. */
   cargo: Cargo = 'coal';
   handBrakeOn = false;
-  /** How far it's rolled over in a wagon tippler, rad: 0 on its wheels. */
+  /** How far it's rolled over in a wagon tippler, or a ladle wagon's pot is tipped, to its left, rad: 0 upright. */
   tilt = 0;
   /** Total distance moved along the track, m (signed). */
   odometer = 0;
