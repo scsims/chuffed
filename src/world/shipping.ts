@@ -27,7 +27,7 @@ const GAP = 2 * (SWING_SECONDS + BOLT_SECONDS) + 125 + 90;
 /** A train coming within this is on its way, m; or one standing within this. */
 const COMING = 6000;
 const STANDING = 1500;
-/** Ships come and go only this far from the observer, m: beyond the fog. */
+/** Ships come and go only this far from the observer, m: beyond the fog. Further, where the observer can see further. */
 const OUT_OF_SIGHT = 520;
 
 export const SHIP = { length: 48, beam: 8.6, depth: 4.8, draught: 3.2, aft: true, mast: 17 } as const;
@@ -111,8 +111,8 @@ export class Shipping {
     return { ...p, heading: Math.atan2(b.z - a.z, b.x - a.x) };
   }
 
-  update(dt: number, now: number, observer: Vec2 | null): void {
-    const hidden = (p: Vec2) => !observer || Math.hypot(p.x - observer.x, p.z - observer.z) > OUT_OF_SIGHT;
+  update(dt: number, now: number, observer: (Vec2 & { sight?: number }) | null): void {
+    const hidden = (p: Vec2) => !observer || Math.hypot(p.x - observer.x, p.z - observer.z) > Math.max(OUT_OF_SIGHT, observer.sight ?? 0);
     if (!this.ship) {
       this.bridge.wanted = false;
       if (now < this.next) return;

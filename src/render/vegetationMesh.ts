@@ -115,6 +115,6 @@ export function createVegetation(v: Vegetation): Chunked[] {
     new Chunked('vegetation:trees', v.trees, (list) => [
       instances(trunk, bark, pick(v.trees)(list), tree, (_, c) => c.setRGB(1, 1, 1), 'vegetation:trunks')!,
       instances(crown, leaves, pick(v.trees)(list), tree, (p, c) => c.setHSL(0.22 + p.shade * 0.1, 0.32, 0.17 + p.shade * 0.08), 'vegetation:crowns')!,
-    ]),
+    ], 160, 620, 1200),
   ];
 }

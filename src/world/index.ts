@@ -17,6 +17,7 @@ export * from './yardKinds';
 export * from './roadVehicles';
 export * from './vegetation';
 export * from './bridges';
+export * from './air';
 export * from './dale';
 export * from './terrain';
 export * from './country';

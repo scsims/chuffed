@@ -85,7 +85,8 @@ function groundMesh(
   nz: number,
   at: (i: number, j: number) => { x: number; z: number },
   skip: (k: number) => boolean = () => false,
-  fields?: Countryside,
+  fields?: Pick<Countryside, 'fieldAt'>,
+  sink: (x: number, z: number) => number = () => 0,
 ): THREE.BufferGeometry {
   const portals = portalsOf(terrain);
   const corner = (k: number) => [pos[k * 3]!, pos[k * 3 + 1]!, pos[k * 3 + 2]!] as const;
@@ -95,7 +96,8 @@ function groundMesh(
   for (let j = 0; j < nz; j++) {
     for (let i = 0; i < nx; i++) {
       const { x, z } = at(i, j);
-      const h = terrain.heightAt(x, z);
+      const ground = terrain.heightAt(x, z);
+      const h = ground > 0 ? ground - sink(x, z) : ground;
       const k = j * nx + i;
       const field = fields?.fieldAt(x, z) ?? null;
       farmed[k] = field;
@@ -266,7 +268,7 @@ function bore(): Array<[number, number]> {
 
 /** Within this of a branch, its own strip of ground is drawn instead of the tiles', m. */
 const BRANCH_STRIP = 30;
-const FIELD_GROUND = groundMaterial(true);
+export const FIELD_GROUND = groundMaterial(true);
 
 /**
  * The fields' ground in one of the country's tiles along a branch, which
@@ -367,6 +369,63 @@ export function createBeckGround(terrain: Terrain, fields: Countryside): THREE.G
     });
   }
   return group;
+}
+
+/** The grid of a tile seen from a distance, m, and how far its edges hang down to hide the joins with its neighbours. */
+const DISTANT_STEP = 20;
+const SKIRT = 4;
+
+/**
+ * The same ground seen from a distance: coarser, and on over the country
+ * beyond the fields' own reach. By the line and the becks, whose own strips
+ * are drawn however far off they are, it lies a little lower than they do.
+ */
+export function distantGround(fields: Countryside, tx: number, tz: number): THREE.BufferGeometry | null {
+  const { terrain } = fields;
+  const n = COUNTRY_TILE / DISTANT_STEP + 1;
+  const drawn = [...terrain.country.map((k) => terrain.countryBox(k)), ...terrain.details];
+  const at = (i: number, j: number) => ({ x: tx * COUNTRY_TILE + i * DISTANT_STEP, z: tz * COUNTRY_TILE + j * DISTANT_STEP });
+  const by = (x: number, z: number) => {
+    for (const { dale } of terrain.dales) {
+      const f = dale.line.locate(x, z);
+      if (f) return { off: Math.abs(f.t), water: dale.byWater(f.c, f.t) };
+    }
+    return { off: Infinity, water: false };
+  };
+  const already = (k: number) => {
+    const p = at(k % n, Math.floor(k / n));
+    const near = by(p.x, p.z);
+    return near.off < BRANCH_STRIP || near.water || drawn.some((b) => p.x >= b.minX && p.x <= b.maxX && p.z >= b.minZ && p.z <= b.maxZ);
+  };
+  const sink = (x: number, z: number) => {
+    const near = by(x, z);
+    return near.off < VERGE_REACH + 8 || near.water || (terrain.beckNear(x, z)?.e ?? Infinity) < 34 ? 1.5 : 0;
+  };
+  const g = groundMesh(terrain, n, n, at, already, { fieldAt: (x, z) => fields.prospectAt(x, z) }, sink);
+  const index = Array.from(g.getIndex()!.array);
+  if (!index.length) return null;
+  // Its edges, hung down as skirts; seen from either side.
+  const used = new Set(index);
+  const arrays = (['position', 'normal', 'color'] as const).map((name) => ({ name, values: Array.from(g.getAttribute(name).array) }));
+  const hung = new Map<number, number>();
+  const hang = (k: number) => {
+    const known = hung.get(k);
+    if (known !== undefined) return known;
+    const made = n * n + hung.size;
+    hung.set(k, made);
+    for (const { name, values } of arrays) for (let d = 0; d < 3; d++) values.push(values[k * 3 + d]! - (name === 'position' && d === 1 ? SKIRT : 0));
+    return made;
+  };
+  for (let i = 0; i < n - 1; i++) {
+    for (const [a, b] of [[i, i + 1], [(n - 1) * n + i, (n - 1) * n + i + 1], [i * n, (i + 1) * n], [i * n + n - 1, (i + 1) * n + n - 1]] as const) {
+      if (!used.has(a) || !used.has(b)) continue;
+      const [c, d] = [hang(a), hang(b)];
+      index.push(a, b, c, b, d, c, b, a, c, d, b, c);
+    }
+  }
+  for (const { name, values } of arrays) g.setAttribute(name, new THREE.Float32BufferAttribute(values, 3));
+  g.setIndex(index);
+  return g;
 }
 
 /** Axes of the line's frame at a chainage: north (left), up, along. */

@@ -78,7 +78,7 @@ import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { bookedPast, CANAL, canalOutline, Shipping, CrossingKeepers, Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, mineralSidingsSpec, worksPilotSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
+import { Air, bookedPast, CANAL, canalOutline, Shipping, CrossingKeepers, Countryside, dockVehicles, generateTowns, generateNetwork, mulberry32, dayTimetable, mineralSidingsSpec, worksPilotSpec, trainsFrom, playerDuties, withPreparation, parkInStreets, planBoundaries, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -457,8 +457,13 @@ railway.placeRake({ seg: network.docks.quays.south, s: 160, dir: 1 }, [
 
 await stage(0.2, 'Polishing the brasswork…');
 const world = await createWorld(document.getElementById('app')!);
+const fog = world.scene.fog as THREE.Fog;
 /** Dark inside the tunnels: for the lining, the track, the trains and the smoke. */
-const shadeTunnels = tunnelShade(network.terrain, world.scene.fog as THREE.Fog);
+const shadeTunnels = tunnelShade(network.terrain, fog);
+/** How far can be seen: less in the towns' smoke than out of it. */
+const air = new Air(network);
+/** Where the player's looking from, and how far can be seen from there: what comes and goes does it beyond that. */
+const observer = () => ({ x: world.camera.position.x, z: world.camera.position.z, sight: fog.far + 30 });
 /** The picture, with ambient occlusion laid over it. */
 const occlusion = createOcclusion(world.renderer, world.scene, world.camera);
 const STOCK_REFLECTION = 0.45;
@@ -1283,7 +1288,7 @@ world.renderer.setAnimationLoop(() => {
   for (const h of steps) {
     // Timetabled trains come and go out of sight of the camera.
     stepTime += h;
-    traffic.update(h, stepTime, world.camera.position);
+    traffic.update(h, stepTime, observer());
     trafficArrivals();
 
     railway.step(h);
@@ -1296,7 +1301,7 @@ world.renderer.setAnimationLoop(() => {
       if (text) note(text);
     }
     swingBridge?.update(h);
-    shipping?.update(h, stepTime, world.camera.position);
+    shipping?.update(h, stepTime, observer());
     for (const y of signalling) {
       y.signalman.update(h);
       for (const e of y.signalman.drainEvents()) {
@@ -1358,12 +1363,14 @@ world.renderer.setAnimationLoop(() => {
     sound.whistle(engineVehicle.label, at, e.whistleSounding, e.pressureGauge / e.spec.workingPressure, voice.note, voice.kind);
   }
   citySmoke.update(dt, world.camera.position);
-  for (const c of scattered) c.update(world.camera.position);
+  world.setAir(air.at(world.camera.position));
+  const fogFar = fog.far;
+  for (const c of scattered) c.update(world.camera.position, fogFar);
   streetLamps.update(world.camera.position);
   trackMesh.update(world.camera.position);
-  fogCull.update(world.camera.position, (world.scene.fog as THREE.Fog).far);
-  cityMesh.update(world.camera.position, (world.scene.fog as THREE.Fog).far);
-  countryMesh.update(world.camera.position, (world.scene.fog as THREE.Fog).far, 3);
+  fogCull.update(world.camera.position, fogFar);
+  cityMesh.update(world.camera.position, fogFar);
+  countryMesh.update(world.camera.position, fogFar, 3);
   updateNearLamps(world.camera.position);
   particles.update(dt);
   const right = new THREE.Vector3().setFromMatrixColumn(world.camera.matrixWorld, 0);

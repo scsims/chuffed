@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { SIGHT, type Clarity } from '../world';
 import { daylightAt, sunDirection, type Daylight } from './daylight';
 import { createGroundMaterial, groundWetness } from './ground';
 import { setLampsLit } from './lighting';
@@ -17,13 +18,15 @@ export interface World {
   environment: THREE.Texture;
   /** Change the light, fog and ground for the weather: 0 dry, 1 pouring. */
   setWetness(wetness: number): void;
+  /** Change how far can be seen for where the camera is (see `Air`). */
+  setAir(air: Clarity): void;
   /** Cut the river and docks, and any sea (each an outline in the ground plane), out of the ground. */
   cutGround(water: Array<Array<{ x: number; z: number }>>): void;
   /** Move the sun (or the moon) and light the lamps for a time of day, hours 0–24. */
   setTimeOfDay(hours: number): Daylight;
 }
 
-/** Sky and fog for dry smog and for heavy rain; drizzle falls between. */
+/** Sky and fog for dry smog and for heavy rain; drizzle falls between. The distances are a town's: out of it, both lengthen with the sight. */
 const WEATHER = {
   dry: { sky: new THREE.Color(SMOG), near: 40, far: 460, sun: 1.1 },
   wet: { sky: new THREE.Color(0x8e8e88), near: 18, far: 260, sun: 0.35 },
@@ -42,6 +45,8 @@ const NIGHT = {
   moon: new THREE.Color(0x8c98b4),
   moonIntensity: 0.25,
 };
+/** The same skies out of the smoke, up in the hills: cooler and paler by day, and at night blue-black, with no lamps beneath it. */
+const CLEAR = { dry: new THREE.Color(0xb3bfc6), wet: new THREE.Color(0x8d959b), night: new THREE.Color(0x171a20) };
 const DAY = { hemiSky: new THREE.Color(0xd8d2c0), hemiGround: new THREE.Color(0x3a342c), hemi: 1.6 };
 /** The low sun reddened by the smoke. */
 const DUSK = { sky: new THREE.Color(0xb98d6e), sun: new THREE.Color(0xff9a58) };
@@ -66,12 +71,17 @@ export async function createWorld(container: HTMLElement): Promise<World> {
   sun.position.set(-80, 120, -60);
   scene.add(sun);
 
-  const ground = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>(new THREE.PlaneGeometry(20000, 20000), createGroundMaterial());
+  // Pushed back a little behind what lies on it: a long way off, the depths of the two can't be told apart.
+  const earth = createGroundMaterial();
+  earth.polygonOffset = true;
+  earth.polygonOffsetFactor = 1;
+  earth.polygonOffsetUnits = 4;
+  const ground = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>(new THREE.PlaneGeometry(20000, 20000), earth);
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.01;
   scene.add(ground);
 
-  const camera = new THREE.PerspectiveCamera(55, container.clientWidth / container.clientHeight, 0.1, 2000);
+  const camera = new THREE.PerspectiveCamera(55, container.clientWidth / container.clientHeight, 0.1, 4000);
   // Above the tallest roofs, looking along the yard from the south-west.
   camera.position.set(-35, 35, 30);
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -89,16 +99,20 @@ export async function createWorld(container: HTMLElement): Promise<World> {
   const sky = scene.background as THREE.Color;
   let wetness = 0;
   let light = daylightAt(13);
+  let air: Clarity = { sight: SIGHT.town, clear: 0 };
   const day = new THREE.Color();
+  const dark = new THREE.Color();
   const apply = () => {
     const w = wetness;
     const { dry, wet } = WEATHER;
     const d = light.daylight;
     // The sky: the weather's colour by day, reddened at dusk, brown-black by night.
-    day.lerpColors(dry.sky, wet.sky, w).lerp(DUSK.sky, light.glow * 0.55 * (1 - 0.7 * w));
-    sky.lerpColors(w > 0.5 ? NIGHT.wetSky : NIGHT.sky, day, d);
+    const clear = Math.sqrt(air.clear);
+    day.lerpColors(dry.sky, wet.sky, w).lerp(dark.lerpColors(CLEAR.dry, CLEAR.wet, w), clear).lerp(DUSK.sky, light.glow * 0.55 * (1 - 0.7 * w));
+    dark.copy(w > 0.5 ? NIGHT.wetSky : NIGHT.sky).lerp(CLEAR.night, clear);
+    sky.lerpColors(dark, day, d);
     fog.color.copy(sky);
-    const nightFog = 0.75 + 0.25 * d;
+    const nightFog = (0.75 + 0.25 * d) * (air.sight / SIGHT.town);
     fog.near = (dry.near + (wet.near - dry.near) * w) * nightFog;
     fog.far = (dry.far + (wet.far - dry.far) * w) * nightFog;
     groundWetness.value = w;
@@ -124,6 +138,11 @@ export async function createWorld(container: HTMLElement): Promise<World> {
     // Smoke, steam and rain are lit by the sky, not by the lights.
     setLampsLit(light.lamps, 0.13 + 0.87 * d);
   };
+  const setAir = (a: Clarity) => {
+    if (Math.abs(a.sight - air.sight) < 1) return;
+    air = a;
+    apply();
+  };
   const setWetness = (value: number) => {
     wetness = Math.min(Math.max(value, 0), 1);
     apply();
@@ -140,7 +159,7 @@ export async function createWorld(container: HTMLElement): Promise<World> {
   };
   apply();
 
-  return { renderer, scene, camera, controls, environment: skyEnvironment(renderer), setWetness, setTimeOfDay, cutGround };
+  return { renderer, scene, camera, controls, environment: skyEnvironment(renderer), setWetness, setTimeOfDay, setAir, cutGround };
 }
 
 /**

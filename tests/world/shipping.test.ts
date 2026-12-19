@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AutoFireman, Driver, goodsTrain, JINTY, MPH, Railway, SwingBridge } from '../../src/sim';
-import { bookedPast, dayTimetable, generateNetwork, inPolygon, mulberry32, SHIP, Shipping, signedDistance } from '../../src/world';
+import { Air, bookedPast, dayTimetable, generateNetwork, inPolygon, mulberry32, SHIP, Shipping, signedDistance } from '../../src/world';
 
 const DT = 1 / 30;
 const network = generateNetwork(4);
@@ -128,4 +128,31 @@ describe('ships on the estuary', () => {
     }
     expect(shipping.passed).toBeGreaterThanOrEqual(5);
   }, 120_000);
+
+  it('comes on only out of sight, further off where the air is clear', () => {
+    const n = generateNetwork(4);
+    const railway = new Railway(n.track);
+    const great = n.river!.great!;
+    const start = 3600;
+    const from = great.channel[0]!;
+    /** Whether a ship comes on within the hour, with somebody looking on from so far off her way in who can see so far. */
+    const comes = (off: number, sight?: number) => {
+      const bridge = new SwingBridge(railway, great.signals, 'Swing Bridge');
+      const shipping = new Shipping(n, railway, bridge, [], mulberry32(7), start);
+      const observer = { x: from.x + off, z: from.z, ...(sight ? { sight } : {}) };
+      for (let t = 0; t < 1800; t++) {
+        shipping.update(1, start + t, observer);
+        if (shipping.ship) return true;
+      }
+      return false;
+    };
+    expect(comes(300)).toBe(false);
+    expect(comes(900)).toBe(true);
+    expect(comes(900, 1300)).toBe(false);
+    // From the bridge itself on the clearest of days there, they still come.
+    const { c0, c1 } = great.swing;
+    const p = n.terrain.at((c0 + c1) / 2);
+    const sight = new Air(n).at(p).sight + 30;
+    for (const end of [great.channel[0]!, great.channel.at(-1)!]) expect(Math.hypot(end.x - p.x, end.z - p.z)).toBeGreaterThan(sight);
+  });
 });

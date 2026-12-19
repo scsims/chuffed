@@ -20,6 +20,8 @@ export class Chunked {
     build: (items: number[]) => THREE.Object3D[],
     private readonly size = 160,
     private readonly range = 620,
+    /** Where the air's clear, they're shown out to this instead, m. */
+    private readonly most = range,
   ) {
     this.group.name = name;
     const cells = new Map<string, number[]>();
@@ -39,8 +41,8 @@ export class Chunked {
   }
 
   /** Show only the chunks near enough to the camera to see. */
-  update(camera: THREE.Vector3): void {
-    const r2 = this.range * this.range;
+  update(camera: THREE.Vector3, fogFar = 0): void {
+    const r2 = Math.min(this.most, Math.max(this.range, fogFar + this.size)) ** 2;
     for (const c of this.chunks) c.group.visible = (c.x - camera.x) ** 2 + (c.z - camera.z) ** 2 < r2;
   }
 }

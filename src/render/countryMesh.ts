@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { COUNTRY_TILE, type CountryTile, type Countryside, type Farm, type Plant } from '../world';
-import { createFieldTile } from './terrainMesh';
+import { createFieldTile, distantGround, FIELD_GROUND } from './terrainMesh';
 import { instances, treeKit } from './vegetationMesh';
 
 /**
@@ -15,7 +16,7 @@ const WALL = { base: 0.75, top: 0.42, height: 1.25 };
 /** A hedge is a row of clumps this far apart, m. */
 const HEDGE_STEP = 1.6;
 
-type Kit = ReturnType<typeof treeKit> & { stone: THREE.Material; slate: THREE.Material; wall: THREE.Material };
+type Kit = ReturnType<typeof treeKit> & { far: THREE.BufferGeometry; stone: THREE.Material; slate: THREE.Material; wall: THREE.Material };
 
 /** The walls of a tile as one mesh: each run a battered section on the ground, its top following the lie of the land. */
 function walls(tile: CountryTile, side: Countryside, kit: Kit): THREE.Mesh | null {
@@ -89,11 +90,13 @@ function hedges(tile: CountryTile, side: Countryside, kit: Kit): THREE.Instanced
   );
 }
 
+const treeSize = (p: Plant) => new THREE.Vector3(p.scale * 1.5, p.scale * 1.9, p.scale * 1.5);
+const leafColour = (p: Plant, c: THREE.Color) => c.setHSL(0.2 + p.shade * 0.1, 0.3, 0.15 + p.shade * 0.08);
+
 function trees(tile: CountryTile, kit: Kit): THREE.Object3D[] {
-  const size = (p: Plant) => new THREE.Vector3(p.scale * 1.5, p.scale * 1.9, p.scale * 1.5);
   const out = [
-    instances(kit.trunk, kit.bark, tile.trees, size, (_, c) => c.setRGB(1, 1, 1), 'country:trunks'),
-    instances(kit.crown, kit.leaves, tile.trees, size, (p, c) => c.setHSL(0.2 + p.shade * 0.1, 0.3, 0.15 + p.shade * 0.08), 'country:crowns'),
+    instances(kit.trunk, kit.bark, tile.trees, treeSize, (_, c) => c.setRGB(1, 1, 1), 'country:trunks'),
+    instances(kit.crown, kit.leaves, tile.trees, treeSize, leafColour, 'country:crowns'),
   ].filter((m): m is THREE.InstancedMesh => !!m);
   for (const m of out) m.castShadow = true;
   return out;
@@ -179,6 +182,10 @@ function buildTile(tile: CountryTile, side: Countryside, kit: Kit): THREE.Group 
   g.name = `country:${tile.tx},${tile.tz}`;
   const parts = [createFieldTile(side, tile.tx, tile.tz), walls(tile, side, kit), hedges(tile, side, kit), ...trees(tile, kit), ...farms(tile, side, kit)].filter((o): o is THREE.Mesh => !!o);
   if (parts.length) g.add(...parts);
+  return freezeTile(g);
+}
+
+function freezeTile(g: THREE.Group): THREE.Group {
   g.traverse((o) => {
     o.matrixAutoUpdate = false;
     o.updateMatrix();
@@ -187,10 +194,82 @@ function buildTile(tile: CountryTile, side: Countryside, kit: Kit): THREE.Group 
   return g;
 }
 
+/** Let a tile's geometry go. The trees' and hedges' shapes are shared by every tile: only the ground's, walls' and farms' are its own. */
+function dispose(tile: THREE.Group): void {
+  tile.traverse((o) => {
+    if (o instanceof THREE.InstancedMesh) o.dispose();
+    else if (o instanceof THREE.Mesh) o.geometry.dispose();
+  });
+}
+
+/** Tiles further off than this are drawn in their distant form, m. */
+const DETAIL = 520;
+/** Seen from a distance, this many runs of hedge or wall are drawn as one. */
+const RUNS_TOGETHER = 5;
+const HEDGE_GREEN = new THREE.Color().setHSL(0.26, 0.3, 0.14);
+const WALL_GREY = new THREE.Color(0x605a52);
+
+/** The hedges and walls of a tile as plain ridges, for a distance. */
+function ridges(tile: CountryTile, side: Countryside): THREE.BufferGeometry | null {
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const col: number[] = [];
+  const { boundaries } = tile;
+  for (let i = 0; i < boundaries.length; ) {
+    const first = boundaries[i]!;
+    let last = first;
+    let k = i + 1;
+    while (k < boundaries.length && k - i < RUNS_TOGETHER && boundaries[k]!.kind === first.kind && Math.hypot(boundaries[k]!.a.x - last.b.x, boundaries[k]!.a.z - last.b.z) < 0.01) last = boundaries[k++]!;
+    i = k;
+    const [a, b] = [first.a, last.b];
+    const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    const hedge = first.kind === 'hedge';
+    const [half, height] = hedge ? [0.95, 1.9] : [0.4, 1.35];
+    const u = { x: ((b.z - a.z) / len) * half, z: (-(b.x - a.x) / len) * half };
+    const [ya, yb] = [side.groundY(a.x, a.z) - 0.3, side.groundY(b.x, b.z) - 0.3];
+    const c = hedge ? HEDGE_GREEN : WALL_GREY;
+    for (const s of [1, -1]) {
+      const quad = [[a.x + u.x * s, ya, a.z + u.z * s], [b.x + u.x * s, yb, b.z + u.z * s], [b.x, yb + height, b.z], [a.x, ya + height, a.z]];
+      for (const v of s > 0 ? [0, 1, 2, 0, 2, 3] : [1, 0, 3, 1, 3, 2]) {
+        pos.push(...quad[v]!);
+        nor.push((u.x * s * 0.6) / half, 0.8, (u.z * s * 0.6) / half);
+        col.push(c.r, c.g, c.b);
+      }
+    }
+  }
+  if (!pos.length) return null;
+  const g = new THREE.BufferGeometry();
+  for (const [name, values] of [['position', pos], ['normal', nor], ['color', col]] as const) g.setAttribute(name, new THREE.Float32BufferAttribute(values, 3));
+  g.setIndex(pos.map((_, i) => i).slice(0, pos.length / 3));
+  return g;
+}
+
+/** A tile in its distant form: coarse ground with its hedges and walls on it, the trees as plain lumps on their trunks, and the farms. */
+function buildDistant(tx: number, tz: number, side: Countryside, kit: Kit): THREE.Group {
+  const tile = side.tile(tx, tz, true);
+  const group = new THREE.Group();
+  group.name = `distant:${tx},${tz}`;
+  const ground = [distantGround(side, tx, tz), ridges(tile, side)].filter((g): g is THREE.BufferGeometry => !!g);
+  if (ground.length) {
+    const g = ground.length > 1 ? mergeGeometries(ground, false)! : ground[0]!;
+    if (ground.length > 1) for (const old of ground) old.dispose();
+    const mesh = new THREE.Mesh(g, FIELD_GROUND);
+    mesh.name = 'distant:ground';
+    group.add(mesh);
+  }
+  const crowns = instances(kit.far, kit.leaves, tile.trees, treeSize, leafColour, 'distant:trees');
+  if (crowns) group.add(crowns);
+  const parts = farms(tile, side, kit);
+  if (parts.length) group.add(...parts);
+  return freezeTile(group);
+}
+
 /**
  * Streams the country's tiles: those within `keep` of the camera are laid
  * out and built, a few milliseconds' worth a frame; past `drop` they're
  * taken out of the scene, and kept a while in case the camera comes back.
+ * Beyond `DETAIL`, as far as the air lets it be seen, the country's drawn in
+ * its distant form.
  */
 export class CountryStreamer {
   readonly group = new THREE.Group();
@@ -198,6 +277,9 @@ export class CountryStreamer {
   private readonly kit: Kit;
   private readonly shown = new Map<string, THREE.Group>();
   private readonly cache = new Map<string, THREE.Group>();
+  /** The tiles in their distant form, by the same keys. */
+  private readonly distant = new Map<string, { group: THREE.Group; tx: number; tz: number }>();
+  private readonly known: Set<string>;
   builds = 0;
   private waiting = 0;
 
@@ -209,8 +291,18 @@ export class CountryStreamer {
   ) {
     this.group.name = 'country';
     this.tiles = side.tiles().map(([tx, tz]) => ({ key: `${tx},${tz}`, tx, tz }));
+    this.known = new Set(this.tiles.map((t) => t.key));
+    const kit = treeKit();
+    kit.crown.computeBoundingBox();
+    const box = kit.crown.boundingBox!;
+    const [size, middle] = [box.getSize(new THREE.Vector3()), box.getCenter(new THREE.Vector3())];
     this.kit = {
-      ...treeKit(),
+      ...kit,
+      // A tree from a distance: one lump as big as its crown, on a plain trunk.
+      far: mergeGeometries([
+        new THREE.IcosahedronGeometry(0.5, 0).scale(size.x, size.y, size.z).translate(middle.x, middle.y, middle.z),
+        new THREE.CylinderGeometry(0.12, 0.18, 4, 3, 1, true).translate(0, 2, 0).toNonIndexed(),
+      ], false)!,
       wall: new THREE.MeshStandardMaterial({ color: 0x77706a, roughness: 0.97, vertexColors: true, flatShading: true }),
       stone: new THREE.MeshStandardMaterial({ color: 0x7a7064, roughness: 0.95, side: THREE.DoubleSide }),
       slate: new THREE.MeshStandardMaterial({ color: 0x3d4048, roughness: 0.8, side: THREE.DoubleSide }),
@@ -238,7 +330,8 @@ export class CountryStreamer {
       const shown = this.shown.get(t.key);
       if (shown) {
         if (d > this.drop) this.retire(t.key, shown);
-        else shown.visible = d - 20 < fogFar;
+        // In full until its distant form's there to take over.
+        else shown.visible = d - 20 < fogFar && (d - 20 < DETAIL || !this.distant.has(t.key));
       } else if (d < this.keep) want.push({ ...t, d });
     }
     want.sort((a, b) => a.d - b.d);
@@ -252,9 +345,46 @@ export class CountryStreamer {
         g = buildTile(this.side.tile(t.tx, t.tz), this.side, this.kit);
         this.builds++;
       }
-      g.visible = t.d - 20 < fogFar;
+      g.visible = t.d - 20 < fogFar && (t.d - 20 < DETAIL || !this.distant.has(t.key));
       this.group.add(g);
       this.shown.set(t.key, g);
+      this.waiting--;
+    }
+    if (Number.isFinite(fogFar)) this.updateDistant(camera, fogFar, () => performance.now() - start < budgetMs);
+  }
+
+  /** The far country: built nearest first as the time allows, and shown wherever the tile isn't drawn in full. */
+  private updateDistant(camera: THREE.Vector3, fogFar: number, time: () => boolean): void {
+    for (const [key, t] of this.distant) {
+      const d = this.distance(t.tx, t.tz, camera.x, camera.z);
+      if (d < fogFar + 500) {
+        t.group.visible = d < fogFar && !this.shown.get(key)?.visible;
+        continue;
+      }
+      this.distant.delete(key);
+      this.group.remove(t.group);
+      dispose(t.group);
+    }
+    // In the towns' smoke, what can be seen of the country's all near enough to be drawn in full.
+    if (fogFar <= DETAIL) return;
+    const reach = fogFar + 150;
+    const want: Array<{ key: string; tx: number; tz: number; d: number }> = [];
+    for (let tx = Math.floor((camera.x - reach) / COUNTRY_TILE); tx * COUNTRY_TILE <= camera.x + reach; tx++) {
+      for (let tz = Math.floor((camera.z - reach) / COUNTRY_TILE); tz * COUNTRY_TILE <= camera.z + reach; tz++) {
+        const d = this.distance(tx, tz, camera.x, camera.z);
+        const key = `${tx},${tz}`;
+        if (d > reach || this.distant.has(key) || (d < DETAIL - 60 && this.known.has(key))) continue;
+        want.push({ key, tx, tz, d });
+      }
+    }
+    want.sort((a, b) => a.d - b.d);
+    this.waiting += want.length;
+    for (const t of want) {
+      if (!time()) break;
+      const group = buildDistant(t.tx, t.tz, this.side, this.kit);
+      group.visible = t.d < fogFar && !this.shown.get(t.key)?.visible;
+      this.group.add(group);
+      this.distant.set(t.key, { group, tx: t.tx, tz: t.tz });
       this.waiting--;
     }
   }
@@ -266,10 +396,7 @@ export class CountryStreamer {
     while (this.cache.size > this.cacheSize) {
       const [oldest, old] = this.cache.entries().next().value as [string, THREE.Group];
       this.cache.delete(oldest);
-      // The trees' and hedges' shapes are shared by every tile: only the walls' and farms' are the tile's own.
-      old.traverse((o) => {
-        if (o instanceof THREE.Mesh && !(o instanceof THREE.InstancedMesh)) o.geometry.dispose();
-      });
+      dispose(old);
     }
   }
 }

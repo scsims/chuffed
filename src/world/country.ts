@@ -151,6 +151,28 @@ export class Countryside {
     return this.terrain.country.some((k) => f.c > k.c0 + TOWN_MARGIN && f.c < k.c1 - TOWN_MARGIN);
   }
 
+  /**
+   * Whether a point's farmed as far as the eye can tell from a distance: the
+   * farmland, and beyond its reach off the branches the same again, as far
+   * as a town, a village, a railway or the water.
+   */
+  prospect(x: number, z: number): boolean {
+    if (this.farmland(x, z)) return true;
+    const { terrain } = this;
+    if (!terrain.valleys.length || terrain.fromWater(x, z) < 25 || Math.abs(terrain.line.locate(x, z)?.t ?? Infinity) < TOWN_OUT) return false;
+    for (const v of terrain.valleys) {
+      if (v.towns.some((t) => x > t.minX - TOWN_EDGE && x < t.maxX + TOWN_EDGE && z > t.minZ - TOWN_EDGE && z < t.maxZ + TOWN_EDGE)) return false;
+      if (v.villages.some((g) => Math.hypot(g.x - x, g.z - z) <= g.r)) return false;
+      if (Math.abs(v.line.locate(x, z)?.t ?? Infinity) < LINESIDE) return false;
+    }
+    return (terrain.beckNear(x, z)?.e ?? Infinity) > BECKSIDE;
+  }
+
+  /** The field a point's in, seen from a distance (see `prospect`). */
+  prospectAt(x: number, z: number): Field | null {
+    return this.prospect(x, z) ? this.fieldOf(x, z) : null;
+  }
+
   /** A quick reject: inside some stretch's box. */
   private within(x: number, z: number): boolean {
     return this.boxes.some((b) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ);
@@ -237,8 +259,9 @@ export class Countryside {
     return [...out.values()];
   }
 
-  /** Everything standing in one tile. */
-  tile(tx: number, tz: number): CountryTile {
+  /** Everything standing in one tile: on the farmland, or on all that looks it from a distance. */
+  tile(tx: number, tz: number, distant = false): CountryTile {
+    const land = (x: number, z: number) => (distant ? this.prospect(x, z) : this.farmland(x, z));
     const x0 = tx * COUNTRY_TILE;
     const z0 = tz * COUNTRY_TILE;
     const inTile = (p: Vec2) => p.x >= x0 && p.x < x0 + COUNTRY_TILE && p.z >= z0 && p.z < z0 + COUNTRY_TILE;
@@ -273,7 +296,7 @@ export class Countryside {
             if (k === gate) continue;
             const p = { x: a.x + ((b.x - a.x) * k) / runs, z: a.z + ((b.z - a.z) * k) / runs };
             const q = { x: a.x + ((b.x - a.x) * (k + 1)) / runs, z: a.z + ((b.z - a.z) * (k + 1)) / runs };
-            if (!this.farmland(p.x, p.z) || !this.farmland(q.x, q.z)) continue;
+            if (!land(p.x, p.z) || !land(q.x, q.z)) continue;
             boundaries.push({ a: p, b: q, kind });
             // The odd oak or ash left standing in the hedgerow.
             if (kind === 'hedge' && hash(i, j, di, k, this.seed, 8) < 0.03) trees.push(this.tree(p.x, p.z, hash(i, j, di, k, 9, this.seed)));
@@ -295,7 +318,7 @@ export class Countryside {
         if (!inTile({ x, z })) continue;
         const beck = this.terrain.beckNear(x, z);
         if (beck && beck.e > 4 && beck.e < 8 && this.offLine(x, z) > 30 && hash(gx, gz, 17, this.seed) < 0.3) trees.push(this.tree(x, z, hash(gx, gz, 16, this.seed) * 0.5));
-        if (!this.farmland(x, z)) continue;
+        if (!land(x, z)) continue;
         const f = this.fieldOf(x, z);
         // Thick in the woods; a thorn or two out on the rough grazing.
         if (f.kind === 'wood' ? hash(gx, gz, 14, this.seed) < 0.85 : f.kind === 'rough' && hash(gx, gz, 15, this.seed) < 0.012) trees.push(this.tree(x, z, hash(gx, gz, 16, this.seed)));

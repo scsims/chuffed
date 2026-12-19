@@ -66,7 +66,7 @@ export interface TimetableOptions {
   works?: WorksPilot[];
 }
 
-/** Trains appear and vanish only this far from the observer, m: beyond the smog. */
+/** Trains appear and vanish only this far from the observer, m: beyond the smog. Further, where the observer can see further. */
 const OUT_OF_SIGHT = 470;
 /** Clear line wanted ahead of a train coming on, m. */
 const CLEAR_TO_START = 400;
@@ -132,11 +132,12 @@ export class Timetable {
 
   /**
    * Call each step, before the railway steps, with the game time after the
-   * step. `observer` is where the player is looking from (null: nobody's watching).
+   * step. `observer` is where the player is looking from, and how far can be
+   * seen from there (null: nobody's watching).
    */
-  update(dt: number, now: GameTime, observer: { x: number; z: number } | null): void {
+  update(dt: number, now: GameTime, observer: { x: number; z: number; sight?: number } | null): void {
     this.now = now;
-    const unseen = (p: { x: number; z: number }) => !observer || Math.hypot(p.x - observer.x, p.z - observer.z) > OUT_OF_SIGHT;
+    const unseen = (p: { x: number; z: number }) => !observer || Math.hypot(p.x - observer.x, p.z - observer.z) > Math.max(OUT_OF_SIGHT, observer.sight ?? 0);
 
     // Bring on whatever's due, if it can come on unseen and on a clear line.
     for (const t of [...this.waiting]) {

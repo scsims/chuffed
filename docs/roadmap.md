@@ -1090,7 +1090,6 @@ joined by main lines and branches, with country between.
   - It's in cuttings where the ground comes up, their sides bare earth and
     rock, and on banks where it falls away. The fields turn to rough
     grazing, woods and stone walls as they climb.
-  - The fells' tops are lost in the haze till 15c.
 - *15b, second part:* the works over the hills, one either side of the
   summit (`Dale`, dale.ts).
   - On one side a side valley comes down off the fell, and the line crosses
@@ -1102,6 +1101,16 @@ joined by main lines and branches, with country between.
     to a stone culvert where it's led away under the fields.
   - There are gradient posts where the gradient changes, and a board at the
     summit, named for its fell. The map marks viaduct, tunnel and summit.
+- *15c:* how far can be seen follows the surroundings (`Air`, air.ts).
+  - It's 460 m in the towns as before, up to 1.3 km in the country and 2.6 km
+    in the hills, where the haze turns a cooler grey. It lengthens by 0.6 m
+    for each metre from a town, so a town's only seen through its own smoke.
+    Rain and night shorten it as they did. An estuary has a mist of its own.
+  - Beyond 520 m the country's drawn in a distant form: ground on a 20 m
+    grid, hedges and walls as plain ridges, trees as single lumps. It runs
+    on past the branches' farmland as far as can be seen.
+  - Trains and ships come and go only beyond what can be seen.
+  - Not needed yet: rebasing the origin, and a model of distant trains.
 - **Tests:** every town can be reached from every other; a long turn can be
   run end to end; the frame rate holds on the longest view.
 

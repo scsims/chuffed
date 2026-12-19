@@ -591,15 +591,18 @@ export class CityStreamer {
   private waiting = 0;
 
   update(camera: THREE.Vector3, fogFar: number, budgetMs = 4): void {
+    // Further out where the air's clearer: a village or a works across the fields, the edge of a town ahead.
+    const keep = Number.isFinite(fogFar) ? Math.max(this.keep, fogFar + 240) : this.keep;
+    const drop = keep + this.drop - this.keep;
     const want: Array<{ key: string; t: TileContents; d: number }> = [];
     for (const [key, t] of this.tiles) {
       const d = this.distance(t, camera.x, camera.z);
       const shown = this.shown.get(key);
       if (shown) {
-        if (d > this.drop) this.retire(key, shown);
+        if (d > drop) this.retire(key, shown);
         // Buildings overhang their tile by a little: hide only what's well into the fog.
         else shown.visible = d - 40 < fogFar;
-      } else if (d < this.keep) want.push({ key, t, d });
+      } else if (d < keep) want.push({ key, t, d });
     }
     want.sort((a, b) => a.d - b.d);
     this.waiting = want.length;
