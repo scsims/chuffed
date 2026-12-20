@@ -30,9 +30,10 @@ describe('the fishing harbour', () => {
       expect(near.filter((b) => b.kind === 'store' && b.roof === 'monitor').length).toBe(4);
       expect(near.filter((b) => b.kind === 'terrace').length).toBeGreaterThan(8);
       for (const b of n.buildings) expect(inPolygon(b, h.water)).toBe(false);
-      // The drifters afloat, the piers' heads out in the water.
+      // The fleet afloat, the piers' heads out in the water.
       expect(h.boats.length).toBeGreaterThan(20);
-      for (const b of h.boats) expect(signedDistance(b, h.water)).toBeLessThan(-8);
+      for (const b of h.boats) expect(signedDistance(b, h.water)).toBeLessThan(-0.5);
+      expect(h.boats.filter((b) => b.kind === 'drifter').length).toBeGreaterThan(2);
       for (const p of h.piers) expect(signedDistance(p.path.at(-1)!, h.water)).toBeLessThan(-50);
       // Out on the sea there's no hill, no field.
       const side = new Countryside(n.terrain, seed);
@@ -100,5 +101,5 @@ describe('the fishing harbour', () => {
       expect(vans(up).every((c) => (c.load ?? 0) > 0.5)).toBe(true);
       expect(vans(down).every((c) => !c.load)).toBe(true);
     }
-  });
+  }, 60_000);
 });

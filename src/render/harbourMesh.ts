@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
-import { HARBOUR, mulberry32, range, type Harbour, type Rng } from '../world';
+import { HARBOUR, mulberry32, range, type Harbour } from '../world';
 import { Kit, M } from './kit';
-import { hull } from './shipModel';
+import { moorCraft } from './craftMesh';
 import { GASLIGHT, glowAtNight } from './lighting';
 
 /**
@@ -12,8 +12,8 @@ import { GASLIGHT, glowAtNight } from './lighting';
  *   lighthouse on each head;
  * - the fish quay's setts, its bollards and lamps, and fish boxes stacked
  *   by the market;
- * - the steam drifters moored bows out along the quay: black hulls, a tall
- *   thin funnel, the wheelhouse aft of it, a foremast and a mizzen.
+ * - the fleet (see `craftMesh.ts`), moored bows out along the quay and about
+ *   the harbour.
  */
 
 const P = {
@@ -21,8 +21,6 @@ const P = {
   white: new THREE.MeshStandardMaterial({ color: 0xe4e0d4, roughness: 0.7 }),
   light: glowAtNight(new THREE.MeshStandardMaterial({ color: 0xe8dcb0, roughness: 0.3 }), GASLIGHT, 4),
   boxes: new THREE.MeshStandardMaterial({ color: 0x6b5a42, roughness: 0.9 }),
-  varnish: new THREE.MeshStandardMaterial({ color: 0x4a3524, roughness: 0.6 }),
-  sail: new THREE.MeshStandardMaterial({ color: 0x7a4a32, roughness: 0.9, side: THREE.DoubleSide }),
 };
 
 export function createHarbourMesh(harbour: Harbour, seed: number): THREE.Group {
@@ -77,42 +75,14 @@ export function createHarbourMesh(harbour: Harbour, seed: number): THREE.Group {
     kit.box(P.boxes, [x, (n * 0.3) / 2, Z(H.quay.s - range(rng, 4, 8))], [0.9, n * 0.3, 0.6]);
   }
 
-  // ---- The drifters ----
-  const toLocal = (p: { x: number; z: number }) => {
-    const dx = p.x - o.x;
-    const dz = p.z - o.z;
-    return { x: dx * Math.cos(o.heading) + dz * Math.sin(o.heading), z: -dx * Math.sin(o.heading) + dz * Math.cos(o.heading) };
-  };
-  for (const b of harbour.boats) {
-    const p = toLocal(b);
-    const m = new THREE.Matrix4().makeTranslation(p.x, harbour.waterLevel - 2.2, p.z).multiply(new THREE.Matrix4().makeRotationY(-(b.heading - o.heading)));
-    drifter(kit, m, b.length, rng);
-  }
-
   kit.build(group);
-  return group;
-}
-
-/** A steam drifter, its bow along +x. */
-export function drifter(kit: Kit, m: THREE.Matrix4, length: number, rng: Rng): void {
-  const beam = length * 0.22;
-  const deckAt = hull(kit, m, { length, beam, depth: 3.4, draught: 2.2, aft: true });
-  const xOf = (u: number) => (u - 0.5) * length;
-  const D = (u: number) => deckAt(u) - 0.05;
-  // The wheelhouse aft of the funnel, varnished; the casing round the engine.
-  kit.box(M.house, [xOf(0.43), D(0.43) + 0.7, 0], [length * 0.16, 1.4, beam * 0.55], m);
-  kit.box(P.varnish, [xOf(0.31), D(0.31) + 1.2, 0], [2.2, 2.4, 2.0], m);
-  kit.box(M.glass, [xOf(0.31) + 1.11, D(0.31) + 1.8, 0], [0.02, 0.6, 1.7], m);
-  // The funnel: tall and thin, raked a little.
-  const funnel = new THREE.CylinderGeometry(0.42, 0.42, 5.2, 12).rotateZ(0.08).translate(xOf(0.46), D(0.46) + 1.4 + 2.6, 0);
-  kit.add(M.black, funnel, m);
-  // The foremast, and the mizzen with its sail set to keep her head to the wind.
-  kit.post(M.mast, [xOf(0.82), D(0.82), 0], 0.13, range(rng, 7, 9), 8, m, 0.08);
-  kit.post(M.mast, [xOf(0.08), D(0.08), 0], 0.11, 7, 8, m, 0.07);
-  const sail = new THREE.BufferGeometry();
-  const x0 = xOf(0.08);
-  const y0 = D(0.08) + 1.2;
-  sail.setAttribute('position', new THREE.Float32BufferAttribute([x0, y0, 0, x0 - 3.2, y0, 0, x0, y0 + 5.2, 0], 3));
-  sail.computeVertexNormals();
-  kit.add(P.sail, sail, m);
+  // ---- The fleet, where it lies in the world ----
+  const fleet = new Kit();
+  for (const b of harbour.boats) moorCraft(fleet, b, harbour.waterLevel);
+  const boats = new THREE.Group();
+  fleet.build(boats);
+  const all = new THREE.Group();
+  all.name = 'harbour';
+  all.add(group, boats);
+  return all;
 }

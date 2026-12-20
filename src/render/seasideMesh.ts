@@ -1,10 +1,9 @@
 import * as THREE from 'three/webgpu';
 import { besideWall, mulberry32, PORT, PROMENADE, range, SEA_LEVEL, wallAt, type PortHarbour, type Rng, type SeaFront, type ShorePoint } from '../world';
 import { MeshBuilder, streetSurface, worldQuad, type V3 } from './cityMesh';
-import { drifter } from './harbourMesh';
+import { beachCraft, moorCraft } from './craftMesh';
 import { Kit, M, paint } from './kit';
 import { GASLIGHT, glowAtNight } from './lighting';
-import { hull } from './shipModel';
 import { beachAt } from './shoreMesh';
 
 /**
@@ -23,8 +22,6 @@ const P = {
   seat: paint(0x5d4a34, 0.8),
   stone: paint(0x9b958a, 0.95),
   ironwork: paint(0x5f7f86, 0.6, 0.2),
-  tan: paint(0x7a4a32, 0.9, 0, THREE.DoubleSide),
-  inside: paint(0xb59a72, 0.85, 0, THREE.DoubleSide),
   boxes: paint(0x6b5a42, 0.9),
   net: paint(0x4a4636, 1),
   light: glowAtNight(paint(0xe8dcb0, 0.3), GASLIGHT, 4),
@@ -33,7 +30,7 @@ const P = {
 /** A place, and which way it faces if it does. */
 type Spot = { x: number; z: number; heading: number };
 
-/** The bathing huts' and the rowing boats' paints. */
+/** The bathing huts' paints. */
 const GAY = [0xc8493f, 0x3f6f9a, 0xe2c25a, 0x4e8a66, 0xe9e4d6, 0xc97f4a].map((c) => paint(c, 0.75, 0, THREE.DoubleSide));
 
 const turned = (p: { x: number; z: number }, heading: number, y = 0) => new THREE.Matrix4().makeTranslation(p.x, y, p.z).multiply(new THREE.Matrix4().makeRotationY(-heading));
@@ -72,12 +69,17 @@ export function createSeaside(fronts: SeaFront[], seed: number): THREE.Group {
     for (let i = 0; i < front.wall.length - 1; i += 32) {
       for (const mesh of surfaces(front.wall, i, flags, setts)) group.add(mesh);
     }
-    furniture(front, kitFor, rng);
+    furniture(front, kitFor);
     for (const kit of kits.values()) build(kit, `seaside:${front.town}`);
     if (front.pier) {
       const kit = new Kit();
       pier(kit, front.pier);
       build(kit, 'seaside:pier');
+    }
+    if (front.moored.length > 0) {
+      const kit = new Kit();
+      for (const c of front.moored) moorCraft(kit, c, SEA_LEVEL);
+      build(kit, 'seaside:moorings');
     }
     if (front.harbour) {
       const kit = new Kit();
@@ -119,7 +121,7 @@ function surfaces(wall: ShorePoint[], from: number, flags: THREE.Material, setts
 }
 
 /** Lamps, benches, shelters, the bandstand, the huts and the boats on the sand. */
-function furniture(front: SeaFront, kitFor: (p: { x: number }) => Kit, rng: Rng): void {
+function furniture(front: SeaFront, kitFor: (p: { x: number }) => Kit): void {
   const { wall } = front;
   const taken = [...front.shelters.map((s) => ({ ...s, r: 6 })), ...(front.bandstand ? [{ ...front.bandstand, r: 9 }] : []), ...(front.pier ? [{ ...front.pier, r: 11 }] : [])];
   const free = (p: { x: number; z: number }) => taken.every((t) => Math.hypot(t.x - p.x, t.z - p.z) > t.r);
@@ -141,7 +143,7 @@ function furniture(front: SeaFront, kitFor: (p: { x: number }) => Kit, rng: Rng)
   for (const h of front.huts) hut(kitFor(h), turned(h, h.heading), GAY[h.paint % GAY.length]!);
   for (const b of front.boats) {
     const out = Math.max(6, Math.min(60, b.z - nearestZ(wall, b.x)));
-    rowingBoat(kitFor(b), turned(b, b.heading, beachAt(out) + 0.35), GAY[Math.floor(rng() * GAY.length)]!, rng);
+    beachCraft(kitFor(b), b, beachAt(out));
   }
 }
 
@@ -192,15 +194,6 @@ function hut(kit: Kit, m: THREE.Matrix4, colour: THREE.Material): void {
   kit.add(P.white, gable(2.9, 2.6, 0.85).rotateY(Math.PI / 2).translate(0, floor + 2.15, 0), m);
   kit.box(P.white, [0, floor + 0.95, 1.27], [0.85, 1.8, 0.05], m);
   kit.box(P.timber, [0, floor - 0.35, 2.2], [1, 0.12, 0.35], m);
-}
-
-function rowingBoat(kit: Kit, m: THREE.Matrix4, colour: THREE.Material, rng: Rng): void {
-  const heel = new THREE.Matrix4().makeRotationX((rng() < 0.5 ? 1 : -1) * 0.22);
-  const at = m.clone().multiply(heel);
-  const shell = (s: number) => new THREE.SphereGeometry(1, 14, 5, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).scale(2.2 * s, 0.62 * s, 0.78 * s).translate(0, 0.35, 0);
-  kit.add(colour, shell(1), at);
-  kit.add(P.inside, shell(0.94).translate(0, 0.03, 0), at);
-  for (const x of [-0.8, 0.1, 0.95]) kit.box(P.timber, [x, 0.22, 0], [0.22, 0.05, 1.3], at);
 }
 
 /** The pier: an iron trestle out over the sands and the sea, decked and railed, with a pavilion at its head. */
@@ -288,7 +281,7 @@ function pier(kit: Kit, at: Spot & { length: number }): void {
   }
 }
 
-/** A fishing port's harbour: the piers with a light on the head of each, the quay, the drifters and the luggers. */
+/** A fishing port's harbour: the piers with a light on the head of each, the quay, and the fleet. */
 function harbour(kit: Kit, h: PortHarbour, rng: Rng): void {
   const [TOP, FOOT] = [1.1, SEA_LEVEL - 6];
   const wall = (a: { x: number; z: number }, b: { x: number; z: number }, width: number, top: number, bottom: number) => {
@@ -343,21 +336,5 @@ function harbour(kit: Kit, h: PortHarbour, rng: Rng): void {
   for (const [x0, x1] of [[-118, -68], [86, 124]] as const) {
     for (let x = x0; x < x1; x += range(rng, 6, 12)) kit.add(P.net, new THREE.SphereGeometry(1, 9, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(range(rng, 0.9, 1.7), range(rng, 0.4, 0.8), range(rng, 0.7, 1.2)).translate(x, 0.05, -range(rng, 9, 15)), Q);
   }
-  for (const b of h.boats) {
-    if (b.length > 18) drifter(kit, turned(b, b.heading, SEA_LEVEL - 2.2), b.length, rng);
-    else lugger(kit, turned(b, b.heading, SEA_LEVEL - 1.1), b.length, GAY[Math.floor(rng() * GAY.length)]!);
-  }
-}
-
-/** A small sailing lugger, her tan sails stowed along their yards. */
-function lugger(kit: Kit, m: THREE.Matrix4, length: number, colour: THREE.Material): void {
-  const deckAt = hull(kit, m, { length, beam: length * 0.3, depth: 2, draught: 1.1, aft: true });
-  for (const [u, h] of [[0.72, 7.5], [0.16, 5.5]] as const) {
-    const x = (u - 0.5) * length;
-    const y = deckAt(u) - 0.05;
-    kit.post(M.mast, [x, y, 0], 0.1, h, 7, m, 0.06);
-    kit.add(P.tan, new THREE.CylinderGeometry(0.16, 0.2, h * 0.62, 7).rotateZ(Math.PI / 2 - 0.12).translate(x - 0.4, y + 1.5, 0.25), m);
-  }
-  const y = deckAt(0.4) - 0.05;
-  kit.box(colour, [-length * 0.1, y + 0.3, 0], [length * 0.24, 0.6, length * 0.14], m);
+  for (const b of h.boats) moorCraft(kit, b, SEA_LEVEL);
 }

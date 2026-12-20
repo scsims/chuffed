@@ -37,7 +37,7 @@ export class Kit {
   add(m: THREE.Material, g: THREE.BufferGeometry, matrix?: THREE.Matrix4): void {
     let geometry = g.index ? g.toNonIndexed() : g;
     if (geometry !== g) g.dispose();
-    for (const name of Object.keys(geometry.attributes)) if (!['position', 'normal', 'uv'].includes(name)) geometry.deleteAttribute(name);
+    for (const name of Object.keys(geometry.attributes)) if (!['position', 'normal', 'uv'].includes(name) && !(name === 'color' && m.vertexColors)) geometry.deleteAttribute(name);
     if (!geometry.getAttribute('uv')) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(geometry.getAttribute('position').count * 2), 2));
     geometry.clearGroups();
     if (matrix) geometry = geometry.applyMatrix4(matrix);

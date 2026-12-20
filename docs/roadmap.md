@@ -1481,6 +1481,12 @@ and the seed shuffles what's within it.
 - Done: the Country list on the start screen: the mill towns, the coast, or
   whichever the seed decides. A seed given without a region is still the mill
   towns', so old addresses go on working.
+- Done: the craft of the years between sail and motor (`src/world/craft.ts`,
+  `src/render/craftMesh.ts`), here and at the mill region's fishing harbour:
+  steam drifters, ketch-rigged smacks, luggers (some with an engine put in),
+  motor boats, cobles and punts, each numbered for her port; yachts at
+  moorings off the resorts; topsail schooners and barquentines. A few of them
+  are under sail offshore, and go about at the end of each leg.
 - Later: cottages climbing a hillside (every building stands on level ground
   as yet); single lines with passing loops, for a branch to a cove.
 

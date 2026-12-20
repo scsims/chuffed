@@ -1,6 +1,7 @@
 import type { Pose } from '../sim';
 import type { Building, Material, Vec2 } from './city';
 import type { Shore, ShorePoint } from './coast';
+import { fouls, newCraft, planCruises, planFleet, portLetters, type Craft, type CraftKind, type Cruise } from './craft';
 import type { Pier } from './harbour';
 import type { Town, TownKind } from './network';
 import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
@@ -38,7 +39,7 @@ export interface PortHarbour {
   /** The middle of the quay's edge, heading east along it: the sea's to the right. */
   origin: Pose;
   piers: Pier[];
-  boats: Array<Vec2 & { heading: number; length: number }>;
+  boats: Craft[];
 }
 
 export interface SeaFront {
@@ -47,14 +48,18 @@ export interface SeaFront {
   /** The sea wall through the town, west to east. */
   wall: ShorePoint[];
   /** The resort's pier: from its root on the promenade, heading out to sea. */
-  pier?: Pose & { length: number };
+  pier?: Pose & { length: number; /** Where along the line it is. */ c: number };
   bandstand?: Vec2;
   /** Shelters along the promenade, facing out to sea (`heading`). */
   shelters: Array<Vec2 & { heading: number }>;
   /** Bathing huts on the sands under the wall, their doors to the sea, and which paint each is. */
   huts: Array<Vec2 & { heading: number; paint: number }>;
-  /** Rowing boats drawn up on the sand. */
-  boats: Array<Vec2 & { heading: number }>;
+  /** Rowing boats and cobles drawn up on the sand. */
+  boats: Craft[];
+  /** Yachts and boats for hire at their moorings off the beach, and a ship at anchor. */
+  moored: Craft[];
+  /** Those out under sail. */
+  sailing: Cruise[];
   harbour?: PortHarbour;
 }
 
@@ -102,7 +107,7 @@ export function planSeaside(shore: Shore, towns: Town[], centres: number[], harb
     const from = k === 0 ? -600 : t.c0 - 140;
     const to = k === towns.length - 1 ? t.c1 : t.c1 + 140;
     const wall = shore.points.filter((p) => p.kind !== 'open' && p.c >= from && p.c <= to);
-    const front: SeaFront = { town: t.name, kind: t.kind === 'port' ? 'port' : 'resort', wall, shelters: [], huts: [], boats: [] };
+    const front: SeaFront = { town: t.name, kind: t.kind === 'port' ? 'port' : 'resort', wall, shelters: [], huts: [], boats: [], moored: [], sailing: [] };
     const quay = harbours.get(t);
     const centre = quay ?? centres[k]!;
     for (const [i, p] of wall.entries()) {
@@ -114,14 +119,14 @@ export function planSeaside(shore: Shore, towns: Town[], centres: number[], harb
     /** Whether a stretch of the front is there, and clear of the harbour. */
     const clear = (c: number, by: number) => c > ends[0] + by && c < ends[1] - by && (quay === undefined || Math.abs(c - quay) > PORT.half + 30 + by);
     if (quay !== undefined) {
-      const { harbour, buildings: along } = planPort(wallAt(wall, quay), rng);
+      const { harbour, buildings: along } = planPort(wallAt(wall, quay), rng, t.name);
       front.harbour = harbour;
       buildings.push(...along);
       for (let x = -PORT.half - 10; x <= PORT.half + 10; x += 10) for (let s = 2; s <= PORT.quay - 14; s += 8) reserved.push(besideWall(harbour.origin, x, s));
     } else {
       const c = centre + range(rng, -60, 60);
       const root = wallAt(wall, c);
-      front.pier = { ...root, heading: root.heading + Math.PI / 2, length: t.size === 'large' ? range(rng, 260, 380) : range(rng, 120, 190) };
+      front.pier = { ...root, c, heading: root.heading + Math.PI / 2, length: t.size === 'large' ? range(rng, 260, 380) : range(rng, 120, 190) };
       const stand = c + (chance(rng, 0.5) ? 1 : -1) * range(rng, 95, 150);
       if (clear(stand, 10)) front.bandstand = besideWall(wallAt(wall, stand), 0, 7.6);
       // Bathing huts in a long row, a little way off from the pier.
@@ -142,14 +147,36 @@ export function planSeaside(shore: Shore, towns: Town[], centres: number[], harb
     for (let c = Math.max(ends[0], centre - 700); c < Math.min(ends[1], centre + 700); c += range(rng, 14, quay === undefined ? 130 : 55)) {
       if (!clear(c, 5) || (front.pier && Math.abs(c - centre) < 180)) continue;
       const at = wallAt(wall, c);
-      front.boats.push({ ...besideWall(at, 0, -range(rng, 16, 30)), heading: at.heading + Math.PI / 2 + range(rng, -0.5, 0.5) });
+      front.boats.push(newCraft(rng, chance(rng, quay === undefined ? 0.15 : 0.4) ? 'coble' : 'punt', besideWall(at, 0, -range(rng, 16, 30)), at.heading + Math.PI / 2 + range(rng, -0.5, 0.5), 'stowed', portLetters(t.name)));
     }
+    offshore(front, shore, quay ?? front.pier!.c, t.size === 'large', rng);
     return front;
   });
   return { fronts, buildings, reserved };
 }
 
-function planPort(origin: Pose, rng: Rng): { harbour: PortHarbour; buildings: Building[] } {
+/** What's afloat off a town's beach: yachts and boats for hire at moorings off a resort, with perhaps a ship at anchor; and those under sail out in the bay. */
+function offshore(front: SeaFront, shore: Shore, centre: number, large: boolean, rng: Rng): void {
+  const { wall, pier, moored } = front;
+  const middle = wallAt(wall, centre);
+  /** The furthest out the land comes about there. */
+  const brink = Math.max(...shore.points.filter((p) => Math.abs(p.x - middle.x) < 620).map((p) => p.z));
+  const at = (x: number, out: number): Vec2 => ({ x: middle.x + x, z: brink + out });
+  if (pier) {
+    const breeze = range(rng, -0.5, 0.5);
+    const add = (kind: CraftKind, x: number, out: number, room: number) => {
+      const c = newCraft(rng, kind, besideWall(wallAt(wall, centre + x), 0, -out), breeze + range(rng, -0.1, 0.1), chance(rng, 0.15) && kind !== 'punt' ? 'drying' : 'stowed', portLetters(front.town));
+      if (!moored.some((o) => fouls(o, c, room))) moored.push(c);
+    };
+    for (let n = large ? 26 : 13; n > 0; n--) add(pick(rng, ['cutter', 'cutter', 'cutter', 'yawl', 'punt', 'punt', 'motor', 'lugger'] as const), (chance(rng, 0.5) ? 1 : -1) * range(rng, 45, 260), range(rng, 150, 290), 14);
+    if (large || chance(rng, 0.4)) add(chance(rng, 0.5) ? 'schooner' : 'barquentine', (chance(rng, 0.5) ? 1 : -1) * range(rng, 120, 240), range(rng, 340, 380), 14);
+  }
+  const ship: CraftKind = chance(rng, 0.5) ? 'schooner' : 'barquentine';
+  const kinds: CraftKind[] = pier ? ['cutter', 'motor', 'yawl', 'lugger', 'cutter', ship] : ['coble', 'lugger', 'motor', 'smack', 'lugger', ship];
+  front.sailing.push(...planCruises(rng, kinds, at, 0, pier ? Math.max(pier.length, 380) + 45 : PORT.out + 60, front.town));
+}
+
+function planPort(origin: Pose, rng: Rng, town: string): { harbour: PortHarbour; buildings: Building[] } {
   const P = PORT;
   const at = (x: number, out: number) => besideWall(origin, x, -out);
   const root = P.half + P.pierWidth / 2;
@@ -159,16 +186,7 @@ function planPort(origin: Pose, rng: Rng): { harbour: PortHarbour; buildings: Bu
     light: true,
   }));
   const seaward = origin.heading + Math.PI / 2;
-  const boats: PortHarbour['boats'] = [];
-  // The steam drifters along the quay, bows out, and the luggers inside the piers.
-  for (let x = -P.half + 14; x < P.half - 10; x += range(rng, 6.6, 8.4)) {
-    if (chance(rng, 0.35)) continue;
-    const length = range(rng, 22, 27);
-    boats.push({ ...at(x, length / 2 + 1.5), heading: seaward, length });
-  }
-  for (const e of [-1, 1]) {
-    for (let out = 48; out < P.out - 18; out += range(rng, 15, 26)) boats.push({ ...at(e * (P.half - 3.5), out), heading: seaward + (chance(rng, 0.5) ? Math.PI : 0), length: range(rng, 11, 14) });
-  }
+  const boats = planFleet(rng, { at, seaward, along: origin.heading, x0: -P.half, x1: P.half, pier: [36, P.out - 6], lane: [-P.mouth, P.mouth] }, town);
   const buildings: Building[] = [];
   const put = (x: number, inland: number, length: number, depth: number, b: Omit<Building, 'x' | 'z' | 'length' | 'depth' | 'angle' | 'tint'>, across = false) =>
     buildings.push({ ...b, ...at(x, -inland), length, depth, angle: origin.heading + (across ? Math.PI / 2 : 0), tint: rng() });

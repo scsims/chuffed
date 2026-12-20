@@ -1,6 +1,7 @@
 import type { Pose } from '../sim';
 import type { Building, Material, Vec2 } from './city';
-import { pick, range, type Rng } from './random';
+import { planCruises, planFleet, type Craft, type Cruise } from './craft';
+import { chance, mulberry32, pick, range, type Rng } from './random';
 
 /**
  * A fishing harbour at the end of the branch, on the coast: the branch
@@ -13,7 +14,7 @@ import { pick, range, type Rng } from './random';
  *
  *     s  0  the terminus's roads, platforms either side ═══════════════
  *       24  the fish quay: ice works, fish market, kipper houses, setts
- *       56  ~~~~~ the harbour, drifters along the quay ~~~~~~~~~~~~~~~~~
+ *       56  ~~~~~ the harbour, the fleet along the quay ~~~~~~~~~~~~~~~~
  *      120  ▓ pier          the coast's sea wall either side       pier ▓
  *      250  ▓▓▓▓▓▓▓▓▓▓▓▓      the harbour mouth      ▓▓▓▓▓▓▓▓▓▓▓▓▓
  *           ~~~~~~~~~~~~~~~~~~~~~~ the open sea ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -57,8 +58,10 @@ export interface Harbour {
   piers: Pier[];
   /** The cobbled quay, between the station's ground and the water: corners. */
   quay: Vec2[];
-  /** Drifters moored in the harbour: their middles, the way they lie, and length. */
-  boats: Array<Vec2 & { heading: number; length: number }>;
+  /** The fleet, moored in the harbour. */
+  boats: Craft[];
+  /** And those out under sail beyond the piers. */
+  sailing: Cruise[];
 }
 
 export interface HarbourPlan {
@@ -117,14 +120,20 @@ export function planHarbour(o: { name: string; origin: Pose; side: 1 | -1; rng: 
   ];
   const quay = [at(H.quay.x0, 22), at(H.quay.x1, 22), at(H.quay.x1, H.quay.s), at(H.quay.x0, H.quay.s)];
 
-  // The drifters: moored side by side along the quay, bows out, with a gap here and there.
-  const boats: Harbour['boats'] = [];
   const out = o.origin.heading + (o.side * Math.PI) / 2;
+  // (A row of drifters was drawn for here once. What's built ashore follows on in the same stream, so it's still drawn.)
   for (let x = H.quay.x0 + 20; x < H.quay.x1 - 15; x += range(o.rng, 6.5, 8)) {
     if (o.rng() < 0.3) continue;
-    const length = range(o.rng, 24, 29);
-    boats.push({ ...at(x, H.quay.s + length / 2 + 1), heading: out, length });
+    o.rng();
   }
+
+  const crews = mulberry32(Math.round(Math.abs(o.origin.x * 31 + o.origin.z * 17)) >>> 0);
+  const boats = planFleet(
+    crews,
+    { at: (x, d) => at(x, H.quay.s + d), seaward: out, along: o.origin.heading, x0: H.quay.x0, x1: H.quay.x1, pier: [H.coast - H.quay.s + 4, H.pierEnd - H.quay.s - 6], lane: [H.mouth.x0 + 30, H.mouth.x1 - 30] },
+    o.name,
+  );
+  const sailing = planCruises(crews, ['coble', 'lugger', 'motor', 'smack', 'lugger', chance(crews, 0.5) ? 'schooner' : 'barquentine'], (x, s) => at(190 + x, s), o.origin.heading, H.pierEnd + 30, o.name);
 
   const buildings: Building[] = [];
   const building = (x: number, s: number, length: number, depth: number, rest: Omit<Building, 'x' | 'z' | 'length' | 'depth' | 'angle' | 'tint'>, across = false) => {
@@ -163,7 +172,7 @@ export function planHarbour(o: { name: string; origin: Pose; side: 1 | -1; rng: 
   const reserved: Vec2[] = [];
   for (let x = H.quay.x0 - 20; x <= H.quay.x1 + 20; x += 10) for (let s = -30; s <= H.quay.s; s += 8) reserved.push(at(x, s));
 
-  return { harbour: { name: o.name, origin: o.origin, side: o.side, water, waterLevel: H.waterLevel, piers, quay, boats }, buildings, reserved };
+  return { harbour: { name: o.name, origin: o.origin, side: o.side, water, waterLevel: H.waterLevel, piers, quay, boats, sailing }, buildings, reserved };
 }
 
 /** Whether a point's in a polygon. */

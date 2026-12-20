@@ -76,6 +76,7 @@ export function industryPlaces(network: Pick<Network, 'docks' | 'harbour' | 'sho
     for (let x = docks.basin.x0 + 55; x < docks.basin.x1 - 30; x += 110) out.push({ kind: 'docks', ...dockToWorld(docks, x, z), radius: 50 });
   }
   for (const { boats } of [harbour, ...(network.shore?.fronts.map((f) => f.harbour) ?? [])].filter((h) => h !== undefined)) {
+    // (They lie all along the quay first, and then about the harbour.)
     for (let i = 4; i < boats.length; i += 12) out.push({ kind: 'harbour', x: boats[i]!.x, z: boats[i]!.z, radius: 40 });
   }
   return out;
