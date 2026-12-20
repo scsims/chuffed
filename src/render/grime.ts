@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { abs, float, fract, mix, mx_noise_float, normalWorld, positionWorld, smoothstep, texture, uv, vec3, vec4, vertexColor } from 'three/tsl';
+import { abs, float, fract, mix, normalWorld, positionWorld, smoothstep, texture, uv, vec2, vec3, vec4, vertexColor } from 'three/tsl';
+import { smoothNoise } from './noise';
 import type { WindowRect } from './lighting';
 
 /**
@@ -17,9 +18,9 @@ export function grime(window: WindowRect | null) {
   // Along the wall: whichever horizontal direction the wall runs.
   const n = normalWorld;
   const along = p.x.mul(abs(n.z)).add(p.z.mul(abs(n.x)));
-  const patches = mx_noise_float(vec3(along.mul(0.06), p.y.mul(0.09), p.x.add(p.z).mul(0.013))).mul(0.5).add(0.5);
+  const patches = smoothNoise(vec2(along.add(p.x.add(p.z).mul(0.2)), p.y.mul(1.5)), 16.7, 0).mul(0.5).add(0.5);
   const soot = float(1).sub(smoothstep(0.25, 0.8, patches).mul(0.5)).sub(smoothstep(5, 24, p.y).mul(0.22));
-  const streaks = mx_noise_float(vec3(along.mul(1.6), p.y.mul(0.07), 0)).mul(0.5).add(0.5);
+  const streaks = smoothNoise(vec2(along, p.y.mul(0.044)), 0.625, 1).mul(0.5).add(0.5);
   const streaked = float(1).sub(smoothstep(0.45, 0.85, streaks).mul(0.45));
   const foot = float(1).sub(float(1).sub(smoothstep(0.2, 1.3, p.y)).mul(0.45));
   let f = soot.mul(streaked).mul(foot);

@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { color, float, mix, mx_noise_float, normalWorld, positionWorld, smoothstep, vec3 } from 'three/tsl';
+import { color, float, mix, normalWorld, positionWorld, smoothstep } from 'three/tsl';
+import { smoothNoise } from './noise';
 import { poseAlong, STANDARD_GAUGE, type Pose, type SmallYard, type Track } from '../sim';
 import { createBallastMaterial, createSleeperMaterial, createYardGround, onYardGround } from './ground';
 import { mulberry32, range } from '../world/random';
@@ -46,12 +47,12 @@ const BALLAST_PROFILE: Array<{ at: number; h: number; tint: [number, number, num
 function railFinish() {
   const p = positionWorld;
   const head = new THREE.MeshStandardNodeMaterial({ metalness: 0.92 });
-  const streak = mx_noise_float(vec3(p.x.mul(0.35), p.y.mul(40), p.z.mul(0.35))).mul(0.5).add(0.5);
+  const streak = smoothNoise(p.xz, 2.9, 0).mul(0.5).add(0.5);
   head.colorNode = mix(color(0x8f8a82), color(0xc4c0b8), streak);
   head.roughnessNode = mix(float(0.32), float(0.16), streak);
   const sides = new THREE.MeshStandardNodeMaterial({ metalness: 0.2 });
-  const patch = mx_noise_float(p.mul(0.9)).mul(0.5).add(0.5);
-  const fine = mx_noise_float(p.mul(7)).mul(0.5).add(0.5);
+  const patch = smoothNoise(p.xz.add(p.y), 1.1, 1).mul(0.5).add(0.5);
+  const fine = smoothNoise(p.xz.add(p.y), 0.14, 2).mul(0.5).add(0.5);
   const rust = mix(color(0x4a3226), color(0x7e4a2a), smoothstep(0.35, 0.75, patch)).mul(fine.mul(0.3).add(0.85));
   // The shoulders of the head face mostly up: worn steel, not rust.
   const shoulder = smoothstep(0.35, 0.8, normalWorld.y);

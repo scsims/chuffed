@@ -15,6 +15,7 @@ import {
   clamp,
   dot,
   Fn,
+  If,
   Loop,
   max,
   modelWorldMatrix,
@@ -80,16 +81,19 @@ export const lampLight = (at: THREE.Node<'vec3'>, normal: THREE.Node<'vec3'>, al
     const diffuse = float(0).toVar();
     const sheen = float(0).toVar();
     const view = normalize(cameraPosition.sub(at));
-    Loop(NEAR_LAMPS, ({ i }) => {
-      const lamp = nearLamps.element(i) as unknown as THREE.Node<'vec4'>;
-      const d = lamp.xyz.sub(at);
-      const reach = lamp.w.mul(1.6);
-      const fall = clamp(float(1).sub(d.length().div(reach)), 0, 1);
-      const toLamp = normalize(d);
-      const facing = max(dot(normal, toLamp), 0);
-      diffuse.addAssign(fall.mul(fall).mul(facing.mul(0.75).add(0.25)));
-      const half = normalize(toLamp.add(view));
-      sheen.addAssign(fall.mul(max(dot(normal, half), 0).pow(24)).mul(facing.greaterThan(0).select(1, 0)));
+    // By day, with none of them lit, there's nothing to work out.
+    If(lampsLit.greaterThan(0), () => {
+      Loop(NEAR_LAMPS, ({ i }) => {
+        const lamp = nearLamps.element(i) as unknown as THREE.Node<'vec4'>;
+        const d = lamp.xyz.sub(at);
+        const reach = lamp.w.mul(1.6);
+        const fall = clamp(float(1).sub(d.length().div(reach)), 0, 1);
+        const toLamp = normalize(d);
+        const facing = max(dot(normal, toLamp), 0);
+        diffuse.addAssign(fall.mul(fall).mul(facing.mul(0.75).add(0.25)));
+        const half = normalize(toLamp.add(view));
+        sheen.addAssign(fall.mul(max(dot(normal, half), 0).pow(24)).mul(facing.greaterThan(0).select(1, 0)));
+      });
     });
     const light = vec3(GASLIGHT.r, GASLIGHT.g, GASLIGHT.b).mul(lampsLit);
     return light.mul(albedo.mul(diffuse).mul(1.6).add(sheen.mul(0.18)));

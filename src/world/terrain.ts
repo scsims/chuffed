@@ -161,25 +161,31 @@ export function planCountry(stretches: Array<[number, number]>, rng: () => numbe
  * direction), and back.
  */
 export class LineFrame {
-  /** Every tenth point (50 m apart), bucketed in coarse cells, to find roughly where a point is nearest. */
-  private readonly coarse = new Map<number, number[]>();
-  private static readonly CELL = 400;
+  /** Every tenth point (50 m apart), to find roughly where a point is nearest. */
+  private readonly coarse: number[] = [];
+  /** For each cell of the ground asked about, which of those could be nearest to somewhere in it; null where the line's out of reach. */
+  private readonly cells = new Map<number, number[] | null>();
+  private static readonly CELL = 100;
   private static readonly EVERY = 10;
   /** Beyond this from the line, a point isn't in its frame, m. */
   private static readonly REACH = 1230;
+  /** The last point asked about: it's often asked of again at once, for another reason. */
+  private last: { x: number; z: number; at: { c: number; t: number } | null } = { x: NaN, z: NaN, at: null };
 
   constructor(private readonly line: LinePoint[]) {
-    for (let i = 0; i < line.length; i += LineFrame.EVERY) {
-      const p = line[i]!;
-      const k = this.key(Math.floor(p.x / LineFrame.CELL), Math.floor(p.z / LineFrame.CELL));
-      const list = this.coarse.get(k);
-      if (list) list.push(i);
-      else this.coarse.set(k, [i]);
-    }
+    for (let i = 0; i < line.length; i += LineFrame.EVERY) this.coarse.push(i);
   }
 
-  private key(i: number, j: number): number {
-    return (i + 50_000) * 100_000 + (j + 50_000);
+  private nearestIn(i: number, j: number): number[] | null {
+    const C = LineFrame.CELL;
+    const x = (i + 0.5) * C;
+    const z = (j + 0.5) * C;
+    const far = this.coarse.map((k) => Math.hypot(this.line[k]!.x - x, this.line[k]!.z - z));
+    const least = far.reduce((a, b) => Math.min(a, b), Infinity);
+    // Nowhere in the cell is further than this from its middle; and the line's own points are no nearer than half the gap between these.
+    const corner = C * Math.SQRT1_2 + 0.01;
+    if (least - corner > LineFrame.REACH + 50) return null;
+    return this.coarse.filter((_, n) => far[n]! <= least + 2 * corner);
   }
 
   /** The line's centre at a chainage. */
@@ -194,37 +200,28 @@ export class LineFrame {
 
   /** Where a point is in the line's frame: chainage, and offset north (left). */
   locate(x: number, z: number): { c: number; t: number } | null {
-    // Roughly: the nearest of the points 50 m apart, ring by ring of coarse
-    // cells until no further ring could hold a nearer one.
-    const C = LineFrame.CELL;
-    const cx = Math.floor(x / C);
-    const cz = Math.floor(z / C);
+    if (this.last.x === x && this.last.z === z) return this.last.at;
+    const at = this.find(x, z);
+    this.last = { x, z, at };
+    return at;
+  }
+
+  private find(x: number, z: number): { c: number; t: number } | null {
+    // Roughly: the nearest of the points 50 m apart.
+    const i = Math.floor(x / LineFrame.CELL);
+    const j = Math.floor(z / LineFrame.CELL);
+    const key = cellKey(i, j);
+    let near = this.cells.get(key);
+    if (near === undefined) this.cells.set(key, (near = this.nearestIn(i, j)));
+    if (!near) return null;
     let best = -1;
     let bestD = Infinity;
-    const visit = (i: number, j: number) => {
-      for (const k of this.coarse.get(this.key(i, j)) ?? []) {
-        const p = this.line[k]!;
-        const d = (p.x - x) ** 2 + (p.z - z) ** 2;
-        if (d < bestD) {
-          bestD = d;
-          best = k;
-        }
-      }
-    };
-    const rings = Math.ceil(LineFrame.REACH / C) + 1;
-    for (let r = 0; r <= rings; r++) {
-      const gap = (r - 1) * C;
-      if (r > 1 && gap * gap >= bestD) break;
-      if (r === 0) visit(cx, cz);
-      else {
-        for (let i = cx - r; i <= cx + r; i++) {
-          visit(i, cz - r);
-          visit(i, cz + r);
-        }
-        for (let j = cz - r + 1; j <= cz + r - 1; j++) {
-          visit(cx - r, j);
-          visit(cx + r, j);
-        }
+    for (const k of near) {
+      const p = this.line[k]!;
+      const d = (p.x - x) ** 2 + (p.z - z) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = k;
       }
     }
     if (best < 0) return null;
@@ -252,9 +249,9 @@ export class LineFrame {
 
 export class Terrain {
   readonly tunnels: Tunnel[] = [];
-  private canal: Map<string, Vec2[]> | null = null;
+  private canal: Map<number, Vec2[]> | null = null;
   /** The ground kept down to the valley floor besides the main line's: the branches' lines and their works, by cell. */
-  private cuts: Map<string, Cut[]> | null = null;
+  private cuts: Map<number, Cut[]> | null = null;
   private readonly knolls: Knoll[] = [];
   /** Ground off the line drawn finer, so a quarry's face and a pit's sides come out true: the works's. */
   readonly details: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
@@ -446,7 +443,7 @@ export class Terrain {
     let best = Infinity;
     for (let di = -CUT_LOOK; di <= CUT_LOOK; di++) {
       for (let dj = -CUT_LOOK; dj <= CUT_LOOK; dj++) {
-        const list = this.cuts.get(`${i + di},${j + dj}`);
+        const list = this.cuts.get(cellKey(i + di, j + dj));
         if (!list) continue;
         for (const p of list) best = Math.min(best, Math.hypot(p.x - x, p.z - z) - p.w);
       }
@@ -481,7 +478,7 @@ export class Terrain {
     let best = Infinity;
     for (let di = -CUT_LOOK; di <= CUT_LOOK; di++) {
       for (let dj = -CUT_LOOK; dj <= CUT_LOOK; dj++) {
-        const list = this.cuts!.get(`${i + di},${j + dj}`);
+        const list = this.cuts!.get(cellKey(i + di, j + dj));
         if (!list) continue;
         for (const p of list) best = Math.min(best, (p.floor ?? -0.3) + Math.max(0, Math.hypot(p.x - x, p.z - z) - p.w) / (p.slope ?? CUTTING_SLOPE));
       }
@@ -641,12 +638,12 @@ export class Terrain {
     let best = Infinity;
     const cx = Math.floor(x / 60);
     const cz = Math.floor(z / 60);
-    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) for (const p of this.canal!.get(`${cx + i},${cz + j}`) ?? []) best = Math.min(best, Math.hypot(p.x - x, p.z - z));
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) for (const p of this.canal!.get(cellKey(cx + i, cz + j)) ?? []) best = Math.min(best, Math.hypot(p.x - x, p.z - z));
     return best;
   }
 
-  private key(x: number, z: number, cell: number): string {
-    return `${Math.floor(x / cell)},${Math.floor(z / cell)}`;
+  private key(x: number, z: number, cell: number): number {
+    return cellKey(Math.floor(x / cell), Math.floor(z / cell));
   }
 }
 

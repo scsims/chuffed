@@ -1,3 +1,4 @@
+import { freeze } from './freeze';
 import * as THREE from 'three/webgpu';
 import { attribute, float, mix, step, vec3 } from 'three/tsl';
 import { CANAL, type Allotments, type Building, type Canal, type CanalArm, type City, type Material, type Park, type Vec2 } from '../world';
@@ -614,7 +615,7 @@ export class CityStreamer {
   ) {
     this.group.name = 'city';
     this.tiles = sortIntoTiles(city);
-    this.group.add(freezeTile(buildCanal(city, this.materials)));
+    this.group.add(freeze(buildCanal(city, this.materials)));
   }
 
   /** How far a tile lies from a point, m: 0 within it. */
@@ -657,7 +658,7 @@ export class CityStreamer {
       let g = this.cache.get(key);
       if (g) this.cache.delete(key);
       else {
-        g = freezeTile(buildTile(t, this.city, this.materials, `city:${key}`));
+        g = freeze(buildTile(t, this.city, this.materials, `city:${key}`));
         this.builds++;
       }
       g.visible = d - 40 < fogFar;
@@ -679,15 +680,6 @@ export class CityStreamer {
   }
 }
 
-/** Fixed scenery: matrices worked out once (see `freeze`). */
-function freezeTile<T extends THREE.Object3D>(o: T): T {
-  o.updateMatrixWorld(true);
-  o.traverse((x) => {
-    x.matrixAutoUpdate = false;
-    x.matrixWorldAutoUpdate = false;
-  });
-  return o;
-}
 
 /** The city's tiles, metres square. */
 const CITY_TILE = 320;

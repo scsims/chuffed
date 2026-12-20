@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { abs, clamp, exp, float, floor, fract, max, min, mix, mx_noise_float, positionLocal, smoothstep, vec3 } from 'three/tsl';
+import { abs, clamp, exp, float, floor, fract, max, min, mix, positionLocal, smoothstep, vec2, vec3 } from 'three/tsl';
+import { smoothNoise } from './noise';
 import type { CabSpec } from './vehicleMesh';
 
 /**
@@ -44,8 +45,8 @@ type N = THREE.Node<'float'>;
 const ENCLOSED = 0.4;
 type V = THREE.Node<'vec3'>;
 
-/** 0 to 1 noise. */
-const noise = (p: V): N => mx_noise_float(p).mul(0.5).add(0.5);
+/** 0 to 1 noise: a flat pattern laid aslant through the cab, so it varies across its sides, its floor and the backhead alike. */
+const noise = (p: V): N => smoothNoise(vec2(p.x.add(p.z.mul(0.73)), p.y.add(p.z.mul(0.41))), 1, 0).mul(0.5).add(0.5);
 
 /**
  * Shade from a surface `d` metres away, fading out over `r`: none on the

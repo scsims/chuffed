@@ -1,3 +1,4 @@
+import { freeze } from './freeze';
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { COUNTRY_TILE, type CountryTile, type Countryside, type Farm, type Plant } from '../world';
@@ -13,6 +14,8 @@ import { instances, treeKit } from './vegetationMesh';
 
 /** A dry-stone wall's section: wide at the foot, battered to the cope, m. */
 const WALL = { base: 0.75, top: 0.42, height: 1.25 };
+/** Nearer than this, a tile's hedges and trees are drawn in full; further, plainer, m. */
+const CLOSE = 130;
 /** A hedge is a row of clumps this far apart, m. */
 const HEDGE_STEP = 1.6;
 
@@ -66,7 +69,7 @@ function walls(tile: CountryTile, side: Countryside, kit: Kit): THREE.Mesh | nul
 }
 
 /** The hedges as clumps of thorn, close set along each run. */
-function hedges(tile: CountryTile, side: Countryside, kit: Kit): THREE.InstancedMesh | null {
+function hedges(tile: CountryTile, side: Countryside, kit: Kit): THREE.InstancedMesh[] {
   const clumps: Plant[] = [];
   for (const [n, h] of tile.boundaries.entries()) {
     if (h.kind !== 'hedge') continue;
@@ -80,7 +83,7 @@ function hedges(tile: CountryTile, side: Countryside, kit: Kit): THREE.Instanced
       clumps.push({ x, z, y: side.groundY(x, z) - 0.1, scale: 0.85 + 0.35 * r, turn: r * 31, shade: (r * 5.7) % 1 });
     }
   }
-  return instances(
+  const full = instances(
     kit.bush,
     kit.leaves,
     clumps,
@@ -88,6 +91,30 @@ function hedges(tile: CountryTile, side: Countryside, kit: Kit): THREE.Instanced
     (p, c) => c.setHSL(0.23 + p.shade * 0.06, 0.3, 0.14 + p.shade * 0.06),
     'country:hedges',
   );
+  return full ? [full, plainer(full, kit.plainBush)] : [];
+}
+
+/** The same plants in a plainer shape, for when the tile's a little way off (see `showDetail`). */
+function plainer(full: THREE.InstancedMesh, shape: THREE.BufferGeometry): THREE.InstancedMesh {
+  const plain = new THREE.InstancedMesh(shape, full.material, full.count);
+  plain.name = `${full.name}:plain`;
+  // (The very same places and colours: nothing more to hold.)
+  plain.instanceMatrix = full.instanceMatrix;
+  plain.instanceColor = full.instanceColor;
+  plain.boundingSphere = full.boundingSphere;
+  plain.castShadow = full.castShadow;
+  plain.visible = false;
+  full.userData.full = true;
+  plain.userData.plain = true;
+  return plain;
+}
+
+/** Draw a tile's plants in full close to, and plainer further off. */
+function showDetail(tile: THREE.Group, d: number): void {
+  for (const o of tile.children) {
+    if (o.userData.full) o.visible = d < CLOSE;
+    else if (o.userData.plain) o.visible = d >= CLOSE;
+  }
 }
 
 const treeSize = (p: Plant) => new THREE.Vector3(p.scale * 1.5, p.scale * 1.9, p.scale * 1.5);
@@ -99,6 +126,8 @@ function trees(tile: CountryTile, kit: Kit): THREE.Object3D[] {
     instances(kit.crown, kit.leaves, tile.trees, treeSize, leafColour, 'country:crowns'),
   ].filter((m): m is THREE.InstancedMesh => !!m);
   for (const m of out) m.castShadow = true;
+  const crowns = out.find((m) => m.geometry === kit.crown);
+  if (crowns) out.push(plainer(crowns, kit.plainCrown));
   return out;
 }
 
@@ -180,19 +209,11 @@ function farms(tile: CountryTile, side: Countryside, kit: Kit): THREE.Mesh[] {
 function buildTile(tile: CountryTile, side: Countryside, kit: Kit): THREE.Group {
   const g = new THREE.Group();
   g.name = `country:${tile.tx},${tile.tz}`;
-  const parts = [createFieldTile(side, tile.tx, tile.tz), walls(tile, side, kit), hedges(tile, side, kit), ...trees(tile, kit), ...farms(tile, side, kit)].filter((o): o is THREE.Mesh => !!o);
+  const parts = [createFieldTile(side, tile.tx, tile.tz), walls(tile, side, kit), ...hedges(tile, side, kit), ...trees(tile, kit), ...farms(tile, side, kit)].filter((o): o is THREE.Mesh => !!o);
   if (parts.length) g.add(...parts);
-  return freezeTile(g);
+  return freeze(g);
 }
 
-function freezeTile(g: THREE.Group): THREE.Group {
-  g.traverse((o) => {
-    o.matrixAutoUpdate = false;
-    o.updateMatrix();
-  });
-  g.updateMatrixWorld(true);
-  return g;
-}
 
 /** Let a tile's geometry go. The trees' and hedges' shapes are shared by every tile: only the ground's, walls' and farms' are its own. */
 function dispose(tile: THREE.Group): void {
@@ -261,7 +282,7 @@ function buildDistant(tx: number, tz: number, side: Countryside, kit: Kit): THRE
   if (crowns) group.add(crowns);
   const parts = farms(tile, side, kit);
   if (parts.length) group.add(...parts);
-  return freezeTile(group);
+  return freeze(group);
 }
 
 /**
@@ -331,7 +352,10 @@ export class CountryStreamer {
       if (shown) {
         if (d > this.drop) this.retire(t.key, shown);
         // In full until its distant form's there to take over.
-        else shown.visible = d - 20 < fogFar && (d - 20 < DETAIL || !this.distant.has(t.key));
+        else {
+          shown.visible = d - 20 < fogFar && (d - 20 < DETAIL || !this.distant.has(t.key));
+          if (shown.visible) showDetail(shown, d);
+        }
       } else if (d < this.keep) want.push({ ...t, d });
     }
     want.sort((a, b) => a.d - b.d);
@@ -346,6 +370,7 @@ export class CountryStreamer {
         this.builds++;
       }
       g.visible = t.d - 20 < fogFar && (t.d - 20 < DETAIL || !this.distant.has(t.key));
+      showDetail(g, t.d);
       this.group.add(g);
       this.shown.set(t.key, g);
       this.waiting--;

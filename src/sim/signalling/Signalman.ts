@@ -1,5 +1,5 @@
 import type { Vehicle } from '../rolling/Vehicle';
-import type { Direction, SegmentId, Span } from '../track/Track';
+import type { Direction, SegmentId, Span, TrackPosition } from '../track/Track';
 import type { LeverState, Lock, SignalBox, SignalSpec } from './SignalBox';
 
 /**
@@ -99,6 +99,13 @@ const APPROACH_SPEED = 0.5;
 /** A train standing this close in rear of a signal is waiting for it, m. */
 const STANDING_REACH = 300;
 
+interface Seen {
+  v: Vehicle;
+  at: TrackPosition;
+  odometer: number;
+  teleports: number;
+}
+
 const spanRange = (s: Span): [number, number] => [Math.min(s.from, s.to), Math.max(s.from, s.to)];
 
 export class Signalman {
@@ -112,7 +119,8 @@ export class Signalman {
   private readonly replacements: Array<{ lever: number; at: number }> = [];
   /** Vehicles that have passed each signal in its direction and not come back. */
   private readonly beyond = new Map<SignalSpec, Set<Vehicle>>();
-  private readonly seen = new Map<Vehicle, { seg: SegmentId; s: number; dir: Direction; odometer: number; teleports: number }>();
+  /** Where each vehicle was when he last looked, in the railway's order. */
+  private seen: Seen[] = [];
   private readonly whistling = new Set<Vehicle>();
   private readonly retryAt = new Map<RouteSpec, number>();
   private events: SignallingEvent[] = [];
@@ -221,16 +229,23 @@ export class Signalman {
   /** Notice every vehicle passing every signal since the last update. */
   private watchTrains(): void {
     const { railway } = this.box;
-    // Forget vehicles that have left the railway.
-    if (this.seen.size > railway.vehicles.length) {
-      const present = new Set(railway.vehicles);
-      for (const v of [...this.seen.keys()]) if (!present.has(v)) this.seen.delete(v);
+    const { vehicles } = railway;
+    // Some have come or gone: take note of the new, and forget those that have left the railway.
+    if (this.seen.length !== vehicles.length || this.seen.some((x, i) => x.v !== vehicles[i])) {
+      const known = new Map(this.seen.map((x) => [x.v, x]));
+      this.seen = vehicles.map((v) => known.get(v) ?? { v, at: v.position, odometer: v.odometer, teleports: v.teleports });
+      const present = new Set(vehicles);
       for (const set of this.beyond.values()) for (const v of [...set]) if (!present.has(v)) set.delete(v);
     }
-    for (const v of railway.vehicles) {
-      const before = this.seen.get(v);
-      this.seen.set(v, { ...v.position, odometer: v.odometer, teleports: v.teleports });
-      if (!before) continue;
+    for (let i = 0; i < vehicles.length; i++) {
+      const v = vehicles[i]!;
+      const last = this.seen[i]!;
+      // Nearly all of them are just where they were.
+      if (last.at === v.position) continue;
+      const before = { ...last.at, odometer: last.odometer, teleports: last.teleports };
+      last.at = v.position;
+      last.odometer = v.odometer;
+      last.teleports = v.teleports;
       // Put straight somewhere else: past none of them now, as far as he knows, so he minds it when it comes by again.
       if (before.teleports !== v.teleports) {
         for (const set of this.beyond.values()) set.delete(v);
@@ -310,7 +325,8 @@ export class Signalman {
 
   private listenForWhistles(): void {
     for (const v of this.box.railway.vehicles) {
-      const sounding = v.engine?.whistleSounding ?? false;
+      if (!v.engine) continue;
+      const sounding = v.engine.whistleSounding;
       if (sounding && !this.whistling.has(v)) {
         this.whistling.add(v);
         this.heardWhistle(v);
@@ -489,8 +505,8 @@ export class Signalman {
     let best: number | null = null;
     railway.track.walk(sig.at.seg, sig.at.s, (-sig.at.dir) as Direction, reach, (span) => {
       const [lo, hi] = spanRange(span);
-      for (const v of railway.vehicles) {
-        if (v.position.seg !== span.seg || !match(v)) continue;
+      for (const v of railway.on(span.seg)) {
+        if (!match(v)) continue;
         const h = v.halfLength;
         if (v.position.s + h < lo || v.position.s - h > hi) continue;
         const nearEnd = span.travel === 1 ? v.position.s - h : v.position.s + h;

@@ -495,25 +495,25 @@ world.scene.add(freeze(trackMesh.group));
 /** The town and the line beyond the fog, not drawn. */
 const fogCull = new FogCull();
 fogCull.add(trackMesh.group);
-world.scene.add(freeze(createRailwayMesh(network)));
-world.scene.add(freeze(createTerminusMesh(network.terminus)));
+world.scene.add(fogCull.add(freeze(createRailwayMesh(network))));
+world.scene.add(fogCull.add(freeze(createTerminusMesh(network.terminus))));
 const waterColumns = createWaterColumns(network.waterColumns);
-world.scene.add(waterColumns.group, freeze(createWaterTower(network.waterTower)));
+world.scene.add(waterColumns.group, fogCull.add(freeze(createWaterTower(network.waterTower))));
 for (const y of allYards(network)) {
   // What stands in the yard follows from its kind: a goods shed, staithes, a crane, a cattle dock.
   const dressing = yardDressing(y.kind);
-  if (dressing.goodsShed === 'large') world.scene.add(freeze(createGoodsShedMesh(y.layout.frame)));
+  if (dressing.goodsShed === 'large') world.scene.add(fogCull.add(freeze(createGoodsShedMesh(y.layout.frame))));
   // A marshalling yard has only its lamps: no cart road, nothing for the public.
-  if (y.kind !== 'marshalling') world.scene.add(freeze(createYardDressingMesh(y.layout.frame, dressing)));
+  if (y.kind !== 'marshalling') world.scene.add(fogCull.add(freeze(createYardDressingMesh(y.layout.frame, dressing))));
   world.scene.add(freeze(createYardLamps(y.layout.frame, dressing)));
 }
 // The river and the docks, let down into the ground.
 // And the sea off the fishing harbour, with its piers and boats.
 const waters = [network.docks, ...(network.harbour ? [network.harbour] : [])];
 const water = createWater(waters);
-world.scene.add(freeze(water.group), freeze(createDocksMesh(network.docks, seed)));
-if (network.harbour) world.scene.add(freeze(createHarbourMesh(network.harbour, seed)));
-if (network.river && !great) world.scene.add(freeze(createRiverBridge(network.river, network.centreline)));
+world.scene.add(freeze(water.group), fogCull.add(freeze(createDocksMesh(network.docks, seed))));
+if (network.harbour) world.scene.add(fogCull.add(freeze(createHarbourMesh(network.harbour, seed))));
+if (network.river && !great) world.scene.add(fogCull.add(freeze(createRiverBridge(network.river, network.centreline))));
 /** The great bridge, its span turned for the ships, the track on it turning too. */
 const greatBridge = great ? createGreatBridge(network.river!, network.centreline) : null;
 const spanParts = greatBridge ? [greatBridge.span, trackMesh.span].map((group) => ({ group, from: group.rotation.y })) : [];
@@ -541,6 +541,8 @@ const tenderVehicle = (() => {
   const v = c && (c.a === loco ? c.b : c.a);
   return v?.spec.kind === 'tender' ? v : undefined;
 })();
+// The cab's worked in: always kept up to date.
+for (const v of [loco, tenderVehicle]) if (v) views.get(v)!.live = true;
 const cab = new Cab(loco, locoRoot.children[0]!, (text) => note(text), tenderVehicle && { vehicle: tenderVehicle, body: views.get(tenderVehicle)!.root.children[0]! });
 shadeTunnels(litMaterials(cab.group));
 shadeTunnels(litMaterials(cab.tenderGroup));
@@ -614,15 +616,15 @@ network.terrain.setCanals(city.canals.map((c) => c.path));
 // The canals, down in their cuttings, let into the ground with the river, docks and sea.
 const canalWater = createWater(canalCuts(city.canals).map((water) => ({ water, waterLevel: CANAL.level })));
 world.cutGround([...waters.map((w) => w.water), ...canalCuts(city.canals)]);
-world.scene.add(freeze(canalWater.group), freeze(createCanalFeatures(city.canals)));
+world.scene.add(freeze(canalWater.group), fogCull.add(freeze(createCanalFeatures(city.canals))));
 const groundAt = (x: number, z: number) => network.terrain.heightAt(x, z);
 const countryside = new Countryside(network.terrain, seed ^ 0xf1e1d);
 const terrainMesh = createTerrain(network.terrain, countryside);
-world.scene.add(freeze(terrainMesh.group));
-world.scene.add(freeze(createBranchGround(network)), freeze(createBeckGround(network.terrain, countryside)));
+world.scene.add(fogCull.add(freeze(terrainMesh.group)));
+world.scene.add(fogCull.add(freeze(createBranchGround(network))), fogCull.add(freeze(createBeckGround(network.terrain, countryside))));
 // The becks in the hills, the viaduct over the side valley, and the boards along the line.
 const becks = createBecks(network.terrain);
-world.scene.add(freeze(becks.group), freeze(createHillWorks(network.terrain, network.branches)));
+world.scene.add(freeze(becks.group), fogCull.add(freeze(createHillWorks(network.terrain, network.branches))));
 // Dark inside the tunnels: the lining and the track through them.
 shadeTunnels([terrainMesh.lining, ...trackMesh.materials]);
 city.buildings.push(...network.buildings);
@@ -646,17 +648,17 @@ world.scene.add(countryMesh.group);
 }
 const streetLamps = createStreetLamps(city);
 world.scene.add(freeze(streetLamps.group));
-world.scene.add(freeze(createBridges([...network.bridges, ...city.bridges])));
+world.scene.add(fogCull.add(freeze(createBridges([...network.bridges, ...city.bridges]))));
 // The level crossings short of the yards, and their keepers, who shut the gates against the road for the trains.
 const crossingGates = network.levelCrossings.map((c) => {
-  world.scene.add(freeze(createLevelCrossing(c, groundAt, city.canals)));
+  world.scene.add(fogCull.add(freeze(createLevelCrossing(c, groundAt, city.canals))));
   const gates = createCrossingGates(c, groundAt);
   world.scene.add(gates.group);
   return gates;
 });
 const crossingKeepers = new CrossingKeepers(network.levelCrossings, network.terrain.line, new Map(network.branches.map((b) => [b.name, new LineFrame(b.centreline)])));
-world.scene.add(freeze(createIndustry(city, groundAt)));
-world.scene.add(freeze(createStabling(network.industry.structures)));
+world.scene.add(fogCull.add(freeze(createIndustry(city, groundAt))));
+world.scene.add(fogCull.add(freeze(createStabling(network.industry.structures))));
 // Weeds and scrub; carts, lorries and the like at the kerbs, in the yards' cart roads and along the dock road.
 // Each is split into chunks, shown only near the camera.
 await stage(0.74, 'Sowing the lineside…');
@@ -664,7 +666,7 @@ const closeRail = sampleTrack(track, 3);
 // The platelayers' huts, and the trodden, littered ground about the works out in the country.
 const huts = planPlatelayersHuts(network, city, closeRail);
 const worksGrounds = planAllWorksGround(network, closeRail);
-world.scene.add(freeze(createWorksGround(worksGrounds)));
+world.scene.add(fogCull.add(freeze(createWorksGround(worksGrounds))));
 const greenery = planVegetation({ city, rail: closeRail, reserved: [...network.reserved, ...huts.flatMap(hutCorners)], yards: yards.map((y) => y.layout.frame), rng: mulberry32(seed ^ 0x9ee7), ground: groundAt, fromWater: (x, z) => network.terrain.fromWater(x, z) });
 for (const g of worksGrounds) {
   for (const p of g.grass) greenery.grass.push(p);
@@ -688,7 +690,7 @@ const signalViews = signalling.map((y) => {
   // A yard's box stands across the main from its yard, a junction's across from the branch: looking over the points it works.
   const at = y.at;
   // The bridgeman's cabin is drawn with his bridge.
-  if (y.box !== swingBridge?.box) world.scene.add(freeze(createSignalBoxBuilding(y.box.name, at.x, at.z, radToDeg(Math.PI - at.heading), y.box.levers.length)));
+  if (y.box !== swingBridge?.box) world.scene.add(fogCull.add(freeze(createSignalBoxBuilding(y.box.name, at.x, at.z, radToDeg(Math.PI - at.heading), y.box.levers.length))));
   return views;
 });
 
@@ -1476,16 +1478,16 @@ world.renderer.setAnimationLoop(() => {
     gameClock.setRate(1);
     note(`Normal time: ${sighted.map((x) => x.text).join('; ')}`);
   }
-  for (const v of signalViews) v.update(gameDt);
+  for (const v of signalViews) v.update(gameDt, world.camera.position, fog.far);
   crossingKeepers.update(gameDt, railway.vehicles.map((v) => ({ key: v, ...railway.bodyPose(v) })));
   crossingGates.forEach((g, i) => g.swing(crossingKeepers.open[i]!));
   craneViews.update(world.camera.position);
   if (swingBridge) turnSpan(spanParts, swingBridge.turn);
   if (shipping) shipViews!.update(shipping.ship, shipping.ship && shipping.pose(shipping.ship));
 
-  for (const view of views.values()) updateVehicleView(view, railway);
+  for (const view of views.values()) updateVehicleView(view, railway, world.camera.position, fog.far);
   for (const t of tipplers) t.cage.update(t.pilot.tipplerAngle);
-  couplingViews.update(railway);
+  couplingViews.update(railway, world.camera.position);
   cab.update(dt);
 
   // Smoke, steam and sound.

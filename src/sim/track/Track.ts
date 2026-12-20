@@ -93,7 +93,8 @@ export interface ConnectionProblem {
   kink: number; // radians
 }
 
-const keyOf = (e: EndRef): string => `${e.seg}:${e.end}`;
+const keyOf = (e: EndRef): number => e.seg * 2 + (e.end === 'B' ? 1 : 0);
+const nameOf = (e: EndRef): string => `${e.seg}:${e.end}`;
 const sameEnd = (a: EndRef, b: EndRef): boolean => a.seg === b.seg && a.end === b.end;
 
 /** Safety limit on the number of segments crossed in one move. */
@@ -101,8 +102,8 @@ const MAX_SEGMENT_HOPS = 10_000;
 
 export class Track {
   private readonly segmentList: Segment[] = [];
-  private readonly joints = new Map<string, EndRef>();
-  private readonly pointsByEnd = new Map<string, Points>();
+  private readonly joints = new Map<number, EndRef>();
+  private readonly pointsByEnd = new Map<number, Points>();
   private readonly pointsById = new Map<PointsId, Points>();
 
   // ---- Building ----------------------------------------------------------
@@ -119,7 +120,7 @@ export class Track {
   connect(a: EndRef, b: EndRef): void {
     this.assertFree(a);
     this.assertFree(b);
-    if (sameEnd(a, b)) throw new Error(`Cannot connect ${keyOf(a)} to itself`);
+    if (sameEnd(a, b)) throw new Error(`Cannot connect ${nameOf(a)} to itself`);
     this.joints.set(keyOf(a), b);
     this.joints.set(keyOf(b), a);
   }
@@ -137,9 +138,12 @@ export class Track {
     this.segment(e.seg); // throws if unknown
     const k = keyOf(e);
     if (this.joints.has(k) || this.pointsByEnd.has(k)) {
-      throw new Error(`Segment end ${k} is already connected`);
+      throw new Error(`Segment end ${nameOf(e)} is already connected`);
     }
   }
+
+  /** How many times points have been moved: whatever's been worked out from how they lie holds till it goes up. */
+  changes = 0;
 
   // ---- Queries -----------------------------------------------------------
 
@@ -164,12 +168,15 @@ export class Track {
   }
 
   setPoints(id: PointsId, setting: PointsSetting): void {
-    this.points(id).setting = setting;
+    const p = this.points(id);
+    if (p.setting !== setting) this.changes++;
+    p.setting = setting;
   }
 
   togglePoints(id: PointsId): PointsSetting {
     const p = this.points(id);
     p.setting = p.setting === 'normal' ? 'reverse' : 'normal';
+    this.changes++;
     return p.setting;
   }
 
@@ -300,6 +307,30 @@ export class Track {
     throw new Error('Track.walk crossed too many segments; is there a zero-length loop?');
   }
 
+  /**
+   * Every stretch of line within `range` of a place, whichever way the
+   * points lie: `visit` is given each segment, and from where to where.
+   */
+  around(seg: SegmentId, s: number, range: number, visit: (seg: SegmentId, lo: number, hi: number) => void): void {
+    visit(seg, s - range, s + range);
+    const on = (from: SegmentId, end: End, left: number, hops: number): void => {
+      if (left <= 0 || hops > 8) return;
+      const k = keyOf({ seg: from, end });
+      const p = this.pointsByEnd.get(k);
+      const joint = this.joints.get(k);
+      const next = p ? (p.toe.seg === from && p.toe.end === end ? [p.normal, p.reverse] : [p.toe]) : joint ? [joint] : [];
+      for (const e of next) {
+        const { length } = this.segment(e.seg);
+        if (e.end === 'A') visit(e.seg, 0, left);
+        else visit(e.seg, length - left, length);
+        on(e.seg, e.end === 'A' ? 'B' : 'A', left - length, hops + 1);
+      }
+    };
+    const { length } = this.segment(seg);
+    if (s < range) on(seg, 'A', range - s, 0);
+    if (length - s < range) on(seg, 'B', range - (length - s), 0);
+  }
+
   private result(
     seg: SegmentId,
     s: number,
@@ -335,14 +366,10 @@ export class Track {
       if (gap > maxGap || kink > maxKink) problems.push({ between: [a, b], gap, kink });
     };
 
-    const seen = new Set<string>();
     for (const [k, b] of this.joints) {
-      const [seg, end] = k.split(':');
-      const a: EndRef = { seg: Number(seg), end: end as End };
-      const pair = [keyOf(a), keyOf(b)].sort().join('|');
-      if (seen.has(pair)) continue;
-      seen.add(pair);
-      check(a, b);
+      // Each joint's listed from both sides: once is enough.
+      if (keyOf(b) < k) continue;
+      check({ seg: Math.floor(k / 2), end: k % 2 ? 'B' : 'A' }, b);
     }
     for (const p of this.pointsById.values()) {
       check(p.toe, p.normal);

@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { Aspect, SignalBox, SignalSpec, Track } from '../sim';
+import { freeze, moved } from './freeze';
 import { createLamps, glowAtNight, haloSprite, OIL } from './lighting';
 
 /**
@@ -30,6 +31,7 @@ const MATERIALS = {
 
 interface SignalView {
   spec: SignalSpec;
+  root: THREE.Object3D;
   /** Rotates about the line's direction to move the arm or disc. */
   pivot: THREE.Object3D;
   lamp: THREE.MeshBasicMaterial;
@@ -77,17 +79,24 @@ export class SignalViews {
       hit.position.set(spec.kind === 'shunt' ? 0 : 0.6, height / 2, 0);
       root.add(hit);
       this.hits.push({ spec, object: hit });
-      return { spec, ...view, angle: 0 };
+      return { spec, root, ...view, angle: 0 };
     });
+    // Where a signal's parts are is worked out again only as its arm moves.
+    freeze(this.group);
   }
 
-  update(dt: number): void {
+  /** Work the arms; those beyond `far` from the camera, lost in the fog, aren't drawn. */
+  update(dt: number, camera: THREE.Vector3, far: number): void {
     const k = Math.min(1, dt * ARM_RATE);
     for (const v of this.views) {
       const aspect = this.box.aspect(v.spec);
       const target = aspect === 'clear' ? ARM_RISE : 0;
-      v.angle += (target - v.angle) * k;
-      v.pivot.rotation.z = v.angle;
+      v.root.visible = v.root.position.distanceTo(camera) - 10 < far;
+      if (Math.abs(target - v.angle) > 1e-4) {
+        v.angle += (target - v.angle) * k;
+        v.pivot.rotation.z = v.angle;
+        moved(v.pivot);
+      }
       v.lamp.color.setHex(LAMP_COLOURS[aspect]);
       (v.halo.material as THREE.SpriteMaterial).color.setHex(LAMP_COLOURS[aspect]);
     }
@@ -104,7 +113,7 @@ function buildBracket(root: THREE.Object3D, doll: number): void {
   root.add(post, beam);
 }
 
-function buildSemaphore(root: THREE.Object3D, spec: SignalSpec): Omit<SignalView, 'spec' | 'angle'> {
+function buildSemaphore(root: THREE.Object3D, spec: SignalSpec): Omit<SignalView, 'spec' | 'root' | 'angle'> {
   const small = spec.smallArm ?? false;
   // On a bracket, the main arm's doll stands taller than the branch's.
   const height = small ? 4.5 : spec.bracket === 'branch' ? 6.5 : 7.5;
@@ -138,7 +147,7 @@ function buildSemaphore(root: THREE.Object3D, spec: SignalSpec): Omit<SignalView
   return { pivot, lamp, halo };
 }
 
-function buildDisc(root: THREE.Object3D): Omit<SignalView, 'spec' | 'angle'> {
+function buildDisc(root: THREE.Object3D): Omit<SignalView, 'spec' | 'root' | 'angle'> {
   const base = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.3), MATERIALS.dark);
   base.position.y = 0.25;
   root.add(base);

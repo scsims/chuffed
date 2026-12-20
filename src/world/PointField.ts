@@ -4,7 +4,9 @@
  * out of the canal.
  */
 export class PointField {
-  private readonly cells = new Map<number, number[]>();
+  private readonly cells = new Map<number, Cell>();
+  /** The cells with points in them, in blocks of `BLOCK` by `BLOCK`: so wide empty ground is passed over at once. */
+  private readonly blocks = new Map<number, Cell[]>();
 
   constructor(private readonly cell = 25) {}
 
@@ -13,53 +15,74 @@ export class PointField {
   }
 
   add(x: number, z: number): void {
-    const k = this.key(Math.floor(x / this.cell), Math.floor(z / this.cell));
-    let bucket = this.cells.get(k);
-    if (!bucket) this.cells.set(k, (bucket = []));
-    bucket.push(x, z);
+    const i = Math.floor(x / this.cell);
+    const j = Math.floor(z / this.cell);
+    const k = this.key(i, j);
+    let cell = this.cells.get(k);
+    if (!cell) {
+      this.cells.set(k, (cell = { x: i * this.cell, z: j * this.cell, points: [] }));
+      const b = this.key(Math.floor(i / BLOCK), Math.floor(j / BLOCK));
+      const block = this.blocks.get(b);
+      if (block) block.push(cell);
+      else this.blocks.set(b, [cell]);
+    }
+    cell.points.push(x, z);
   }
 
   /**
-   * Distance to the nearest point, or `max` if none is closer. Searched ring
-   * by ring outward from the point's own cell, stopping once no further ring
-   * could hold anything nearer than what's been found.
+   * Distance to the nearest point, or `max` if none is closer. The point's
+   * own block of cells first, then those about it, each only if it could
+   * hold anything nearer than what's been found.
    */
   distance(x: number, z: number, max: number): number {
-    let best = max * max;
-    const span = Math.ceil(max / this.cell);
-    const cx = Math.floor(x / this.cell);
-    const cz = Math.floor(z / this.cell);
-    const visit = (i: number, j: number) => {
-      const bucket = this.cells.get(this.key(i, j));
-      if (!bucket) return;
-      for (let n = 0; n < bucket.length; n += 2) {
-        const dx = bucket[n]! - x;
-        const dz = bucket[n + 1]! - z;
-        const d = dx * dx + dz * dz;
-        if (d < best) best = d;
-      }
-    };
-    for (let k = 0; k <= span; k++) {
-      // Nothing in ring k is nearer than k - 1 cells.
-      const gap = (k - 1) * this.cell;
-      if (k > 1 && gap * gap >= best) break;
-      if (k === 0) {
-        visit(cx, cz);
-        continue;
-      }
-      for (let i = cx - k; i <= cx + k; i++) {
-        visit(i, cz - k);
-        visit(i, cz + k);
-      }
-      for (let j = cz - k + 1; j <= cz + k - 1; j++) {
-        visit(cx - k, j);
-        visit(cx + k, j);
+    const size = this.cell * BLOCK;
+    const bi = Math.floor(x / size);
+    const bj = Math.floor(z / size);
+    let best = this.within(bi, bj, x, z, max * max);
+    const i1 = Math.floor((x + max) / size);
+    const j1 = Math.floor((z + max) / size);
+    for (let i = Math.floor((x - max) / size); i <= i1; i++) {
+      for (let j = Math.floor((z - max) / size); j <= j1; j++) {
+        if ((i !== bi || j !== bj) && apart(i * size, j * size, size, x, z) < best) best = this.within(i, j, x, z, best);
       }
     }
     return Math.sqrt(best);
   }
 
+  /** The square of the distance to the nearest point in a block, if it's less than `best`. */
+  private within(i: number, j: number, x: number, z: number, best: number): number {
+    const block = this.blocks.get(this.key(i, j));
+    if (!block) return best;
+    for (const c of block) {
+      if (apart(c.x, c.z, this.cell, x, z) >= best) continue;
+      const { points } = c;
+      for (let n = 0; n < points.length; n += 2) {
+        const dx = points[n]! - x;
+        const dz = points[n + 1]! - z;
+        const d = dx * dx + dz * dz;
+        if (d < best) best = d;
+      }
+    }
+    return best;
+  }
+
   near(x: number, z: number, r: number): boolean {
     return this.distance(x, z, r) < r;
   }
+}
+
+interface Cell {
+  /** Its least corner. */
+  x: number;
+  z: number;
+  points: number[];
+}
+
+const BLOCK = 8;
+
+/** The square of how far a point is from a square of ground, by its least corner and its size: a hair less, so rounding never leaves out what's on its edge. */
+function apart(x0: number, z0: number, size: number, x: number, z: number): number {
+  const dx = Math.max(x0 - x, 0, x - x0 - size);
+  const dz = Math.max(z0 - z, 0, z - z0 - size);
+  return Math.max(0, dx * dx + dz * dz - 1e-6);
 }

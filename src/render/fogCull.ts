@@ -14,16 +14,17 @@ export class FogCull {
   private readonly items: Array<{ mesh: THREE.Mesh; centre: THREE.Vector3; radius: number }> = [];
 
   /** Takes every plain mesh under `root`; their places must not change after. */
-  add(root: THREE.Object3D): void {
+  add<T extends THREE.Object3D>(root: T): T {
     root.updateMatrixWorld(true);
     root.traverse((o) => {
       const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh || (mesh as unknown as THREE.InstancedMesh).isInstancedMesh) return;
+      if (!mesh.isMesh || !mesh.visible || (mesh as unknown as THREE.InstancedMesh).isInstancedMesh) return;
       const g = mesh.geometry;
       if (!g.boundingSphere) g.computeBoundingSphere();
       const sphere = g.boundingSphere!.clone().applyMatrix4(mesh.matrixWorld);
       this.items.push({ mesh, centre: sphere.center, radius: sphere.radius });
     });
+    return root;
   }
 
   update(camera: THREE.Vector3, far: number): void {

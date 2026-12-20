@@ -54,13 +54,16 @@ const SUN = new THREE.Color(0xffe6bf);
 
 
 export async function createWorld(container: HTMLElement): Promise<World> {
-  const renderer = new THREE.WebGPURenderer({ antialias: true });
+  // The faster graphics card, where there are two (Chrome on Windows takes no notice: there it's for Windows's own settings).
+  const renderer = new THREE.WebGPURenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(container.clientWidth, container.clientHeight);
   container.appendChild(renderer.domElement);
   await renderer.init();
 
   const scene = new THREE.Scene();
+  // It never moves; and while three thinks it might, it works out again where everything in it is, every frame.
+  scene.matrixAutoUpdate = false;
   scene.background = new THREE.Color(SMOG);
   scene.fog = new THREE.Fog(SMOG, 40, 460);
 

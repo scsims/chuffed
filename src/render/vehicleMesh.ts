@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
-import { float, Fn, materialColor, materialEmissive, materialReference, materialRoughness, min, mix, mx_noise_float, normalWorld, positionLocal, positionWorld, smoothstep, vec3, vec4 } from 'three/tsl';
-import { BARCLAY_0_4_0ST, FOOT, INCH, parseWorksEngine, type Cargo, type Railway, type Vehicle, type VehicleEnd, type VehicleSpec } from '../sim';
+import { float, Fn, materialColor, materialEmissive, materialReference, materialRoughness, min, mix, normalWorld, positionLocal, positionWorld, smoothstep, vec2, vec3, vec4 } from 'three/tsl';
+import { smoothNoise } from './noise';
+import { BARCLAY_0_4_0ST, FOOT, INCH, parseWorksEngine, type Cargo, type Coupling, type Link, type Railway, type Vehicle, type VehicleEnd, type VehicleSpec } from '../sim';
 import { RAIL_TOP } from './trackMesh';
 import { glowAtNight, haloSprite, lampLight, OIL } from './lighting';
 import { tenderPlate } from './cabFinish';
@@ -80,8 +81,8 @@ function weather(m: THREE.MeshStandardMaterial): void {
   const p = positionLocal;
   const low = float(1).sub(smoothstep(0.3, 2.2, p.y)).mul(0.4);
   const tops = smoothstep(0.55, 0.95, normalWorld.y).mul(0.35);
-  const streaks = smoothstep(0.15, 0.7, mx_noise_float(vec3(p.x.mul(5), p.y.mul(0.35), p.z.mul(5)))).mul(0.18);
-  const blotch = smoothstep(0, 0.6, mx_noise_float(p.mul(0.8))).mul(0.14);
+  const streaks = smoothstep(0.15, 0.7, smoothNoise(vec2(p.x.add(p.z), p.y.mul(0.07)), 0.2, 0)).mul(0.18);
+  const blotch = smoothstep(0, 0.6, smoothNoise(vec2(p.x.add(p.z.mul(0.6)), p.y.add(p.z.mul(0.8))), 1.25, 1)).mul(0.14);
   const amount = min(low.add(tops).add(streaks).add(blotch), 0.6);
   // Linear colours: soot near black, brake dust a dark rusty brown.
   const dirt = mix(vec3(0.012, 0.011, 0.01), vec3(0.04, 0.026, 0.017), float(1).sub(smoothstep(0.3, 1.5, p.y)));
@@ -121,6 +122,8 @@ const MATERIALS = {
   tyre: mat(0x8d877e, 0.35, 0.8),
   bufferHead: mat(0x9a948a, 0.4, 0.7),
   coal: mat(0x0c0b0b, 0.95),
+  /** Rails, new from the mill, carried on a bolster. */
+  rails: mat(0x4a4138, 0.6, 0.5),
   /** A wagon sheet: tarred canvas, roped down. */
   sheet: mat(0x24271f, 0.8),
   timber: mat(0x9a7b55, 0.85),
@@ -245,6 +248,10 @@ export interface VehicleView {
   pot: { group: THREE.Object3D; pour: THREE.Object3D } | null;
   /** Moves the rods to suit the coupled wheels' angle. */
   motion: ((angle: number) => void) | null;
+  /** Something about it's worked or moved by others (the cab, and what's in it): never left as it was. */
+  live: boolean;
+  /** As it was last drawn, so one that's just as it was can be left alone. */
+  drawn: { at: object | null; wheelTravel: number; tilt: number; load: number; cargo: Cargo | null };
 }
 
 // ---- Wheels -------------------------------------------------------------------
@@ -392,8 +399,16 @@ function flangeGeometry(radius: number): THREE.BufferGeometry {
  * rod drives it outside the coupling rod.
  */
 function wheelset(radius: number, style: WheelStyle, coupled: { pinLength: number } | null): THREE.Group {
+  const key = `${radius}:${style}:${coupled?.pinLength ?? '-'}`;
+  let g = wheelsets.get(key);
+  if (!g) wheelsets.set(key, (g = buildWheelset(radius, style, coupled)));
+  return g.clone();
+}
+const wheelsets = new Map<string, THREE.Group>();
+
+function buildWheelset(radius: number, style: WheelStyle, coupled: { pinLength: number } | null): THREE.Group {
   const g = new THREE.Group();
-  g.add(shared(new THREE.Mesh(AXLE, MATERIALS.ironwork)));
+  g.add(shared(new THREE.Mesh(AXLE, MATERIALS.wheel)));
   for (const side of [-1, 1]) {
     const crank = CRANK_PHASE[side]!;
     const wheel = shared(new THREE.Mesh(wheelGeometry(radius, style, coupled ? crank + Math.PI : null), MATERIALS.wheel));
@@ -410,6 +425,7 @@ function wheelset(radius: number, style: WheelStyle, coupled: { pinLength: numbe
       g.add(pin);
     }
   }
+  bakeStatic(g, null);
   return g;
 }
 
@@ -547,7 +563,7 @@ function openWagon(v: Vehicle): { body: THREE.Group; load: THREE.Object3D } {
     g.add(wall);
   }
   g.add(box(headstocks, 0.06, 2.4, mat(colour), 0, floorY, 0));
-  const load = openLoads(headstocks, floorY, bodyHeight);
+  const load = stacked(`open ${headstocks}`, () => openLoads(headstocks, floorY, bodyHeight));
   g.add(load);
   buffers(g, v.halfLength, false);
   return { body: g, load };
@@ -607,6 +623,21 @@ function openLoads(length: number, floorY: number, sides: number): THREE.Group {
   return loads;
 }
 
+const stacks = new Map<string, THREE.Group>();
+/**
+ * A wagon's loads, built once for every wagon like it, each a mesh to a
+ * material: most wagons never carry most of them, and a stack of timber's
+ * eighteen planks.
+ */
+function stacked(key: string, build: () => THREE.Group): THREE.Group {
+  let s = stacks.get(key);
+  if (!s) {
+    stacks.set(key, (s = build()));
+    for (const part of s.children) bakeStatic(part as THREE.Group, null);
+  }
+  return s.clone();
+}
+
 /** Shows the part of an open wagon's load for what it carries. */
 function showLoad(load: THREE.Object3D, cargo: Cargo): void {
   for (const part of load.children) if (part.userData.cargo) part.visible = part.userData.cargo === cargo;
@@ -632,18 +663,21 @@ function hopperWagon(v: Vehicle): { body: THREE.Group; load: THREE.Object3D } {
   g.add(slopes);
   // Stanchions up the sides.
   for (const f of [-0.5, -0.17, 0.17, 0.5]) for (const z of [-1, 1]) g.add(box(0.1, top - 0.9, 0.08, MATERIALS.ironwork, f * (length - 0.1), (top + 0.9) / 2, z * (width / 2 + 0.06)));
-  const load = new THREE.Group();
-  for (const [cargo, material] of [['ore', MATERIALS.ore], ['stone', MATERIALS.stone]] as const) {
-    const part = new THREE.Group();
-    part.userData.cargo = cargo;
-    part.add(box(length - 0.1, 0.6, width - 0.1, material, 0, knee + 0.2, 0));
-    for (let i = 0; i < 16; i++) {
-      const lump = box(0.5 + (i % 3) * 0.2, 0.3, 0.5 + (i % 4) * 0.12, material, ((i * 0.43) % 1 - 0.5) * (length - 1), knee + 0.5 + (i % 2) * 0.1, ((i * 0.71) % 1 - 0.5) * (width - 0.8));
-      lump.rotation.set(i * 0.9, i * 1.7, i * 0.5);
-      part.add(lump);
+  const load = stacked(`hopper ${length}`, () => {
+    const loads = new THREE.Group();
+    for (const [cargo, material] of [['ore', MATERIALS.ore], ['stone', MATERIALS.stone]] as const) {
+      const part = new THREE.Group();
+      part.userData.cargo = cargo;
+      part.add(box(length - 0.1, 0.6, width - 0.1, material, 0, knee + 0.2, 0));
+      for (let i = 0; i < 16; i++) {
+        const lump = box(0.5 + (i % 3) * 0.2, 0.3, 0.5 + (i % 4) * 0.12, material, ((i * 0.43) % 1 - 0.5) * (length - 1), knee + 0.5 + (i % 2) * 0.1, ((i * 0.71) % 1 - 0.5) * (width - 0.8));
+        lump.rotation.set(i * 0.9, i * 1.7, i * 0.5);
+        part.add(lump);
+      }
+      loads.add(part);
     }
-    load.add(part);
-  }
+    return loads;
+  });
   g.add(load);
   buffers(g, v.halfLength, false);
   return { body: g, load };
@@ -878,6 +912,7 @@ function conflat(v: Vehicle): { body: THREE.Group; load: THREE.Object3D } {
   load.add(roof);
   // Chains at the corners.
   for (const ex of [-1, 1]) for (const ez of [-1, 1]) load.add(box(0.05, 0.7, 0.05, MATERIALS.coupling, ex * (cl / 2 + 0.25), floorY + 0.4, ez * 1.05).rotateZ(ex * 0.5));
+  bakeStatic(load, null);
   g.add(load);
   buffers(g, v.halfLength, false);
   return { body: g, load };
@@ -916,10 +951,10 @@ function bogieBolster(v: Vehicle): { body: THREE.Group; load: THREE.Object3D } {
     for (const side of [-1, 1]) g.add(box(0.08, 0.7, 0.08, MATERIALS.ironwork, x, deck + 0.55, side * 1.18));
   }
   const load = new THREE.Group();
-  const rails = mat(0x4a4138, 0.6, 0.5);
   for (let layer = 0; layer < 3; layer++) {
-    for (let k = 0; k < 8 - layer; k++) load.add(box(headstocks - 0.6, 0.15, 0.14, rails, 0, deck + 0.32 + layer * 0.16, (k - (7 - layer) / 2) * 0.27));
+    for (let k = 0; k < 8 - layer; k++) load.add(box(headstocks - 0.6, 0.15, 0.14, MATERIALS.rails, 0, deck + 0.32 + layer * 0.16, (k - (7 - layer) / 2) * 0.27));
   }
+  bakeStatic(load, null);
   g.add(load);
   buffers(g, v.halfLength, false);
   return { body: g, load };
@@ -2739,9 +2774,13 @@ export function createVehicleView(v: Vehicle, options: ViewOptions = {}): Vehicl
     return { ws, scale: v.spec.wheelDiameter / diameter };
   });
 
+  // Where its parts are is worked out again only when it's changed (`updateVehicleView`).
+  const drawn: VehicleView['drawn'] = { at: null, wheelTravel: 0, tilt: 0, load: 0, cargo: null };
   return {
     vehicle: v,
     root,
+    live: false,
+    drawn,
     wheelsets: wheelsets.map((w) => w.ws),
     wheelScale: wheelsets.map((w) => w.scale),
     load,
@@ -2754,7 +2793,8 @@ export function createVehicleView(v: Vehicle, options: ViewOptions = {}): Vehicl
  * Merge every mesh under `group` (except under `keep`) into one mesh per
  * material, in the group's own frame. A vehicle is built from hundreds of
  * small parts, each its own draw call and its own matrix to update every
- * frame; baked, it's a handful.
+ * frame; baked, it's a handful. Vehicles alike then share the one geometry
+ * (`pooled`), so it's only held, and sent to the graphics card, once.
  */
 function bakeStatic(group: THREE.Group, keep: THREE.Object3D | null): void {
   group.updateMatrixWorld(true);
@@ -2765,7 +2805,7 @@ function bakeStatic(group: THREE.Group, keep: THREE.Object3D | null): void {
   const baked: THREE.Mesh[] = [];
   const m = new THREE.Matrix4();
   group.traverse((o) => {
-    if (kept.has(o) || !(o instanceof THREE.Mesh) || o instanceof THREE.InstancedMesh || Array.isArray(o.material)) return;
+    if (kept.has(o) || !(o instanceof THREE.Mesh) || o instanceof THREE.InstancedMesh) return;
     // Something hidden may be shown later: leave it be.
     for (let p: THREE.Object3D | null = o; p && p !== group; p = p.parent) if (!p.visible) return;
     m.multiplyMatrices(toGroup, o.matrixWorld);
@@ -2786,10 +2826,16 @@ function bakeStatic(group: THREE.Group, keep: THREE.Object3D | null): void {
         }
       }
     }
-    const material = o.material as THREE.Material;
-    const list = byMaterial.get(material);
-    if (list) list.push(g);
-    else byMaterial.set(material, [g]);
+    const add = (material: THREE.Material, part: THREE.BufferGeometry) => {
+      const list = byMaterial.get(material);
+      if (list) list.push(part);
+      else byMaterial.set(material, [part]);
+    };
+    // One with a material to each face: each face to the mesh of its own.
+    if (Array.isArray(o.material)) {
+      for (const { start, count, materialIndex } of o.geometry.groups) add(o.material[materialIndex ?? 0]!, slice(g, start, count));
+      g.dispose();
+    } else add(o.material as THREE.Material, g);
     baked.push(o);
   });
   // The parts' own geometry was never drawn, so holds nothing on the GPU: let it go.
@@ -2801,13 +2847,40 @@ function bakeStatic(group: THREE.Group, keep: THREE.Object3D | null): void {
   });
   for (const o of empty) o.removeFromParent();
   for (const [material, parts] of byMaterial) {
-    const mesh = new THREE.Mesh(mergeLike(parts), material);
+    const mesh = shared(new THREE.Mesh(pooled(mergeLike(parts)), material));
     mesh.name = 'baked';
     group.add(mesh);
   }
 }
 
 const hasMesh = (o: THREE.Object3D): boolean => o instanceof THREE.Mesh || o.children.some(hasMesh);
+
+/** Some of a non-indexed geometry's triangles, as one of their own. */
+function slice(g: THREE.BufferGeometry, start: number, count: number): THREE.BufferGeometry {
+  const out = new THREE.BufferGeometry();
+  for (const [name, a] of Object.entries(g.attributes) as Array<[string, THREE.BufferAttribute]>) {
+    out.setAttribute(name, new THREE.BufferAttribute(a.array.slice(start * a.itemSize, (start + count) * a.itemSize), a.itemSize));
+  }
+  return out;
+}
+
+const pool = new Map<string, THREE.BufferGeometry[]>();
+/** The geometry just like this one, if there's been one; or this one, from now on. */
+function pooled(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const arrays = (x: THREE.BufferGeometry) => Object.values(x.attributes).map((a) => (a as THREE.BufferAttribute).array as Float32Array);
+  const mine = arrays(g);
+  let hash = 2166136261;
+  for (const a of mine) for (const n of new Uint32Array(a.buffer, a.byteOffset, a.length)) hash = Math.imul(hash ^ n, 16777619);
+  const key = `${Object.keys(g.attributes).join()}:${g.attributes.position!.count}:${hash}`;
+  const like = pool.get(key) ?? [];
+  const same = like.find((x) => arrays(x).every((a, i) => a.every((n, k) => n === mine[i]![k])));
+  if (same) {
+    g.dispose();
+    return same;
+  }
+  pool.set(key, [...like, g]);
+  return g;
+}
 
 /** Merge non-indexed geometries, keeping position, normal and uv (filled in where a part has none). */
 function mergeLike(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
@@ -2846,7 +2919,41 @@ export function disposeVehicleView(view: VehicleView): void {
 /** The line a wagon's rolled about in a tippler, above its track's level, m. */
 export const TIP_AXIS = 1.75;
 
-export function updateVehicleView(view: VehicleView, railway: Railway): void {
+/**
+ * Put a vehicle's view where it is. Nearly all of them stand still, or are
+ * lost in the fog beyond `far` from the camera: those are left as they were,
+ * and the lost ones not drawn.
+ */
+export function updateVehicleView(view: VehicleView, railway: Railway, camera?: THREE.Vector3, far = Infinity): void {
+  const { vehicle: v, drawn, root } = view;
+  const still = drawn.at === v.position && drawn.wheelTravel === v.wheelTravel && drawn.tilt === v.tilt && drawn.load === v.load && drawn.cargo === v.cargo;
+  if (!view.live) {
+    root.updateMatrixWorld = leaveBe;
+    const pose = still || !camera ? null : railway.bodyPose(v);
+    if (camera) {
+      const { x, y, z } = pose ?? root.position;
+      root.visible = Math.hypot(x - camera.x, y - camera.y, z - camera.z) - v.halfLength < far;
+    }
+    // (Moving, out of sight: where it is will do, so it's known when it comes into sight.)
+    if (pose && !root.visible) {
+      root.position.set(pose.x, pose.y, pose.z);
+      drawn.at = null;
+    }
+    if (still || !root.visible) return;
+  }
+  drawn.at = v.position;
+  drawn.wheelTravel = v.wheelTravel;
+  drawn.tilt = v.tilt;
+  drawn.load = v.load;
+  drawn.cargo = v.cargo;
+  place(view, railway);
+  if (!view.live) THREE.Group.prototype.updateMatrixWorld.call(root, true);
+}
+
+/** three's own update of where its parts are, each frame, isn't needed. */
+const leaveBe = (): void => {};
+
+function place(view: VehicleView, railway: Railway): void {
   const v = view.vehicle;
   const pose = railway.bodyPose(v);
   view.root.position.set(pose.x, pose.y, pose.z);
@@ -2881,6 +2988,9 @@ export function bufferBeamPoint(railway: Railway, v: Vehicle, end: VehicleEnd, o
   return out.set(pose.x + Math.cos(pose.heading) * reach, pose.y + RAIL_TOP + BUFFER_HEIGHT - 0.1, pose.z + Math.sin(pose.heading) * reach);
 }
 
+/** How far off a coupling chain can be made out, m. */
+const CHAINS_SEEN = 150;
+
 /**
  * Coupling chains drawn between the buffer beams of coupled vehicles; they
  * visibly stretch and sag as the slack runs in and out.
@@ -2891,8 +3001,19 @@ export class CouplingViews {
   private readonly a = new THREE.Vector3();
   private readonly b = new THREE.Vector3();
 
-  update(railway: Railway): void {
-    railway.couplings.forEach((c, i) => {
+  private links: readonly Link[] = [];
+  private byCoupling = new Map<Coupling, Link>();
+
+  /** Only those near enough to the camera to make out. */
+  update(railway: Railway, camera: THREE.Vector3): void {
+    if (this.links !== railway.links) {
+      this.links = railway.links;
+      this.byCoupling = new Map(railway.links.flatMap((l) => (l.coupling ? [[l.coupling, l] as const] : [])));
+    }
+    let i = 0;
+    for (const c of railway.couplings) {
+      const at = railway.bodyPose(c.a);
+      if (Math.hypot(at.x - camera.x, at.y - camera.y, at.z - camera.z) > CHAINS_SEEN) continue;
       let mesh = this.pool[i];
       if (!mesh) {
         mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 0.07, 0.07), MATERIALS.coupling);
@@ -2904,13 +3025,14 @@ export class CouplingViews {
       bufferBeamPoint(railway, c.b, c.bEnd, this.b);
       const length = this.a.distanceTo(this.b);
       // Sag when slack, straight when taut.
-      const link = railway.links.find((l) => l.coupling === c);
+      const link = this.byCoupling.get(c);
       const slackLeft = link ? Math.max(0, c.slack - Math.max(0, link.gap)) : 0;
       mesh.position.copy(this.a).add(this.b).multiplyScalar(0.5);
       mesh.position.y -= slackLeft * 0.8;
       mesh.scale.set(Math.max(length, 0.05), 1, 1);
       mesh.rotation.set(0, -Math.atan2(this.b.z - this.a.z, this.b.x - this.a.x), 0);
-    });
-    for (let i = railway.couplings.length; i < this.pool.length; i++) this.pool[i]!.visible = false;
+      i++;
+    }
+    for (; i < this.pool.length; i++) this.pool[i]!.visible = false;
   }
 }

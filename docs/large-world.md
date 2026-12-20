@@ -43,7 +43,8 @@ its times are high):
   by looking along the track from the front of its train. It doesn't care how
   big the network is.
 - **Drawing**: the city tiles, track blocks, chunked sleepers and fog culling
-  added for performance are already the shape that streaming needs.
+  added for performance are already the shape that streaming needs. (What
+  keeps the game quick now is in [performance.md](performance.md).)
 
 ## What doesn't, and how to change it
 

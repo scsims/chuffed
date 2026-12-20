@@ -67,6 +67,50 @@ export interface Link {
   force: number;
 }
 
+/**
+ * A vehicle as it was last worked out. Nearly every wagon on the railway
+ * stands still with nothing moving near it: what's on either side of it and
+ * the forces on it are just as they were, so they're not worked out again
+ * till it's disturbed.
+ */
+interface Kept {
+  v: Vehicle;
+  index: number;
+  /** Where it was put by the railway itself; anywhere else, and somebody's moved it. */
+  position: TrackPosition;
+  velocity: number;
+  /** Moved, the last step. */
+  moved: boolean;
+  front: Found | null;
+  rear: Found | null;
+  /** Something's moving near it. */
+  stirred: boolean;
+  /** Stood still last step, with the brakes and the load as they are here. */
+  settled: boolean;
+  handBrakeOn: boolean;
+  trainBrake: number;
+  load: number;
+  rail: RailCondition;
+  /** Nothing to work out for it this step. */
+  rest: boolean;
+  force: number;
+}
+
+/** A link, with the two it's between, and whether it's just been looked at afresh. */
+interface Found {
+  link: Link;
+  a: Kept;
+  b: Kept | null;
+  fresh: boolean;
+}
+
+const NONE: Coupling[] = [];
+const NOBODY: readonly Vehicle[] = [];
+
+/** A vehicle's end as a number, below `KEYS`, so two can be put together in one. */
+const endKey = (v: Vehicle, end: VehicleEnd): number => v.id * 2 + (end === 'front' ? 1 : 0);
+const KEYS = 2 ** 26;
+
 export type RailwayEvent =
   | { type: 'buffer-impact'; a: Vehicle; b: Vehicle | null; speed: number }
   | { type: 'coupling-snatch'; a: Vehicle; b: Vehicle; speed: number }
@@ -92,9 +136,25 @@ export class Railway {
   private accumulator = 0;
   private time = 0;
   private bySegment = new Map<SegmentId, Vehicle[]>();
+  /** One's run on to another segment since they were listed. */
+  private crossed = false;
+  /** The segment each vehicle's listed under, in `bySegment`. */
+  private listed: SegmentId[] = [];
   private maxHalfLength = 0;
+  private kept: Kept[] = [];
+  private keptOf = new Map<Vehicle, Kept>();
+  private found: Found[] = [];
+  /** Couplings made and unmade, and as they were when last looked up. */
+  private couplingChanges = 0;
+  private couplingsOf = new Map<Vehicle, Coupling[]>();
+  private looked = { couplings: -1, count: -1, points: -1, links: -1 };
+  /** Stretches of line with something moving near, by segment: good while `stirring` matches. */
+  private stirring = 0;
+  private readonly stirredAt: number[] = [];
+  private readonly stirredFrom: number[] = [];
+  private readonly stirredTo: number[] = [];
   /** Previous gaps by link key, to detect the moment of impact. */
-  private previousGaps = new Map<string, number>();
+  private previousGaps = new Map<number, number>();
 
   constructor(readonly track: Track) {}
 
@@ -154,10 +214,7 @@ export class Railway {
       prev = v;
       cursor = this.track.move(centre.position, v.halfLength).position;
     }
-    const ids = rearFirst.map((v) => `${v.id}:`);
-    for (const key of [...this.previousGaps.keys()]) {
-      if (key.split('|').some((part) => ids.some((id) => part.startsWith(id)))) this.previousGaps.delete(key);
-    }
+    this.forgetGaps(rearFirst);
     this.index();
   }
 
@@ -185,14 +242,12 @@ export class Railway {
   removeVehicles(gone: Vehicle[]): void {
     const set = new Set(gone);
     for (let i = this.vehicles.length - 1; i >= 0; i--) if (set.has(this.vehicles[i]!)) this.vehicles.splice(i, 1);
+    this.couplingChanges++;
     for (let i = this.couplings.length - 1; i >= 0; i--) {
       const c = this.couplings[i]!;
       if (set.has(c.a) || set.has(c.b)) this.couplings.splice(i, 1);
     }
-    const ids = gone.map((v) => `${v.id}:`);
-    for (const key of [...this.previousGaps.keys()]) {
-      if (key.split('|').some((part) => ids.some((id) => part.startsWith(id)))) this.previousGaps.delete(key);
-    }
+    this.forgetGaps(gone);
     this.maxHalfLength = Math.max(0, ...this.vehicles.map((v) => v.halfLength));
     this.index();
   }
@@ -200,7 +255,24 @@ export class Railway {
   // ---- Couplings ---------------------------------------------------------
 
   couplingAt(v: Vehicle, end: VehicleEnd): Coupling | undefined {
-    return this.couplings.find((c) => (c.a === v && c.aEnd === end) || (c.b === v && c.bEnd === end));
+    return this.couplingsAt(v).find((c) => (c.a === v && c.aEnd === end) || (c.b === v && c.bEnd === end));
+  }
+
+  /** A vehicle's couplings, in the order they were made. */
+  private couplingsAt(v: Vehicle): Coupling[] {
+    if (this.looked.couplings !== this.couplingChanges || this.looked.count !== this.couplings.length) {
+      this.looked.couplings = this.couplingChanges;
+      this.looked.count = this.couplings.length;
+      this.couplingsOf = new Map();
+      for (const c of this.couplings) {
+        for (const x of [c.a, c.b]) {
+          const list = this.couplingsOf.get(x);
+          if (list) list.push(c);
+          else this.couplingsOf.set(x, [c]);
+        }
+      }
+    }
+    return this.couplingsOf.get(v) ?? NONE;
   }
 
   /**
@@ -208,7 +280,7 @@ export class Railway {
    * to `lookAhead` metres beyond its buffers.
    */
   neighbourAt(v: Vehicle, end: VehicleEnd, lookAhead = 100): Link | undefined {
-    this.index();
+    this.indexIfMoved();
     return this.findLink(v, end, v.halfLength + lookAhead + this.maxHalfLength) ?? undefined;
   }
 
@@ -264,14 +336,20 @@ export class Railway {
   uncouple(v: Vehicle, end: VehicleEnd): boolean {
     const c = this.couplingAt(v, end);
     if (!c) return false;
-    this.couplings.splice(this.couplings.indexOf(c), 1);
+    this.unmake(c);
     return true;
   }
 
   private addCoupling(a: Vehicle, aEnd: VehicleEnd, b: Vehicle, bEnd: VehicleEnd): Coupling {
     const c: Coupling = { a, aEnd, b, bEnd, slack: Math.max(a.spec.couplingSlack, b.spec.couplingSlack) };
     this.couplings.push(c);
+    this.couplingChanges++;
     return c;
+  }
+
+  private unmake(c: Coupling): void {
+    this.couplings.splice(this.couplings.indexOf(c), 1);
+    this.couplingChanges++;
   }
 
   /** All vehicles connected to this one by couplings, in no particular order. */
@@ -280,9 +358,9 @@ export class Railway {
     const queue = [v];
     while (queue.length) {
       const x = queue.pop()!;
-      for (const c of this.couplings) {
-        const other = c.a === x ? c.b : c.b === x ? c.a : null;
-        if (other && !seen.has(other)) {
+      for (const c of this.couplingsAt(x)) {
+        const other = c.a === x ? c.b : c.a;
+        if (!seen.has(other)) {
           seen.add(other);
           queue.push(other);
         }
@@ -369,9 +447,9 @@ export class Railway {
       seen.add(v);
       for (let i = 0; i < run.length; i++) {
         const x = run[i]!;
-        for (const c of this.couplings) {
-          const other = c.a === x ? c.b : c.b === x ? c.a : null;
-          if (other && !seen.has(other) && fitted(other)) {
+        for (const c of this.couplingsAt(x)) {
+          const other = c.a === x ? c.b : c.a;
+          if (!seen.has(other) && fitted(other)) {
             seen.add(other);
             run.push(other);
           }
@@ -394,34 +472,135 @@ export class Railway {
 
   private substep(h: number): void {
     this.time += h;
-    this.index();
-    this.links = this.findAllLinks();
-
-    // A coupling whose vehicles are no longer neighbours has parted.
-    for (const c of [...this.couplings]) {
-      if (!this.links.some((l) => l.coupling === c)) {
-        this.couplings.splice(this.couplings.indexOf(c), 1);
-        this.pendingEvents.push({ type: 'coupling-broken', a: c.a, b: c.b });
-      }
-    }
+    this.lookAround();
 
     // Forces along each vehicle's own facing direction.
-    const force = new Map<Vehicle, number>();
-    for (const v of this.vehicles) force.set(v, this.tractionForce(v, h) + this.gradeForce(v));
-
-    for (const link of this.links) {
-      link.force = this.linkForce(link);
-      const onA = -endSign(link.aEnd) * link.force;
-      force.set(link.a, force.get(link.a)! + onA);
-      if (link.b && link.bEnd) {
-        // b is pushed out of its bEnd, i.e. away from a.
-        force.set(link.b, force.get(link.b)! - endSign(link.bEnd) * link.force);
-      }
-      this.reportImpacts(link);
+    for (const k of this.kept) {
+      const { v } = k;
+      k.rest = k.settled && !k.stirred && !v.engine && v.handBrakeOn === k.handBrakeOn && v.trainBrake === k.trainBrake && v.load === k.load && this.railCondition === k.rail;
+      if (!k.rest) k.force = this.tractionForce(v, h) + this.gradeForce(v);
     }
 
-    for (const v of this.vehicles) this.integrate(v, force.get(v)!, h);
+    for (const f of this.found) {
+      const { link } = f;
+      if (f.fresh) link.force = this.linkForce(link);
+      f.a.force += -endSign(link.aEnd) * link.force;
+      // b is pushed out of its bEnd, i.e. away from a.
+      if (f.b && link.bEnd) f.b.force -= endSign(link.bEnd) * link.force;
+      if (f.fresh) this.reportImpacts(link);
+      f.fresh = false;
+    }
+
+    for (const k of this.kept) {
+      if (k.rest) continue;
+      const { v } = k;
+      this.integrate(v, k.force, h);
+      k.moved = v.position !== k.position;
+      k.position = v.position;
+      k.settled = !k.moved && v.velocity === 0;
+      k.handBrakeOn = v.handBrakeOn;
+      k.trainBrake = v.trainBrake;
+      k.load = v.load;
+      k.rail = this.railCondition;
+    }
   }
+
+  /**
+   * What's on either side of every vehicle: looked at afresh only for those
+   * with something moving near them, unless points have been thrown,
+   * couplings made or parted, or vehicles put somewhere since.
+   */
+  private lookAround(): void {
+    const { vehicles, looked, track } = this;
+    let all = looked.links !== this.couplingChanges || looked.points !== track.changes || this.kept.length !== vehicles.length;
+    let moving = false;
+    for (let i = 0; i < vehicles.length && !all; i++) {
+      const k = this.kept[i]!;
+      const v = vehicles[i]!;
+      if (k.v !== v || k.position !== v.position) all = true;
+      k.stirred = k.moved || v.velocity !== 0 || v.velocity !== k.velocity;
+      if (k.stirred) moving = true;
+    }
+    if (!all && !moving) return;
+
+    if (all) {
+      looked.links = this.couplingChanges;
+      looked.points = track.changes;
+      this.kept = vehicles.map((v, index) => ({
+        v,
+        index,
+        position: v.position,
+        velocity: v.velocity,
+        moved: false,
+        front: null,
+        rear: null,
+        stirred: true,
+        settled: false,
+        handBrakeOn: v.handBrakeOn,
+        trainBrake: v.trainBrake,
+        load: v.load,
+        rail: this.railCondition,
+        rest: false,
+        force: 0,
+      }));
+      this.index();
+    } else {
+      this.indexIfMoved();
+      // As far as any of them could see a moving one, and what it may have moved since they looked.
+      const range = 2 * this.maxHalfLength + 3;
+      this.stirring++;
+      for (const k of this.kept) if (k.stirred) track.around(k.v.position.seg, k.v.position.s, range, this.stir);
+      for (const k of this.kept) {
+        const { seg, s } = k.v.position;
+        if (this.stirredAt[seg] === this.stirring && s >= this.stirredFrom[seg]! && s <= this.stirredTo[seg]!) k.stirred = true;
+      }
+    }
+
+    const of = all ? new Map(this.kept.map((k) => [k.v, k])) : this.keptOf;
+    this.keptOf = of;
+    const look = (k: Kept, end: VehicleEnd): Found | null => {
+      const link = this.findLink(k.v, end);
+      return link && { link, a: k, b: link.b && of.get(link.b)!, fresh: true };
+    };
+    for (const k of this.kept) {
+      k.velocity = k.v.velocity;
+      k.moved = false;
+      if (!k.stirred) continue;
+      k.front = look(k, 'front');
+      k.rear = look(k, 'rear');
+    }
+    // Each once, as seen by the first of the two.
+    this.found = [];
+    for (const k of this.kept) {
+      for (const f of [k.front, k.rear]) {
+        if (!f) continue;
+        const { b, link } = f;
+        const back = b && b.index < k.index ? b[link.bEnd!] : null;
+        if (back && back.b === k && back.link.bEnd === link.aEnd) continue;
+        this.found.push(f);
+      }
+    }
+    this.links = this.found.map((f) => f.link);
+
+    // A coupling whose vehicles are no longer neighbours has parted.
+    const joined = new Set(this.links.map((l) => l.coupling));
+    for (const c of [...this.couplings]) {
+      if (joined.has(c)) continue;
+      this.unmake(c);
+      this.pendingEvents.push({ type: 'coupling-broken', a: c.a, b: c.b });
+    }
+  }
+
+  private readonly stir = (seg: SegmentId, lo: number, hi: number): void => {
+    if (this.stirredAt[seg] === this.stirring) {
+      if (lo < this.stirredFrom[seg]!) this.stirredFrom[seg] = lo;
+      if (hi > this.stirredTo[seg]!) this.stirredTo[seg] = hi;
+      return;
+    }
+    this.stirredAt[seg] = this.stirring;
+    this.stirredFrom[seg] = lo;
+    this.stirredTo[seg] = hi;
+  };
 
   /**
    * Run the engine's fire, boiler and cylinders, then the contact between
@@ -544,6 +723,7 @@ export class Railway {
     }
 
     const r = this.track.move(v.position, v.velocity * h);
+    if (r.position.seg !== v.position.seg) this.crossed = true;
     v.position = r.position;
     v.odometer += r.moved;
     // Wheels turn with the motion, unless locked in a skid or spinning in a slip.
@@ -577,7 +757,7 @@ export class Railway {
     if (c && gap > c.slack) {
       const tension = Math.max(0, COUPLING.stiffness * (gap - c.slack) + COUPLING.damping * gapRate);
       if (tension > COUPLING.breakingForce) {
-        this.couplings.splice(this.couplings.indexOf(c), 1);
+        this.unmake(c);
         this.pendingEvents.push({ type: 'coupling-broken', a: c.a, b: c.b });
         return 0;
       }
@@ -604,25 +784,29 @@ export class Railway {
   // ---- Finding neighbours ------------------------------------------------
 
   private index(): void {
+    this.crossed = false;
     this.bySegment.clear();
+    this.listed.length = 0;
     for (const v of this.vehicles) {
+      this.listed.push(v.position.seg);
       const list = this.bySegment.get(v.position.seg);
       if (list) list.push(v);
       else this.bySegment.set(v.position.seg, [v]);
     }
   }
 
-  private findAllLinks(): Link[] {
-    const found = new Map<string, Link>();
-    for (const v of this.vehicles) {
-      for (const end of ['front', 'rear'] as const) {
-        const link = this.findLink(v, end);
-        if (!link) continue;
-        const key = this.linkKey(link);
-        if (!found.has(key)) found.set(key, link);
-      }
-    }
-    return [...found.values()];
+  /** The vehicles whose middles are on a segment, in the order they came on the railway. */
+  on(seg: SegmentId): readonly Vehicle[] {
+    if (this.crossed) this.index();
+    return this.bySegment.get(seg) ?? NOBODY;
+  }
+
+  /** Listed again if any vehicle's on another segment than it was. */
+  private indexIfMoved(): void {
+    const { vehicles, listed } = this;
+    let same = listed.length === vehicles.length;
+    for (let i = 0; i < vehicles.length && same; i++) same = listed[i] === vehicles[i]!.position.seg;
+    if (!same) this.index();
   }
 
   /** Look out of one end of a vehicle for the nearest vehicle or buffer stop. */
@@ -654,7 +838,7 @@ export class Railway {
       const otherEnd: VehicleEnd = facesAway ? 'rear' : 'front';
       const otherOutward = (facesAway ? 1 : -1) * other.velocity;
       const coupling =
-        this.couplings.find(
+        this.couplingsAt(v).find(
           (c) =>
             (c.a === v && c.aEnd === end && c.b === other && c.bEnd === otherEnd) ||
             (c.b === v && c.bEnd === end && c.a === other && c.aEnd === otherEnd),
@@ -686,10 +870,18 @@ export class Railway {
     return null;
   }
 
-  private linkKey(link: Link): string {
-    if (!link.b) return `${link.a.id}:${link.aEnd}|stop`;
-    const x = `${link.a.id}:${link.aEnd}`;
-    const y = `${link.b.id}:${link.bEnd}`;
-    return x < y ? `${x}|${y}` : `${y}|${x}`;
+  /** The two ends that meet, as one number: the same whichever of them it's seen from. */
+  private linkKey(link: Link): number {
+    const x = endKey(link.a, link.aEnd);
+    const y = link.b && link.bEnd ? endKey(link.b, link.bEnd) : 0;
+    return Math.min(x, y) * KEYS + Math.max(x, y);
+  }
+
+  /** Vehicles gone, or put somewhere else: what was between them and their neighbours is no guide now. */
+  private forgetGaps(vehicles: Vehicle[]): void {
+    const ids = new Set(vehicles.map((v) => v.id));
+    for (const key of [...this.previousGaps.keys()]) {
+      if (ids.has(Math.floor(key / KEYS / 2)) || ids.has(Math.floor((key % KEYS) / 2))) this.previousGaps.delete(key);
+    }
   }
 }

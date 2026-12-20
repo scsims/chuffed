@@ -48,15 +48,16 @@ function tuftGeometry(): THREE.BufferGeometry {
   return g;
 }
 
-/** A lumpy clump about 1 m across, sitting on the ground. */
-function clump(seed: number, lumps: number): THREE.BufferGeometry {
+/** A lumpy clump about 1 m across, sitting on the ground; `plain`, for a little way off, the same lumps with a quarter of the faces. */
+function clump(seed: number, lumps: number, plain = false): THREE.BufferGeometry {
   let s = seed;
   const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
   const parts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < lumps; i++) {
     const r = 0.35 + rnd() * 0.25;
     parts.push(
-      new THREE.IcosahedronGeometry(r, 1)
+      // (Its faces are flatter across: a touch bigger, to fill the same.)
+      new THREE.IcosahedronGeometry(plain ? r * 1.08 : r, plain ? 0 : 1)
         .scale(1, 0.8, 1)
         .translate((rnd() - 0.5) * 0.7, r * 0.7 + rnd() * 0.35, (rnd() - 0.5) * 0.7)
         .toNonIndexed(),
@@ -86,13 +87,15 @@ export function instances(geometry: THREE.BufferGeometry, material: THREE.Materi
 }
 
 /** Bark and leaves, and a trunk, crown and bush to dress them on: shared by the town's trees and the country's. */
-export function treeKit(): { bark: THREE.Material; leaves: THREE.Material; trunk: THREE.BufferGeometry; crown: THREE.BufferGeometry; bush: THREE.BufferGeometry } {
+export function treeKit(): Record<'bark' | 'leaves', THREE.Material> & Record<'trunk' | 'crown' | 'bush' | 'plainCrown' | 'plainBush', THREE.BufferGeometry> {
   return {
     bark: new THREE.MeshStandardMaterial({ color: 0x3a332c, roughness: 0.95 }),
     leaves: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }),
     trunk: new THREE.CylinderGeometry(0.1, 0.16, 4, 6).translate(0, 2, 0),
     crown: clump(9, 8).scale(3.2, 3.4, 3.2).translate(0, 3.6, 0),
     bush: clump(5, 6),
+    plainCrown: clump(9, 8, true).scale(3.2, 3.4, 3.2).translate(0, 3.6, 0),
+    plainBush: clump(5, 6, true),
   };
 }
 

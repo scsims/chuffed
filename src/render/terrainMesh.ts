@@ -88,7 +88,6 @@ function groundMesh(
   fields?: Pick<Countryside, 'fieldAt'>,
   sink: (x: number, z: number) => number = () => 0,
 ): THREE.BufferGeometry {
-  const portals = portalsOf(terrain);
   const corner = (k: number) => [pos[k * 3]!, pos[k * 3 + 1]!, pos[k * 3 + 2]!] as const;
   const pos = new Float32Array(nx * nz * 3);
   const heights = new Float32Array(nx * nz);
@@ -107,6 +106,15 @@ function groundMesh(
       pos.set([x, heights[k]! > 0.02 ? heights[k]! : -0.25, z], k * 3);
     }
   }
+  // Only the tunnel mouths that could be in it.
+  let [minX, maxX, minZ, maxZ] = [Infinity, -Infinity, Infinity, -Infinity];
+  for (let k = 0; k < pos.length; k += 3) {
+    minX = Math.min(minX, pos[k]!);
+    maxX = Math.max(maxX, pos[k]!);
+    minZ = Math.min(minZ, pos[k + 2]!);
+    maxZ = Math.max(maxZ, pos[k + 2]!);
+  }
+  const portals = portalsOf(terrain).filter((p) => p.x > minX - MOUTH_REACH && p.x < maxX + MOUTH_REACH && p.z > minZ - MOUTH_REACH && p.z < maxZ + MOUTH_REACH);
   const index: number[] = [];
   for (let j = 0; j < nz - 1; j++) {
     for (let i = 0; i < nx - 1; i++) {
@@ -120,7 +128,7 @@ function groundMesh(
         [a, c, b],
         [b, c, d],
       ] as const) {
-        if (!throughBore(portals, tri.map(corner))) index.push(...tri);
+        if (!portals.length || !throughBore(portals, tri.map(corner))) index.push(...tri);
       }
     }
   }
