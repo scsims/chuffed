@@ -1,6 +1,7 @@
 import type { Vec2 } from './city';
 import { range, type Rng } from './random';
 import { noise, smoothstep } from './relief';
+import { PORT, type SeaFront } from './seaside';
 import type { Country, Hill, LinePoint } from './terrain';
 
 /**
@@ -44,8 +45,8 @@ export interface Reach {
   off: number;
 }
 
-/** What the land ends in: a masonry wall by the line; a town's promenade; or a beach, under a cliff where the land's high. */
-export type ShoreKind = 'wall' | 'front' | 'open';
+/** What the land ends in: a masonry wall by the line; a town's promenade; a harbour's quay, with deep water under it; or a beach, under a cliff where the land's high. */
+export type ShoreKind = 'wall' | 'front' | 'quay' | 'open';
 
 export interface ShorePoint extends Vec2 {
   /** Along the line (beyond its ends, past them), and how far off it, m. */
@@ -101,12 +102,15 @@ export class Shore {
   /** The brink, west to east. */
   readonly points: ShorePoint[] = [];
   readonly level = SEA_LEVEL;
+  /** The towns' fronts on it, west to east. */
+  readonly fronts: SeaFront[] = [];
   private readonly slabs: Int32Array;
   private readonly x0: number;
 
   /**
    * Along a line already planned. `keepOff` are the places on it (chainages)
-   * that need room on the seaward side: a junction's box and signals.
+   * that need room on the seaward side: a junction's box and signals;
+   * `harbours`, the middles of the ports' quays.
    */
   constructor(
     readonly line: LinePoint[],
@@ -114,6 +118,7 @@ export class Shore {
     towns: ReadonlyArray<{ c0: number; c1: number }>,
     keepOff: number[],
     seed: number,
+    harbours: number[] = [],
   ) {
     const length = line.at(-1)!.chainage;
     const front = (k: number) => FRONT.from + (FRONT.to - FRONT.from) * (0.5 + 0.5 * noise(k * 7.3, seed * 0.001));
@@ -155,6 +160,15 @@ export class Shore {
       kind: off < SEA_WALL_OFF + 6 ? 'wall' : this.inTown(towns, c) ? 'front' : 'open',
     });
     const along = offs.map((off, i) => place(at(i * EVERY), i * EVERY, off));
+    // A harbour's quay is straight, the deep water coming right up to it.
+    for (const c of harbours) {
+      const [i0, i1] = [c - PORT.half, c + PORT.half].map((x) => Math.max(0, Math.min(n - 1, Math.round(x / EVERY)))) as [number, number];
+      const [a, b] = [along[i0]!, along[i1]!];
+      for (let i = i0; i <= i1; i++) {
+        const k = (i - i0) / (i1 - i0);
+        along[i] = { ...along[i]!, x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k, kind: 'quay' };
+      }
+    }
     // On past the ends of the line, wandering a little.
     const past = (from: ShorePoint, way: 1 | -1) =>
       Array.from({ length: BEYOND / 100 }, (_, i): ShorePoint => {

@@ -4,7 +4,7 @@ import type { Cargo, Vehicle } from '../rolling/Vehicle';
 import type { SegmentId } from '../track/Track';
 
 /** What the works on a private siding does. */
-export type SidingTrade = 'mill' | 'foundry' | 'gasWorks' | 'brewery';
+export type SidingTrade = 'mill' | 'foundry' | 'gasWorks' | 'brewery' | 'creamery';
 
 /** How fast a gang works, kg/s: a twelve-ton wagon shovelled out in about forty minutes. */
 const GANG = 5;

@@ -119,6 +119,16 @@ const STYLES: Record<Context, Array<[BoundaryStyle, number]>> = {
     ['sleeperFence', 0.25],
     ['corrugated', 0.2],
   ],
+  boarding: [
+    ['railings', 0.35],
+    ['stoneWall', 0.35],
+    ['paling', 0.3],
+  ],
+  cottages: [
+    ['stoneWall', 0.6],
+    ['paling', 0.2],
+    ['postAndRail', 0.2],
+  ],
   villas: [
     ['railings', 0.45],
     ['paling', 0.3],

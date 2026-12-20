@@ -1,5 +1,5 @@
 import { railwayTime, type Duty, type TimetabledTrain } from '../sim';
-import { aboutNetwork, dayTimetable, generateNetwork, linesOf, playerDuties, type Network, type RegionKind } from '../world';
+import { aboutNetwork, dayTimetable, generateNetwork, linesOf, playerDuties, REGION_KINDS, regionNamed, regionOf, REGIONS, type Network, type RegionKind } from '../world';
 import { drawn, stage } from './splash';
 import { SurveyMap, surveyShape } from './surveyMap';
 
@@ -34,14 +34,25 @@ const kindOf = (id: string) => id.replace(/\d+$/, '');
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-/** `region`'s kept to from one seed to the next. */
-export async function bookOn(first: number, region: RegionKind): Promise<Offer & { id: string; prepare: boolean }> {
+/** The country asked for: a region, or whichever the seed decides on. */
+export type RegionChoice = RegionKind | 'any';
+export const regionFor = (choice: RegionChoice, seed: number): RegionKind => (choice === 'any' ? regionOf(seed) : choice);
+
+/** `region` is what's picked at first; what is picked is kept to from one seed to the next. */
+export async function bookOn(first: number, region: RegionChoice): Promise<Offer & { id: string; prepare: boolean; region: RegionKind; picked: RegionChoice }> {
   const sheet = byId('splash-duties');
   const list = byId('splash-duty-list');
   const book = byId<HTMLButtonElement>('splash-book');
   const form = byId<HTMLFormElement>('splash-seed');
   const entry = byId<HTMLInputElement>('splash-seed-number');
   const about = byId('splash-about');
+  const country = byId<HTMLSelectElement>('splash-region');
+  country.replaceChildren(
+    Object.assign(document.createElement('option'), { value: 'any', textContent: 'Let the seed decide', title: 'Each seed has a country of its own choosing' }),
+    ...REGION_KINDS.map((k) => Object.assign(document.createElement('option'), { value: k, textContent: REGIONS[k].name, title: REGIONS[k].about })),
+  );
+  let picked = region;
+  country.value = picked;
   const canvas = byId<HTMLCanvasElement>('splash-map');
 
   let offer: Offer | null = null;
@@ -92,12 +103,13 @@ export async function bookOn(first: number, region: RegionKind): Promise<Offer &
     await drawn();
     if (mine !== latest) return;
     try {
+      const region = regionFor(picked, seed);
       const network = generateNetwork(seed, region);
       const lines = linesOf(network);
       map = new SurveyMap(network, lines);
       canvas.style.aspectRatio = String(1 / surveyShape(lines));
       const words = aboutNetwork(network).join('; ');
-      about.textContent = `${words}.`;
+      about.textContent = `${REGIONS[region].name}: ${words}.`;
       list.replaceChildren(heading('Making out the day’s trains…'));
       redraw();
       await drawn();
@@ -129,6 +141,10 @@ export async function bookOn(first: number, region: RegionKind): Promise<Offer &
     else entry.value = String(seed);
   };
   form.addEventListener('submit', onSubmit);
+  country.addEventListener('change', () => {
+    picked = country.value === 'any' ? 'any' : (regionNamed(country.value) ?? picked);
+    void survey(seed);
+  });
   byId('splash-seed-back').addEventListener('click', () => void survey(seed - 1));
   byId('splash-seed-on').addEventListener('click', () => void survey(seed + 1));
   byId('splash-seed-any').addEventListener('click', () => void survey(Math.random() * 10_000));
@@ -142,7 +158,7 @@ export async function bookOn(first: number, region: RegionKind): Promise<Offer &
       resized.disconnect();
       latest++;
       sheet.hidden = true;
-      resolve({ ...offer, id, prepare: byId<HTMLInputElement>('splash-prepare').checked });
+      resolve({ ...offer, id, picked, prepare: byId<HTMLInputElement>('splash-prepare').checked });
     };
     const onKey = (e: KeyboardEvent) => {
       // Enter books on, but among the seed's own controls it's theirs.

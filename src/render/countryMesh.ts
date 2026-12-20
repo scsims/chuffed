@@ -19,7 +19,7 @@ const CLOSE = 130;
 /** A hedge is a row of clumps this far apart, m. */
 const HEDGE_STEP = 1.6;
 
-type Kit = ReturnType<typeof treeKit> & { far: THREE.BufferGeometry; stone: THREE.Material; slate: THREE.Material; wall: THREE.Material };
+type Kit = ReturnType<typeof treeKit> & { far: THREE.BufferGeometry; stone: THREE.Material; slate: THREE.Material; wall: THREE.Material; lime: THREE.Material };
 
 /** The walls of a tile as one mesh: each run a battered section on the ground, its top following the lie of the land. */
 function walls(tile: CountryTile, side: Countryside, kit: Kit): THREE.Mesh | null {
@@ -156,6 +156,8 @@ function building(stone: number[], slate: number[], m: THREE.Matrix4, w: number,
 function farms(tile: CountryTile, side: Countryside, kit: Kit): THREE.Mesh[] {
   const stone: number[] = [];
   const slate: number[] = [];
+  // By the sea the houses are limewashed, and some of the barns.
+  const lime: number[] = [];
   const place = (f: Farm, along: number, across: number, turn: number) => {
     const c = Math.cos(f.heading);
     const s = Math.sin(f.heading);
@@ -171,7 +173,7 @@ function farms(tile: CountryTile, side: Countryside, kit: Kit): THREE.Mesh[] {
       { along: 14 + r(2) * 4, across: 10, turn: Math.PI / 2, w: 18 + r(3) * 6, d: 8.5, eaves: 5 },
     ];
     if (r(4) < 0.6) parts.push({ along: -4, across: 18 + r(5) * 3, turn: 0, w: 14 + r(6) * 4, d: 6.5, eaves: 3.4 });
-    for (const b of parts) {
+    for (const [k, b] of parts.entries()) {
       const p = place(f, b.along, b.across, b.turn);
       const c = Math.cos(p.heading);
       const s = Math.sin(p.heading);
@@ -185,12 +187,13 @@ function farms(tile: CountryTile, side: Countryside, kit: Kit): THREE.Mesh[] {
         hi = Math.max(hi, y);
       }
       const m = new THREE.Matrix4().makeRotationY(-p.heading).setPosition(p.x, 0, p.z);
-      building(stone, slate, m, b.w, b.d, lo - 0.5, hi + b.eaves, (35 * Math.PI) / 180);
+      building(side.coastal && (k === 0 || r(k + 8) < 0.35) ? lime : stone, slate, m, b.w, b.d, lo - 0.5, hi + b.eaves, (35 * Math.PI) / 180);
     }
   }
   const out: THREE.Mesh[] = [];
   for (const [pos, mat, name] of [
     [stone, kit.stone, 'country:farm-walls'],
+    [lime, kit.lime, 'country:farm-limewashed'],
     [slate, kit.slate, 'country:farm-roofs'],
   ] as const) {
     if (pos.length === 0) continue;
@@ -326,6 +329,7 @@ export class CountryStreamer {
       ], false)!,
       wall: new THREE.MeshStandardMaterial({ color: 0x77706a, roughness: 0.97, vertexColors: true, flatShading: true }),
       stone: new THREE.MeshStandardMaterial({ color: 0x7a7064, roughness: 0.95, side: THREE.DoubleSide }),
+      lime: new THREE.MeshStandardMaterial({ color: 0xd8d3c6, roughness: 0.95, side: THREE.DoubleSide }),
       slate: new THREE.MeshStandardMaterial({ color: 0x3d4048, roughness: 0.8, side: THREE.DoubleSide }),
     };
   }

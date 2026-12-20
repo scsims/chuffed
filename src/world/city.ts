@@ -43,8 +43,9 @@ export interface Vec2 {
   z: number;
 }
 
-export type DistrictKind = 'industrial' | 'terraces' | 'tenements' | 'centre' | 'villas';
-export type Material = 'redBrick' | 'sootyBrick' | 'millBrick' | 'redSandstone' | 'blondSandstone' | 'stone';
+/** (By the sea, there are cottages, on narrow streets, and boarding houses instead of works, terraces and tenements.) */
+export type DistrictKind = 'industrial' | 'terraces' | 'tenements' | 'centre' | 'villas' | 'cottages' | 'boarding';
+export type Material = 'redBrick' | 'sootyBrick' | 'millBrick' | 'redSandstone' | 'blondSandstone' | 'stone' | 'render';
 export type BuildingKind =
   | 'terrace'
   | 'pub'
@@ -72,7 +73,10 @@ export type BuildingKind =
   | 'kiln'
   | 'shed'
   | 'bank'
-  | 'store';
+  | 'store'
+  | 'cottage'
+  | 'boarding'
+  | 'hotel';
 /**
  * pitched, hipped, flat (behind a parapet), sawtooth (north lights),
  * monitor (pitched, with a glazed lantern along the ridge) and ridged
@@ -97,6 +101,8 @@ export interface Building {
   material: Material;
   /** Colour variation, 0–1. */
   tint: number;
+  /** Rendered walls' colourwash; white, left out. */
+  wash?: number;
   /** Whose paint's on its window frames, 0–1: one firm's buildings share it (otherwise it's picked by `tint`). */
   paint?: number;
   /**
@@ -114,6 +120,8 @@ export interface Building {
   lucam?: { offset: number };
   /** A ridged roof's number of spans. */
   spans?: number;
+  /** Bay windows up the front, on the side `front` (±1 across the depth): one to each of `count` houses. */
+  bays?: { count: number; front: 1 | -1 };
 }
 
 /** A works tank: vats, acid and the like, on a low brick base. */
@@ -380,6 +388,12 @@ export interface CityOptions {
   sea?: Vec2[];
   /** Points along the running lines (every few metres) the canal may pass under, on a bridge: the branches. */
   through?: Vec2[];
+  /** A town in country with no heavy industry: colour-washed, and with no canal, works or colliery. */
+  rural?: boolean;
+  /** The edge of the land, west to east, with the sea all south of it, if the town's by the sea. */
+  brink?: Vec2[];
+  /** The middle of its harbour's quay, if it has one. */
+  harbour?: Vec2;
 }
 
 /** Nothing built closer than this to a track centre line, m. */
@@ -404,9 +418,11 @@ const STYLES: Record<DistrictKind, Style> = {
   industrial: { blockLength: 125, blockDepth: 78, street: 10 },
   centre: { blockLength: 80, blockDepth: 62, street: 11 },
   villas: { blockLength: 130, blockDepth: 64, street: 10 },
+  cottages: { blockLength: 56, blockDepth: 25, street: 5 },
+  boarding: { blockLength: 100, blockDepth: 46, street: 11 },
 };
 
-type Special = 'church' | 'townHall' | 'square' | 'principal' | 'housing' | 'cemetery' | 'tip' | 'gasworks' | 'powerStation' | 'ironworks' | 'colliery' | 'pumpingStation' | 'allotments' | 'park' | 'baths' | 'cinema' | 'chapel' | 'club';
+type Special = 'hotel' | 'church' | 'townHall' | 'square' | 'principal' | 'housing' | 'cemetery' | 'tip' | 'gasworks' | 'powerStation' | 'ironworks' | 'colliery' | 'pumpingStation' | 'allotments' | 'park' | 'baths' | 'cinema' | 'chapel' | 'club';
 
 /** How many names each kind of painted front has to choose from (the renderer's atlas holds this many). */
 export const SIGN_VARIANTS: Record<SignKind, number> = { shop: 12, pub: 8, cinema: 4, club: 4, baths: 4 };
@@ -449,6 +465,7 @@ export interface TownPlan {
   /** The power line from the power station, if the town has one. */
   powerLine: PowerLine | null;
   kind: TownKind;
+  rural: boolean;
 }
 
 /** Every part of the town contents a tile holds. */
@@ -472,7 +489,8 @@ export function planTown(options: CityOptions): TownPlan {
   for (const p of options.open ?? []) open.add(p.x, p.z);
 
   const line = options.line && options.line.length > 1 ? options.line : null;
-  const laid = clearOfRail(layCanal(rng, bounds, line), options.rail, options.through ?? [], options.sea ?? []);
+  const rural = options.rural ?? false;
+  const laid: Canal = rural ? { path: [], width: CANAL_WIDTH, underRail: [], boats: [] } : clearOfRail(layCanal(rng, bounds, line), options.rail, options.through ?? [], options.sea ?? []);
   const withArm = options.docks ? layDockArm(laid, options.docks, options.rail, laid.width / 2 + CANAL.towpath) : null;
   const { canal, arm } = withArm ?? { canal: laid, arm: null };
   const canalField = new PointField(20);
@@ -503,7 +521,7 @@ export function planTown(options: CityOptions): TownPlan {
     bridges.push(bridge);
     for (const q of bridgeClearance(bridge, 6, 6)) bridgeField.add(q.x, q.z);
   }
-  canal.boats = mooredBoats(mulberry32((options.seed ^ 0xb0a7) >>> 0), laid, [...bridges, ...canal.underRail, ...(arm ? [arm.path[0]!] : [])]);
+  if (!rural) canal.boats = mooredBoats(mulberry32((options.seed ^ 0xb0a7) >>> 0), laid, [...bridges, ...canal.underRail, ...(arm ? [arm.path[0]!] : [])]);
   if (arm) {
     // The docks' traffic, waiting its turn below the lock.
     const wide = { ...arm, path: arm.path.slice(0, arm.wide.to + 1) };
@@ -511,7 +529,8 @@ export function planTown(options: CityOptions): TownPlan {
   }
 
   const town = options.kind ?? 'city';
-  const districts = placeDistricts(options.seed, rng, bounds, rail, canalField, line, canal, options.station, options.suburbs ?? [], town);
+  const seaside: Seaside | null = rural ? { out: (p) => (options.brink ? zAlong(options.brink, p.x) - p.z : Infinity), ...(options.harbour ? { harbour: options.harbour } : {}) } : null;
+  const districts = placeDistricts(options.seed, rng, bounds, rail, canalField, line, canal, options.station, options.suburbs ?? [], town, seaside);
 
   // Each centre lies within its own cell, jittered by at most 0.3 of it, so
   // the nearest to any point in the town is in its cell or one within two
@@ -610,6 +629,10 @@ export function planTown(options: CityOptions): TownPlan {
     if (own.length === 0) return;
     const drng = streamFor(options.seed, `district ${d.id}`);
     const nearest = own.reduce((a, b) => ((a.x - d.x) ** 2 + (a.z - d.z) ** 2 < (b.x - d.x) ** 2 + (b.z - d.z) ** 2 ? a : b));
+    if (seaside) {
+      ruralLandmarks(d, own, nearest, special, drng, seaside);
+      if (d.kind !== 'centre') return;
+    }
     if (d.kind === 'terraces' || d.kind === 'tenements' || d.kind === 'villas') special.set(nearest.id, 'church');
     if (d.kind === 'centre') {
       const station = options.station;
@@ -624,7 +647,7 @@ export function planTown(options: CityOptions): TownPlan {
         special.set(square.id, 'square');
         const beyond = { x: square.x + Math.cos(station.angle) * 90, z: square.z + Math.sin(station.angle) * 90 };
         const hall = own.filter((f) => f !== square && f.length >= 60 && f.depth >= 44).sort(by(beyond))[0];
-        if (hall) special.set(hall.id, 'townHall');
+        if (hall) special.set(hall.id, seaside ? 'church' : 'townHall');
       } else special.set(nearest.id, 'townHall');
     }
     if (d.kind !== 'terraces' && d.kind !== 'tenements') return;
@@ -690,7 +713,7 @@ export function planTown(options: CityOptions): TownPlan {
   for (const p of options.open ?? []) hills.add(p.x, p.z);
   const hillFoot = (f: Frame) => (options.open?.length ? hills.distance(f.x, f.z, 3000) : -Math.hypot(f.x - centreDistrict.x, f.z - centreDistrict.z));
   takeBest(heavy, (f) => hillFoot(f) + (underLine(f) ? 1e5 : 0), 'colliery');
-  takeBest(
+  if (!rural) takeBest(
     frames.filter((f) => !special.has(f.id) && districts[f.district]!.kind !== 'centre' && f.length >= 50 && f.depth >= 34),
     (f) => canalField.distance(f.x, f.z, 600) + (f.x < 0 ? 0 : 200),
     'pumpingStation',
@@ -707,7 +730,7 @@ export function planTown(options: CityOptions): TownPlan {
     ? planPowerLine({ x: power.x, z: power.z, radius: Math.hypot(power.length, power.depth) / 2 - 10 }, centreDistrict, bounds, rail, canalField)
     : null;
 
-  return { seed: options.seed, bounds, districts, canal, arm, bridges, special, frames, rail, canalField, centre: centreDistrict, powerLine, kind: town };
+  return { seed: options.seed, bounds, districts, canal, arm, bridges, special, frames, rail, canalField, centre: centreDistrict, powerLine, kind: town, rural };
 }
 
 /**
@@ -733,8 +756,17 @@ export function generateCityTile(plan: TownPlan, tx: number, tz: number): CityTi
     const d = districts[f.district]!;
     const near = canalField.distance(f.x, f.z, 200) < 160;
   switch (plan.special.get(f.id) ?? d.kind) {
+    case 'hotel':
+      hotel(rng, f, city);
+      break;
+    case 'cottages':
+      cottages(rng, f, city);
+      break;
+    case 'boarding':
+      boardingHouses(rng, f, city);
+      break;
     case 'church':
-      church(rng, f, d, city);
+      church(rng, f, d, city, plan.rural);
       break;
     case 'townHall':
       townHall(rng, f, d, city);
@@ -753,9 +785,9 @@ export function generateCityTile(plan: TownPlan, tx: number, tz: number): CityTi
     case 'chapel':
     case 'club': {
       const from = counts(city);
-      leisure(rng, f, plan.special.get(f.id) as 'baths' | 'cinema' | 'chapel' | 'club', d, city);
+      leisure(rng, f, plan.special.get(f.id) as 'baths' | 'cinema' | 'chapel' | 'club', d, city, plan.rural);
       // Beside it, shops' back premises and stores, as anywhere in town.
-      fillYards(rng, f, city, from, 'centre');
+      if (!plan.rural) fillYards(rng, f, city, from, 'centre');
       break;
     }
     case 'gasworks':
@@ -805,13 +837,17 @@ export function generateCityTile(plan: TownPlan, tx: number, tz: number): CityTi
       break;
     }
     case 'centre': {
+      if (plan.rural) {
+        highStreet(rng, f, city);
+        break;
+      }
       const from = counts(city);
       centre(rng, f, d, city);
       fillYards(rng, f, city, from, 'centre');
       break;
     }
     case 'villas':
-      villas(rng, f, d, city);
+      villas(rng, f, d, city, plan.rural);
       break;
   }
   }
@@ -1132,7 +1168,7 @@ function graveyardAndTips(districts: District[], frames: Frame[], special: Map<s
   const xs = frames.map((f) => f.x);
   const across = Math.max(...xs) - Math.min(...xs);
   // A cemetery to every few kilometres of town: a city had several. (A terrace block's shallow, but long enough.)
-  spread(frames.filter((f) => !special.has(f.id) && f.length >= 90 && f.depth >= 36 && ['terraces', 'tenements', 'villas'].includes(districts[f.district]!.kind)), Math.max(1, Math.round(across / 4000)), 2500, 'cemetery');
+  spread(frames.filter((f) => !special.has(f.id) && f.length >= 90 && f.depth >= 36 && ['terraces', 'tenements', 'villas', 'boarding'].includes(districts[f.district]!.kind)), Math.max(1, Math.round(across / 4000)), 2500, 'cemetery');
   spread(frames.filter((f) => free(f) && districts[f.district]!.kind === 'industrial'), Math.max(tipping, Math.round((tipping * districts.filter((d) => d.kind === 'industrial').length) / 12)), 1500 / tipping, 'tip');
 }
 
@@ -1162,6 +1198,7 @@ function placeDistricts(
   station: (Vec2 & { angle: number }) | undefined,
   suburbs: Vec2[],
   town: TownKind,
+  seaside: Seaside | null,
 ): District[] {
   // One centre in each cell the town touches, jittered from its own stream,
   // so a district's place doesn't hang on how big the town is.
@@ -1202,7 +1239,8 @@ function placeDistricts(
     // the smoke drifts east, and the better-off live upwind.
     const east = (s.x - b.minX) / (b.maxX - b.minX);
     let kind: DistrictKind;
-    if (centres.has(s)) kind = 'centre';
+    if (seaside ? s === centre || (town === 'resort' && centres.has(s) && seaside.out(s) > FRONT_ROWS) : centres.has(s)) kind = 'centre';
+    else if (seaside) kind = ruralDistrict(rng, s, fromCentre, seaside, town, suburbs);
     // Round a station out in the suburbs, the villas of those who went in to town by train.
     else if (suburbs.some((p) => Math.hypot(p.x - s.x, p.z - s.z) < SUBURB_REACH)) kind = 'villas';
     // A mill or steel town: works along the line and well back from it, close terraces everywhere else, and
@@ -1228,10 +1266,69 @@ function placeDistricts(
     else kind = 'terraces';
     // Districts by the railway follow its line; others wander a little. The centre's streets are square to the station.
     const along = line ? headingAlong(line, s.x) : 0;
-    const angle = s === centre && station ? station.angle + Math.PI / 2 : byLine < 260 ? along + range(rng, -0.06, 0.06) : range(rng, -0.4, 0.4);
-    const stone: Material = kind === 'tenements' ? pick(rng, ['redSandstone', 'blondSandstone'] as const) : pick(rng, ['stone', 'redSandstone'] as const);
+    const angle = s === centre && station ? station.angle + Math.PI / 2 : byLine < 260 || (seaside && seaside.out(s) < 420) ? along + range(rng, -0.06, 0.06) : range(rng, -0.4, 0.4);
+    const stone: Material = seaside ? 'stone' : kind === 'tenements' ? pick(rng, ['redSandstone', 'blondSandstone'] as const) : pick(rng, ['stone', 'redSandstone'] as const);
     return { id: s.id, x: s.x, z: s.z, kind, angle, stone, ...(s === centre ? { main: true as const } : {}) };
   });
+}
+
+/** What a town by the sea, or among farms, is laid out round. */
+interface Seaside {
+  /** How far a point is from the edge of the land, m: Infinity with no sea by the town. */
+  out(p: Vec2): number;
+  harbour?: Vec2;
+}
+
+/** Districts centred within this of the sea are its front, m. */
+const FRONT_ROWS = 240;
+/** The old town's within this of its harbour, m. */
+const OLD_TOWN = 620;
+/** The front row: blocks this near the edge of the land look out over the promenade, m. */
+const FRONT_ROW = 85;
+
+/**
+ * A district of a town with no industry: cottages round a harbour, where
+ * the town began; boarding houses along the front, and a few streets behind
+ * it; and villas out beyond.
+ */
+function ruralDistrict(rng: Rng, s: Vec2, fromCentre: number, sea: Seaside, town: TownKind, suburbs: Vec2[]): DistrictKind {
+  const r = rng();
+  if (sea.harbour && Math.hypot(sea.harbour.x - s.x, sea.harbour.z - s.z) < OLD_TOWN) return 'cottages';
+  if (suburbs.some((p) => Math.hypot(p.x - s.x, p.z - s.z) < SUBURB_REACH) && sea.out(s) > FRONT_ROWS) return 'villas';
+  if (town === 'resort') {
+    if (sea.out(s) < FRONT_ROWS) return 'boarding';
+    if (fromCentre < 700) return r < 0.5 ? 'boarding' : r < 0.8 ? 'cottages' : 'villas';
+    return r < 0.78 ? 'villas' : r < 0.86 ? 'cottages' : 'boarding';
+  }
+  if (sea.out(s) < FRONT_ROWS) return r < 0.6 ? 'boarding' : 'villas';
+  return fromCentre < 600 ? (r < 0.7 ? 'cottages' : 'villas') : r < 0.2 ? 'cottages' : 'villas';
+}
+
+/** A rural district's church or chapel, its park and allotments and places of an evening, and on the front its hotels. */
+function ruralLandmarks(d: District, own: Frame[], nearest: Frame, special: Map<string, Special>, rng: Rng, sea: Seaside): void {
+  if (d.kind === 'centre') return;
+  const free = own.filter((f) => f !== nearest && f.length >= 50 && f.depth >= 24);
+  const take = (what: Special) => {
+    const f = free.splice(Math.floor(rng() * free.length), 1)[0];
+    if (f) special.set(f.id, what);
+  };
+  // (Between the line and the sea there may be hardly a block to spare: the front's for hotels.)
+  if (d.kind === 'boarding') {
+    const front = own.filter((f) => sea.out(f) < FRONT_ROW && f.length >= 90 && f.depth >= 40);
+    front.forEach((f, i) => {
+      if (i % 4 !== 1 || f === nearest) return;
+      special.set(f.id, 'hotel');
+      free.splice(free.indexOf(f), 1);
+    });
+  }
+  if (d.kind === 'cottages' || chance(rng, 0.35)) special.set(nearest.id, chance(rng, 0.5) ? 'chapel' : 'church');
+  if (free.length < 5) return;
+  if (d.kind === 'boarding') {
+    take('park');
+    if (chance(rng, 0.6)) take(pick(rng, ['cinema', 'baths', 'club'] as const));
+    if (chance(rng, 0.4)) take('chapel');
+  }
+  if (chance(rng, d.kind === 'cottages' ? 0.8 : 0.4)) take('allotments');
 }
 
 /** The z of a west-to-east line at x (held level beyond its ends). */
@@ -1503,11 +1600,11 @@ function terraces(rng: Rng, f: Frame, city: City): void {
  * Villas: semi-detached pairs and the odd detached house, set back behind
  * front gardens, with long back gardens meeting down the middle of the block.
  */
-function villas(rng: Rng, f: Frame, d: District, city: City): void {
+function villas(rng: Rng, f: Frame, d: District, city: City, rural = false): void {
   const depth = 9;
   const setback = 6;
   const rows = f.depth >= 2 * (depth + setback) + 8 ? [-1, 1] : f.depth >= depth + setback + 2 ? [-1] : [];
-  const material: Material = chance(rng, 0.6) ? 'redBrick' : d.stone;
+  const material: Material = rural ? (chance(rng, 0.7) ? 'render' : 'stone') : chance(rng, 0.6) ? 'redBrick' : d.stone;
   for (const side of rows) {
     const lz = side * (f.depth / 2 - setback - depth / 2);
     let x = -f.length / 2 + 4;
@@ -1524,8 +1621,114 @@ function villas(rng: Rng, f: Frame, d: District, city: City): void {
         roof: 'hipped',
         material,
         tint: rng(),
+        ...(rural ? { wash: pick(rng, SOBER_WASHES) } : {}),
       });
       x += length + range(rng, 5, 8);
+    }
+  }
+}
+
+/** The colours rendered walls are washed: mostly white, and lime tinted with whatever there was. */
+const COTTAGE_WASHES = [0xffffff, 0xffffff, 0xfbf9f2, 0xfaf7ee, 0xf6ecd2, 0xf3d8c8, 0xd3e2ea, 0xf2dfae, 0xd8e4ce, 0xeec3b4] as const;
+const SOBER_WASHES = [0xfffdf8, 0xf8f3e4, 0xffffff, 0xf4ebd4] as const;
+
+/**
+ * Fishermen's and farm workers' cottages: short rows on narrow streets, no
+ * two the same height or colour, some of bare stone, with a shop or a pub on
+ * the odd corner and nets drying behind.
+ */
+function cottages(rng: Rng, f: Frame, city: City): void {
+  const rows = f.depth >= 20 ? [-1, 1] : f.depth >= 8 ? [0] : [];
+  for (const side of rows) {
+    const front = (side >= 0 ? 1 : -1) as 1 | -1;
+    let x = -f.length / 2;
+    while (f.length / 2 - x > 5) {
+      const corner = x === -f.length / 2;
+      const room = f.length / 2 - x;
+      const r = rng();
+      const wash = { material: chance(rng, 0.72) ? ('render' as const) : ('stone' as const), wash: pick(rng, COTTAGE_WASHES), tint: rng() };
+      const depth = range(rng, 5.8, 7);
+      const lz = side * (f.depth / 2 - depth / 2 - range(rng, 0, 0.6));
+      if (corner && room > 12 && r < 0.17) {
+        const pub = r < 0.07;
+        const length = pub ? 10 : 7;
+        put(city, f, x + length / 2, lz, {
+          kind: pub ? 'pub' : 'shop', length, depth, height: pub ? 6.2 : 5.6, storeys: 2, roof: 'pitched', ...wash, material: 'render',
+          sign: { kind: pub ? 'pub' : 'shop', front, variant: intRange(rng, 0, SIGN_VARIANTS[pub ? 'pub' : 'shop'] - 1) },
+        });
+        x += length + 0.2;
+        continue;
+      }
+      const length = Math.min(room, intRange(rng, 1, 5) * range(rng, 4.8, 5.6));
+      put(city, f, x + length / 2, lz, { kind: 'cottage', length: length - 0.1, depth, height: range(rng, 4.5, 5.7), storeys: 2, roof: 'pitched', ...wash });
+      x += length + (chance(rng, 0.25) ? range(rng, 1.2, 3) : 0);
+    }
+  }
+}
+
+/** Boarding houses: tall bay-windowed terraces, cream and white, each with its strip of garden before it. */
+function boardingHouses(rng: Rng, f: Frame, city: City): void {
+  const depth = 10;
+  const rows = f.depth >= 2 * depth + 8 ? [-1, 1] : f.depth >= depth + 4 ? [0] : [];
+  const house = range(rng, 5.8, 6.6);
+  for (const side of rows) {
+    const front = (side >= 0 ? 1 : -1) as 1 | -1;
+    const lz = side * (f.depth / 2 - depth / 2 - 2.4);
+    const storeys = chance(rng, 0.45) ? 4 : 3;
+    const material: Material = chance(rng, 0.75) ? 'render' : chance(rng, 0.5) ? 'stone' : 'redBrick';
+    let x = -f.length / 2;
+    while (f.length / 2 - x >= 2 * house) {
+      if (x === -f.length / 2 && chance(rng, 0.2)) {
+        put(city, f, x + 3.5, lz, { ...shop(rng, depth, front), height: 6.8, material: 'render', wash: pick(rng, SOBER_WASHES) });
+        x += 7.5;
+        continue;
+      }
+      const houses = Math.min(intRange(rng, 3, 7), Math.floor((f.length / 2 - x) / house));
+      const length = houses * house;
+      put(city, f, x + length / 2, lz, { kind: 'boarding', length, depth, height: storeys * 3.1, storeys, roof: 'pitched', material, wash: pick(rng, SOBER_WASHES), tint: rng(), bays: { count: houses, front } });
+      x += length + 1.6;
+    }
+  }
+}
+
+/** A grand hotel: a long white front of five storeys, a turret at each end. */
+function hotel(rng: Rng, f: Frame, city: City): void {
+  const length = Math.min(f.length - 12, range(rng, 62, 80));
+  const depth = Math.min(f.depth - 12, 20);
+  const storeys = intRange(rng, 4, 5);
+  const height = storeys * 3.4;
+  const wash = { material: 'render' as const, wash: pick(rng, SOBER_WASHES), tint: rng() };
+  put(city, f, 0, 0, { kind: 'hotel', length: length - 14, depth: depth - 3, height, storeys, roof: 'hipped', ...wash, bays: { count: Math.round((length - 14) / 8), front: 1 } });
+  for (const e of [-1, 1]) put(city, f, e * (length / 2 - 3.5), 0, { kind: 'hotel', length: 7, depth, height: height + 1.6, storeys, roof: 'hipped', ...wash });
+}
+
+/** A country town's high street: shops with rooms over them, two or three storeys, a bank and an inn among them. */
+function highStreet(rng: Rng, f: Frame, city: City): void {
+  const depth = Math.min(10, f.depth / 2 - 2);
+  if (depth < 6) {
+    cottages(rng, f, city);
+    return;
+  }
+  for (const side of [-1, 1] as const) {
+    let x = -f.length / 2;
+    while (f.length / 2 - x >= 6) {
+      const length = Math.min(f.length / 2 - x, range(rng, 6.5, 11));
+      const storeys = chance(rng, 0.45) ? 3 : 2;
+      const r = rng();
+      const kind = r < 0.09 ? ('bank' as const) : r < 0.2 ? ('pub' as const) : ('shop' as const);
+      put(city, f, x + length / 2, side * (f.depth / 2 - depth / 2), {
+        kind,
+        length: length - 0.15,
+        depth,
+        height: storeys * 3.2 + range(rng, 0, 0.7),
+        storeys,
+        roof: kind === 'bank' ? 'hipped' : 'pitched',
+        material: kind === 'bank' ? 'stone' : weighted(rng, [['render', 0.65], ['stone', 0.2], ['redBrick', 0.15]] as const),
+        wash: pick(rng, COTTAGE_WASHES),
+        tint: rng(),
+        ...(kind === 'bank' ? {} : { sign: { kind, front: side, variant: intRange(rng, 0, SIGN_VARIANTS[kind] - 1) } }),
+      });
+      x += length;
     }
   }
 }
@@ -1584,7 +1787,7 @@ function park(f: Frame, city: City): void {
 }
 
 /** A block with a public building on one street and a terrace row on the other. */
-function leisure(rng: Rng, f: Frame, what: 'baths' | 'cinema' | 'chapel' | 'club', d: District, city: City): void {
+function leisure(rng: Rng, f: Frame, what: 'baths' | 'cinema' | 'chapel' | 'club', d: District, city: City, rural = false): void {
   const spec: Record<typeof what, { length: number; depth: number; height: number; storeys: number; roof: Roof; material: Material }> = {
     baths: { length: Math.min(f.length - 10, 48), depth: 20, height: 12, storeys: 2, roof: 'pitched', material: 'redBrick' },
     cinema: { length: Math.min(f.length - 10, 30), depth: 22, height: 13, storeys: 2, roof: 'flat', material: d.kind === 'tenements' ? d.stone : 'stone' },
@@ -1596,6 +1799,7 @@ function leisure(rng: Rng, f: Frame, what: 'baths' | 'cinema' | 'chapel' | 'club
   put(city, f, 0, -(f.depth / 2 - depth / 2), {
     kind: what,
     ...s,
+    ...(rural ? { material: what === 'chapel' ? ('stone' as const) : ('render' as const), wash: SOBER_WASHES[1] } : {}),
     depth,
     tint: rng(),
     // A chapel's name is carved in its stone, not painted.
@@ -1605,7 +1809,8 @@ function leisure(rng: Rng, f: Frame, what: 'baths' | 'cinema' | 'chapel' | 'club
   const rest = f.depth - depth - 4;
   if (rest >= 9) {
     const back: Frame = { ...f, ...toWorld(f, f.angle, 0, f.depth / 2 - rest / 2), depth: rest };
-    terraces(rng, back, city);
+    if (rural) cottages(rng, back, city);
+    else terraces(rng, back, city);
   }
 }
 
@@ -2129,7 +2334,7 @@ function centre(rng: Rng, f: Frame, d: District, city: City): void {
   }
 }
 
-function church(rng: Rng, f: Frame, d: District, city: City): void {
+function church(rng: Rng, f: Frame, d: District, city: City, rural = false): void {
   const length = Math.min(f.length - 20, 34);
   const depth = Math.min(f.depth - 8, 14);
   put(city, f, 0, 0, {
@@ -2139,9 +2344,11 @@ function church(rng: Rng, f: Frame, d: District, city: City): void {
     height: 10,
     storeys: 1,
     roof: 'pitched',
-    material: d.kind === 'tenements' ? d.stone : 'sootyBrick',
+    material: rural ? 'stone' : d.kind === 'tenements' ? d.stone : 'sootyBrick',
+    ...(rural ? { wash: SOBER_WASHES[0] } : {}),
     tint: rng(),
-    tower: { offset: -length / 2 + 3.5, size: Math.min(7, depth), height: range(rng, 22, 28), spire: chance(rng, 0.6) },
+    // (In the country, a low square tower oftener than a spire.)
+    tower: { offset: -length / 2 + 3.5, size: Math.min(rural ? 5.5 : 7, depth), height: range(rng, 22, 28) * (rural ? 0.68 : 1), spire: chance(rng, rural ? 0.3 : 0.6) },
   });
 }
 

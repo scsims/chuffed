@@ -1,5 +1,5 @@
 import type { Duty } from '../sim';
-import { turnOnMap, type Network, type RailwayLine, type Vec2 } from '../world';
+import { besideWall, turnOnMap, type Network, type RailwayLine, type Vec2 } from '../world';
 
 /**
  * A rough map of a seed's country, as an old one-inch sheet might have it,
@@ -232,6 +232,7 @@ export class SurveyMap {
     for (const t of network.towns) labels.put(t.name.toUpperCase(), middle(t.c0, t.c1), `bold ${t.size === 'large' ? 15 : 13}px ${FONT}`, INK.text, 16);
     for (const b of network.branches) labels.put(b.name.toUpperCase(), at(lines.find((l) => l.id === `branch:${b.name}`)!.frame.at((b.town.c0 + b.town.c1) / 2)), `bold 13px ${FONT}`, INK.text, 14);
     if (network.harbour) labels.put('Fishing harbour', at(network.harbour.boats[0] ?? network.harbour.origin), `italic 12px ${FONT}`, INK.water_text, 10);
+    for (const f of network.shore?.fronts ?? []) if (f.harbour) labels.put(`${f.town} harbour`, at(besideWall(f.harbour.origin, 0, -300)), `italic 12px ${FONT}`, INK.water_text, 10);
     for (const m of works) labels.put(m.name, m.p, `italic 12px ${FONT}`, INK.works, 8);
     if (network.docks) labels.put(`${network.docks.name} Docks`, at(network.docks.origin), `italic 12px ${FONT}`, INK.water_text, 14);
     for (const y of network.yards) if (y.kind === 'marshalling') labels.put(`${y.name} marshalling yard`, at(y.layout.frame), `12px ${FONT}`, INK.small, 8);

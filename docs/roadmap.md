@@ -1450,7 +1450,7 @@ and the seed shuffles what's within it.
   - The docks, and the river along the line that comes with them, are in the
     recipe or left out: the layout, timetable, turns, towns, maps and the game
     do without them.
-- The choice of region goes on the start screen with the second one.
+- Done: the choice of region on the start screen, or left to the seed (step 23).
 
 ## Step 22 (W): A coastline
 
@@ -1462,23 +1462,27 @@ and the seed shuffles what's within it.
 - Done: waves that break along it, white horses, spray over the wall in the
   wet, gulls, rocks under the cliffs, and the sound of the surf
   (`src/render/shoreMesh.ts`, `src/render/gulls.ts`).
-- It's on a trial line only, the mill recipe without its docks: ask for it
-  with `?region=coast`. It isn't offered, nor chosen by a seed, until step 23
-  gives it towns and a recipe of its own.
 - Later: the tide coming in and out, streams and small estuaries to cross.
 
 ## Step 23 (W): The coast region
 
-- Its recipe, shuffled by the seed: a seaside terminus, a market town, a
-  fishing port, small resorts and halts, farmland between, and a junction
-  inland for what comes from and goes to the rest of the railway. No
-  steelworks, pits or docks.
-- Towns of another kind: whitewashed and colour-washed cottages climbing from
-  the harbour on narrow streets, slate roofs, terraces of boarding houses, a
-  promenade with a pier, bandstand, shelters and bathing huts.
-- Farms with small fields and banks, orchards, dairies and a creamery.
-- Double track throughout, so the signalling there is will do. Single lines
-  with passing loops, for a branch to a cove, come later.
+- Done: its recipe, shuffled by the seed (`src/world/regions.ts`): a seaside
+  terminus, a fishing port, one or two small towns and a larger one at the
+  end, farmland between, and a market town inland on the branch. No
+  steelworks, pits or docks. Double track throughout.
+- Done: towns of another kind (`src/world/city.ts`, `src/world/seaside.ts`):
+  colour-washed cottages with slate roofs on narrow streets, high streets,
+  terraces of boarding houses with bay windows, and hotels. A resort has a
+  promenade with a pier, bandstand, shelters and bathing huts; a port, a
+  harbour with a fish market, ice works, net lofts, drifters and luggers.
+- Done: small fields, orchards, limewashed farms and a creamery.
+- Done: a sky of its own (`src/render/scene.ts`): blue with a little high
+  cloud, and a stronger sun, where there's no smoke.
+- Done: the Country list on the start screen: the mill towns, the coast, or
+  whichever the seed decides. A seed given without a region is still the mill
+  towns', so old addresses go on working.
+- Later: cottages climbing a hillside (every building stands on level ground
+  as yet); single lines with passing loops, for a branch to a cove.
 
 ## Step 24 (T): The coast's traffic
 

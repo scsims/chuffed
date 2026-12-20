@@ -5,6 +5,8 @@ import type { Network } from './network';
 const TOWN_REACH = 400;
 /** And either side of the line, m. */
 const TOWN_BREADTH = 1000;
+/** A seaside town's are fewer, inland, m. */
+const RESORT_BREADTH = 720;
 /** How far the first town reaches back behind its terminus, m: the city's centre stands before it. */
 const BEHIND_TERMINUS = 1100;
 /** How far the town at a branch's end reaches from its station, along and across, m. */
@@ -24,7 +26,7 @@ export function townBounds({ towns, centreline }: Pick<Network, 'towns' | 'centr
     return {
       minX: Math.min(...xs) + Math.min(0, from),
       maxX: Math.max(...xs),
-      minZ: Math.min(...zs) - TOWN_BREADTH,
+      minZ: Math.min(...zs) - (t.kind === 'resort' || t.kind === 'port' ? RESORT_BREADTH : TOWN_BREADTH),
       maxZ: Math.max(...zs) + TOWN_BREADTH,
     };
   });

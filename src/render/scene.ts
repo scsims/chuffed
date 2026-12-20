@@ -2,6 +2,8 @@ import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { SIGHT, type Clarity } from '../world';
 import { daylightAt, sunDirection, type Daylight } from './daylight';
+import { float, mix, normalWorldGeometry, smoothstep, uniform, vec2 } from 'three/tsl';
+import { smoothNoise } from './noise';
 import { createGroundMaterial, groundWetness, skyInWater } from './ground';
 import { setLampsLit } from './lighting';
 import { groundWithHole } from './waterMesh';
@@ -51,9 +53,21 @@ const DAY = { hemiSky: new THREE.Color(0xd8d2c0), hemiGround: new THREE.Color(0x
 /** The low sun reddened by the smoke. */
 const DUSK = { sky: new THREE.Color(0xb98d6e), sun: new THREE.Color(0xff9a58) };
 const SUN = new THREE.Color(0xffe6bf);
+/** A fair day by the sea, with no smoke: a blue sky paling to the horizon, a little high cloud, and a strong clear sun. */
+const FAIR = {
+  horizon: new THREE.Color(0xbfd4df),
+  zenith: new THREE.Color(0x5f93c4),
+  cloud: new THREE.Color(0xf3f4f2),
+  hemiSky: new THREE.Color(0xd5e2ee),
+  hemiGround: new THREE.Color(0x6b6250),
+  hemi: 1.9,
+  sun: new THREE.Color(0xfff0d6),
+  sunlight: 2.7,
+};
 
 
-export async function createWorld(container: HTMLElement): Promise<World> {
+/** `fairSky`: it has the coast's weather, not the mill towns'. */
+export async function createWorld(container: HTMLElement, fairSky = false): Promise<World> {
   // The faster graphics card, where there are two (Chrome on Windows takes no notice: there it's for Windows's own settings).
   const renderer = new THREE.WebGPURenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -100,6 +114,18 @@ export async function createWorld(container: HTMLElement): Promise<World> {
 
   const fog = scene.fog as THREE.Fog;
   const sky = scene.background as THREE.Color;
+  /** How fair it is, 0 to 1: the blue of the sky over the horizon's colour. */
+  const fairness = uniform(0);
+  const [horizon, zenith, cloud] = [uniform(new THREE.Color()), uniform(FAIR.zenith.clone()), uniform(FAIR.cloud.clone())];
+  if (fairSky) {
+    const up = normalWorldGeometry.normalize();
+    // The clouds lie on a level sheet, closer together the lower they're seen.
+    const at = vec2(up.x, up.z).div(up.y.max(0).add(0.09));
+    const billows = smoothNoise(at, 1.9).mul(0.6).add(smoothNoise(at, 0.63, 1).mul(0.3)).add(smoothNoise(at, 0.21, 2).mul(0.14));
+    const clouds = smoothstep(0.02, 0.5, billows).mul(smoothstep(0.015, 0.16, up.y)).mul(0.8);
+    const blue = smoothstep(0, 0.55, up.y).pow(float(0.8));
+    scene.backgroundNode = mix(mix(horizon, zenith, blue.mul(fairness)), cloud, clouds.mul(fairness));
+  }
   let wetness = 0;
   let light = daylightAt(13);
   let air: Clarity = { sight: SIGHT.town, clear: 0 };
@@ -113,7 +139,11 @@ export async function createWorld(container: HTMLElement): Promise<World> {
     const clear = Math.sqrt(air.clear);
     day.lerpColors(dry.sky, wet.sky, w).lerp(dark.lerpColors(CLEAR.dry, CLEAR.wet, w), clear).lerp(DUSK.sky, light.glow * 0.55 * (1 - 0.7 * w));
     dark.copy(w > 0.5 ? NIGHT.wetSky : NIGHT.sky).lerp(CLEAR.night, clear);
+    const fair = fairSky ? (1 - w) * (1 - 0.75 * light.glow) * d : 0;
+    day.lerp(FAIR.horizon, fair);
     sky.lerpColors(dark, day, d);
+    horizon.value.copy(sky);
+    fairness.value = fair;
     fog.color.copy(sky);
     const nightFog = (0.75 + 0.25 * d) * (air.sight / SIGHT.town);
     fog.near = (dry.near + (wet.near - dry.near) * w) * nightFog;
@@ -124,6 +154,11 @@ export async function createWorld(container: HTMLElement): Promise<World> {
     hemi.color.lerpColors(NIGHT.hemiSky, DAY.hemiSky, d);
     hemi.groundColor.lerpColors(NIGHT.hemiGround, DAY.hemiGround, d);
     hemi.intensity = NIGHT.hemi + (DAY.hemi - NIGHT.hemi) * d;
+    if (fair > 0) {
+      hemi.color.lerp(FAIR.hemiSky, fair);
+      hemi.groundColor.lerp(FAIR.hemiGround, fair);
+      hemi.intensity += (FAIR.hemi - hemi.intensity) * fair;
+    }
 
     const sunUp = Math.max(0, Math.min(1, (light.elevation + 0.02) / 0.15));
     const weatherSun = dry.sun + (wet.sun - dry.sun) * w;
@@ -132,6 +167,10 @@ export async function createWorld(container: HTMLElement): Promise<World> {
       sun.position.set(x * 150, Math.max(y, 0.02) * 150, z * 150);
       sun.color.lerpColors(SUN, DUSK.sun, light.glow);
       sun.intensity = weatherSun * sunUp;
+      if (fair > 0) {
+        sun.color.lerp(FAIR.sun, fair);
+        sun.intensity += (FAIR.sunlight * sunUp - sun.intensity) * fair;
+      }
     } else {
       // The moon, opposite the sun and high, when the cloud lets it through.
       const [x, , z] = sunDirection(light);

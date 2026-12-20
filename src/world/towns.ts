@@ -73,6 +73,7 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
       sea: seaWithin(network, bounds, 100),
       station: main,
       kind: t.kind,
+      ...byTheSea(network, bounds, t.name),
       // The smaller stations well out from the main one, which the better-off settled round.
       suburbs: townStations(network, k)
         .map((p) => stationFront(network, p))
@@ -94,9 +95,18 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
       sea: seaWithin(network, bounds, 100),
       station: { x: office.x, z: office.z, angle: mid.heading - Math.PI / 2 },
       kind: b.town.kind,
+      ...(network.shore ? { rural: true } : {}),
     };
   });
   return [...onMain, ...atEnds];
+}
+
+/** What a coast's town is laid out by: the edge of the land, and its harbour. */
+function byTheSea(network: Network, bounds: { minX: number; maxX: number }, name: string): Pick<CityOptions, 'rural' | 'brink' | 'harbour'> {
+  const { shore } = network;
+  if (!shore) return {};
+  const harbour = shore.fronts.find((f) => f.town === name)?.harbour?.origin;
+  return { rural: true, brink: shore.points.filter((p) => p.x > bounds.minX - 300 && p.x < bounds.maxX + 300), ...(harbour ? { harbour } : {}) };
 }
 
 /** The sea within a town's bounds (and `beyond` them, m), every 12 m, if it reaches them. */

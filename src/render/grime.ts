@@ -37,13 +37,13 @@ export function grime(window: WindowRect | null) {
 /**
  * A facade material's colour: its texture, tinted per building, dirtied.
  * With `frames`, the window frames are repainted: `mask` is white where the
- * paint goes.
+ * paint goes. `dirt`, how much of the soot there is: a house limewashed every spring has little.
  */
-export function grimyColour(map: THREE.Texture, window: WindowRect | null, frames?: { mask: THREE.Texture; colour: THREE.Node<'vec3'> }) {
+export function grimyColour(map: THREE.Texture, window: WindowRect | null, frames?: { mask: THREE.Texture; colour: THREE.Node<'vec3'> }, dirt = 1) {
   const tile = texture(map, uv());
   // (The lintel's shadow stays on the top of the frame.)
   const base = frames ? vec4(mix(tile.rgb, frames.colour, texture(frames.mask, uv()).r.mul(0.92)), tile.a) : tile;
-  const g = grime(window);
+  const g = dirt === 1 ? grime(window) : mix(float(1), grime(window), dirt);
   // Soot doesn't only darken: it turns brick and stone towards a brown-black.
   const sooted = mix(base.rgb, vec3(0.03, 0.025, 0.02), float(1).sub(g).mul(0.6));
   return vec4(sooted.mul(vertexColor().rgb).mul(g.mul(0.5).add(0.5)), base.a);

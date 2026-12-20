@@ -21,6 +21,7 @@ import { mulberry32 } from '../world/random';
  */
 
 export type V3 = [number, number, number];
+const WHITE = [1, 1, 1] as const;
 
 /** Collects triangles for one material. */
 export class MeshBuilder {
@@ -31,6 +32,8 @@ export class MeshBuilder {
   private readonly painted: number[] = [];
   /** The paint on the windows of what's added next, 0–1 (see `framePaint`); only facades with windows need one. */
   paint: number | null = null;
+  /** The colour what's added next is washed, over its own: none, left white. */
+  wash: readonly [number, number, number] = WHITE;
 
   get empty(): boolean {
     return this.pos.length === 0;
@@ -52,7 +55,7 @@ export class MeshBuilder {
     for (const p of [a, b, c]) {
       this.pos.push(...p);
       this.nrm.push(...n);
-      this.col.push(tint, tint, tint);
+      this.col.push(tint * this.wash[0], tint * this.wash[1], tint * this.wash[2]);
       if (this.paint !== null) this.painted.push(this.paint);
     }
     this.uv.push(...uv);
@@ -95,6 +98,8 @@ export interface Facade {
   joint: string;
   /** Ashlar (big stone blocks) rather than brick. */
   ashlar: boolean;
+  /** Rendered or limewashed over: no joints to be seen. */
+  smooth?: true;
   /** One bay: width and storey height, m. */
   bay: number;
   storey: number;
@@ -120,6 +125,8 @@ export const FACADES: Record<Material, Facade> = {
   redSandstone: { wall: '#8f4f40', joint: '#7a4033', ashlar: true, bay: 3.5, storey: 3.5, window: { w: 0.42, h: 0.56, y: 0.22 }, glazing: { across: 3, up: 2, sashes: 2 } },
   blondSandstone: { wall: '#b39a72', joint: '#988160', ashlar: true, bay: 3.5, storey: 3.5, window: { w: 0.42, h: 0.56, y: 0.22 }, glazing: { across: 3, up: 2, sashes: 2 } },
   stone: { wall: '#7d766c', joint: '#665f56', ashlar: true, bay: 3.6, storey: 4, window: { w: 0.4, h: 0.58, y: 0.2 }, glazing: { across: 3, up: 3, sashes: 2 } },
+  // Cottages and boarding houses: limewashed rubble and stucco, pale, for a colour to be washed over it.
+  render: { wall: '#f3f1ec', joint: '#edeae3', ashlar: true, smooth: true, bay: 2.6, storey: 2.7, window: { w: 0.4, h: 0.5, y: 0.27 }, glazing: { across: 3, up: 2, sashes: 2 } },
 };
 
 /** The facade tile's size, px: one bay by one storey. */
@@ -155,7 +162,7 @@ function planWalling(f: Facade, seed: number): FacadePlan {
     let x = row % 2 ? -uw / 2 : 0;
     while (x < size) {
       const w = f.ashlar ? uw * (0.7 + rng() * 0.6) : uw;
-      units.push({ x, y, w, h: ch, shade: (rng() - 0.5) * (f.ashlar ? 0.12 : 0.22) + (rng() < 0.06 ? -0.18 : 0) });
+      units.push({ x, y, w, h: ch, shade: ((rng() - 0.5) * (f.ashlar ? 0.12 : 0.22) + (rng() < 0.06 ? -0.18 : 0)) * (f.smooth ? 0.15 : 1) });
       x += w;
     }
   }
@@ -363,7 +370,7 @@ export function facadeMaterial(material: Material, windows: boolean, lit: boolea
   const w = f.window;
   const rect = windows ? { x0: (1 - w.w) / 2, x1: (1 + w.w) / 2, y0: w.y, y1: w.y + w.h } : null;
   // Soot, rain streaks, stains under the sills and damp at the foot.
-  m.colorNode = grimyColour(map, rect, rect && lit ? { mask: frameMask(f), colour: framePaint(works ? WORKS_PAINT : HOME_PAINT) } : undefined);
+  m.colorNode = grimyColour(map, rect, rect && lit ? { mask: frameMask(f), colour: framePaint(works ? WORKS_PAINT : HOME_PAINT) } : undefined, f.smooth ? 0.28 : 1);
   if (rect && lit) m.emissiveNode = windowGlow(map, rect, works ? { across: f.glazing.across, up: f.glazing.up * f.glazing.sashes } : undefined);
   return m;
 }
@@ -779,10 +786,13 @@ export function createStreetLamps(city: City): { group: THREE.Group; update(came
   return { group, update: (camera) => standards.update(camera) };
 }
 
+/** The streets' surfaces, for what's laid along them: setts, and flags. */
+export const streetSurface = (kind: 'setts' | 'pavement'): THREE.Material => cityMaterial(kind);
+
 /** Metres of street to one tile of the setts and flags textures. */
 const STREET_TILE = 4;
 /** A flat quad with its texture laid in world metres, so neighbours' tiles line up. */
-function worldQuad(m: MeshBuilder, a: V3, b: V3, c: V3, d: V3, tint: number): void {
+export function worldQuad(m: MeshBuilder, a: V3, b: V3, c: V3, d: V3, tint: number): void {
   const uv = (p: V3) => [p[0] / STREET_TILE, p[2] / STREET_TILE];
   m.tri(a, b, c, [...uv(a), ...uv(b), ...uv(c)], tint);
   m.tri(a, c, d, [...uv(a), ...uv(c), ...uv(d)], tint);
@@ -842,6 +852,9 @@ function addBuilding(b: (k: Key) => MeshBuilder, bldg: Building): void {
   const walls = bldg.kind === 'kiln' || bldg.kind === 'shed' || bldg.kind === 'depot' || bldg.kind === 'foundry' ? plain : WORKS.has(bldg.kind) ? b(`${bldg.material}:works`) : b(bldg.material);
   const tint = tintOf(bldg);
   if (walls !== plain) walls.paint = bldg.paint ?? (bldg.tint * 37.7) % 1;
+  // (Stone where there are no mills is as it was quarried, not black.)
+  const wash = bldg.wash === undefined ? WHITE : bldg.material === 'render' ? washOf(bldg.wash) : bldg.material === 'stone' ? CLEAN_STONE : WHITE;
+  plain.wash = walls.wash = wash;
   const L = bldg.length / 2;
   const D = bldg.depth / 2;
   const H = bldg.height;
@@ -867,7 +880,7 @@ function addBuilding(b: (k: Key) => MeshBuilder, bldg: Building): void {
     const len = Math.hypot(x1 - x0, z1 - z0);
     const bays = Math.round(u(len));
     // A terrace's ends are blank gable walls.
-    const blankEnd = bldg.kind === 'terrace' && i % 2 === 1;
+    const blankEnd = (bldg.kind === 'terrace' || bldg.kind === 'cottage' || bldg.kind === 'boarding') && i % 2 === 1;
     if (walls === plain || bays < 1 || blankEnd || top <= 0) {
       plain.quad(P(x0, 0, z0), P(x1, 0, z1), P(x1, H, z1), P(x0, H, z0), [0, 0, u(len), v(H)], tint);
       continue;
@@ -985,11 +998,13 @@ function addBuilding(b: (k: Key) => MeshBuilder, bldg: Building): void {
     box(slate, P, bldg.lucam.offset, H + 0.6, D + 0.55, 3, 0.25, 2.1, tint);
   }
 
+  if (bldg.bays) addBays(walls, slate, bldg, bldg.bays, tint);
+
   // Chimney stacks along the ridge of houses and tenements.
-  if (bldg.kind === 'terrace' || bldg.kind === 'tenement' || bldg.kind === 'pub') {
-    const spacing = bldg.kind === 'terrace' ? 10 : 9;
+  if (bldg.kind === 'terrace' || bldg.kind === 'tenement' || bldg.kind === 'pub' || bldg.kind === 'cottage' || bldg.kind === 'boarding' || (bldg.material === 'render' && bldg.kind === 'shop')) {
+    const spacing = bldg.kind === 'terrace' ? 10 : bldg.kind === 'cottage' ? 5.5 : bldg.kind === 'boarding' ? 6.5 : 9;
     const n = Math.max(1, Math.floor(bldg.length / spacing));
-    const sw = bldg.kind === 'terrace' ? 0.9 : 1.3;
+    const sw = bldg.kind === 'terrace' || bldg.kind === 'cottage' ? 0.9 : 1.3;
     for (let i = 0; i < n; i++) {
       const x = -L + (i + 0.5) * (bldg.length / n);
       box(plain, P, x, H + rise - 0.6, 0, sw, 2.2, 1.4, tint * 0.8);
@@ -1017,6 +1032,41 @@ function addBuilding(b: (k: Key) => MeshBuilder, bldg: Building): void {
       }
     } else {
       b('flatRoof').quad(P(t.offset - s, t.height, s), P(t.offset + s, t.height, s), P(t.offset + s, t.height, -s), P(t.offset - s, t.height, -s), [0, 0, 1, 1], tint);
+    }
+  }
+}
+
+const CLEAN_STONE = [2, 1.96, 1.88] as const;
+const washes = new Map<number, readonly [number, number, number]>();
+/** A wash's colour as the vertex colours have it. */
+function washOf(hex: number): readonly [number, number, number] {
+  let w = washes.get(hex);
+  if (!w) {
+    const c = new THREE.Color(hex);
+    washes.set(hex, (w = [c.r, c.g, c.b]));
+  }
+  return w;
+}
+
+/** Bay windows, canted, from the ground to just under the eaves, each under its own little roof. */
+function addBays(walls: MeshBuilder, slate: MeshBuilder, bldg: Building, bays: NonNullable<Building['bays']>, tint: number): void {
+  const P = framer(bldg);
+  const f = FACADES[bldg.material];
+  const { count, front } = bays;
+  const house = bldg.length / count;
+  const floors = Math.max(1, Math.floor(bldg.height / f.storey) - (bldg.storeys > 3 ? 1 : 0));
+  const top = floors * f.storey;
+  const [wide, flat, out] = [2.9, 1.7, 0.95];
+  // Anticlockwise seen from outside, whichever side it's on.
+  const z = (o: number) => front * (bldg.depth / 2 + o);
+  for (let k = 0; k < count; k++) {
+    const x = -bldg.length / 2 + (k + (k % 2 ? 0.36 : 0.64)) * house;
+    const ring: Array<[number, number]> = [[x - (front * wide) / 2, 0], [x - (front * flat) / 2, out], [x + (front * flat) / 2, out], [x + (front * wide) / 2, 0]];
+    for (let i = 0; i < 3; i++) {
+      const [x0, o0] = ring[i]!;
+      const [x1, o1] = ring[i + 1]!;
+      walls.quad(P(x0, 0, z(o0)), P(x1, 0, z(o1)), P(x1, top, z(o1)), P(x0, top, z(o0)), [0, 0, 1, floors], tint * 1.04);
+      slate.tri(P(x0, top, z(o0)), P(x1, top, z(o1)), P(x, top + 0.8, z(0)), [0, 0, 1, 0, 0.5, 1], tint);
     }
   }
 }

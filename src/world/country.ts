@@ -28,6 +28,8 @@ export interface Field {
   shade: number;
   /** A farmstead in it. */
   farm: boolean;
+  /** Planted with fruit trees. */
+  orchard: boolean;
 }
 
 /** A run of field boundary, a few metres long: a dry-stone wall or a hedge. */
@@ -53,9 +55,12 @@ export interface CountryTile {
   farms: Farm[];
 }
 
-/** The fields' lattice spacing, and how far each corner wanders from its place, m. */
+/** The fields' lattice spacing, and how far each corner wanders from its place, as a share of it; small fields by the sea, m. */
 const FIELD = 165;
-const JITTER = 48;
+const COAST_FIELD = 112;
+const JITTER = 48 / 165;
+/** Fruit trees are planted in rows this far apart, m. */
+const ORCHARD_STEP = 8;
 /** How far the farmland reaches either side of a branch, and how far the towns on the main reach out from it, m. */
 const BRANCH_REACH = 800;
 const TOWN_OUT = 1080;
@@ -107,6 +112,9 @@ function inQuad(p: Vec2, q: readonly Vec2[]): boolean {
   return true;
 }
 
+/** How far a point is from the line through two others, m. */
+const edge = (p: Vec2, a: Vec2, b: Vec2) => Math.abs((b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x)) / (Math.hypot(b.x - a.x, b.z - a.z) || 1);
+
 /** A branch's farmland in boxes, a stretch of its line to each. */
 function valleyBoxes(v: Valley): Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> {
   const out = [];
@@ -121,11 +129,17 @@ function valleyBoxes(v: Valley): Array<{ minX: number; maxX: number; minZ: numbe
 
 export class Countryside {
   private readonly fields = new Map<number, Field>();
+  /** Small farms by the sea, whitewashed, with orchards; the mills' country has none. */
+  readonly coastal: boolean;
+  private readonly size: number;
 
   constructor(
     readonly terrain: Terrain,
     readonly seed: number,
-  ) {}
+  ) {
+    this.coastal = terrain.shore !== null;
+    this.size = this.coastal ? COAST_FIELD : FIELD;
+  }
 
   /** The stretches of country. */
   get stretches(): Country[] {
@@ -189,7 +203,8 @@ export class Countryside {
   }
 
   private corner(i: number, j: number): Vec2 {
-    return { x: i * FIELD + (hash(i, j, this.seed, 1) - 0.5) * 2 * JITTER, z: j * FIELD + (hash(i, j, this.seed, 2) - 0.5) * 2 * JITTER };
+    const { size } = this;
+    return { x: i * size + (hash(i, j, this.seed, 1) - 0.5) * 2 * JITTER * size, z: j * size + (hash(i, j, this.seed, 2) - 0.5) * 2 * JITTER * size };
   }
 
   /** The field in lattice cell (i, j). */
@@ -203,7 +218,7 @@ export class Countryside {
     const hs = corners.map((p) => this.terrain.heightAt(p.x, p.z));
     const mid = this.terrain.heightAt(cx, cz);
     const height = (hs.reduce((s, h) => s + h, 0) + mid) / 5;
-    const steep = (Math.max(...hs, mid) - Math.min(...hs, mid)) / FIELD;
+    const steep = (Math.max(...hs, mid) - Math.min(...hs, mid)) / this.size;
     const r = hash(i, j, this.seed, 3);
     const upland = height > 17;
     let kind: FieldKind;
@@ -214,7 +229,8 @@ export class Countryside {
     // Farms on the lower, gentler ground, a fair way off the line.
     const farm =
       (kind === 'pasture' || kind === 'meadow') && height < 22 && steep < 0.12 && hash(i, j, this.seed, 4) < 0.07 && this.farmland(cx, cz) && this.offLine(cx, cz) > 90 && !this.terrain.beckNear(cx, cz);
-    const f: Field = { i, j, kind, corners, upland, shade: hash(i, j, this.seed, 5), farm };
+    const orchard = this.coastal && !farm && kind === 'pasture' && height < 20 && steep < 0.14 && hash(i, j, this.seed, 18) < 0.12;
+    const f: Field = { i, j, kind, corners, upland, shade: hash(i, j, this.seed, 5), farm, orchard };
     this.fields.set(key, f);
     return f;
   }
@@ -226,8 +242,8 @@ export class Countryside {
   }
 
   private fieldOf(x: number, z: number): Field {
-    const i0 = Math.floor(x / FIELD);
-    const j0 = Math.floor(z / FIELD);
+    const i0 = Math.floor(x / this.size);
+    const j0 = Math.floor(z / this.size);
     for (const [di, dj] of [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
       const f = this.field(i0 + di, j0 + dj);
       if (inQuad({ x, z }, f.corners)) return f;
@@ -268,10 +284,10 @@ export class Countryside {
     const boundaries: Boundary[] = [];
     const trees: Plant[] = [];
     const farms: Farm[] = [];
-    const i0 = Math.floor(x0 / FIELD) - 1;
-    const i1 = Math.floor((x0 + COUNTRY_TILE) / FIELD) + 1;
-    const j0 = Math.floor(z0 / FIELD) - 1;
-    const j1 = Math.floor((z0 + COUNTRY_TILE) / FIELD) + 1;
+    const i0 = Math.floor(x0 / this.size) - 1;
+    const i1 = Math.floor((x0 + COUNTRY_TILE) / this.size) + 1;
+    const j0 = Math.floor(z0 / this.size) - 1;
+    const j1 = Math.floor((z0 + COUNTRY_TILE) / this.size) + 1;
     for (let i = i0; i <= i1; i++) {
       for (let j = j0; j <= j1; j++) {
         // Each lattice edge belongs to the tile its middle is in: the south edge (i,j)-(i+1,j) and the west (i,j)-(i,j+1).
@@ -322,6 +338,18 @@ export class Countryside {
         const f = this.fieldOf(x, z);
         // Thick in the woods; a thorn or two out on the rough grazing.
         if (f.kind === 'wood' ? hash(gx, gz, 14, this.seed) < 0.85 : f.kind === 'rough' && hash(gx, gz, 15, this.seed) < 0.012) trees.push(this.tree(x, z, hash(gx, gz, 16, this.seed)));
+      }
+    }
+    // The orchards, small round trees in their rows.
+    if (this.coastal) {
+      for (let gx = Math.ceil(x0 / ORCHARD_STEP); gx * ORCHARD_STEP < x0 + COUNTRY_TILE; gx++) {
+        for (let gz = Math.ceil(z0 / ORCHARD_STEP); gz * ORCHARD_STEP < z0 + COUNTRY_TILE; gz++) {
+          const [x, z] = [gx * ORCHARD_STEP, gz * ORCHARD_STEP];
+          if (!land(x, z) || hash(gx, gz, 19, this.seed) < 0.08) continue;
+          const f = this.fieldOf(x, z);
+          if (!f.orchard || f.corners.some((a, k) => edge({ x, z }, a, f.corners[(k + 1) % 4]!) < 6)) continue;
+          trees.push({ ...this.tree(x, z, hash(gx, gz, 20, this.seed)), scale: 0.42 + 0.12 * hash(gx, gz, 21, this.seed) });
+        }
       }
     }
     return { tx, tz, boundaries, trees, farms };

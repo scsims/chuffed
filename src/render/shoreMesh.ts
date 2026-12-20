@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { attribute, cameraPosition, cameraViewMatrix, float, fract, max, mix, normalWorld, positionWorld, sin, smoothstep, texture, uniform, vec2, vec3, vec4, vertexColor } from 'three/tsl';
-import type { Shore, ShorePoint, Terrain } from '../world';
+import { SEA_LEVEL, type Shore, type ShorePoint, type Terrain } from '../world';
 import { FACADES, facadeTexture } from './cityMesh';
 import { skyInWater } from './ground';
 import { Gulls } from './gulls';
@@ -25,6 +25,17 @@ const WALL_FOOT = -3.1;
 const WALL_FACE = 0.5;
 /** A sea wall's parapet stands this far over the ground, m. */
 const PARAPET = 0.95;
+/** A quay's only coped, and its foot's deep under water. */
+const COPING = 0.3;
+const QUAY_FOOT = -9;
+/** How far out the water's edge is before a town, on the whole, m. */
+const SANDS = 62;
+
+/** How high the sand stands so far out from a town's sea wall, m. */
+export function beachAt(out: number): number {
+  const u = Math.max(0, Math.min(1, (out - WALL_FACE) / SANDS));
+  return WALL_FOOT + (SEA_LEVEL - WALL_FOOT) * (u * 0.6 + 0.4 * u * u);
+}
 
 /** The cliffs are one rock or another, by the seed: red sandstone, slate, or limestone. */
 const ROCKS = [
@@ -62,10 +73,11 @@ function sections(shore: Shore, terrain: Terrain): Section[] {
     const top = Math.max(0, terrain.heightAt(p.x, p.z - 0.2));
     const wall = p.kind === 'open' ? 0 : 1;
     const cliff = smooth(1.5, 8, top) * (1 - wall);
-    const face: [number, number] = wall ? [WALL_FACE, WALL_FOOT] : [5 + (2 + top * 0.16 - 5) * cliff, -1.1 - 2 * cliff];
-    const open = wall ? (p.kind === 'front' ? 62 + 8 * wander(p.c, 1) : 13 + 19 * wander(p.c, 2)) : 58 + 14 * wander(p.c, 3) - 44 * cliff;
+    const face: [number, number] = wall ? [WALL_FACE, p.kind === 'quay' ? QUAY_FOOT : WALL_FOOT] : [5 + (2 + top * 0.16 - 5) * cliff, -1.1 - 2 * cliff];
+    const open = wall ? (p.kind === 'quay' ? 0.5 : p.kind === 'front' ? SANDS + 8 * wander(p.c, 1) : 13 + 19 * wander(p.c, 2)) : 58 + 14 * wander(p.c, 3) - 44 * cliff;
     return { p, top, wall, cliff, foot: face, water: Math.max(face[0] + 1.5, face[0] + open) };
   }).map((s, i, all) => {
+    if (s.p.kind === 'quay') return { ...s, water: s.foot[0] + 0.1 };
     // The water's edge eased from one kind of shore to the next.
     let sum = 0;
     let n = 0;
@@ -146,7 +158,8 @@ function seaStrip(rows: Section[], level: number): THREE.BufferGeometry {
       // Never in behind the face of a wall or a cliff.
       const o = Math.max(s.water + d, s.foot[0] - 0.3);
       pos.push(s.p.x, level, s.p.z + o);
-      out.push(o - s.water);
+      // No waves break within a harbour.
+      out.push(o - s.water + (s.p.kind === 'quay' ? 160 : 0));
       normal.push(0, 1, 0);
     }
   }
@@ -220,7 +233,7 @@ function walls(rows: Section[], material: THREE.Material): THREE.Mesh | null {
   const { bay, storey } = { bay: FACADES.stone.bay * 1.6, storey: FACADES.stone.storey * 1.6 };
   // Seaward face up from the sand, over the coping and down behind the parapet.
   const profile = [
-    [WALL_FACE + 0.55, -6],
+    [WALL_FACE + 0.55, -7],
     [WALL_FACE, PARAPET - 0.18],
     [WALL_FACE + 0.12, PARAPET - 0.18],
     [WALL_FACE + 0.12, PARAPET],
@@ -245,7 +258,10 @@ function walls(rows: Section[], material: THREE.Material): THREE.Mesh | null {
       const [na, nb] = [square[i]!, square[i + 1]!];
       const len = Math.hypot(b.x - a.x, b.z - a.z);
       for (let k = 0; k < profile.length - 1; k++) {
-        const at = (p: ShorePoint, n: { x: number; z: number }, j: number) => [p.x + n.x * profile[j]![0], profile[j]![1], p.z + n.z * profile[j]![0]];
+        const at = (p: ShorePoint, n: { x: number; z: number }, j: number) => {
+          const [out, y] = profile[j]!;
+          return [p.x + n.x * out, y > 0 && p.kind === 'quay' ? Math.max(0.05, y - PARAPET + COPING) : y, p.z + n.z * out];
+        };
         const [p00, p10, p01, p11] = [at(a, na, k), at(b, nb, k), at(a, na, k + 1), at(b, nb, k + 1)];
         const [u0, u1, v0, v1] = [along / bay, (along + len) / bay, round[k]! / storey, round[k + 1]! / storey];
         pos.push(...p00, ...p10, ...p11, ...p00, ...p11, ...p01);

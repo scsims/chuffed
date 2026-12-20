@@ -41,6 +41,7 @@ import type { Building, City, Vec2 } from './city';
 import { branchTownBounds, townBounds } from './townBounds';
 import { DOCK, dockToWorld, planDocks, type Docks } from './docks';
 import { planCoast, Shore } from './coast';
+import { bySea, coastTownKinds, countrified, planSeaside } from './seaside';
 import { planHarbour, signedDistance, type Harbour } from './harbour';
 import { deadEnd, place, placeId, roadOf, toBuffers, type Place } from './places';
 import { OPENING, bridgeClearance, type Bridge } from './bridges';
@@ -402,9 +403,9 @@ type Feature =
  * What a town is: the city with its terminus; a market town, a small place
  * with a station and a country yard; a through town, a large town on the
  * main line; or a mill town or a steel town, mostly works and the houses of
- * those who worked in them.
+ * those who worked in them. By the sea, a resort or a fishing port.
  */
-export type TownKind = 'city' | 'market' | 'through' | 'mill' | 'steel';
+export type TownKind = 'city' | 'market' | 'through' | 'mill' | 'steel' | 'resort' | 'port';
 
 /** A town along the line: the stretch of it between open country, chainage. */
 export interface Town {
@@ -516,7 +517,8 @@ export function generateNetwork(seed: number, kind: RegionKind | Region = 'mill'
   const region = typeof kind === 'string' ? REGIONS[kind] : kind;
   // A stream of its own, so the railway and the city don't share one.
   const rng = mulberry32((seed ^ 0x5bd1e995) >>> 0);
-  const used = new Set<string>();
+  const names = () => (region.coast ? new CoastNames() : new Set<string>());
+  const used = names();
   const plan = planLine(rng, used, region);
   try {
     return layNetwork(seed, region, rng, plan, used);
@@ -524,7 +526,7 @@ export function generateNetwork(seed: number, kind: RegionKind | Region = 'mill'
     if (!(e instanceof NoWayAcross)) throw e;
     // Nowhere for the line across the country: the same railway without it.
     const rng = mulberry32((seed ^ 0x5bd1e995) >>> 0);
-    const used = new Set<string>();
+    const used = names();
     return layNetwork(seed, region, rng, planLine(rng, used, region), used, false);
   }
 }
@@ -555,9 +557,9 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
     const centreline: Network['centreline'] = [];
     for (let c = 0; c <= plan.length; c += 5) centreline.push({ ...centreAt(plan.pieces, c), y: heightAt(c), chainage: c });
     const frame = new LineFrame(centreline);
-    const mineralSites = planMinerals(plan, new Terrain([], frame, country), mulberry32((seed ^ 0x6d1e7a) >>> 0), used, riverCrossing);
+    const mineralSites = planMinerals(plan, new Terrain([], frame, country), mulberry32((seed ^ 0x6d1e7a) >>> 0), used, riverCrossing, coast ? COAST_WORKS : MILL_WORKS);
     // And a steelworks besides, where there's room: named from a stream of its own, so that the rest are as they were.
-    const steel = planSteelworks(plan, frame, new Terrain([], frame, country), mineralSites, riverCrossing);
+    const steel = coast ? null : planSteelworks(plan, frame, new Terrain([], frame, country), mineralSites, riverCrossing);
     if (steel) {
       const base = placeName(mulberry32((seed ^ 0x57ee1) >>> 0), used);
       mineralSites.push({ ...steel, base, name: `${base} ${WORKS_SUFFIX.steelworks}` });
@@ -578,8 +580,9 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
 
   // The Down line, laid from the east, with each yard's junction on the way.
   const laid: Array<{ name: string; yard: ReturnType<typeof layYard>['yard'] }> = [];
-  chooseTownKinds(seed, plan.towns);
   const yards = plan.features.filter((f): f is Extract<Feature, { kind: 'yard' }> => f.kind === 'yard');
+  if (coast) coastTownKinds(seed, plan.towns, (t) => yards.some((y) => !y.marshalling && y.toe >= t.c0 && y.toe <= t.c1));
+  else chooseTownKinds(seed, plan.towns);
   // Each yard's kind, by its town, west to east: the city's first is its depot; a small town's is a country yard;
   // the rest are coal yards and town yards, one of each in a large town with two. A town yard has a works's siding.
   const yardKinds = new Map<string, YardKind>();
@@ -597,7 +600,7 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
       const works = town?.kind === 'mill' || town?.kind === 'steel';
       let kind: YardKind;
       if (i === 0) kind = 'depot';
-      else if (town?.kind === 'market') kind = 'country';
+      else if (town?.kind === 'market' || (bySea(town?.kind) && town?.size === 'small')) kind = 'country';
       else if (earlier) kind = yardKinds.get(earlier.name) === 'coal' ? 'town' : 'coal';
       else if (works) kind = 'town';
       else kind = kindRng() < 0.5 ? 'coal' : 'town';
@@ -876,7 +879,7 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
 
   // The towns at the branches' ends: small places, each of a kind of its own.
   const endRng = mulberry32((seed ^ 0x19d3b7) >>> 0);
-  for (const b of branches) b.town.kind = pick(endRng, ['market', 'market', 'mill', 'steel'] as const);
+  for (const b of branches) b.town.kind = coast ? 'market' : pick(endRng, ['market', 'market', 'mill', 'steel'] as const);
 
   // The mineral branches: laid after the passenger branch, so that its names are as they were.
   const minerals: NetworkMineral[] = [];
@@ -1254,8 +1257,21 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
   }
   const terrain = new Terrain(planHills(busy, plan.length, mulberry32(seed ^ 0x51ab)), frame, country);
   if (fishing) terrain.addWater(fishing.harbour.water);
-  const shore = coast ? new Shore(centreline, coast.reaches, plan.towns, [...junctions.map((j) => j.chainage), ...mineralSites.map((m) => m.toe)], seed) : undefined;
-  if (shore) terrain.shore = shore;
+  // The towns' main stations, and the ports' quays, a little along from them.
+  const centres = plan.towns.map((t, k) => (k === 0 ? 180 : (stations.find((s) => s.from >= t.c0 && s.from <= t.c1)?.from ?? t.c0) + 100));
+  const quayRng = mulberry32((seed ^ 0x40a7b0) >>> 0);
+  const harbours = new Map(plan.towns.flatMap((t, k): Array<[Town, number]> => (t.kind === 'port' ? [[t, clamp(centres[k]! + range(quayRng, -80, 160), k === 0 ? 200 : t.c0 + 60, t.c1 - 60)]] : [])));
+  const shore = coast ? new Shore(centreline, coast.reaches, plan.towns, [...junctions.map((j) => j.chainage), ...mineralSites.map((m) => m.toe)], seed, [...harbours.values()]) : undefined;
+  if (shore) {
+    terrain.shore = shore;
+    const plans = planSeaside(shore, plan.towns, centres, harbours, mulberry32((seed ^ 0x5ea51d) >>> 0));
+    shore.fronts.push(...plans.fronts);
+    buildings.push(...plans.buildings);
+    reserved.push(...plans.reserved);
+    // The villages and the stations' own streets are built as the coast's towns are.
+    const own = mulberry32((seed ^ 0xc0b17) >>> 0);
+    buildings.forEach((b, i) => (buildings[i] = countrified(b, own)));
+  }
   if (crossingRiver) {
     terrain.addWater([...crossingRiver.west, ...[...crossingRiver.east].reverse()]);
     terrain.addBridge(crossingRiver.c0, crossingRiver.c1);
@@ -1279,7 +1295,7 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
     const works: PrivateWorks | undefined = layout.works
       ? (() => {
           // A mill town's works is a mill, a steel town's a foundry; elsewhere any of them.
-          const any = (['mill', 'foundry', 'gasWorks', 'brewery'] as const)[Math.floor(worksRng() * 4)]!;
+          const any = coast ? (['creamery', 'creamery', 'brewery', 'gasWorks'] as const)[Math.floor(worksRng() * 4)]! : (['mill', 'foundry', 'gasWorks', 'brewery'] as const)[Math.floor(worksRng() * 4)]!;
           const k = townKind === 'mill' ? 'mill' : townKind === 'steel' ? 'foundry' : any;
           return { kind: k, name: `${l.name} ${PRIVATE_WORKS_NAME[k]}` };
         })()
@@ -1764,8 +1780,8 @@ const OWN_LINES: Partial<Record<WorksKind, { length: number }>> = { colliery: PI
  * the north (the valley side, the river being south) cuts least into the
  * hills, and clear of the others. Each serves a different kind of works.
  */
-function planMinerals(plan: Plan, probe: Terrain, rng: Rng, used: Set<string>, crossing: CrossingPlan | null): MineralSite[] {
-  const count = chance(rng, 0.5) ? 3 : 2;
+function planMinerals(plan: Plan, probe: Terrain, rng: Rng, used: Set<string>, crossing: CrossingPlan | null, among: readonly WorksKind[]): MineralSite[] {
+  const count = Math.min(among.length, chance(rng, 0.5) ? 3 : 2);
   const candidates: Array<{ toe: number; along: number; offset: number; cost: number }> = [];
   const lean = Math.tan(BRANCH_ANGLE);
   for (const [k0, k1] of plan.country) {
@@ -1802,7 +1818,7 @@ function planMinerals(plan: Plan, probe: Terrain, rng: Rng, used: Set<string>, c
     if (chosen.every((o) => after(c, o) || after(o, c))) chosen.push(c);
   }
   // Each a different kind.
-  const kinds: WorksKind[] = ['colliery', 'powerStation', 'brickworks', 'quarry'];
+  const kinds: WorksKind[] = [...among];
   for (let i = kinds.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [kinds[i], kinds[j]] = [kinds[j]!, kinds[i]!];
@@ -1815,6 +1831,10 @@ function planMinerals(plan: Plan, probe: Terrain, rng: Rng, used: Set<string>, c
       return { toe: c.toe, kind, base, name: `${base} ${WORKS_SUFFIX[kind]}`, along: c.along, offset: c.offset };
     });
 }
+
+/** The works there are to choose from at the ends of the mineral branches, among the mills and on the coast. */
+const MILL_WORKS: readonly WorksKind[] = ['colliery', 'powerStation', 'brickworks', 'quarry'];
+const COAST_WORKS: readonly WorksKind[] = ['brickworks', 'quarry'];
 
 /**
  * Where a steelworks can stand, besides the other mineral branches and their
@@ -2539,12 +2559,20 @@ export function finish(a: Pose, b: Pose, r: number): { length: number; pieces: A
 
 const FIRST = ['Black', 'Mill', 'Stone', 'Ash', 'Bram', 'Thorn', 'Kirk', 'Craig', 'Hollin', 'Moss', 'Cold', 'Clay', 'Brad', 'Rush', 'Whin', 'Pol'];
 const SECOND = ['brook', 'gate', 'field', 'ley', 'hill', 'side', 'bank', 'burn', 'cross', 'haugh', 'wood', 'shaw', 'mount', 'lee'];
+/** The coast's names, in two halves as well. */
+const COAST_FIRST = ['Pen', 'Tre', 'Pol', 'Lan', 'Ros', 'Port', 'Car', 'Bos', 'Mar', 'Sal', 'Wen', 'Nan', 'Hel', 'Gwen', 'Dun', 'Kel'];
+const COAST_SECOND = ['garrow', 'hallow', 'combe', 'mouth', 'withen', 'porth', 'rennor', 'veor', 'sands', 'neath', 'ivey', 'keigh', 'zeal', 'lowen'];
+
+/** The names taken so far on a coast, whose places are called after its own fashion. */
+class CoastNames extends Set<string> {}
+/** A set of names to try a route with, the ones taken in it. */
+const namesFrom = (used: Set<string>) => (used instanceof CoastNames ? new CoastNames(used) : new Set(used));
 const STATION_SUFFIX = ['', ' Road', ' Street', ' Central', ' Bridge'];
 
 /** A place's name: every place a different one, with different initials (they prefix its points). */
 function placeName(rng: Rng, used: Set<string>): string {
   for (;;) {
-    const n = pick(rng, FIRST) + pick(rng, SECOND);
+    const n = used instanceof CoastNames ? pick(rng, COAST_FIRST) + pick(rng, COAST_SECOND) : pick(rng, FIRST) + pick(rng, SECOND);
     if (!used.has(n) && !used.has(initials(n))) {
       used.add(n).add(initials(n));
       return n;
@@ -2554,7 +2582,7 @@ function placeName(rng: Rng, used: Set<string>): string {
 
 /** Two letters for a name's points: "Millgate" → "MG". */
 function initials(name: string): string {
-  const second = SECOND.find((s) => name.toLowerCase().endsWith(s));
+  const second = SECOND.find((s) => name.toLowerCase().endsWith(s)) ?? COAST_SECOND.find((s) => name.toLowerCase().endsWith(s));
   return (name[0]! + (second ? second[0]! : name[1]!)).toUpperCase();
 }
 
@@ -2890,7 +2918,7 @@ function layBranch(
     const bearing = start.heading + range(rng, -0.95, -0.05);
     const end: Pose = { x: start.x + Math.cos(bearing) * length, y: 0, z: start.z + Math.sin(bearing) * length, heading: bearing + range(rng, -0.25, 0.25) };
     // Names only taken by the route that's kept.
-    const names = new Set(used);
+    const names = namesFrom(used);
     // Beyond the village it goes over the hills, as high as the distance allows.
     const over = range(rng, 5200, 6000);
     const tried = planRoute(rng, {
@@ -3216,7 +3244,7 @@ function layCrossCountry(
   const direct = Math.hypot(end.x - a.mid.x, end.z - a.mid.z);
   let best: { plan: Plan; names: Set<string>; deep: number } | null = null;
   for (let attempt = 0; attempt < K.attempts && !(best && best.deep <= K.shallow); attempt++) {
-    const names = new Set(used);
+    const names = namesFrom(used);
     const third = direct / 3;
     // Across the country to a spot out to the north of the junction; then down to it, by the easiest curves there's room for.
     const [back, out, turn] = [range(rng, 300, 1500), range(rng, 1500, 3800), range(rng, 0.3, 1.3)];

@@ -40,7 +40,7 @@ const BY_BUILDING: Partial<Record<Building['kind'], IndustryKind>> = {
 /** Nearer than this to another of the same sort, they're heard as one, m. */
 const APART = 70;
 
-export function industryPlaces(network: Pick<Network, 'docks' | 'harbour'>, city: Pick<City, 'structures' | 'buildings'>): IndustryPlace[] {
+export function industryPlaces(network: Pick<Network, 'docks' | 'harbour' | 'shore'>, city: Pick<City, 'structures' | 'buildings'>): IndustryPlace[] {
   const out: IndustryPlace[] = [];
   const cells = new Map<string, IndustryPlace[]>();
   const add = (p: IndustryPlace) => {
@@ -75,6 +75,8 @@ export function industryPlaces(network: Pick<Network, 'docks' | 'harbour'>, city
   if (docks) for (const z of [docks.basin.z0, docks.basin.z1]) {
     for (let x = docks.basin.x0 + 55; x < docks.basin.x1 - 30; x += 110) out.push({ kind: 'docks', ...dockToWorld(docks, x, z), radius: 50 });
   }
-  if (harbour) for (let i = 4; i < harbour.boats.length; i += 12) out.push({ kind: 'harbour', x: harbour.boats[i]!.x, z: harbour.boats[i]!.z, radius: 40 });
+  for (const { boats } of [harbour, ...(network.shore?.fronts.map((f) => f.harbour) ?? [])].filter((h) => h !== undefined)) {
+    for (let i = 4; i < boats.length; i += 12) out.push({ kind: 'harbour', x: boats[i]!.x, z: boats[i]!.z, radius: 40 });
+  }
   return out;
 }

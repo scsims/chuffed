@@ -94,7 +94,7 @@ export function createHarbourMesh(harbour: Harbour, seed: number): THREE.Group {
 }
 
 /** A steam drifter, its bow along +x. */
-function drifter(kit: Kit, m: THREE.Matrix4, length: number, rng: Rng): void {
+export function drifter(kit: Kit, m: THREE.Matrix4, length: number, rng: Rng): void {
   const beam = length * 0.22;
   const deckAt = hull(kit, m, { length, beam, depth: 3.4, draught: 2.2, aft: true });
   const xOf = (u: number) => (u - 0.5) * length;

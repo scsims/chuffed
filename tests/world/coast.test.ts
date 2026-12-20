@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { aboutNetwork, dayTimetable, generateNetwork, generateTowns, playerDuties, REGION_KINDS, regionNamed, sampleTrack, SEA_WALL_OFF, signedDistance, type Network, type Shore } from '../../src/world';
+import { aboutNetwork, dayTimetable, generateNetwork, generateTowns, playerDuties, sampleTrack, SEA_WALL_OFF, signedDistance, type Network, type Shore } from '../../src/world';
 
 describe.each([1930, 42, 3, 7])('a line along the coast (seed %i)', (seed) => {
   let n: Network;
@@ -11,7 +11,12 @@ describe.each([1930, 42, 3, 7])('a line along the coast (seed %i)', (seed) => {
 
   it('keeps the whole railway on dry land', () => {
     for (const p of sampleTrack(n.track)) expect(shore.from(p.x, p.z)).toBeGreaterThan(7);
-    for (const p of n.places.length ? n.reserved : []) expect(shore.from(p.x, p.z)).toBeGreaterThan(3);
+    for (const p of n.reserved) {
+      const from = shore.from(p.x, p.z);
+      expect(from).toBeGreaterThan(0);
+      // Only the towns' promenades and quays, kept clear too, come right to the edge.
+      if (from <= 3) expect(shore.fronts.some((f) => f.wall.some((w) => Math.hypot(w.x - p.x, w.z - p.z) < 12))).toBe(true);
+    }
     expect(n.docks).toBeUndefined();
     expect(n.river).toBeUndefined();
   });
@@ -51,9 +56,4 @@ describe.each([1930, 42, 3, 7])('a line along the coast (seed %i)', (seed) => {
     expect(city.buildings.length).toBeGreaterThan(300);
     for (const b of city.buildings) expect(shore.from(b.x, b.z)).toBeGreaterThan(0);
   }, 120_000);
-});
-
-it('is not offered yet, but can be asked for', () => {
-  expect(REGION_KINDS).not.toContain('coast');
-  expect(regionNamed('coast')).toBe('coast');
 });

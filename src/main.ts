@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { bookOn, offerOf } from './ui/booking';
+import { bookOn, offerOf, regionFor } from './ui/booking';
 import { ready, stage } from './ui/splash';
 import { renderDuty, renderTicket } from './ui/duty';
 import {
@@ -91,7 +91,7 @@ import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Air, allYards, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
+import { Air, allYards, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -112,6 +112,7 @@ import { createWaterColumns } from './render/waterColumnMesh';
 import { RAIL_TOP } from './render/trackMesh';
 import { createDocksMesh } from './render/dockMesh';
 import { createShore } from './render/shoreMesh';
+import { createSeaside } from './render/seasideMesh';
 import { createWater } from './render/waterMesh';
 import { createBecks } from './render/beckMesh';
 import { createHillWorks } from './render/viaductMesh';
@@ -139,11 +140,12 @@ const params = new URLSearchParams(location.search);
 await stage(0.12, 'Laying the permanent way…');
 const asked = Number(params.get('seed') ?? 1930);
 // A link from before there were regions has none in it: it's the mill towns'.
-const region = regionNamed(params.get('region')) ?? 'mill';
-const choice = params.has('duty') ? { ...offerOf(asked, region), id: params.get('duty')!, prepare: params.get('prepare') === '1' } : await bookOn(asked, region);
+// With nothing asked for, the seed decides.
+const country = regionNamed(params.get('region')) ?? (params.get('region') === 'any' || !params.has('seed') ? 'any' : 'mill');
+const choice = params.has('duty') ? { ...offerOf(asked, regionFor(country, asked)), id: params.get('duty')!, prepare: params.get('prepare') === '1', picked: country } : await bookOn(asked, country);
 const { seed, network, day, offered } = choice;
 // So that loading the page again comes back to the same country.
-if (!params.has('duty')) history.replaceState(null, '', `?${new URLSearchParams([...[...params].filter(([k]) => k !== 'seed'), ['seed', String(seed)]])}`);
+if (!params.has('duty')) history.replaceState(null, '', `?${new URLSearchParams([...[...params].filter(([k]) => k !== 'seed' && k !== 'region'), ['region', choice.picked], ['seed', String(seed)]])}`);
 const { track } = network;
 const railway = new Railway(track);
 /** Each yard with its signal box and signalman, west to east; the branch's last. */
@@ -390,6 +392,7 @@ for (const other of yards.slice(1)) {
       mill: [[OPEN_WAGON_12T, `${works.name} 4`, 1], [OPEN_WAGON_12T, `${works.name} 9`, 0.4], [COVERED_VAN, 'LMS 508812', 0.7], [COVERED_VAN, 'LMS 511340', 0]],
       foundry: [[OPEN_WAGON_12T, 'LMS 302217', 0.9], [OPEN_WAGON_12T, 'LMS 305561', 0.6], [CONFLAT, 'LMS 300511', 0.6], [OPEN_WAGON_12T, 'LMS 301874', 0]],
       gasWorks: [[OPEN_WAGON_12T, `${works.name} 21`, 1], [OPEN_WAGON_12T, `${works.name} 34`, 1], [OPEN_WAGON_12T, `${works.name} 8`, 0.6], [OPEN_WAGON_12T, `${works.name} 15`, 0], [OPEN_WAGON_12T, `${works.name} 40`, 0]],
+      creamery: [[COVERED_VAN, 'LMS 509233', 0.6], [COVERED_VAN, 'LMS 513377', 0], [OPEN_WAGON_12T, `${works.name} 2`, 0.7]],
       brewery: [[COVERED_VAN, 'LMS 507114', 0.8], [COVERED_VAN, 'LMS 512065', 0.5], [OPEN_WAGON_12T, `${works.name} 3`, 1]],
     };
     const rake = rakes[works.kind]!;
@@ -475,7 +478,7 @@ if (withDocks && !duty.docks) {
 // ---- Scene ------------------------------------------------------------------
 
 await stage(0.2, 'Polishing the brasswork…');
-const world = await createWorld(document.getElementById('app')!);
+const world = await createWorld(document.getElementById('app')!, network.shore !== undefined);
 const fog = world.scene.fog as THREE.Fog;
 /** Dark inside the tunnels: for the lining, the track, the trains and the smoke. */
 const shadeTunnels = tunnelShade(network.terrain, fog);
@@ -683,7 +686,7 @@ const closeRail = sampleTrack(track, 3);
 const huts = planPlatelayersHuts(network, city, closeRail);
 const worksGrounds = planAllWorksGround(network, closeRail);
 world.scene.add(fogCull.add(freeze(createWorksGround(worksGrounds))));
-const greenery = planVegetation({ city, rail: closeRail, reserved: [...network.reserved, ...huts.flatMap(hutCorners)], yards: yards.map((y) => y.layout.frame), rng: mulberry32(seed ^ 0x9ee7), ground: groundAt, fromWater: (x, z) => network.terrain.fromWater(x, z) });
+const greenery = planVegetation({ city, rail: closeRail, reserved: [...network.reserved, ...huts.flatMap(hutCorners), ...(network.shore?.fronts ?? []).flatMap(pavedGround)], yards: yards.map((y) => y.layout.frame), rng: mulberry32(seed ^ 0x9ee7), ground: groundAt, fromWater: (x, z) => network.terrain.fromWater(x, z) });
 for (const g of worksGrounds) {
   for (const p of g.grass) greenery.grass.push(p);
   for (const p of g.bushes) greenery.bushes.push(p);
@@ -747,6 +750,7 @@ const particles = new ParticleSystem();
 /** The shore along the line, and the sea on it. */
 const shoreView = network.shore ? createShore(network.shore, network.terrain, seed, particles) : null;
 if (shoreView) world.scene.add(fogCull.add(freeze(shoreView.group)), shoreView.birds);
+if (network.shore) world.scene.add(fogCull.add(freeze(createSeaside(network.shore.fronts, seed))));
 shadeTunnels([particles.mesh.material as THREE.Material]);
 world.scene.add(particles.mesh);
 const locoEffects = new LocoEffects(particles, railway, loco);

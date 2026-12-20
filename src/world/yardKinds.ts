@@ -62,9 +62,11 @@ export function yardDressing(kind: YardKind): YardDressing {
  *   flats and in opens;
  * - a gas works: coal, and plenty of it; coke out in opens, tar in tanks;
  * - a brewery: malt and barley in vans, coal for its coppers; beer out in
- *   vans.
+ *   vans;
+ * - a creamery, in farming country: churns in and butter and cheese out in
+ *   vans, coal for its boiler.
  */
-export type PrivateWorksKind = 'mill' | 'foundry' | 'gasWorks' | 'brewery';
+export type PrivateWorksKind = 'mill' | 'foundry' | 'gasWorks' | 'brewery' | 'creamery';
 
 export interface PrivateWorks {
   kind: PrivateWorksKind;
@@ -72,7 +74,7 @@ export interface PrivateWorks {
   name: string;
 }
 
-export const PRIVATE_WORKS_NAME: Record<PrivateWorksKind, string> = { mill: 'Mill', foundry: 'Foundry', gasWorks: 'Gas Works', brewery: 'Brewery' };
+export const PRIVATE_WORKS_NAME: Record<PrivateWorksKind, string> = { mill: 'Mill', foundry: 'Foundry', gasWorks: 'Gas Works', brewery: 'Brewery', creamery: 'Creamery' };
 
 /** The town yard's works's crossing of the cart road, x in the yard's frame: kept clear of carts and lamps. */
 export const WORKS_CROSSING: [number, number] = [112, 182];
@@ -123,6 +125,12 @@ export function planPrivateWorks(
       put(250, near + 7, 'maltings', 46, 14, 9, 'pitched', 'redBrick', 3);
       put(282, near + 8, 'store', 18, 16, 8, 'pitched', 'redBrick', 2);
       chimney(222, near + 26, 32);
+      break;
+    case 'creamery':
+      put(214, near + 8, 'store', 44, 15, 7, 'pitched', 'render', 2);
+      put(250, near + 6, 'shed', 22, 11, 5, 'pitched', 'render');
+      put(275, near + 9, 'office', 14, 8, 6, 'pitched', 'render', 2);
+      chimney(243, near + 19, 20);
       break;
   }
   return { buildings, chimneys };

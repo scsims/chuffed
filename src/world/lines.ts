@@ -163,13 +163,13 @@ export function turnOnMap(network: Network, lines: RailwayLine[], duty: Duty): T
   return { spans, start: { x: start.x, z: start.z }, stops };
 }
 
-const TOWN = { city: 'the city', market: 'a market town', through: 'a through town', mill: 'a mill town', steel: 'a steel town' } as const;
+const TOWN = { city: 'the city', market: 'a market town', through: 'a through town', mill: 'a mill town', steel: 'a steel town', resort: 'a seaside resort', port: 'a fishing port' } as const;
 
 /** What there is on a seed's railway, in a few phrases, for choosing between seeds. */
 export function aboutNetwork(network: Network): string[] {
   const km = (m: number) => `${Math.round(m / 1000)} km`;
   const [city, ...towns] = network.towns;
-  const out = [`${km(network.length)} of main line from ${city!.name}, ${TOWN.city}, by ${towns.map((t) => `${t.name}, ${TOWN[t.kind ?? 'market']}`).join(', and ')}`];
+  const out = [`${km(network.length)} of main line from ${city!.name}, ${TOWN[city!.kind ?? 'city']}, by ${towns.map((t) => `${t.name}, ${TOWN[t.kind ?? 'market']}`).join(', and ')}`];
   for (const b of network.branches) {
     const summit = network.terrain.dales[network.branches.indexOf(b)]?.dale.plan.name;
     out.push(`a ${km(b.centreline.at(-1)!.chainage)} branch${summit ? ` over ${summit} summit` : ''} to ${b.name}${network.harbour?.name === b.name ? ', a fishing harbour with its own fish trains' : ''}`);

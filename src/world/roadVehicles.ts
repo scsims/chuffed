@@ -51,6 +51,16 @@ const MIX: Record<DistrictKind, ReadonlyArray<readonly [RoadVehicleKind, number]
     ['coalCart', 0.25],
     ['dray', 0.15],
   ],
+  cottages: [
+    ['barrow', 0.5],
+    ['van', 0.3],
+    ['coalCart', 0.2],
+  ],
+  boarding: [
+    ['van', 0.6],
+    ['coalCart', 0.2],
+    ['dray', 0.2],
+  ],
   centre: [
     ['van', 0.35],
     ['lorry', 0.25],

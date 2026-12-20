@@ -210,7 +210,7 @@ const TO_COUNTRY_YARD: WagonKind[] = [
   { spec: CONFLAT, often: 0.03, load: 0.6 },
 ];
 /** What a works on a town yard's private siding is sent. */
-type WorksTraffic = 'mill' | 'foundry' | 'gasWorks' | 'brewery';
+type WorksTraffic = 'mill' | 'foundry' | 'gasWorks' | 'brewery' | 'creamery';
 const TO_WORKS: Record<WorksTraffic, WagonKind[]> = {
   // Coal for the boilers, in the mill's own wagons; cotton bales in vans.
   mill: [
@@ -229,6 +229,11 @@ const TO_WORKS: Record<WorksTraffic, WagonKind[]> = {
   brewery: [
     { spec: COVERED_VAN, often: 0.65, load: 0.7 },
     { spec: OPEN_WAGON_12T, often: 0.35, load: 0.9, cargo: 'coal', owner: true },
+  ],
+  // Churns from the farms up the line, and boxes and salt, in vans; coal for the boiler.
+  creamery: [
+    { spec: COVERED_VAN, often: 0.8, load: 0.6 },
+    { spec: OPEN_WAGON_12T, often: 0.2, load: 0.9, cargo: 'coal', owner: true },
   ],
 };
 

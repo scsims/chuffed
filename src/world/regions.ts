@@ -1,4 +1,4 @@
-import { mulberry32, range, type Rng } from './random';
+import { chance, mulberry32, pick, range, type Rng } from './random';
 import type { RouteSpec } from './network';
 
 /**
@@ -19,8 +19,6 @@ export interface Region {
   about: string;
   /** The main line runs along by the sea. */
   coast?: true;
-  /** Still being made: not offered, nor chosen by a seed, but there to be asked for by name. */
-  unfinished?: true;
   /** What lies along the main line, west to east, from its terminus. */
   features(rng: Rng): RouteSpec['features'];
 }
@@ -53,9 +51,8 @@ export const REGIONS: Record<RegionKind, Region> = {
   coast: {
     kind: 'coast',
     name: 'The coast',
-    about: 'A line along the sea wall and under the headlands, by seaside towns and bays',
+    about: 'A line along the sea wall and under the headlands, by seaside resorts, fishing ports and farms',
     coast: true,
-    unfinished: true,
     features: (rng) => [
       'yard',
       'station',
@@ -64,19 +61,29 @@ export const REGIONS: Record<RegionKind, Region> = {
       // (The branch needs the room beyond its junction, to turn inland clear of the hills.)
       'marshalling',
       'station',
-      { country: range(rng, 8500, 10500), town: 'small' },
-      'station',
-      'yard',
-      { country: range(rng, 8500, 10500), town: 'large' },
-      'yard',
-      'station',
-      'station',
+      ...along(rng),
     ],
   },
 };
 
+/** The coast's towns beyond the first, in an order of the seed's own: one or two small ones, some no more than a station by the sands, and a larger one at the end. */
+function along(rng: Rng): RouteSpec['features'] {
+  const small = chance(rng, 0.5) ? 2 : 1;
+  /** With more towns, less country between them. */
+  const country = () => (small === 2 ? range(rng, 6200, 7600) : range(rng, 8500, 10500));
+  // One has a goods yard, at least.
+  const yardAt = Math.floor(rng() * small);
+  const out: RouteSpec['features'] = [];
+  for (let k = 0; k < small; k++) {
+    const yard = k === yardAt || chance(rng, 0.4);
+    out.push({ country: country(), town: 'small' }, ...(!yard ? (['station'] as const) : chance(rng, 0.5) ? (['station', 'yard'] as const) : (['yard', 'station'] as const)));
+  }
+  out.push({ country: country(), town: 'large' }, ...pick(rng, [['yard', 'station', 'station'], ['yard', 'station', 'yard', 'station'], ['station', 'yard', 'station']] as const));
+  return out;
+}
+
 /** The regions there are to choose from, in the order they're offered. */
-export const REGION_KINDS = (Object.keys(REGIONS) as RegionKind[]).filter((k) => !REGIONS[k].unfinished);
+export const REGION_KINDS = Object.keys(REGIONS) as RegionKind[];
 
 /** The region a seed chooses for itself, when none's asked for. */
 export function regionOf(seed: number): RegionKind {

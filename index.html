@@ -209,6 +209,14 @@
         gap: 6px;
         font-size: 14px;
       }
+      #splash-seed select {
+        font: inherit;
+        font-size: 15px;
+        padding: 4px 6px;
+        border: 1px solid #8a7758;
+        background: #fffaf0;
+        color: inherit;
+      }
       #splash-seed input {
         width: 4.6em;
         font: inherit;
@@ -414,6 +422,7 @@
             <div class="label">TODAY'S TURNS &middot; TAKE YOUR PICK</div>
             <form id="splash-seed" autocomplete="off">
               <button id="splash-seed-back" type="button" aria-label="The seed before" title="The seed before">&#9664;</button>
+              <label>Country <select id="splash-region"></select></label>
               <label>Seed <input id="splash-seed-number" inputmode="numeric" maxlength="6" value="1930" /></label>
               <button type="submit">SHOW</button>
               <button id="splash-seed-on" type="button" aria-label="The next seed" title="The next seed">&#9654;</button>
