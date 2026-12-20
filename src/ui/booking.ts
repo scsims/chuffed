@@ -1,5 +1,5 @@
 import { railwayTime, type Duty, type TimetabledTrain } from '../sim';
-import { aboutNetwork, dayTimetable, generateNetwork, linesOf, playerDuties, type Network } from '../world';
+import { aboutNetwork, dayTimetable, generateNetwork, linesOf, playerDuties, type Network, type RegionKind } from '../world';
 import { drawn, stage } from './splash';
 import { SurveyMap, surveyShape } from './surveyMap';
 
@@ -13,15 +13,16 @@ import { SurveyMap, surveyShape } from './surveyMap';
 /** A seed's railway, its day's trains and the turns there are in them: all that's wanted to choose by, and then to build from. */
 export interface Offer {
   seed: number;
+  region: RegionKind;
   network: Network;
   day: TimetabledTrain[];
   offered: Duty[];
 }
 
-export function offerOf(seed: number): Offer {
-  const network = generateNetwork(seed);
+export function offerOf(seed: number, region: RegionKind): Offer {
+  const network = generateNetwork(seed, region);
   const day = dayTimetable(network);
-  return { seed, network, day, offered: playerDuties(network, day) };
+  return { seed, region, network, day, offered: playerDuties(network, day) };
 }
 
 /** Seeds go from nought to this. */
@@ -33,7 +34,8 @@ const kindOf = (id: string) => id.replace(/\d+$/, '');
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-export async function bookOn(first: number): Promise<Offer & { id: string; prepare: boolean }> {
+/** `region`'s kept to from one seed to the next. */
+export async function bookOn(first: number, region: RegionKind): Promise<Offer & { id: string; prepare: boolean }> {
   const sheet = byId('splash-duties');
   const list = byId('splash-duty-list');
   const book = byId<HTMLButtonElement>('splash-book');
@@ -90,7 +92,7 @@ export async function bookOn(first: number): Promise<Offer & { id: string; prepa
     await drawn();
     if (mine !== latest) return;
     try {
-      const network = generateNetwork(seed);
+      const network = generateNetwork(seed, region);
       const lines = linesOf(network);
       map = new SurveyMap(network, lines);
       canvas.style.aspectRatio = String(1 / surveyShape(lines));
@@ -102,7 +104,7 @@ export async function bookOn(first: number): Promise<Offer & { id: string; prepa
       if (mine !== latest) return;
       const day = dayTimetable(network);
       const offered = playerDuties(network, day);
-      offer = { seed, network, day, offered };
+      offer = { seed, region, network, day, offered };
       id = (offered.find((d) => d.id === id && kindOf(id) === wanted) ?? offered.find((d) => kindOf(d.id) === wanted) ?? offered[0]!).id;
       showTurns(offered);
       redraw();

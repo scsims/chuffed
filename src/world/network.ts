@@ -45,6 +45,7 @@ import { deadEnd, place, placeId, roadOf, toBuffers, type Place } from './places
 import { OPENING, bridgeClearance, type Bridge } from './bridges';
 import { CUTTING_HALF_WIDTH, LineFrame, planCountry, planHills, Terrain, type Cut, type Knoll } from './terrain';
 import { planUpland } from './dale';
+import { REGIONS, type Region, type RegionKind } from './regions';
 import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
 import { planAshPlant, planSecondPit, planSteelPlant, planWorks, TIPPLER_ALONG, type WorksKind, type WorksSite } from './works';
 import { planOutbuildings } from './outbuildings';
@@ -322,6 +323,7 @@ export interface Terminus {
 
 export interface Network {
   seed: number;
+  region: RegionKind;
   track: Track;
   /** The hills north of the line, and its cuttings and tunnels through them. */
   terrain: Terrain;
@@ -335,7 +337,8 @@ export interface Network {
   minerals: NetworkMineral[];
   stations: Station[];
   terminus: Terminus;
-  docks: Docks;
+  /** The city's docks, off the river along the line. Not every region has them; without them there's no river along it either. */
+  docks?: Docks;
   /** On some seeds, the branch runs out to a fishing harbour on the coast. */
   harbour?: Harbour;
   /** A river across the open country, and the bridge carrying the line over it. */
@@ -365,6 +368,10 @@ export interface Network {
   towns: Town[];
   country: Array<[number, number]>;
 }
+
+/** A railway that has docks. */
+export type WithDocks = Network & { docks: Docks };
+export const hasDocks = (n: Network): n is WithDocks => n.docks !== undefined;
 
 /** From the buffers of the docks' headshunt to their engine's tank filler, as she stands there (8 m short of them, as `toBuffers`), m. */
 const DOCK_FILLER = 13.9;
@@ -499,19 +506,23 @@ const geometry = (start: Pose, length: number, curvature: number) => ({
 const rightOf = (heading: number) => ({ x: -Math.sin(heading), z: Math.cos(heading) });
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 
-export function generateNetwork(seed: number): Network {
+/** The railway for a seed in a region. The mill region's always has docks. */
+export function generateNetwork(seed: number, kind?: 'mill'): Network & { docks: Docks };
+export function generateNetwork(seed: number, kind: RegionKind | Region): Network;
+export function generateNetwork(seed: number, kind: RegionKind | Region = 'mill'): Network {
+  const region = typeof kind === 'string' ? REGIONS[kind] : kind;
   // A stream of its own, so the railway and the city don't share one.
   const rng = mulberry32((seed ^ 0x5bd1e995) >>> 0);
   const used = new Set<string>();
-  const plan = planLine(rng, used);
+  const plan = planLine(rng, used, region);
   try {
-    return layNetwork(seed, rng, plan, used);
+    return layNetwork(seed, region, rng, plan, used);
   } catch (e) {
     if (!(e instanceof NoWayAcross)) throw e;
     // Nowhere for the line across the country: the same railway without it.
     const rng = mulberry32((seed ^ 0x5bd1e995) >>> 0);
     const used = new Set<string>();
-    return layNetwork(seed, rng, planLine(rng, used), used, false);
+    return layNetwork(seed, region, rng, planLine(rng, used, region), used, false);
   }
 }
 
@@ -523,7 +534,7 @@ const CROSS_COUNTRY = 'main:cross-country';
  * running lines, the terminus and shed, each yard, station and the docks,
  * with their signals, water and buildings, and the ground about them.
  */
-function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, across = true): Network {
+function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Set<string>, across = true): Network {
   const terminusName = plan.terminus;
   if (!terminusName) throw new Error('The line needs a terminus at its start');
   // The open country's lie, known before the line's laid: the mineral branches are sited where they'll cut least into it.
@@ -553,7 +564,8 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
   // Rarely, the river's a wide estuary, and the bridge a great one; but neither crowds out the mineral branches.
   const greatRng = mulberry32((seed ^ 0x3a5f0c) >>> 0);
   const ordinary = () => planCrossing(plan, mulberry32((seed ^ 0x7e1d9a) >>> 0), CROSSING);
-  let surveyed = survey(greatRng() < GREAT_CROSSING.chance ? () => planCrossing(plan, greatRng, GREAT_CROSSING) ?? ordinary() : ordinary);
+  // (A river across the country runs down into the one along the line: without that, it has nowhere to go.)
+  let surveyed = !plan.features.some((f) => f.kind === 'docks') ? survey(() => null) : survey(greatRng() < GREAT_CROSSING.chance ? () => planCrossing(plan, greatRng, GREAT_CROSSING) ?? ordinary() : ordinary);
   if (surveyed.mineralSites.length < 2 && surveyed.riverCrossing?.great) surveyed = survey(ordinary);
   if (surveyed.mineralSites.length < 2 && surveyed.riverCrossing) surveyed = survey(() => null);
   const { riverCrossing, heightAt, centreline, frame, mineralSites, ground } = surveyed;
@@ -654,10 +666,10 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
   ];
   // The dock branch: off the Up main to the south, a trailing connection for Up trains.
   const dockFeature = plan.features.find((f): f is Extract<Feature, { kind: 'docks' }> => f.kind === 'docks');
-  if (!dockFeature) throw new Error('No docks in the plan');
-  const dockOrigin: Pose = { ...centreAt(plan.pieces, dockFeature.c0), y: 0 };
+  // (These are for the docks only: without any, nothing uses them.)
+  const dockOrigin: Pose = { ...centreAt(plan.pieces, dockFeature?.c0 ?? 0), y: 0 };
   const dockAlong = (p: Pose) => (p.x - dockOrigin.x) * Math.cos(dockOrigin.heading) + (p.z - dockOrigin.z) * Math.sin(dockOrigin.heading);
-  const dockPrefix = `${initials(dockFeature.name)} `;
+  const dockPrefix = dockFeature ? `${initials(dockFeature.name)} ` : '';
   let basinX0 = 0;
   const quays = { north: -1, warehouse: -1, south: -1, headshunt: -1 };
   /** The dock branch's first segment off the main. */
@@ -680,7 +692,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
       .straight(diagonal, { name })
       .curve(R, -turn * angle, { name });
   };
-  shedHooks.push({
+  if (dockFeature) shedHooks.push({
     c: dockFeature.c0 + DOCK.toe,
     consumed: legLength,
     lay: (cursor) => {
@@ -783,7 +795,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
   const down = layLine(track, sections, -HALF, 'Down main', 'backward', hooks).at;
   const up = layLine(track, sections, HALF, 'Up main', 'forward', shedHooks).at;
 
-  const crossingRiver = riverCrossing && riverCourse(centreline, riverCrossing, mulberry32((seed ^ 0x21f3) >>> 0), dockFeature.c0);
+  const crossingRiver = riverCrossing && riverCourse(centreline, riverCrossing, mulberry32((seed ^ 0x21f3) >>> 0), dockFeature?.c0 ?? 0);
 
   // The branch and its junction's signals.
   const junctions: NetworkJunction[] = [];
@@ -1056,7 +1068,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
     };
   }
   /** The docks' connection: its signals on the Up main and the branch; and its roads, for a train that calls. */
-  const dockJunction = () => {
+  const dockJunction = (dockFeature: Extract<Feature, { kind: 'docks' }>) => {
     const toe = dockFeature.c0 + DOCK.toe;
     // The exit signal stands at the foot of the curve off the main, on the straight down to the quays.
     const diagonal = track.segments.slice(dockBranch).find((s) => s.name === 'Dock branch' && s.geometry.shape.kind === 'straight')!;
@@ -1090,21 +1102,21 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
       },
     };
   };
-  const dockPlan = planDocks({
+  const dockPlan = dockFeature && planDocks({
     name: dockFeature.name,
     origin: dockOrigin,
     chainage: dockFeature.c0,
     basinX0,
     quays,
-    ...dockJunction(),
+    ...dockJunction(dockFeature),
     seed,
     centreline,
     rng,
     ...(crossingRiver ? { tributary: crossingRiver } : {}),
   });
-  const docks: Docks = dockPlan.docks;
-  const reserved: Network['reserved'] = [...dockPlan.reserved, ...branchReserved, ...stationGround];
-  buildings.push(...dockPlan.buildings, ...branchBuildings, ...mineralBuildings);
+  const docks = dockPlan?.docks;
+  const reserved: Network['reserved'] = [...(dockPlan?.reserved ?? []), ...branchReserved, ...stationGround];
+  buildings.push(...(dockPlan?.buildings ?? []), ...branchBuildings, ...mineralBuildings);
   // On some seeds the branch's terminus is a fishing port, if the coast can lie off its far side clear of everything.
   const fishing = fishingHarbour(seed, branches[0], centreline, minerals, docks, crossCountry);
   if (fishing) {
@@ -1152,7 +1164,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
       return { ...yardToWorld(f, -55, -2.7), y: f.y, heading: f.heading };
     }),
     ...branchWater,
-    { ...dockToWorld(docks, docks.basin.x0 - 5 - DOCK_FILLER, docks.roads.line - 2.5), y: track.poseAt({ seg: quays.headshunt, s: 0, dir: 1 }).y, heading: docks.origin.heading },
+    ...(docks ? [{ ...dockToWorld(docks, docks.basin.x0 - 5 - DOCK_FILLER, docks.roads.line - 2.5), y: track.poseAt({ seg: quays.headshunt, s: 0, dir: 1 }).y, heading: docks.origin.heading }] : []),
     ...minerals.flatMap((m) => [m.internal, m.steelworks?.iron, m.steelworks?.steel].flatMap((w) => (w?.stabling ? [w.stabling.column] : []))),
   ];
   const towerAt = atTerminus(shedColumnX + 2, t.shedRoads[2] + 7.5);
@@ -1164,10 +1176,12 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
   // west: those that ships for the docks come through, from there or down
   // from an estuary, have a span that opens.
   const bridges: Bridge[] = [];
-  const dockFrom = dockFeature.c0 - 150;
-  const dockTo = dockFeature.c0 + DOCK.straight + 150;
+  // (The river along the line comes with the docks.)
+  const dockAt = dockFeature?.c0 ?? 0;
+  const dockFrom = dockAt - 150;
+  const dockTo = dockAt + DOCK.straight + 150;
   const river = DOCK.river;
-  const crossings = plan.towns.flatMap((t, i): Array<[number, 'stoneArches' | 'girder']> =>
+  const crossings = (dockFeature ? plan.towns : []).flatMap((t, i): Array<[number, 'stoneArches' | 'girder']> =>
     i === 0
       ? [
           [t.c0 + (t.c1 - t.c0) * 0.3, 'stoneArches'],
@@ -1190,20 +1204,22 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
       width: 10,
       waterLevel: DOCK.waterLevel,
       span: river.south - river.north,
-      opens: c < dockFeature.c0 || (!!crossingRiver?.great && c < crossingRiver.c0),
+      opens: c < dockAt || (!!crossingRiver?.great && c < crossingRiver.c0),
     };
     bridges.push(bridge);
     reserved.push(...bridgeClearance(bridge, 30, 9));
   }
 
   // The ships' way from the docks to the sea: down the middle of the river, and to the south side of each bridge's pivot.
-  const gates = bridges.filter((b) => b.opens).map((b) => frame.locate(b.x, b.z)!.c).filter((c) => c < dockFeature.c0);
-  for (let c = dockFeature.c0 + docks.channel.x1 + 8; c > Math.min(...gates) - SEAWARD; c -= 5) {
-    const k = Math.min(centreline.length - 1, Math.max(0, Math.round(c / 5)));
-    const p = centreline[k]!;
-    const on = c - p.chainage;
-    const t = (river.north + river.south) / 2 + gates.reduce((s, g) => s + ((OPENING.half + OPENING.jetty) / 2) * (1 - ease(70, 300, Math.abs(c - g))), 0);
-    docks.fairway.push({ x: p.x + Math.cos(p.heading) * on - Math.sin(p.heading) * t, z: p.z + Math.sin(p.heading) * on + Math.cos(p.heading) * t });
+  if (docks && dockFeature) {
+    const gates = bridges.filter((b) => b.opens).map((b) => frame.locate(b.x, b.z)!.c).filter((c) => c < dockFeature.c0);
+    for (let c = dockFeature.c0 + docks.channel.x1 + 8; c > Math.min(...gates) - SEAWARD; c -= 5) {
+      const k = Math.min(centreline.length - 1, Math.max(0, Math.round(c / 5)));
+      const p = centreline[k]!;
+      const on = c - p.chainage;
+      const t = (river.north + river.south) / 2 + gates.reduce((s, g) => s + ((OPENING.half + OPENING.jetty) / 2) * (1 - ease(70, 300, Math.abs(c - g))), 0);
+      docks.fairway.push({ x: p.x + Math.cos(p.heading) * on - Math.sin(p.heading) * t, z: p.z + Math.sin(p.heading) * on + Math.cos(p.heading) * t });
+    }
   }
 
   // Hills in the longest open stretches, where nothing of the railway's or
@@ -1297,20 +1313,21 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
       const { toe } = yards.find((f) => f.name === y.name)!;
       return place(`${y.name} Sidings`, 'yard', toe, yardRoads(track, y, toe, down, up));
     }),
-    place(`${docks.name} Docks`, 'docks', dockFeature.c0 + DOCK.toe, [
+    ...(docks && dockFeature ? [place(`${docks.name} Docks`, 'docks', dockFeature.c0 + DOCK.toe, [
       // Where a train to set back in stands on the main, beyond the connection, its rear clear of the disc.
       { name: 'Up main', at: track.move({ ...docks.working.disc, dir: -docks.working.disc.dir as Direction }, DOCK.train + DOCK.clear).position },
       { name: 'North quay', at: toBuffers(track, docks.quays.north) },
       { name: 'Warehouse siding', at: toBuffers(track, docks.quays.warehouse) },
       { name: 'South quay', at: toBuffers(track, docks.quays.south) },
       { name: 'Headshunt', at: toBuffers(track, quays.headshunt) },
-    ]),
+    ])] : []),
     ...branchPlaces,
     ...mineralPlaces,
   ].sort((a, b) => a.chainage - b.chainage);
 
   return {
     seed,
+    region: region.kind,
     track,
     terrain,
     terminus,
@@ -1318,7 +1335,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
     levelCrossings,
     waterColumns,
     waterTower,
-    docks,
+    ...(docks ? { docks } : {}),
     ...(fishing ? { harbour: fishing.harbour } : {}),
     ...(crossingRiver ? { river: crossingRiver } : {}),
     reserved,
@@ -1351,7 +1368,7 @@ const FISHING_CHANCE = 0.5;
  * clear of the main line, the branch's own route, the mineral branches and
  * their works, and the river.
  */
-function fishingHarbour(seed: number, branch: NetworkBranch | undefined, main: Network['centreline'], minerals: NetworkMineral[], docks: Docks, across: CrossCountryLine | undefined): ReturnType<typeof planHarbour> | null {
+function fishingHarbour(seed: number, branch: NetworkBranch | undefined, main: Network['centreline'], minerals: NetworkMineral[], docks: Docks | undefined, across: CrossCountryLine | undefined): ReturnType<typeof planHarbour> | null {
   const rng = mulberry32((seed ^ 0xf15c0a) >>> 0);
   if (!branch || rng() >= FISHING_CHANCE) return null;
   const end = branch.terminus.from - BRANCH_TERMINUS.platformFrom;
@@ -1379,7 +1396,7 @@ function fishingHarbour(seed: number, branch: NetworkBranch | undefined, main: N
     // Nor over the goods yard and the road to it.
     if (!clear(yard, 25)) continue;
     if (!clear(minerals.flatMap((m) => [...every(m.centreline, 4), m.works]), 200)) continue;
-    if (!clear(every(docks.water, 2), 200)) continue;
+    if (docks && !clear(every(docks.water, 2), 200)) continue;
     // The cottages that would stand on the branch, left out.
     const railway = [...every(route, 2), ...minerals.flatMap((m) => every(m.centreline, 2))];
     plan.buildings = plan.buildings.filter((b) => railway.every((p) => Math.hypot(p.x - b.x, p.z - b.z) > 22 + Math.max(b.length, b.depth) / 2));
@@ -2260,29 +2277,11 @@ function layMineral(
  * country to a small town with a station and a yard, and on to a second
  * large town with two of each.
  */
-function planLine(rng: Rng, used: Set<string>): Plan {
+function planLine(rng: Rng, used: Set<string>, region: Region): Plan {
   return planRoute(rng, {
     start: { x: 0, y: 0, z: range(rng, -120, 120), heading: range(rng, -0.12, 0.12) },
     terminus: true,
-    features: [
-      'yard',
-      'station',
-      'yard',
-      'junction',
-      'docks',
-      // Towards the city's eastern edge, where the through goods from the rest of the railway are remade;
-      // its last station beyond, so the line can come down off its viaduct into the country.
-      'marshalling',
-      'station',
-      { country: range(rng, 7000, 9000), town: 'small' },
-      'station',
-      'yard',
-      { country: range(rng, 8000, 11000), town: 'large' },
-      'yard',
-      'station',
-      'yard',
-      'station',
-    ],
+    features: region.features(rng),
     used,
   });
 }

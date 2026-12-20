@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Railway } from '../../src/sim';
-import { BOAT, craneRoads, DockShipping, DockWork, dockToWorld, generateNetwork, inPolygon, mulberry32, signedDistance, TUG, type DockShip, type Network, type Sailing } from '../../src/world';
+import { BOAT, craneRoads, DockShipping, DockWork, dockToWorld, generateNetwork, inPolygon, mulberry32, signedDistance, TUG, type DockShip, type WithDocks, type Sailing } from '../../src/world';
 
-const setUp = (n: Network, sailing: Sailing | null = null, now = 8 * 3600) => {
+const setUp = (n: WithDocks, sailing: Sailing | null = null, now = 8 * 3600) => {
   const work = new DockWork(new Railway(n.track), n.docks, mulberry32(5));
   const bridges = n.bridges.filter((b) => b.opens && n.terrain.line.locate(b.x, b.z)!.c < n.terrain.line.locate(n.docks.origin.x, n.docks.origin.z)!.c);
   const shipping = new DockShipping(n.docks, bridges, work, 7, now, sailing);

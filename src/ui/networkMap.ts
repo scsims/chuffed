@@ -379,6 +379,7 @@ export class NetworkMap {
       yards.push({ text: y.kind === 'marshalling' ? `${y.name} marshalling yard` : `${y.name} yard`, x: X(c + 20) });
     }
     labelRow(ctx, yards, Y.north - 12);
+    if (!network.docks) return;
     const dock = network.terrain.line.locate(network.docks.origin.x, network.docks.origin.z)?.c ?? 0;
     ctx.strokeStyle = COLOURS.dim;
     ctx.lineWidth = 2;

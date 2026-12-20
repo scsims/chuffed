@@ -72,9 +72,8 @@ export function industryPlaces(network: Pick<Network, 'docks' | 'harbour'>, city
   }
   // The docks along both quays, and the fishing harbour among its boats.
   const { docks, harbour } = network;
-  const { basin } = docks;
-  for (const z of [basin.z0, basin.z1]) {
-    for (let x = basin.x0 + 55; x < basin.x1 - 30; x += 110) out.push({ kind: 'docks', ...dockToWorld(docks, x, z), radius: 50 });
+  if (docks) for (const z of [docks.basin.z0, docks.basin.z1]) {
+    for (let x = docks.basin.x0 + 55; x < docks.basin.x1 - 30; x += 110) out.push({ kind: 'docks', ...dockToWorld(docks, x, z), radius: 50 });
   }
   if (harbour) for (let i = 4; i < harbour.boats.length; i += 12) out.push({ kind: 'harbour', x: harbour.boats[i]!.x, z: harbour.boats[i]!.z, radius: 40 });
   return out;

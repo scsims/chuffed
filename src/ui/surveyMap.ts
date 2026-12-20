@@ -144,7 +144,7 @@ export class SurveyMap {
     ctx.drawImage(relief, 0, 0, cols * GRAIN, rows * GRAIN);
 
     // The water: the big river and the docks, the river across the country, the sea off a harbour.
-    const water = [network.docks.water, ...(network.river ? [[...network.river.west, ...[...network.river.east].reverse()]] : []), ...(network.harbour ? [network.harbour.water] : [])];
+    const water = [...(network.docks ? [network.docks.water] : []), ...(network.river ? [[...network.river.west, ...[...network.river.east].reverse()]] : []), ...(network.harbour ? [network.harbour.water] : [])];
     ctx.fillStyle = INK.water;
     ctx.strokeStyle = INK.shore;
     ctx.lineWidth = 1;
@@ -233,7 +233,7 @@ export class SurveyMap {
     for (const b of network.branches) labels.put(b.name.toUpperCase(), at(lines.find((l) => l.id === `branch:${b.name}`)!.frame.at((b.town.c0 + b.town.c1) / 2)), `bold 13px ${FONT}`, INK.text, 14);
     if (network.harbour) labels.put('Fishing harbour', at(network.harbour.boats[0] ?? network.harbour.origin), `italic 12px ${FONT}`, INK.water_text, 10);
     for (const m of works) labels.put(m.name, m.p, `italic 12px ${FONT}`, INK.works, 8);
-    labels.put(`${network.docks.name} Docks`, at(network.docks.origin), `italic 12px ${FONT}`, INK.water_text, 14);
+    if (network.docks) labels.put(`${network.docks.name} Docks`, at(network.docks.origin), `italic 12px ${FONT}`, INK.water_text, 14);
     for (const y of network.yards) if (y.kind === 'marshalling') labels.put(`${y.name} marshalling yard`, at(y.layout.frame), `12px ${FONT}`, INK.small, 8);
     for (const s of [terminus, ...stations].filter((x) => !x.end || x === terminus)) labels.put(s.name, s.p, `11px ${FONT}`, INK.small, 6);
 

@@ -62,7 +62,7 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
     const main = mainStation(network, k);
     const inside = (p: Vec2) => p.x > bounds.minX - 60 && p.x < bounds.maxX + 60 && p.z > bounds.minZ - 60 && p.z < bounds.maxZ + 60;
     return {
-      docks: { origin: network.docks.origin, basinEast: network.docks.basin.x1 },
+      ...(network.docks ? { docks: { origin: network.docks.origin, basinEast: network.docks.basin.x1 } } : {}),
       seed: k === 0 ? seed : (seed ^ Math.imul(k, 0x9e3779b1)) >>> 0,
       rail: rail.filter(inside),
       through: through.filter(inside),

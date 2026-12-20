@@ -166,8 +166,8 @@ export function marshallingRoads(network: Network): { place: Map<string, number>
     .sort((a, b) => a.chainage - b.chainage);
   const place = new Map(yards.slice(0, roads - RECEPTION_ROADS - 2).map((p, i) => [p.id, RECEPTION_ROADS + 1 + i]));
   // And one for the docks, next along the line, if there's one to spare.
-  const docks = network.places.find((p) => p.kind === 'docks')!;
-  if (place.size < roads - RECEPTION_ROADS - 2) place.set(docks.id, RECEPTION_ROADS + 1 + place.size);
+  const docks = network.places.find((p) => p.kind === 'docks');
+  if (docks && place.size < roads - RECEPTION_ROADS - 2) place.set(docks.id, RECEPTION_ROADS + 1 + place.size);
   return { place, vans: roads, other: roads - 1 };
 }
 
@@ -694,13 +694,13 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
    */
   const sortRoads = marshallingRoads(network);
   const marshallingPlace = network.places.find((p) => marshalling.has(p.name));
-  const docksPlace = network.places.find((p) => p.kind === 'docks')!;
+  const docksPlace = network.places.find((p) => p.kind === 'docks');
 
   const runThrough = (hour: number, i: number, night: boolean) => {
     if (!marshallingPlace) return;
     const n = nth('goods');
     const drops: Array<{ place: string; count: number; traffic: YardTraffic }> = yards.map((p, k) => ({ place: p.id, count: Math.min(6, 4 + ((n * 3 + k * 5 + i) % 4)), traffic: trafficOf(p.id) }));
-    if (sortRoads.place.has(docksPlace.id)) drops.push({ place: docksPlace.id, count: 4, traffic: 'docks' });
+    if (docksPlace && sortRoads.place.has(docksPlace.id)) drops.push({ place: docksPlace.id, count: 4, traffic: 'docks' });
     let train = goodsTrain(n, drops);
     while (train.reduce((a, c) => a + c.spec.lengthOverBuffers, 0) > THROUGH_LENGTH) {
       // One fewer for whichever place has most.
@@ -759,7 +759,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     }
   }
   // The docks's goods last of all, over the short way from the marshalling yard, between everything else.
-  if (marshallingPlace && sortRoads.place.has(docksPlace.id)) planDockGoods(network, trains, pattern, marshallingPlace, yardUse, downMainUse);
+  if (marshallingPlace && docksPlace && sortRoads.place.has(docksPlace.id)) planDockGoods(network, trains, pattern, marshallingPlace, yardUse, downMainUse);
   // And to collect what the yards have done with, between everything else.
   let collecting = 0;
   for (const { hour, night } of COLLECT_HOURS) {
@@ -1180,7 +1180,7 @@ function planDockGoods(network: Network, trains: TimetabledTrain[], pattern: Pat
           kind: 'goods',
           enters: { at: made.rearOf, time: t0 - MAKE_UP_BEFORE, place: from.id },
           formation,
-          calls: [made.call, { place: docks.id, name: docks.name, at: roadOf(docks, 'Up main').at, arrive, depart: d, work: [network.docks.working] }, ...back],
+          calls: [made.call, { place: docks.id, name: docks.name, at: roadOf(docks, 'Up main').at, arrive, depart: d, work: [network.docks!.working] }, ...back],
           lineSpeed: SPEED.goods,
           crew: 'ai',
         });
@@ -1991,7 +1991,7 @@ function clear(pa: Map<string, number>, pb: Map<string, number>, held = -BY_YARD
 export function stockPlaces(network: Network): StockPlaces {
   return {
     depot: depotOf(network).place.id,
-    docks: network.places.find((p) => p.kind === 'docks')!.id,
+    ...(network.docks ? { docks: network.places.find((p) => p.kind === 'docks')!.id } : {}),
     pits: network.minerals.filter((m) => m.kind === 'colliery' || m.kind === 'quarry').map((m) => m.name.split(' ')[0]!),
   };
 }

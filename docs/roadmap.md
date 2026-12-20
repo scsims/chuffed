@@ -1427,6 +1427,78 @@ rail and canal, and what the town makes should go out.
     quarter after it starts, and it's wanted ten minutes before. She waits
     up to twenty minutes past her time for it, and then goes without.
 
+## Regions: very different railways from a seed
+
+Every seed has followed one recipe: a city terminus, the docks, a marshalling
+yard, a small town and a large one, in that order. From here a railway is laid
+in a **region**, each with a recipe, a landscape, traffic and turns of its own,
+and the seed shuffles what's within it.
+
+- The region is chosen on the start screen, or left to the seed.
+- A seed and a region always give the same railway. The mill region's seeds go
+  on giving the railways they always have: `tests/world/regions.test.ts` pins
+  them. A link with no region in it is the mill region's.
+- A turn's offered only if it can be worked: its wagons reached, its trains
+  short enough for the roads, its times to be kept. A seed that can't offer
+  enough of them is laid again from the same seed.
+
+## Step 21 (W): Regions
+
+- *Done:*
+  - `world/regions.ts` holds the recipes, the mill region's first. The region
+    is in the address (`region=mill`).
+  - The docks, and the river along the line that comes with them, are in the
+    recipe or left out: the layout, timetable, turns, towns, maps and the game
+    do without them.
+- The choice of region goes on the start screen with the second one.
+
+## Step 22 (W): A coastline
+
+- The sea along the line, in place of the river: a shore that keeps near the
+  line for kilometres, with bays, headlands, beaches, cliffs and rocks. It's
+  the open sea, to the horizon in clear air, not the pool off today's harbour.
+- The main line down on a **sea wall** for a stretch, with a promenade, and
+  through short tunnels in the headlands, as at Dawlish or Penmaenmawr.
+- Waves on the beach, spray on the wall in rough weather, gulls, and the
+  sound of it all.
+
+## Step 23 (W): The coast region
+
+- Its recipe, shuffled by the seed: a seaside terminus, a market town, a
+  fishing port, small resorts and halts, farmland between, and a junction
+  inland for what comes from and goes to the rest of the railway. No
+  steelworks, pits or docks.
+- Towns of another kind: whitewashed and colour-washed cottages climbing from
+  the harbour on narrow streets, slate roofs, terraces of boarding houses, a
+  promenade with a pier, bandstand, shelters and bathing huts.
+- Farms with small fields and banks, orchards, dairies and a creamery.
+- Double track throughout, so the signalling there is will do. Single lines
+  with passing loops, for a branch to a cove, come later.
+
+## Step 24 (T): The coast's traffic
+
+- Fish away each evening against the clock, from the harbour to the junction.
+- Broccoli, potatoes, flowers, fruit and milk in their seasons, loaded at the
+  country stations.
+- **The season**: the day's date is chosen, or left to the seed. Out of
+  season a thin service; on a summer Saturday long trains of visitors, reliefs
+  and extra engines, the sidings full of empty coaches.
+
+## Step 25 (T): Excursions
+
+- Mill workers and their families to the seaside in wakes week. First on the
+  coast region: the excursion taken over at the junction, run to the sea, its
+  coaches put away and serviced, and home again in the evening.
+- Then **both on one map**: a mill town at one end and a resort at the other,
+  the whole day's run in one turn. It's a recipe of its own, the longest.
+
+## Step 26 (T): Turns that vary
+
+- Shunting jobs made up for each seed from the wagons and roads there are, in
+  place of the fixed ones, with a choice of engine.
+- Special trains, fog, trains running late, an engine failed on the road.
+- The computer drives a sample of every region's turns over many seeds.
+
 ## Where to begin
 
 Step 1. It's small, it changes nothing the player relies on, and time

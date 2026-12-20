@@ -1,6 +1,6 @@
 import { BOGIE_BOLSTER, CONFLAT, FISH_VAN, importFor, OPEN_WAGON_12T, ORE_HOPPER, standingAtHome, worksEngine, type Cargo, type ConsistItem, type Railway, type TrackPosition, type Vehicle, type VehicleSpec } from '../sim';
 import type { Docks } from './docks';
-import type { Network } from './network';
+import type { WithDocks } from './network';
 import { roadOf } from './places';
 import type { ClearZone, CraneGang } from './dockShipping';
 import { craneRoads, deckAt, hatchAt, hatchesOf, keelAt, type CraneRoad, type MooredShip } from './moorings';
@@ -21,7 +21,7 @@ import type { Rng } from './random';
  */
 
 /** The docks' own engine, and where she stands: at the end of the headshunt, facing out, her water column beside her. */
-export function dockEngine(network: Network): { spec: VehicleSpec; label: string; home: TrackPosition; at: TrackPosition } {
+export function dockEngine(network: WithDocks): { spec: VehicleSpec; label: string; home: TrackPosition; at: TrackPosition } {
   const { spec, label } = worksEngine('docks', network.docks.name, 1 + (network.seed % 4));
   const home = roadOf(network.places.find((p) => p.kind === 'docks')!, 'Headshunt').at;
   return { spec, label, home, at: standingAtHome(network.track, home, spec) };

@@ -91,7 +91,7 @@ import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Air, allYards, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
+import { Air, allYards, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -137,7 +137,9 @@ import { NetworkMap } from './ui/networkMap';
 const params = new URLSearchParams(location.search);
 await stage(0.12, 'Laying the permanent way…');
 const asked = Number(params.get('seed') ?? 1930);
-const choice = params.has('duty') ? { ...offerOf(asked), id: params.get('duty')!, prepare: params.get('prepare') === '1' } : await bookOn(asked);
+// A link from before there were regions has none in it: it's the mill towns'.
+const region = regionNamed(params.get('region')) ?? 'mill';
+const choice = params.has('duty') ? { ...offerOf(asked, region), id: params.get('duty')!, prepare: params.get('prepare') === '1' } : await bookOn(asked, region);
 const { seed, network, day, offered } = choice;
 // So that loading the page again comes back to the same country.
 if (!params.has('duty')) history.replaceState(null, '', `?${new URLSearchParams([...[...params].filter(([k]) => k !== 'seed'), ['seed', String(seed)]])}`);
@@ -156,8 +158,10 @@ const mineralJunctions = network.minerals.map((m) => ({
   layout: m.layout,
   ...buildJunctionBox(railway, m.layout, m.junction, { describe: (v) => describeTrain(v), branch: m.description, staff: `the ${m.name} branch` }),
 }));
+/** The railway as one with docks, if it has them. */
+const withDocks = hasDocks(network) ? network : null;
 /** The docks' connection with the main, and the box that works it. */
-const dockJunction = { at: network.docks.junction.box, ...buildDockBox(railway, network.docks.junction, network.docks.name, { describe: (v) => describeTrain(v) }) };
+const dockJunction = withDocks && { at: withDocks.docks.junction.box, ...buildDockBox(railway, withDocks.docks.junction, withDocks.docks.name, { describe: (v) => describeTrain(v) }) };
 /** The swing bridge over an estuary, if there is one, and its bridgeman. */
 const great = network.river?.great;
 const swingBridge = great ? new SwingBridge(railway, great.signals, 'Swing Bridge', { describe: (v) => describeTrain(v) }) : null;
@@ -166,7 +170,7 @@ const signalling = [
   ...yards.map((y) => ({ box: y.box, signalman: y.signalman, at: y.layout.box })),
   ...junctions.map((j) => ({ box: j.box, signalman: j.signalman, at: j.layout.box })),
   ...mineralJunctions.map((j) => ({ box: j.box, signalman: j.signalman, at: j.layout.box })),
-  dockJunction,
+  ...(dockJunction ? [dockJunction] : []),
   ...(swingBridge ? [{ box: swingBridge.box, signalman: swingBridge.signalman, at: great!.signals.box }] : []),
 ];
 /** Every box on the line, for working points by their levers. */
@@ -201,7 +205,7 @@ const loco = (() => {
     return railway.addVehicle(spec, track.move({ ...stand, dir: (-stand.dir) as 1 | -1 }, ready).position, duty.engine);
   }
   // The docks' own engine, in their headshunt.
-  if (duty.docks) return railway.addVehicle(dockEngine(network).spec, dockEngine(network).at, duty.engine);
+  if (duty.docks && withDocks) return railway.addVehicle(dockEngine(withDocks).spec, dockEngine(withDocks).at, duty.engine);
   if (!t) return railway.addVehicle(JINTY, { seg: home.layout.headshunt, s: 40, dir: 1 }, 'LMS 7456');
   // Made up in the depot's headshunt: its hand points set for the way out, under the train.
   const made = t.calls[0]?.work.find((w) => w.type === 'refuge' && w.start);
@@ -456,10 +460,10 @@ railway.placeRake({ seg: network.terminus.bay, s: 120, dir: 1 }, [
 
 // On the siding behind the warehouses: coal for the ships' bunkers, and fish vans for the catch landed on the north quay.
 // (What's on the quays themselves comes and goes by train, worked by the cranes.)
-standWarehouse(railway, network.docks);
+if (withDocks) standWarehouse(railway, withDocks.docks);
 // Their own engine in the headshunt, in steam, if she isn't the player's.
-if (!duty.docks) {
-  const { spec, label, at } = dockEngine(network);
+if (withDocks && !duty.docks) {
+  const { spec, label, at } = dockEngine(withDocks);
   const hers = railway.addVehicle(spec, at, label);
   hers.engine!.standIdle();
   hers.autoFireman = new AutoFireman();
@@ -506,10 +510,10 @@ for (const y of allYards(network)) {
 }
 // The river and the docks, let down into the ground.
 // And the sea off the fishing harbour, with its piers and boats.
-const waters = [network.docks, ...(network.harbour ? [network.harbour] : [])];
+const waters = [...(network.docks ? [network.docks] : []), ...(network.harbour ? [network.harbour] : [])];
 const water = createWater(waters);
-const docksMesh = createDocksMesh(network.docks, seed);
-world.scene.add(freeze(water.group), fogCull.add(freeze(docksMesh.group)), fogCull.add(freeze(docksMesh.span)));
+const docksMesh = network.docks ? createDocksMesh(network.docks, seed) : null;
+world.scene.add(freeze(water.group), ...(docksMesh ? [fogCull.add(freeze(docksMesh.group)), fogCull.add(freeze(docksMesh.span))] : []));
 if (network.harbour) world.scene.add(fogCull.add(freeze(createHarbourMesh(network.harbour, seed))));
 if (network.river && !great) world.scene.add(fogCull.add(freeze(createRiverBridge(network.river, network.centreline))));
 /** The great bridge, its span turned for the ships, the track on it turning too. */
@@ -689,7 +693,7 @@ const scattered = [
   createPlatelayersHuts(huts),
   (() => {
     const rng = mulberry32(seed ^ 0x5ca1e);
-    return createRoadVehicles([...parkInStreets(city, rng), ...allYards(network).filter((y) => y.kind !== 'marshalling').flatMap((y) => yardVehicles(y.layout.frame, yardDressing(y.kind), rng)), ...dockVehicles(network.docks, rng)]);
+    return createRoadVehicles([...parkInStreets(city, rng), ...allYards(network).filter((y) => y.kind !== 'marshalling').flatMap((y) => yardVehicles(y.layout.frame, yardDressing(y.kind), rng)), ...(network.docks ? dockVehicles(network.docks, rng) : [])]);
   })(),
   // The railway's boundary: fences and walls keeping the public off the line.
   createBoundaries(planBoundaries(network, city, seed, huts)),
@@ -821,20 +825,26 @@ network.minerals.forEach((m, i) => {
   cold.engine!.standCold(0, 0, 0.1, 0.1);
   cold.handBrakeOn = true;
 });
-/** The docks' cranes, and the wagons on the quays for them to work: fewer hands about at night. */
-const dockWork = new DockWork(railway, network.docks, mulberry32((seed ^ 0xd0c5) >>> 0), dockWaiting(network), () => (clock > 6 && clock < 19 ? 1 : clock > 5 && clock < 22 ? 0.6 : 0.3));
-const craneViews = new CraneViews(network.docks, dockWork);
-/** The docks' ships coming and going. On a shift there, one waits for the coal the player's to bring. */
-const roadSpans = roadBridges.spans.filter(({ bridge }) => network.terrain.line.locate(bridge.x, bridge.z)!.c < network.terrain.line.locate(network.docks.origin.x, network.docks.origin.z)!.c);
-const coalFor = duty.tasks[0]?.check;
-const dockShipping = new DockShipping(network.docks, roadSpans.map((s) => s.bridge), dockWork, seed, duty.bookOn, duty.sailing && coalFor?.type === 'stand' ? { ...duty.sailing, ready: () => coalFor.labels.every((l) => (railway.vehicles.find((v) => v.label === l)?.load ?? 0) <= 0) } : null);
-dockWork.moored = () => dockShipping.moored;
-const dockShipViews = new DockShipViews(network.docks, dockShipping, seed, citySmoke);
-world.scene.add(dockShipViews.group);
-const turning = [{ span: docksMesh.span, swing: dockShipping.quayBridge, way: -1 }, ...roadSpans.map(({ span }, i) => ({ span, swing: dockShipping.riverBridges[i]!.bridge, way: 1 }))].map((x) => ({ ...x, from: x.span.rotation.y, at: 0 }));
-/** The last of the docks' ships heard to blow, and for what. */
-let dockBlown = '';
-world.scene.add(craneViews.group);
+/**
+ * The docks at work, where there are any: the cranes, with the wagons on the
+ * quays for them (fewer hands about at night), and the ships coming and
+ * going. On a shift there, one waits for the coal the player's to bring.
+ */
+const dockside = withDocks && (() => {
+  const { docks } = withDocks;
+  const work = new DockWork(railway, docks, mulberry32((seed ^ 0xd0c5) >>> 0), dockWaiting(network), () => (clock > 6 && clock < 19 ? 1 : clock > 5 && clock < 22 ? 0.6 : 0.3));
+  const cranes = new CraneViews(docks, work);
+  const along = (p: { x: number; z: number }) => network.terrain.line.locate(p.x, p.z)!.c;
+  const roadSpans = roadBridges.spans.filter(({ bridge }) => along(bridge) < along(docks.origin));
+  const coalFor = duty.tasks[0]?.check;
+  const shipping = new DockShipping(docks, roadSpans.map((s) => s.bridge), work, seed, duty.bookOn, duty.sailing && coalFor?.type === 'stand' ? { ...duty.sailing, ready: () => coalFor.labels.every((l) => (railway.vehicles.find((v) => v.label === l)?.load ?? 0) <= 0) } : null);
+  work.moored = () => shipping.moored;
+  const ships = new DockShipViews(docks, shipping, seed, citySmoke);
+  world.scene.add(ships.group, cranes.group);
+  const turning = [{ span: docksMesh!.span, swing: shipping.quayBridge, way: -1 }, ...roadSpans.map(({ span }, i) => ({ span, swing: shipping.riverBridges[i]!.bridge, way: 1 }))].map((x) => ({ ...x, from: x.span.rotation.y, at: 0 }));
+  /** The last of the ships heard to blow, and for what. */
+  return { docks, work, cranes, shipping, ships, turning, blown: '' };
+})();
 // The pilots and the works's wagons were put on after the stock was drawn: draw them too.
 for (const v of railway.vehicles) if (!views.has(v)) addView(v);
 
@@ -858,7 +868,7 @@ const networkMap = new NetworkMap(
   boxes,
   [
     ...yards.map((y) => ({ name: y.name, frame: y.layout.frame, box: y.box })),
-    { name: network.docks.name, frame: { ...dockToWorld(network.docks, 300, 0), y: 0, heading: network.docks.origin.heading }, box: dockJunction.box, docks: true },
+    ...(withDocks ? [{ name: withDocks.docks.name, frame: { ...dockToWorld(withDocks.docks, 300, 0), y: 0, heading: withDocks.docks.origin.heading }, box: dockJunction!.box, docks: true }] : []),
   ],
   (text) => note(text),
   (v) => (selected = v),
@@ -1013,6 +1023,7 @@ function nearestYard(): Yard {
 }
 /** Whether the docks' points are the ones to hand: the engine's down there, or stood on the main with a train to set back in. */
 function atDocks(): boolean {
+  if (!network.docks) return false;
   const { working, quays } = network.docks;
   const at = dutyRun.nextCall;
   return working.area.includes(loco.position.seg) || loco.position.seg === quays.headshunt || (at?.arrived !== undefined && at.call.work.some((w) => w.type === 'quays'));
@@ -1025,7 +1036,7 @@ function atDocks(): boolean {
  */
 function handPoints(): string[] {
   if (worksLine) return ['', ...internalPoints(worksLine.spec)];
-  if (atDocks()) return ['', ...dockPoints(network)];
+  if (withDocks && atDocks()) return ['', ...dockPoints(withDocks)];
   const crossovers = crossoverHands.find((x) => x.inReach)?.crossovers;
   if (crossovers) return ['', crossovers.throat.arrival, crossovers.release.arrival];
   const p = railway.bodyPose(loco);
@@ -1391,8 +1402,8 @@ if (import.meta.env.DEV)
       crossingKeepers,
       swingBridge,
       shipping,
-      dockShipping,
-      dockWork,
+      dockShipping: dockside?.shipping,
+      dockWork: dockside?.work,
       /** Draw a vehicle put on the railway from the console. */
       addView,
       /** Follow a vehicle with the camera, as Tab does. */
@@ -1466,8 +1477,8 @@ world.renderer.setAnimationLoop(() => {
       const text = describe(e);
       if (text) note(text);
     }
-    dockWork.update(h);
-    dockShipping.update(h, stepTime, observer());
+    dockside?.work.update(h);
+    dockside?.shipping.update(h, stepTime, observer());
     swingBridge?.update(h);
     shipping?.update(h, stepTime, observer());
     for (const y of signalling) {
@@ -1509,17 +1520,20 @@ world.renderer.setAnimationLoop(() => {
   for (const v of signalViews) v.update(gameDt, world.camera.position, fog.far);
   crossingKeepers.update(gameDt, railway.vehicles.map((v) => ({ key: v, ...railway.bodyPose(v) })));
   crossingGates.forEach((g, i) => g.swing(crossingKeepers.open[i]!));
-  craneViews.update(world.camera.position);
+  dockside?.cranes.update(world.camera.position);
   if (swingBridge) turnSpan(spanParts, swingBridge.turn);
-  for (const x of turning) {
-    if (x.swing.turn === x.at) continue;
-    x.at = x.swing.turn;
-    turnSpan([{ group: x.span, from: x.from }], x.at, x.way);
-    moved(x.span);
+  if (dockside) {
+    const { docks, shipping, ships, turning } = dockside;
+    for (const x of turning) {
+      if (x.swing.turn === x.at) continue;
+      x.at = x.swing.turn;
+      turnSpan([{ group: x.span, from: x.from }], x.at, x.way);
+      moved(x.span);
+    }
+    ships.update(world.camera.position, fog.far);
+    const byDocks = duty.docks || Math.hypot(world.camera.position.x - docks.fairway[0]!.x, world.camera.position.z - docks.fairway[0]!.z) < 900;
+    for (const text of shipping.drainNews()) if (byDocks) note(text);
   }
-  dockShipViews.update(world.camera.position, fog.far);
-  const byDocks = duty.docks || Math.hypot(world.camera.position.x - network.docks.fairway[0]!.x, world.camera.position.z - network.docks.fairway[0]!.z) < 900;
-  for (const text of dockShipping.drainNews()) if (byDocks) note(text);
   if (shipping) shipViews!.update(shipping.ship, shipping.ship && shipping.pose(shipping.ship));
 
   for (const view of views.values()) updateVehicleView(view, railway, world.camera.position, fog.far);
@@ -1583,9 +1597,9 @@ world.renderer.setAnimationLoop(() => {
   const working = clock > 6 && clock < 20 ? 1 : clock > 5 && clock < 22 ? 0.6 : 0.25;
   sound.ambience(dt, places, working * (rainfall > 0.5 ? 0.7 : 1));
   sound.industry(dt, industries, working, clock);
-  sound.cranes(
-    dockWork.cranes.map((c) => {
-      const p = dockToWorld(network.docks, c.x.at, c.z);
+  if (dockside) sound.cranes(
+    dockside.work.cranes.map((c) => {
+      const p = dockToWorld(dockside.docks, c.x.at, c.z);
       return { at: { x: p.x, y: 10, z: p.z }, motor: c.moving ? 1 : 0, lifts: c.lifts, loaded: c.load !== null };
     }),
   );
@@ -1596,11 +1610,13 @@ world.renderer.setAnimationLoop(() => {
     if (p) sound.shipsHorn({ x: p.x, y: 12, z: p.z });
   }
   // One at the docks blows as she casts off, or comes up to them.
-  const sailing = dockShipping.movement;
-  const blows = sailing && (sailing.way === 'in' ? sailing.s > sailing.change - 700 : sailing.stage !== 'cranes') ? `${dockShipping.moved}` : '';
-  if (blows !== dockBlown) {
-    dockBlown = blows;
-    if (sailing && blows) sound.shipsHorn({ x: sailing.ship.pose.x, y: 14, z: sailing.ship.pose.z }, sailing.ship.spec.aft);
+  if (dockside) {
+    const { movement: sailing, moved: count } = dockside.shipping;
+    const blows = sailing && (sailing.way === 'in' ? sailing.s > sailing.change - 700 : sailing.stage !== 'cranes') ? `${count}` : '';
+    if (blows !== dockside.blown) {
+      dockside.blown = blows;
+      if (sailing && blows) sound.shipsHorn({ x: sailing.ship.pose.x, y: 14, z: sailing.ship.pose.z }, sailing.ship.spec.aft);
+    }
   }
   water.update(dt);
   becks.update(dt);

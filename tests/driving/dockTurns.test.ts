@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildDockBox, buildYardBox, CLEAR_OF_TOES, columnInReach, DutyRun, LineShunter, LONG_MOVES, Railway, railwayTime, Timetable, yardPilots, type PointsId, type SegmentId, type SignallingEvent, type TimetabledTrain, type TrackPosition, type Vehicle } from '../../src/sim';
-import { allYards, DockShipping, dockEngine, dockPoints, dockWaiting, DockWork, generateNetwork, mulberry32, playerDuties, standWarehouse, warehouseStock, workingDay, type Network } from '../../src/world';
+import { allYards, DockShipping, dockEngine, dockPoints, dockWaiting, DockWork, generateNetwork, mulberry32, playerDuties, standWarehouse, warehouseStock, workingDay, type WithDocks } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -8,7 +8,7 @@ const DT = 1 / 30;
 class Hand extends LineShunter {
   constructor(
     railway: Railway,
-    readonly n: Network,
+    readonly n: WithDocks,
   ) {
     const { spec, label, home } = dockEngine(n);
     super(railway, { from: n.docks.working.fan, to: n.docks.working.roads[1]!.stand, home, engine: spec, label });

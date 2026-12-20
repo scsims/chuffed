@@ -2,7 +2,7 @@ import { internalPoints, pilotLabel, PSI, railwayTime, RECEPTION_ROADS, trackOf,
 import { dockWaiting, internalEngine, internalRailwaySpecs, marshallingRoads, mineralSidingsSpec, tripWaiting } from './dayTimetable';
 import { shipName } from './dockShipping';
 import { dockEngine, warehouseStock } from './dockWork';
-import type { Network, NetworkMineral } from './network';
+import { hasDocks, type Network, type NetworkMineral, type WithDocks } from './network';
 import { roadOf } from './places';
 
 /**
@@ -327,6 +327,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
    */
   const dockGoods = (t: TimetabledTrain): Duty => {
     const base = turn(t);
+    if (!hasDocks(network)) throw new Error('No docks for a goods to work');
     const { docks } = network;
     const [p2, p3, p4] = dockPoints(network);
     const i = t.calls.findIndex((c) => c.work.some((w) => w.type === 'quays'));
@@ -410,7 +411,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   // The docks: the first goods of the morning down to the quays, or whichever there is; and a shift there.
   const dockDay = day.filter((t) => t.id.startsWith('UQ'));
   const toDocks = dockDay.find((t) => !atNight(t.enters.time) && t.enters.time >= 6 * 3600) ?? dockDay[0];
-  const docks = [...(toDocks ? [dockGoods(toDocks)] : []), ...dockShifts(network, dockDay)];
+  const docks = [...(toDocks ? [dockGoods(toDocks)] : []), ...(hasDocks(network) ? dockShifts(network, dockDay) : [])];
   return [pilot, ...trains, ...fish.filter((d) => !d.night), ...marshallingPilot(network, day), ...tripTurns, ...works.filter((d) => !d.night), ...docks.filter((d) => !d.night), ...longTurns, nightPilot, ...works.filter((d) => d.night), ...docks.filter((d) => d.night), ...fish.filter((d) => d.night), ...goods];
 }
 
@@ -468,7 +469,7 @@ function worksTurns(network: Network, m: NetworkMineral): Duty[] {
 }
 
 /** The docks' hand points, in order from the main: to the north quay or the rest, to the south quay or the headshunt, and to the warehouse siding. */
-export function dockPoints(network: Network): [PointsId, PointsId, PointsId] {
+export function dockPoints(network: WithDocks): [PointsId, PointsId, PointsId] {
   const { fan } = network.docks.working;
   return [fan, fan.replace(/2$/, '3'), fan.replace(/2$/, '4')];
 }
@@ -487,7 +488,7 @@ const DOCK_SHIFT_HOURS = { from: 6 * 3600, to: 17 * 3600, usual: 8 * 3600 };
  * clock if there's a goods to have it ready for; by night there's the light
  * of the ships and the cranes.
  */
-function dockShifts(network: Network, goods: TimetabledTrain[]): Duty[] {
+function dockShifts(network: WithDocks, goods: TimetabledTrain[]): Duty[] {
   const { docks } = network;
   const { spec: engine, label } = dockEngine(network);
   const [p2, p3, p4] = dockPoints(network);
