@@ -33,6 +33,10 @@ interface Sent {
 export class PrivateSiding {
   private readonly wagons = new Map<Vehicle, Sent>();
   private count = 0;
+  /** Told of a wagon put out on a road, where the yard has it collected; without, it's gone after a while. */
+  out?: (v: Vehicle) => void;
+  /** Told of wagons that go once nobody's looking. */
+  away: (wagons: Vehicle[]) => void = () => {};
 
   constructor(
     readonly railway: Railway,
@@ -59,7 +63,11 @@ export class PrivateSiding {
   /** Brought out on to one of the yard's roads. */
   putOut(v: Vehicle): void {
     const w = this.wagons.get(v);
-    if (w?.stage === 'ready') [w.stage, w.since] = ['out', 0];
+    if (w?.stage !== 'ready') return;
+    [w.stage, w.since] = ['out', 0];
+    if (!this.out) return;
+    this.wagons.delete(v);
+    this.out(v);
   }
 
   /** What's in the siding, from the yard end. */
@@ -99,6 +107,7 @@ export class PrivateSiding {
     }
     if (gone) {
       for (const v of gone) this.wagons.delete(v);
+      this.away(gone);
       this.railway.removeVehicles(gone);
     }
   }

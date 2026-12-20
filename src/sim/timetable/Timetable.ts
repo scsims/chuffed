@@ -16,6 +16,7 @@ import type { WorksPilot } from '../driving/WorksPilot';
 import { Guard } from '../driving/Guard';
 import { stoppingCalls, type Call, type GameTime, type TimetabledTrain, type Work } from './types';
 import type { ConsistItem } from '../rolling/consists';
+import { ELSEWHERE, type WagonStock } from './WagonStock';
 
 /**
  * Runs the working timetable: brings each train on at its booked time (as
@@ -37,6 +38,8 @@ export interface RunningTrain {
   refuge?: Refuge;
   /** Putting off wagons at a yard: the driver waits meanwhile. */
   putOff?: PutOff;
+  /** Stood at a yard for the pilot to have its wagons ready to collect, till then at the latest. */
+  collecting?: { work: CollectWork; until: GameTime };
   /** In the van at the back, if it's a goods. */
   guard?: Guard;
   /** A mineral trip swapping its wagons at a works: the driver waits meanwhile. */
@@ -70,6 +73,8 @@ export interface TimetableOptions {
   internal?: Array<{ update(dt: number): void }>;
   /** The player's own train, if it's a timetabled one: the pilots keep the yards it calls at clear for it. */
   player?: TimetabledTrain;
+  /** The wagons out of sight: what trains have taken away, and others are made up from. */
+  stock?: WagonStock;
 }
 
 /** Trains appear and vanish only this far from the observer, m: beyond the smog. Further, where the observer can see further. */
@@ -90,6 +95,12 @@ const UP_FROM_QUAYS = 3 * 60;
 const SIDING_IN = 5;
 
 type RefugeWork = Extract<Work, { type: 'refuge' }>;
+type CollectWork = Extract<Work, { type: 'collect' }>;
+
+/** The pilot's asked for a collecting goods's wagons this long before it's due, s; it waits for him this long at most; and the most he's asked for, m. */
+const BRING_AHEAD = 25 * 60;
+const WAIT_FOR_PILOT = 4 * 60;
+const BROUGHT = 70;
 
 export class Timetable {
   readonly running: RunningTrain[] = [];
@@ -110,6 +121,12 @@ export class Timetable {
     this.waiting = options.trains.filter((t) => t.crew !== 'player').sort((a, b) => a.enters.time - b.enters.time);
     this.giveUpAfter = options.giveUpAfter ?? 20 * 60;
     for (const [headshunt, p] of options.pilots ?? []) p.freeFor = (seconds) => this.yardFree(headshunt, seconds);
+    const { stock } = options;
+    if (stock) for (const p of options.pilots?.values() ?? []) {
+      // What a full yard has no room for goes away as if a trip took it.
+      p.away = (wagons) => stock.put(ELSEWHERE, wagons, this.now);
+      if (p.siding) p.siding.away = p.away;
+    }
   }
 
   /** The trains on the railway now, for anything that wants their names and vehicles. */
@@ -131,6 +148,8 @@ export class Timetable {
     if (r.train.kind === 'mineral') return r.train.route;
     // Coming out of a refuge to cross back over: shunting, not away yet.
     if (r.refuge?.shunting) return 'main:cross';
+    // Waiting on the Down main to go into the yard.
+    if (r.refuge?.goingIn) return 'main:refuge';
     return describeRunning(r.train.route, this.railway.coupledSet(v).includes(r.vehicles.at(-1)!));
   }
 
@@ -174,7 +193,9 @@ export class Timetable {
     for (const p of this.options.pilots?.values() ?? []) {
       p.update(dt);
       p.siding?.update(dt, now, (v) => unseen(this.railway.bodyPose(v)));
+      p.goods?.update(dt, now);
     }
+    this.sendForWagons(now);
     for (const w of this.options.works ?? []) w.update(dt);
     for (const p of this.options.internal ?? []) p.update(dt);
     // Between trips, the works ready what the last left for the next.
@@ -194,12 +215,25 @@ export class Timetable {
         r.driver.passTime(dt);
         if (r.putOff.done) {
           // Gone from the train: they're the yard's now.
-          const { left, pilot } = r.putOff;
-          for (const v of left) r.vehicles.splice(r.vehicles.indexOf(v), 1);
+          const { left, fetched, pilot } = r.putOff;
+          for (const v of left) if (r.vehicles.includes(v)) r.vehicles.splice(r.vehicles.indexOf(v), 1);
+          // Or fetched out of it, on behind the engine.
+          if (fetched.length) r.vehicles.splice(r.vehicles.findIndex((v) => !v.engine && v.spec.kind !== 'tender'), 0, ...fetched);
           // Some of them for the works on the yard's siding.
           const forWorks = new Set(r.train.formation.filter((c) => c.siding).map((c) => c.label));
           pilot?.siding?.send(left.filter((v) => forWorks.has(v.label)));
+          this.standAsLong(r);
           r.putOff = undefined;
+        }
+      } else if (r.collecting) {
+        r.driver.passTime(dt);
+        const { work, until } = r.collecting;
+        const pilot = this.options.pilots?.get(work.yard.headshunt);
+        const has = pilot?.offered(r.train.id);
+        if (has === 'ready') r.putOff = new PutOff(this.railway, r.vehicles, new Set(), work.yard, this.options.boxes, pilot, r.train.id);
+        if (has !== 'coming' || now > until) {
+          r.collecting = undefined;
+          if (!r.putOff) this.standAsLong(r);
         }
       } else if (r.exchange) {
         r.exchange.update(dt);
@@ -259,16 +293,75 @@ export class Timetable {
           const labels = new Set(r.train.formation.filter((c) => c.for === entry.call.place).map((c) => c.label));
           if (labels.size) r.putOff = new PutOff(this.railway, r.vehicles, labels, detach.yard, this.options.boxes, this.options.pilots?.get(detach.yard.headshunt));
         }
+        const collect = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'collect') : undefined;
+        if (collect?.type === 'collect') r.collecting = { work: collect, until: now + WAIT_FOR_PILOT };
         this.events.push({ type: e.type, train: r, call: entry.call, time: now, late: booked === undefined ? 0 : now - booked });
       }
       const link = this.railway.neighbourAt(r.vehicles[0]!, r.driver.backwards ? 'rear' : 'front', END_OF_RUN);
       const atEnd = link !== undefined && link.b === null && link.gap < END_OF_RUN;
       // (Not an engine waiting in a marshalling yard's engine siding for her train: her driver's no stops yet.)
       if (!r.departure && (r.ended || (atEnd && r.driver.nextStop === null)) && r.vehicles.every((v) => unseen(this.railway.bodyPose(v)))) {
+        this.intoStock(r, now);
         this.railway.removeVehicles(r.vehicles);
         this.running.splice(this.running.indexOf(r), 1);
         this.events.push({ type: 'gone', train: r });
       }
+    }
+  }
+
+  /** A goods or a trip done with: its wagons are where it's taken them. */
+  private intoStock(r: RunningTrain, now: GameTime): void {
+    const { stock } = this.options;
+    if (!stock || (r.train.kind !== 'goods' && r.train.kind !== 'mineral')) return;
+    const last = r.train.calls.at(-1)!;
+    if (!r.ended) {
+      // Off the line: only what was collected along it will be worked back.
+      if (r.train.calls.some((c) => c.work.some((w) => w.type === 'collect'))) stock.put(ELSEWHERE, r.vehicles, now);
+      return;
+    }
+    const forHere = new Set(r.train.formation.filter((c) => c.for === last.place).map((c) => c.label));
+    stock.put(last.place, r.vehicles, now, (v) => r.train.kind === 'goods' && forHere.has(v.label));
+  }
+
+  /**
+   * A goods that collects is booked to stand for a refuge as if it were as
+   * long as it may get: it stands nearer by what it's short of that, so its
+   * rear's by the disc it's to set back past.
+   */
+  private standAsLong(r: RunningTrain): void {
+    const i = r.record.findIndex((x) => x.arrived === undefined);
+    const entry = r.record[i];
+    const collect = r.record[i - 1]?.call.work.find((w) => w.type === 'collect');
+    const stop = r.driver.options.stops.find((s) => s.at === entry?.call.at);
+    if (!entry || !stop || collect?.type !== 'collect' || !entry.call.work.some((w) => w.type === 'refuge')) return;
+    const short = collect.length - r.vehicles.reduce((s, v) => s + v.spec.lengthOverBuffers, 0);
+    if (short <= 0) return;
+    const back = this.railway.track.move({ ...stop.at, dir: (-stop.at.dir) as Direction }, short).position;
+    stop.at = { ...back, dir: stop.at.dir };
+    entry.call = { ...entry.call, at: stop.at };
+  }
+
+  /** Where a goods is nearly due to collect, the pilot gets the wagons ready for it, if the yard's free till then. */
+  private sendForWagons(now: GameTime): void {
+    const { pilots } = this.options;
+    if (!pilots) return;
+    const send = (t: TimetabledTrain, call: Call | undefined, length: number) => {
+      const w = call?.work.find((x) => x.type === 'collect');
+      if (w?.type !== 'collect' || call!.arrive === undefined || now < call!.arrive - BRING_AHEAD) return;
+      const pilot = pilots.get(w.yard.headshunt);
+      if (!pilot || pilot.offered(t.id) || !this.yardFree(w.yard.headshunt, Math.max(0, call!.arrive - now), t.id)) return;
+      pilot.bring(t.id, Math.min(BROUGHT, w.length - length));
+    };
+    const long = (xs: Array<{ spec: Vehicle['spec'] }>) => xs.reduce((s, x) => s + x.spec.lengthOverBuffers, 0);
+    const collects = (c: Call) => c.work.some((w) => w.type === 'collect');
+    for (const r of this.running) {
+      if (r.putOff || r.collecting) continue;
+      send(r.train, r.record.find((x) => x.arrived === undefined && collects(x.call))?.call, long(r.vehicles));
+    }
+    // Or before it's even away.
+    for (const t of this.waiting) {
+      if (t.enters.time > now + BRING_AHEAD) break;
+      send(t, t.calls.find(collects), long(t.formation));
     }
   }
 
@@ -379,14 +472,15 @@ export class Timetable {
   }
 
   /** Whether nobody's booked to use a yard's headshunt for so long, s, nor late for it. */
-  private yardFree(headshunt: number, seconds: number): boolean {
-    const uses = (c: Call) => c.work.some((w) => (w.type === 'refuge' && w.headshunt === headshunt) || (w.type === 'detach' && w.yard?.headshunt === headshunt));
+  private yardFree(headshunt: number, seconds: number, but?: string): boolean {
+    const uses = (c: Call) => c.work.some((w) => (w.type === 'refuge' && w.headshunt === headshunt) || ((w.type === 'detach' || w.type === 'collect') && w.yard?.headshunt === headshunt));
     const soon = (c: Call) => (c.arrive ?? c.depart ?? c.pass ?? Infinity) < this.now + seconds;
     // (Not one whose run ends there, its wagons put off.)
     const over = (r: RunningTrain, e: RunningTrain['record'][number]) => e.departed !== undefined || (e.arrived !== undefined && e.call.depart === undefined && !r.putOff && !r.refuge);
-    if (this.running.some((r) => !r.ended && r.record.some((e) => !over(r, e) && uses(e.call) && soon(e.call)))) return false;
+    if (this.running.some((r) => !r.ended && r.train.id !== but && r.record.some((e) => !over(r, e) && uses(e.call) && soon(e.call)))) return false;
     for (const t of this.waiting) {
       if (t.enters.time > this.now + seconds) break;
+      if (t.id === but) continue;
       if (t.calls.some((c) => uses(c) && soon(c))) return false;
     }
     // (The player's may be a good while late, and take their time.)
@@ -448,7 +542,8 @@ export class Timetable {
     return r.clearFor(t.enters.at, length + 10) && this.clear(t.enters.at);
   }
 
-  private start(t: TimetabledTrain): void {
+  private start(planned: TimetabledTrain): void {
+    let t = planned;
     const by = this.makeUpBy(t);
     const spot = by && this.engineSpot(t);
     if (by && spot) {
@@ -470,6 +565,11 @@ export class Timetable {
       this.running.push(r);
       this.events.push({ type: 'appeared', train: r });
       return;
+    }
+    // Made up from what's waiting there, so far as it suits.
+    if (this.options.stock && (t.kind === 'goods' || t.kind === 'mineral')) {
+      const about = new Set(this.railway.vehicles.map((v) => v.label));
+      t = { ...t, formation: this.options.stock.makeUp(t, this.now, (label) => about.has(label)) };
     }
     const placed = this.railway.placeRake(t.enters.at, t.formation.map((c) => [c.spec, c.label]));
     placed.forEach((v, i) => {

@@ -1,4 +1,5 @@
 import { BLACK_FIVE, BOGIE_BOLSTER, BOGIE_VAN, BRAKE_VAN_20T, CATTLE_WAGON, CONFLAT, COVERED_VAN, CRAB, FISH_VAN, FOWLER_4F, FOWLER_4P_TANK, JUBILEE, LMS_BRAKE_THIRD, LMS_THIRD, OPEN_WAGON_12T, ROYAL_SCOT, SIX_WHEEL_VAN } from './stock';
+import { ORE_HOPPER } from './industrial';
 import type { Cargo, VehicleSpec } from './Vehicle';
 
 /**
@@ -17,6 +18,10 @@ export interface ConsistItem {
   cargo?: Cargo;
   /** The road it's for there, when not just the yard: a works's private siding. */
   siding?: string;
+  /** What that works does. */
+  trade?: WorksTraffic;
+  /** Going right through, off the line to the rest of the railway. */
+  through?: boolean;
   /** In a marshalling yard, the road (from 1) it's sorted on to, for where it's going. */
   sortTo?: number;
 }
@@ -244,6 +249,8 @@ export function importFor(spec: VehicleSpec, label: string, k: number): { cargo:
   if (spec === OPEN_WAGON_12T && !label.startsWith('LMS')) return { cargo: 'coal', load: 0 };
   if (spec === OPEN_WAGON_12T) return k % 2 ? { cargo: 'timber', load: 0.75 } : { cargo: 'merchandise', load: 0.7 };
   if (spec === BOGIE_BOLSTER) return { cargo: 'timber', load: 0.6 };
+  // A steelworks's hoppers come down empty for ore, and a few for limestone.
+  if (spec === ORE_HOPPER) return { cargo: k % 5 === 4 ? 'stone' : 'ore', load: 1 };
   if (spec.kind === 'brake-van') return { cargo: 'merchandise', load: 0 };
   return { cargo: 'merchandise', load: 0.65 };
 }
@@ -291,7 +298,7 @@ export function goodsTrain(
     const label = kind.owner
       ? `${works ? works.name : COAL_OWNERS[(n * 7 + k * 3) % COAL_OWNERS.length]} ${10 + (number % 490)}`
       : `LMS ${(spec === OPEN_WAGON_12T ? 300000 : spec === COVERED_VAN ? 500000 : spec === CATTLE_WAGON ? 14000 : spec === BOGIE_BOLSTER ? 720000 : 35000) + number}`;
-    return { spec, label, load: kind.load, for: place, ...(kind.cargo ? { cargo: kind.cargo } : {}), ...(works ? { siding: `${works.name} siding` } : {}) };
+    return { spec, label, load: kind.load, for: place, ...(kind.cargo ? { cargo: kind.cargo } : {}), ...(works ? { siding: `${works.name} siding`, trade: works.kind } : {}) };
   };
   // Front first, then turned rear first.
   // Of a town yard's wagons, one or two are for the works on its private siding, the first to come off.

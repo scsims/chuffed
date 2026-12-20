@@ -50,6 +50,8 @@ export class Departure {
   roadOf = new Map<Vehicle, number>();
   private time = 0;
   private readonly hands: ShuntingHands;
+  /** Told to come nearer her train than she usually stops. */
+  private closer = false;
   private readonly engine: Vehicle;
   private made: MadeUp | null = null;
   private readonly toe: TrackPosition;
@@ -118,12 +120,7 @@ export class Departure {
           else this.hands.drive(easing(Math.min(left, room), SPEED), dt);
         } else {
           // Tender first, on to the train.
-          const [tender, end] = this.back();
-          const gap = r.neighbourAt(tender, end, 1000)?.gap ?? Infinity;
-          if (gap < 0.3) {
-            this.hands.stand();
-            if (this.hands.stopped && this.coupleOn(tender, end)) this.phase = 'draw';
-          } else this.hands.drive(-easing(Math.max(0, gap - 0.1), SPEED), dt);
+          this.backOn(dt);
         }
         break;
       }
@@ -134,12 +131,7 @@ export class Departure {
         break;
       case 'on': {
         // Back on to it.
-        const [tender, end] = this.back();
-        const gap = r.neighbourAt(tender, end, 1000)?.gap ?? Infinity;
-        if (gap < 0.3) {
-          this.hands.stand();
-          if (this.hands.stopped && this.coupleOn(tender, end)) this.phase = 'draw';
-        } else this.hands.drive(-easing(Math.max(0, gap - 0.1), SPEED), dt);
+        this.backOn(dt);
         break;
       }
       case 'draw': {
@@ -208,6 +200,19 @@ export class Departure {
   /** The leading end of the engine, facing out. */
   private frontEnd(): TrackPosition {
     return this.railway.track.move(this.engine.position, this.engine.halfLength).position;
+  }
+
+  /** Back till she's up to her train, and coupled on. */
+  private backOn(dt: number): void {
+    const [tender, end] = this.back();
+    const gap = this.railway.neighbourAt(tender, end, 1000)?.gap ?? Infinity;
+    if (gap < (this.closer ? 0.05 : 0.3)) {
+      this.hands.stand();
+      if (!this.hands.stopped) return;
+      if (this.coupleOn(tender, end)) this.phase = 'draw';
+      // Stopped a little short for the coupling: a touch nearer.
+      else this.closer = true;
+    } else this.hands.drive(-easing(Math.max(0, gap - (this.closer ? 0 : 0.1)), SPEED), dt);
   }
 
   /** Coupled on to the train made up for it: the brakes off, and the train's hers. */

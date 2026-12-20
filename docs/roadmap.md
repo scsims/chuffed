@@ -1350,14 +1350,43 @@ rail and canal, and what the town makes should go out.
     works never stops), and loads the vans, flats and some of a foundry's
     opens to go away (`driving/PrivateSiding.ts`). The pilot draws the ready
     ones out and puts them on a road.
-  - Nothing calls at these yards to take wagons away yet: those that have
-    been out an hour go once nobody's looking, as from a full yard. That's
-    for step 19, when a wagon goes on being the same wagon.
+  - Nothing called at these yards to take wagons away until step 19: those
+    that had been out an hour went once nobody was looking.
 
 ## Step 19 (T): Cargoes joined end to end
 
 - A wagon goes on being the same wagon: ore off a ship to the steelworks,
   steel from there to a foundry or a ship, coal from a pit to a gasworks.
+- *Done:*
+  - The wagons out of sight are kept (`timetable/WagonStock.ts`): those a
+    train has taken into the city's depot, a branch's yard, or off the line.
+    Each stays itself, with its number and its load, until a train's made
+    up that has a use for it. The train's as long as it was planned, for the
+    same places; the waiting wagons take the place of planned ones.
+  - Some ships bring iron ore and limestone, landed into hoppers. Those go
+    up to the steelworks by its next trip from the depot, and come back with
+    its steel, which goes on to a foundry's siding or away and back to the
+    docks. A pit's coal goes to the gasworks, the mills, the merchants and
+    the power station, and its empties wait for its own trip home.
+  - Through traffic's ready to go on after twenty minutes; what's unloaded
+    in the city or on a branch, after two hours; what's gone away over the
+    rest of the railway is worked back after an hour and a half.
+  - The wagons on a small yard's roads are unloaded by day, three at a time,
+    and loaded again or left empty (`driving/YardGoods.ts`).
+  - A goods that collects (`DC…`), once or twice a day: the yard's pilot
+    brings what's finished with into the headshunt ahead of it, its engine
+    goes in alone for them, and brings them out on to the front of its
+    train. If a yard's too full for what a goods leaves, that goes away
+    as if a trip working had taken it.
+  - A driver weighs his train again on leaving each stop: one that had
+    picked wagons up was braking for the train it started with, and ran by
+    its marks.
+  - Put right on the way: a goods waiting to go into a yard out of the way
+    was given the crossover, or the starter, if it happened to stand nearer
+    that signal; a pilot or a train engine stopped a hand's breadth short of
+    a wagon gave the move up, and now eases up to it; a train with nothing
+    on the roads for it isn't made up; and a train coming into a marshalling
+    yard sees the engine siding's points set right before it runs over them.
 
 ## Step 20 (T): Turns at the docks
 

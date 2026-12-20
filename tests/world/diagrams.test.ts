@@ -90,6 +90,13 @@ describe('the generated day', () => {
         expect(calls).toEqual([]);
         expect(g.formation.filter((v) => v.for).every((v) => v.for === depot.id)).toBe(true);
         expect(g.formation.filter((v) => v.for).length).toBeGreaterThanOrEqual(2 * goodsYards.length);
+      } else if (g.id.startsWith('DC')) {
+        // One that collects calls at every yard but the depot for what it's done with: it has nothing for any of them,
+        // and stands short of the yard's home signal while its engine goes in.
+        expect(calls.length).toBe(goodsYards.length - 1);
+        expect(g.formation.some((v) => v.for)).toBe(false);
+        expect(g.formation[0]!.spec.kind).toBe('brake-van');
+        for (const c of calls) expect(c.work).toMatchObject([{ type: 'collect' }]);
       } else {
         // A Down goods calls at every yard but the depot.
         expect(calls.length).toBe(goodsYards.length - 1);

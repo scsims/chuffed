@@ -122,6 +122,12 @@ export class Refuge {
     if (this.pilot && !this.pilot.claim(this, false)) return false;
     // No pilot of the timetable's to send out of the way (the yard's pilot may be someone's turn): the headshunt must be empty.
     if (!this.pilot && this.railway.vehicles.some((v) => v.position.seg === this.work.headshunt && !this.train.includes(v))) return false;
+    // An engine put away in the engine siding may have left its points set for it: they're on the way in.
+    const siding = this.pilot?.yard.engineSiding?.points;
+    if (siding && this.railway.track.points(siding).setting !== 'normal') {
+      if (this.railway.pointsOccupied(siding)) return false;
+      this.railway.track.setPoints(siding, 'normal');
+    }
     if (this.railway.track.points(this.work.points).setting !== 'reverse') {
       if (this.railway.pointsOccupied(this.work.points)) return false;
       this.railway.track.setPoints(this.work.points, 'reverse');
@@ -133,6 +139,11 @@ export class Refuge {
   /** Whether he's to be described to the signalmen as coming out to cross over: an Up goods out of the yard to the crossover. */
   get shunting(): boolean {
     return this.phase === 'out' || this.phase === 'backOut' ? this.work.over !== undefined : false;
+  }
+
+  /** Or as going into the yard off the Down main, till it's in. */
+  get goingIn(): boolean {
+    return this.phase === 'in' || this.phase === 'back';
   }
 
   update(dt: number, now: GameTime): void {

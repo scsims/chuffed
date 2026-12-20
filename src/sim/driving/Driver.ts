@@ -95,9 +95,9 @@ export class Driver {
   /** Signals by the segment they stand on. */
   private readonly signals: SignalIndex;
   /** Best deceleration the train's brakes can give, m/s². */
-  private readonly brakeDecel: number;
+  private brakeDecel = 0;
   /** The deceleration stops are planned at, m/s². */
-  private readonly planDecel: number;
+  private planDecel = 0;
   /** +1 running the way the vehicles face, -1 running backwards. */
   private readonly sign: 1 | -1;
 
@@ -113,6 +113,12 @@ export class Driver {
     engine.autoCocks ??= new AutoCocks();
     this.sign = options.backwards ? -1 : 1;
     this.signals = indexSignals(options.boxes);
+    this.weigh();
+  }
+
+  /** What the brakes can do with the train as it is now: it may have put wagons off at a stop, or picked some up. */
+  private weigh(): void {
+    const { train, engine } = this;
     const mass = train.reduce((m, v) => m + v.mass, 0);
     // Only the vehicles braked from the engine: the vacuum's pipe ends at the first wagon without one, and fitted
     // vehicles beyond it, about a mixed goods, do nothing.
@@ -188,6 +194,7 @@ export class Driver {
         const stop = this.nextStop!;
         this.dwell = null;
         this.stopIndex++;
+        this.weigh();
         // The next stop is a new one: not yet seen, so not yet lost sight of.
         this.lastStopDistance = null;
         this.events.push({ type: 'departed', stop });

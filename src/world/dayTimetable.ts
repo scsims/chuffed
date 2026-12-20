@@ -21,6 +21,7 @@ import {
   RECEPTION_ROADS,
   SLAG_LADLE,
   stoppingTrain,
+  type StockPlaces,
   type Call,
   type ConsistItem,
   type GameTime,
@@ -759,6 +760,28 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
   }
   // The docks's goods last of all, over the short way from the marshalling yard, between everything else.
   if (marshallingPlace && sortRoads.place.has(docksPlace.id)) planDockGoods(network, trains, pattern, marshallingPlace, yardUse, downMainUse);
+  // And to collect what the yards have done with, between everything else.
+  let collecting = 0;
+  for (const { hour, night } of COLLECT_HOURS) {
+    if (collecting === COLLECTS) break;
+    const n = nth('goods');
+    // It starts with wagons for the rest of the railway, and has the rest of its length to fill.
+    const formation = goodsTrain(n, [{ place: depot.place.id, count: COLLECT_STARTS_WITH }], true).map(({ for: to, ...c }) => (to ? { ...c, through: true } : c));
+    const base = add('goods', 'Down', 0, formation, (p) => yards.includes(p) && p !== depot.place, false);
+    const calls = base.calls.map((c): Call => {
+      const w = c.work.find((x) => x.type === 'detach');
+      if (w?.type !== 'detach' || !w.yard) return c;
+      // Only its engine goes forward: it stands short of the yard's home signal, so the rest's in rear of it
+      // however he stops, and the signalman can put back the main's road for her.
+      const home = network.yards.find((y) => `${y.name} Sidings` === c.name)!.layout.sites.downHome;
+      return { ...c, at: network.track.move(home, -SHORT_OF_HOME).position, work: [{ type: 'collect', length: COLLECT_LENGTH, yard: w.yard }] };
+    });
+    const g = pathIn({ ...base, calls, id: base.id.replace(/^DG/, 'DC'), name: base.name.replace(/ goods$/, ' collecting goods') }, 'Down', Math.round(hour * 3600) + down * 60, night);
+    // Not soon after another: there'd be nothing more for it.
+    if (!g || trains.some((t) => t.id.startsWith('DC') && [-DAY, 0, DAY].some((d) => Math.abs(t.enters.time + d - g.enters.time) < COLLECTS_APART))) continue;
+    trains.push(g);
+    collecting++;
+  }
   trains.sort((a, b) => a.enters.time - b.enters.time);
   const diagrams = planDiagrams(trains, network);
   return { pattern, trains, diagrams };
@@ -796,6 +819,19 @@ const MAKE_UP_BEFORE = 60 * 60;
 const MARSHALLING_APART = 3 * 3600;
 /** The longest train made up there, m: what its neck takes, with the pilot and an engine on it. */
 const MADE_UP_LENGTH = 360;
+
+/**
+ * The goods that collect from the yards: so many, by when they'd like to run,
+ * h, by day if there's a path; at least so far apart, s; how many wagons they
+ * start with; and the longest they may grow to, m.
+ */
+const COLLECTS = 2;
+const COLLECT_HOURS = [{ hour: 11, night: false }, { hour: 15.5, night: false }, { hour: 20.5, night: true }, { hour: 0.5, night: true }];
+const COLLECTS_APART = 4 * 3600;
+/** It stops this far short of the home signal at each, m: a long loose-coupled train, with only the engine's brakes, may run on as much as that past its mark. */
+const SHORT_OF_HOME = 40;
+const COLLECT_STARTS_WITH = 4;
+const COLLECT_LENGTH = 135;
 
 /** The last night goods starts by now: after this the morning's trains are about. */
 const NIGHT_GOODS_OVER = 5.5 * 3600;
@@ -868,7 +904,7 @@ function pathGoods(network: Network, base: TimetabledTrain, ctx: PathingContext)
   const sorting = new Set(network.places.filter((x) => network.yards.some((y) => y.kind === 'marshalling' && `${y.name} Sidings` === x.name)).map((x) => x.id));
   base.calls.forEach((c, i) => {
     // A yard it calls at, or an Up goods runs by: either may be where it waits out of the way.
-    const atYard = c.work.some((w) => w.type === 'detach') || (line === 'Up' && c.pass !== undefined && yardPlaces.has(c.place) && !sorting.has(c.place));
+    const atYard = c.work.some((w) => w.type === 'detach' || w.type === 'collect') || (line === 'Up' && c.pass !== undefined && yardPlaces.has(c.place) && !sorting.has(c.place));
     if (c.pass !== undefined && !atYard) {
       points.push({ key: c.place, t: c.pass, after: yards, place: c.place, pass: true });
     } else if (!atYard) {
@@ -1047,11 +1083,19 @@ const BY_DOCKS = 4 * 60;
 /** Its wagons and van, m: what's left of the longest train that calls there, the engine taken off. */
 const DOCK_RAKE = DOCK.train - 25;
 
+/** Hoppers of ore among what waits there, for a steelworks. */
+const DOCK_HOPPERS = 5;
+
 /** What stands on the north quay as a day begins, loaded off the ships for the first of them to take: van first, then up towards the main. */
 export function dockWaiting(network: Network): ConsistItem[] {
   const depot = depotOf(network).place;
   const items = goodsTrain(700, [{ place: depot.id, count: 11, traffic: 'docks' }]).filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender'));
-  return items.map((c, k) => ({ ...c, ...importFor(c.spec, c.label, k) }));
+  // Where there's a steelworks, some of them its own hoppers, with ore.
+  const steel = network.minerals.find((m) => m.kind === 'steelworks')?.name.split(' ')[0];
+  return items.map((c, k) => {
+    const w = steel !== undefined && k > 0 && k <= DOCK_HOPPERS ? { ...c, spec: ORE_HOPPER, label: `${steel} ${301 + 3 * k}` } : c;
+    return { ...w, ...importFor(w.spec, w.label, k) };
+  });
 }
 
 /**
@@ -1180,7 +1224,9 @@ function timeAt(t: TimetabledTrain, chainage: Map<string, number>, at: number): 
 function withRefuges(network: Network, base: TimetabledTrain, line: 'Down' | 'Up', t0: number, yardIds: string[], refuges: Array<number | undefined>): TimetabledTrain {
   // A Down goods puts its wagons off as it goes: its length at each yard is what it has left.
   const dropped = new Set<string>();
-  const lengthNow = () => base.formation.filter((c) => !c.for || !dropped.has(c.for)).reduce((s, c) => s + c.spec.lengthOverBuffers, 0);
+  // (One that collects may be as long as it's allowed to be.)
+  const collects = base.calls.flatMap((c) => c.work.flatMap((w) => (w.type === 'collect' ? [w.length] : [])))[0];
+  const lengthNow = () => collects ?? base.formation.filter((c) => !c.for || !dropped.has(c.for)).reduce((s, c) => s + c.spec.lengthOverBuffers, 0);
   const moves = REFUGE[line];
   let shift = t0;
   const calls: Call[] = [];
@@ -1939,4 +1985,13 @@ function clear(pa: Map<string, number>, pb: Map<string, number>, held = -BY_YARD
     else if (s !== order) return false;
   }
   return true;
+}
+
+/** The places the wagons out of sight are for, and whose they are. */
+export function stockPlaces(network: Network): StockPlaces {
+  return {
+    depot: depotOf(network).place.id,
+    docks: network.places.find((p) => p.kind === 'docks')!.id,
+    pits: network.minerals.filter((m) => m.kind === 'colliery' || m.kind === 'quarry').map((m) => m.name.split(' ')[0]!),
+  };
 }

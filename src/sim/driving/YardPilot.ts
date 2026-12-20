@@ -5,6 +5,7 @@ import { JINTY } from '../rolling/stock';
 import type { SegmentId, TrackPosition } from '../track/Track';
 import { RECEPTION_ROADS } from '../track/layouts/smallYard';
 import type { PrivateSiding } from './PrivateSiding';
+import type { YardGoods } from './YardGoods';
 import { beyond, easing, ShuntingHands } from './shunting';
 
 /**
@@ -35,6 +36,9 @@ import { beyond, easing, ShuntingHands } from './shunting';
  * wagons go straight in there off a goods, if there's time before the next,
  * or on to a road with the rest to be fetched when it's quiet; and when the
  * works has done with some, he draws them out and puts them on a road.
+ *
+ * For a goods that's to collect (`bring`), he draws out wagons the yard's
+ * done with (`goods`) and has them ready in front of him in the headshunt.
  */
 
 type Phase = 'home' | 'approach' | 'propel' | 'vacate' | 'parked' | 'returning' | 'fetch' | 'draw' | 'sort' | 'drop' | 'gather' | 'pick' | 'stow' | 'collect';
@@ -111,6 +115,8 @@ const WORKS_CUT = 75;
 /** This many ready, or this little room left in the siding, m, and he fetches them though others are still being seen to. */
 const READY = 3;
 const TIGHT = 40;
+/** What he has ready for a goods that doesn't come is put away again after this, s. */
+const OFFERED = 60 * 60;
 /** He looks whether there's anything to do there this often, s. */
 const LOOK_EVERY = 5;
 
@@ -152,11 +158,20 @@ export class YardPilot {
   private readonly made = new Map<object, MadeUp | 'failed'>();
   /** The works's siding he serves, if he does. */
   siding?: PrivateSiding;
+  /** The yard's own traffic, if anything's to be collected from it. */
+  goods?: YardGoods;
+  /** Told of wagons there's no room for, that go as if a trip took them. */
+  away: (wagons: Vehicle[]) => void = () => {};
+  /** The goods he's fetching wagons for; and those he has ready in the headshunt, and who for. */
+  private bringing: string | null = null;
+  private offer: { by: string | object; cut: Vehicle[]; since: number } | null = null;
   /** Whether no goods wants the yard for so long, s. */
   freeFor: (seconds: number) => boolean = () => true;
   /** What he's fetching off a road or out of the siding: all of it from the ladder end. */
   private collecting: Vehicle[] = [];
   /** The road he last went on to, sorting (the siding is the one after the last). */
+  /** Told to come nearer the wagon he's to couple on to than he usually stops. */
+  private closer = false;
   private lastRoad = -1;
   private look = 0;
 
@@ -188,6 +203,8 @@ export class YardPilot {
   claim(by: object, home: boolean): boolean {
     if (this.holder === by) return true;
     if (this.holder) return false;
+    // Somebody else's turn: he puts away what he had ready.
+    this.offer = null;
     const still = this.hands.stopped;
     if (home ? this.phase === 'home' && still : this.phase === 'parked' && still) {
       this.holder = by;
@@ -208,6 +225,7 @@ export class YardPilot {
   }
 
   private wanted(): void {
+    this.offer = null;
     this.wantedOut = true;
     this.wantedFor = 0;
   }
@@ -231,6 +249,8 @@ export class YardPilot {
     }
     this.sorting = null;
     this.block = [];
+    this.bringing = null;
+    this.offer = null;
     for (const end of ['front', 'rear'] as const) r.uncouple(this.engine, end);
     if (!this.stable([this.engine])) return false;
     this.engine.position = { ...this.engine.position, dir: (-this.engine.position.dir) as 1 | -1 };
@@ -245,6 +265,55 @@ export class YardPilot {
 
   release(by: object): void {
     if (this.holder === by) this.holder = null;
+    if (this.offer?.by === by) this.offer = null;
+  }
+
+  /**
+   * A goods that's to collect (`by`, its name) is nearly due: he fetches what
+   * the yard's done with, up to `most` m of it, into the headshunt, and stands
+   * behind it. Asked again and again till it comes: true once he's off for
+   * them, or has them ready.
+   */
+  bring(by: string, most: number): boolean {
+    if (this.offer?.by === by || this.bringing === by) return true;
+    if (!this.goods || this.phase !== 'home' || this.holder || this.wantedOut || this.offer || this.bringing || !this.headshuntEmpty()) return false;
+    const r = this.railway;
+    let best: { road: number; run: Vehicle[] } | null = null;
+    for (const [road, seg] of this.yard.roadSegments.entries()) {
+      const here = r.vehicles.filter((v) => v.position.seg === seg).sort((a, b) => a.position.s - b.position.s);
+      // (Somebody at work there.)
+      if (here.some((v) => v.engine && Math.abs(v.velocity) > 0.05)) continue;
+      const run: Vehicle[] = [];
+      let length = 0;
+      for (const v of here) {
+        length += 2 * v.halfLength + v.spec.couplingSlack;
+        if (length > most || !this.goods.finished(v)) break;
+        run.push(v);
+      }
+      if (run.length > (best?.run.length ?? 0)) best = { road, run };
+    }
+    if (!best || !this.routeTo(best.road)) return false;
+    this.collecting = best.run;
+    this.bringing = by;
+    this.cut = [];
+    this.lastRoad = best.road;
+    this.phase = 'collect';
+    return true;
+  }
+
+  /** Whether he has wagons ready for a goods that's to collect, or is still fetching them. */
+  offered(by: string): 'ready' | 'coming' | null {
+    if (this.bringing === by) return 'coming';
+    return this.offer?.by === by && this.phase === 'home' ? 'ready' : null;
+  }
+
+  /** The goods's engine is coming in for what he has ready (`by`, its name): he keeps still for `to` till it's gone. */
+  handOver(by: string, to: object): boolean {
+    if (this.holder === to) return true;
+    if (this.holder || this.offer?.by !== by || this.phase !== 'home' || !this.hands.stopped) return false;
+    this.offer.by = to;
+    this.holder = to;
+    return true;
   }
 
   /**
@@ -304,6 +373,11 @@ export class YardPilot {
     switch (this.phase) {
       case 'home': {
         this.hands.stand();
+        if (this.offer) {
+          // Stood behind what he has ready, till it's fetched or nobody's come.
+          if ((this.offer.since += dt) < OFFERED) return;
+          this.offer = null;
+        }
         if (this.fetchNext() || this.makeNext()) return;
         const cut = this.waiting();
         this.still = cut ? this.still + dt : 0;
@@ -318,7 +392,10 @@ export class YardPilot {
         }
         if (cut && this.still > PILOT_LIMIT) {
           // Nowhere to put them: they go away, as if a trip working took them.
-          if (!this.stable(cut)) r.removeVehicles(cut);
+          if (!this.stable(cut)) {
+            this.away(cut);
+            r.removeVehicles(cut);
+          }
           this.snaps++;
           this.still = 0;
         } else if (cut && this.still >= SETTLE && this.setFor(cut)) {
@@ -370,7 +447,14 @@ export class YardPilot {
         const gap = (r.neighbourAt(this.engine, 'rear', 400)?.gap ?? Infinity) - HOME_SHORT;
         if (gap <= 0) {
           this.hands.stand();
-          if (this.hands.stopped) this.phase = 'home';
+          if (!this.hands.stopped) return;
+          if (this.bringing) {
+            r.uncouple(this.engine, 'front');
+            this.offer = { by: this.bringing, cut: this.cut, since: 0 };
+            this.cut = [];
+            this.bringing = null;
+          }
+          this.phase = 'home';
         } else this.hands.drive(-easing(gap, top), dt);
         return;
       }
@@ -408,20 +492,26 @@ export class YardPilot {
           // Gone from under him.
           this.hands.stand();
           if (!this.hands.stopped) return;
-          if (!this.cut.length) this.sorting = null;
+          if (!this.cut.length) {
+            this.sorting = null;
+            this.bringing = null;
+          }
           this.phase = this.cut.length ? 'draw' : 'parked';
           return;
         }
-        if (link?.b && gap < 0.3) {
+        if (link?.b && gap < (this.closer ? 0.05 : 0.3)) {
           this.hands.stand();
           if (!this.hands.stopped) return;
           const along = this.runFrom(link.b, lead);
           let take = along.length;
           while (take > 1 && !this.collecting.includes(along[take - 1]!)) take--;
           if (!r.couple(lead, end).ok) {
-            this.snap();
+            // The slack's run out between what he has on as he stopped: a touch nearer.
+            if (this.closer) this.snap();
+            this.closer = !this.closer;
             return;
           }
+          this.closer = false;
           const taken = along.slice(0, take);
           const beyondIt = along[take];
           if (beyondIt) this.part(taken.at(-1)!, beyondIt);
@@ -429,7 +519,7 @@ export class YardPilot {
           this.cut.push(...taken);
           return;
         }
-        this.hands.drive(easing(Math.max(0, gap - 0.1), top), dt);
+        this.hands.drive(easing(Math.max(0, gap - (this.closer ? 0 : 0.1)), top), dt);
         return;
       }
       case 'draw': {
@@ -438,7 +528,7 @@ export class YardPilot {
         const room = (r.neighbourAt(this.engine, 'rear', 500)?.gap ?? Infinity) - HOME_SHORT;
         if (left <= 0) {
           this.hands.stand();
-          if (this.hands.stopped) this.phase = this.making ? 'gather' : 'sort';
+          if (this.hands.stopped) this.phase = this.making ? 'gather' : this.bringing ? 'returning' : 'sort';
         } else if (room <= 0) {
           // Too long for the neck: put the rest away straight.
           this.snap();
@@ -703,7 +793,8 @@ export class YardPilot {
     const m = this.making!;
     const van = vehicles.at(-1);
     if (van) van.handBrakeOn = true;
-    this.made.set(m.by, { vehicles, roadOf: m.taken });
+    // (Nothing on the roads for it: there's no train.)
+    this.made.set(m.by, vehicles.length ? { vehicles, roadOf: m.taken } : 'failed');
     this.making = null;
   }
 
@@ -805,6 +896,7 @@ export class YardPilot {
   private snap(): void {
     const r = this.railway;
     this.snaps++;
+    this.closer = false;
     if (this.making) {
       // A train he was making up: given up, what he has put away again.
       this.made.set(this.making.by, 'failed');
@@ -825,6 +917,8 @@ export class YardPilot {
     }
     this.sorting = null;
     this.block = [];
+    this.bringing = null;
+    this.offer = null;
     if (this.cut.length) {
       r.uncouple(this.engine, 'front');
       if (!this.stable(this.cut)) r.removeVehicles(this.cut);

@@ -230,6 +230,8 @@ export function yardBoxRoutes(withUp = false, withCrossover = false, upOver?: nu
             call: 'whistle' as const,
             clearAhead: 450,
             releaseAfter: 120,
+            // A goods waiting to set back into the yard may stand beyond this disc too: it's the yard's it whistles for.
+            notVia: 'main:refuge',
           },
         ]
       : []),
@@ -319,6 +321,8 @@ export function yardBoxRoutes(withUp = false, withCrossover = false, upOver?: nu
       call: 'whistle',
       // Stood at it: not one on the main further back, whistling for the disc into the yard.
       whistleReach: STARTER_REACH,
+      // Nor an Up goods, over the crossover to go into the yard, its tail near the starter.
+      notVia: 'main:refuge',
       clearAhead: STARTER_CLEAR,
       releaseAfter: 100,
     },

@@ -364,7 +364,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   const goods = day
     // Nor a through goods: in to the marshalling yard, it's put on a reception road and its engine off by the computer's moves;
     // nor a trip out of there to the depot, which sets back out on to the Down main to cross over.
-    .filter((t) => t.kind === 'goods' && atNight(t.enters.time) && !(t.id.startsWith('U') && refuges(t)) && !t.id.startsWith('UT') && !t.id.startsWith('UM') && !t.id.startsWith('UQ') && !trains.some((d) => d.id === t.id))
+    .filter((t) => t.kind === 'goods' && atNight(t.enters.time) && !(t.id.startsWith('U') && refuges(t)) && !t.id.startsWith('DC') && !t.id.startsWith('UT') && !t.id.startsWith('UM') && !t.id.startsWith('UQ') && !trains.some((d) => d.id === t.id))
     .sort((a, b) => ((a.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)) - ((b.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)))
     .map((t) => ({ ...turn(t, true), night: true }));
   // A fishing harbour's: the empty vans out to it in the morning, and the catch away of an evening.

@@ -47,6 +47,8 @@ import {
   MineralSidings,
   InternalPilot,
   PrivateSiding,
+  WagonStock,
+  YardGoods,
   internalPoints,
   InternalShift,
   WorksPilot,
@@ -90,7 +92,7 @@ import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Air, allYards, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockWaiting, DockWork, industryPlaces, ironBridges, keelAt, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
+import { Air, allYards, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockWaiting, stockPlaces, DockWork, industryPlaces, ironBridges, keelAt, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -770,7 +772,14 @@ for (const y of network.yards) {
   if (!pilot || !y.works || !y.layout.works) continue;
   pilot.siding = new PrivateSiding(railway, y.layout.works.siding, y.works.kind);
   const brought = new Set(duty.train?.formation.filter((c) => c.siding === `${y.works!.name} siding`).map((c) => c.label));
+  pilot.siding.out = (v) => pilot.goods?.done(v);
   pilot.siding.send([...pilot.siding.standing(), ...railway.vehicles.filter((v) => brought.has(v.label))]);
+}
+
+// What stands on the small yards' roads is unloaded, and loaded again, for the goods that collect.
+for (const y of network.yards) {
+  const pilot = pilots.get(y.layout.headshunt);
+  if (pilot && y.kind !== 'marshalling') pilot.goods = new YardGoods(railway, y.layout.roadSegments, (v) => pilot.siding?.wants(v) ?? false);
 }
 
 /** Each works's exchange sidings, with the wagons waiting for the day's first trip. */
@@ -821,6 +830,7 @@ const traffic = new Timetable(railway, {
   sidings,
   works: worksEngines,
   internal: internalPilots,
+  stock: new WagonStock(stockPlaces(network)),
   ...(duty.train ? { player: duty.train } : {}),
   // The player's engine's other trains in its diagram are left out: she's the player's for the day.
   trains: trainsFrom(day, gameClock.time - 5 * 60).filter((t) => t.id !== duty.train?.id && !duty.replaces?.includes(t.id) && !t.formation.some((c) => c.label === duty.engine)),

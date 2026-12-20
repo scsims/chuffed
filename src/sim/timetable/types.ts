@@ -30,6 +30,13 @@ export type Work =
       yard?: { disc: TrackPosition; exit: TrackPosition; headshunt: SegmentId; points: string; junction: string };
     }
   | { type: 'attach'; road: string; at: 'rear' | 'front' }
+  /**
+   * At a yard off a Down main, the engine goes in alone for the wagons the
+   * yard's done with, which its pilot has ready in the headshunt, and brings
+   * them out on to the front of the train: which is no longer than `length`
+   * with them, m.
+   */
+  | { type: 'collect'; length: number; yard: { disc: TrackPosition; exit: TrackPosition; headshunt: SegmentId; points: string; junction: string } }
   | { type: 'water' }
   /**
    * At a terminus, the engine runs round its coaches to take them back

@@ -1,4 +1,4 @@
-import { BOGIE_BOLSTER, CONFLAT, importFor, OPEN_WAGON_12T, type Cargo, type ConsistItem, type Railway, type Vehicle } from '../sim';
+import { BOGIE_BOLSTER, CONFLAT, importFor, OPEN_WAGON_12T, ORE_HOPPER, type Cargo, type ConsistItem, type Railway, type Vehicle } from '../sim';
 import type { Docks } from './docks';
 import { craneRoads, deckAt, hatchAt, hatchesOf, keelAt, type CraneRoad } from './moorings';
 import type { Rng } from './random';
@@ -253,7 +253,7 @@ const ROADS = ['north', 'warehouse', 'south'] as const;
 /** How a wagon's load goes on the hook. */
 function slingFor(v: Vehicle, cargo: Cargo): Sling {
   if (v.spec === CONFLAT) return 'container';
-  if (cargo === 'coal') return 'coal';
+  if (cargo === 'coal' || v.spec === ORE_HOPPER) return 'coal';
   if (cargo === 'timber') return 'timber';
   if (cargo === 'steel') return 'steel';
   return v.spec === OPEN_WAGON_12T ? 'crates' : 'bales';
@@ -390,7 +390,7 @@ export class DockWork {
       if (s.stage === 'load' && v.load >= s.target - 1) s.stage = 'done';
       if (s.stage === 'done') continue;
       // Goods in a van go over the platform beside it; into an open wagon, straight in.
-      const open = v.spec === OPEN_WAGON_12T || v.spec === CONFLAT || v.spec === BOGIE_BOLSTER;
+      const open = v.spec === OPEN_WAGON_12T || v.spec === CONFLAT || v.spec === BOGIE_BOLSTER || v.spec === ORE_HOPPER;
       const spot: Spot = { x, z: open ? z : z + (quay === 'north' ? 2.4 : -2.2), y: open ? 2.4 : 1.4, wagon: v, what: 'wagon' };
       for (let d = 10.6; d <= 21; d += 0.8) {
         for (const at of [x - d, x + d]) {
