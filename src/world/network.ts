@@ -40,6 +40,7 @@ import {
 import type { Building, City, Vec2 } from './city';
 import { branchTownBounds, townBounds } from './townBounds';
 import { DOCK, dockToWorld, planDocks, type Docks } from './docks';
+import { planCoast, Shore } from './coast';
 import { planHarbour, signedDistance, type Harbour } from './harbour';
 import { deadEnd, place, placeId, roadOf, toBuffers, type Place } from './places';
 import { OPENING, bridgeClearance, type Bridge } from './bridges';
@@ -341,6 +342,8 @@ export interface Network {
   docks?: Docks;
   /** On some seeds, the branch runs out to a fishing harbour on the coast. */
   harbour?: Harbour;
+  /** The coast along the line, in a region by the sea. */
+  shore?: Shore;
   /** A river across the open country, and the bridge carrying the line over it. */
   river?: RiverCrossing;
   /** Road bridges over the river. */
@@ -538,7 +541,8 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
   const terminusName = plan.terminus;
   if (!terminusName) throw new Error('The line needs a terminus at its start');
   // The open country's lie, known before the line's laid: the mineral branches are sited where they'll cut least into it.
-  const country = planCountry(plan.country, mulberry32(seed ^ 0xc0a7));
+  const coast = region.coast ? planCoast(plan.country, mulberry32((seed ^ 0xc0a57) >>> 0)) : null;
+  const country = coast?.country ?? planCountry(plan.country, mulberry32(seed ^ 0xc0a7));
   const level = [...plan.profile];
   const named = [...used];
   // The line's levels with a river across the country, raised to bridge it, and the mineral branches sited clear of it.
@@ -1118,7 +1122,8 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
   const reserved: Network['reserved'] = [...(dockPlan?.reserved ?? []), ...branchReserved, ...stationGround];
   buildings.push(...(dockPlan?.buildings ?? []), ...branchBuildings, ...mineralBuildings);
   // On some seeds the branch's terminus is a fishing port, if the coast can lie off its far side clear of everything.
-  const fishing = fishingHarbour(seed, branches[0], centreline, minerals, docks, crossCountry);
+  // (The branch of a coast line goes inland.)
+  const fishing = coast ? null : fishingHarbour(seed, branches[0], centreline, minerals, docks, crossCountry);
   if (fishing) {
     // A small port, with nothing of the mills or the steelworks about it.
     branches[0]!.town.kind = 'market';
@@ -1249,6 +1254,8 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
   }
   const terrain = new Terrain(planHills(busy, plan.length, mulberry32(seed ^ 0x51ab)), frame, country);
   if (fishing) terrain.addWater(fishing.harbour.water);
+  const shore = coast ? new Shore(centreline, coast.reaches, plan.towns, [...junctions.map((j) => j.chainage), ...mineralSites.map((m) => m.toe)], seed) : undefined;
+  if (shore) terrain.shore = shore;
   if (crossingRiver) {
     terrain.addWater([...crossingRiver.west, ...[...crossingRiver.east].reverse()]);
     terrain.addBridge(crossingRiver.c0, crossingRiver.c1);
@@ -1337,6 +1344,7 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
     waterTower,
     ...(docks ? { docks } : {}),
     ...(fishing ? { harbour: fishing.harbour } : {}),
+    ...(shore ? { shore } : {}),
     ...(crossingRiver ? { river: crossingRiver } : {}),
     reserved,
     yards: networkYards,

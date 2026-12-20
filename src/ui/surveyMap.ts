@@ -144,7 +144,7 @@ export class SurveyMap {
     ctx.drawImage(relief, 0, 0, cols * GRAIN, rows * GRAIN);
 
     // The water: the big river and the docks, the river across the country, the sea off a harbour.
-    const water = [...(network.docks ? [network.docks.water] : []), ...(network.river ? [[...network.river.west, ...[...network.river.east].reverse()]] : []), ...(network.harbour ? [network.harbour.water] : [])];
+    const water = [...(network.docks ? [network.docks.water] : []), ...(network.river ? [[...network.river.west, ...[...network.river.east].reverse()]] : []), ...(network.harbour ? [network.harbour.water] : []), ...(network.shore ? [network.shore.outline] : [])];
     ctx.fillStyle = INK.water;
     ctx.strokeStyle = INK.shore;
     ctx.lineWidth = 1;

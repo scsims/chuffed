@@ -307,7 +307,8 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
       const p = { x: line.x + Math.sin(line.heading) * offset * side, z: line.z - Math.cos(line.heading) * offset * side };
       // Down to a river's bank, and on again beyond it: not across the water.
       // (Nor over the canal where it goes under the line: the bridge's girders are the parapet there.)
-      if (terrain.fromWater(p.x, p.z) < 3 || cutting.near(p.x, p.z, CANAL_REACH)) {
+      // (Along a sea wall, its parapet does for a fence.)
+      if (terrain.fromWater(p.x, p.z) < (terrain.shore ? 6 : 3) || cutting.near(p.x, p.z, CANAL_REACH)) {
         end();
         passing = null;
         continue;

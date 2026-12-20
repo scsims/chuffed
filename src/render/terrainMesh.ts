@@ -92,6 +92,7 @@ function groundMesh(
   const pos = new Float32Array(nx * nz * 3);
   const heights = new Float32Array(nx * nz);
   const farmed: Array<ReturnType<Countryside['fieldAt']>> = new Array(nx * nz).fill(null);
+  const offshore = new Uint8Array(nx * nz);
   for (let j = 0; j < nz; j++) {
     for (let i = 0; i < nx; i++) {
       const { x, z } = at(i, j);
@@ -104,6 +105,13 @@ function groundMesh(
       heights[k] = field ? Math.max(h, FIELD_LIFT) : h;
       // Ground that's on the valley floor tucks just under it, out of the way.
       pos.set([x, heights[k]! > 0.02 ? heights[k]! : -0.25, z], k * 3);
+      // Out over the sea: drawn back to the brink, for the land to end there.
+      const brink = terrain.shore?.brink(x);
+      if (brink !== undefined && z > brink) {
+        offshore[k] = 1;
+        heights[k] = z - brink < 25 ? terrain.heightAt(x, brink - 0.2) : 0;
+        pos.set([x, heights[k]! > 0.02 ? heights[k]! : -0.25, brink], k * 3);
+      }
     }
   }
   // Only the tunnel mouths that could be in it.
@@ -128,6 +136,7 @@ function groundMesh(
         [a, c, b],
         [b, c, d],
       ] as const) {
+        if (tri.every((v) => offshore[v])) continue;
         if (!portals.length || !throughBore(portals, tri.map(corner))) index.push(...tri);
       }
     }

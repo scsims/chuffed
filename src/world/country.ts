@@ -145,7 +145,7 @@ export class Countryside {
     }
     if (!f) return false;
     if (Math.abs(f.t) < LINESIDE || Math.abs(f.t) > COUNTRY_REACH - 40) return false;
-    if (f.t > RIVER[0] && f.t < RIVER[1]) return false;
+    if (!this.terrain.shore && f.t > RIVER[0] && f.t < RIVER[1]) return false;
     // The branches' land and their works, as the main's.
     if (this.terrain.clearOfCuts(x, z) < LINESIDE - CUTTING_HALF_WIDTH) return false;
     return this.terrain.country.some((k) => f.c > k.c0 + TOWN_MARGIN && f.c < k.c1 - TOWN_MARGIN);

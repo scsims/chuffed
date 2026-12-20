@@ -17,7 +17,7 @@ export interface Clarity {
 }
 
 /** How far can be seen in a town, out in the country, and in the hills, m. */
-export const SIGHT = { town: 460, country: 1300, hills: 2600 };
+export const SIGHT = { town: 460, country: 1300, hills: 2600, coast: 3400, resort: 1100 };
 /** Out of a town, sight lengthens by this much for each metre from it: so that a town's never seen but through its own smoke. */
 const THINS = 0.62;
 /** An estuary has a mist of its own about its bridge, out to `within`, thinning beyond: so that the ships come up out of it, m. */
@@ -55,6 +55,11 @@ export class Air {
   }
 
   at(p: Vec2): Clarity {
+    // Off the sea the air's clear, and the towns by it have only their hearths to smoke.
+    if (this.network.shore) {
+      const sight = Math.min(SIGHT.coast, SIGHT.resort + THINS * 2 * this.fromTown(p));
+      return { sight, clear: Math.min(1, (sight - SIGHT.town) / (SIGHT.hills - SIGHT.town)) };
+    }
     const out = SIGHT.country + (SIGHT.hills - SIGHT.country) * this.inHills(p);
     const mist = this.estuary ? MIST.sight + THINS * Math.max(0, Math.hypot(p.x - this.estuary.x, p.z - this.estuary.z) - MIST.within) : Infinity;
     const sight = Math.min(out, mist, SIGHT.town + THINS * this.fromTown(p));

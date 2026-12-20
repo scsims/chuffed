@@ -10,13 +10,17 @@ import type { RouteSpec } from './network';
  * change: its seeds are to go on giving the railways they always have
  * (`tests/world/regions.test.ts`).
  */
-export type RegionKind = 'mill';
+export type RegionKind = 'mill' | 'coast';
 
 export interface Region {
   kind: RegionKind;
   name: string;
   /** What it's like, for the start screen. */
   about: string;
+  /** The main line runs along by the sea. */
+  coast?: true;
+  /** Still being made: not offered, nor chosen by a seed, but there to be asked for by name. */
+  unfinished?: true;
   /** What lies along the main line, west to east, from its terminus. */
   features(rng: Rng): RouteSpec['features'];
 }
@@ -46,10 +50,33 @@ export const REGIONS: Record<RegionKind, Region> = {
       'station',
     ],
   },
+  coast: {
+    kind: 'coast',
+    name: 'The coast',
+    about: 'A line along the sea wall and under the headlands, by seaside towns and bays',
+    coast: true,
+    unfinished: true,
+    features: (rng) => [
+      'yard',
+      'station',
+      'yard',
+      'junction',
+      // (The branch needs the room beyond its junction, to turn inland clear of the hills.)
+      'marshalling',
+      'station',
+      { country: range(rng, 8500, 10500), town: 'small' },
+      'station',
+      'yard',
+      { country: range(rng, 8500, 10500), town: 'large' },
+      'yard',
+      'station',
+      'station',
+    ],
+  },
 };
 
 /** The regions there are to choose from, in the order they're offered. */
-export const REGION_KINDS = Object.keys(REGIONS) as RegionKind[];
+export const REGION_KINDS = (Object.keys(REGIONS) as RegionKind[]).filter((k) => !REGIONS[k].unfinished);
 
 /** The region a seed chooses for itself, when none's asked for. */
 export function regionOf(seed: number): RegionKind {
@@ -58,4 +85,4 @@ export function regionOf(seed: number): RegionKind {
 }
 
 /** The region of this name, if there is one. */
-export const regionNamed = (name: string | null): RegionKind | null => REGION_KINDS.find((k) => k === name) ?? null;
+export const regionNamed = (name: string | null): RegionKind | null => (Object.keys(REGIONS) as RegionKind[]).find((k) => k === name) ?? null;

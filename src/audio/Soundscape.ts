@@ -193,6 +193,15 @@ export class Soundscape {
       ['peaking', 1100, 1.5, 4],
       ['lowpass', 2200, 0.7],
     ], { to: this.background });
+    // The sea: the roar of it all along the shore, and each wave's wash up the beach.
+    this.makeLoop('surf', [
+      ['lowpass', 520, 0.6],
+      ['peaking', 160, 0.8, 5],
+    ], { to: this.background });
+    this.makeLoop('wash', [
+      ['highpass', 500, 0.5],
+      ['lowpass', 3800, 0.6],
+    ], { to: this.background });
     // Rain: a wash of high hiss either side, and the low roar of it on the roofs all round.
     this.makeLoop('rainLeft', [
       ['highpass', 1400, 0.5],
@@ -705,6 +714,31 @@ export class Soundscape {
     }
     const crowd = this.loops.get('crowd');
     if (crowd) this.glide(crowd.gain.gain, 0.05 * murmur, 0.8);
+  }
+
+  private swell = 0;
+  /**
+   * The sea, for this frame: the nearest of the water's edge and how far off
+   * it is, m; how rough it is, 0 to 1; and how much of it's heard where the
+   * listener is. `gulls` is how many are about, 1 by day.
+   */
+  surf(dt: number, edge: { x: number; z: number; d: number }, rough: number, heard: number, gulls: number): void {
+    const roar = this.loops.get('surf');
+    const wash = this.loops.get('wash');
+    if (!this.ctx || !roar || !wash) return;
+    this.swell += dt;
+    const level = (heard * (1 + 1.4 * rough)) / (1 + (edge.d / 45) ** 1.5);
+    const pan = this.placement({ x: edge.x, y: this.listener.y, z: edge.z }).pan * Math.min(1, edge.d / 25);
+    // A wave every six seconds or so, the next never quite like the last.
+    const wave = 0.5 + 0.5 * Math.sin(this.swell * 1.005 + Math.sin(this.swell * 0.23) * 1.3);
+    const quiet = level < 0.004 ? 0 : level;
+    this.glide(roar.gain.gain, quiet * (0.16 + 0.1 * wave), 0.5);
+    this.glide(wash.gain.gain, quiet * (0.015 + 0.085 * wave ** 3), 0.25);
+    for (const loop of [roar, wash]) this.glide(loop.pan.pan, pan, 0.2);
+    if (this._muted || dt <= 0 || edge.d > 350) return;
+    for (let n = poisson((5 / 60) * gulls * Math.min(dt, 0.1)); n > 0; n--) {
+      this.gulls({ x: edge.x + (Math.random() - 0.5) * 160, y: this.listener.y + 8, z: edge.z + (Math.random() - 0.5) * 50 });
+    }
   }
 
   // ---- Industry ------------------------------------------------------------------------

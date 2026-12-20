@@ -21,6 +21,7 @@ export * from './ironBridges';
 export * from './moorings';
 export * from './dockWork';
 export * from './harbour';
+export * from './coast';
 export * from './yardKinds';
 export * from './roadVehicles';
 export * from './vegetation';

@@ -101,7 +101,7 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
 
 /** The sea within a town's bounds (and `beyond` them, m), every 12 m, if it reaches them. */
 function seaWithin(network: Network, town: { minX: number; maxX: number; minZ: number; maxZ: number }, beyond = 0): Vec2[] {
-  if (!network.harbour) return [];
+  if (!network.harbour && !network.shore) return [];
   const out: Vec2[] = [];
   const step = 12;
   const b = { minX: town.minX - beyond, maxX: town.maxX + beyond, minZ: town.minZ - beyond, maxZ: town.maxZ + beyond };

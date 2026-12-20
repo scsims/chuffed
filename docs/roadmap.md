@@ -1454,13 +1454,18 @@ and the seed shuffles what's within it.
 
 ## Step 22 (W): A coastline
 
-- The sea along the line, in place of the river: a shore that keeps near the
-  line for kilometres, with bays, headlands, beaches, cliffs and rocks. It's
-  the open sea, to the horizon in clear air, not the pool off today's harbour.
-- The main line down on a **sea wall** for a stretch, with a promenade, and
-  through short tunnels in the headlands, as at Dawlish or Penmaenmawr.
-- Waves on the beach, spray on the wall in rough weather, gulls, and the
-  sound of it all.
+- Done: the sea along the line, in place of the river. The shore keeps near
+  the line for kilometres (`src/world/coast.ts`): stretches of **sea wall**
+  under a bluff, headlands the line tunnels through, ending in cliffs, and
+  bays with beaches and fields. It's the open sea, to the horizon in clear
+  air. The towns stand back behind a promenade wall and a beach.
+- Done: waves that break along it, white horses, spray over the wall in the
+  wet, gulls, rocks under the cliffs, and the sound of the surf
+  (`src/render/shoreMesh.ts`, `src/render/gulls.ts`).
+- It's on a trial line only, the mill recipe without its docks: ask for it
+  with `?region=coast`. It isn't offered, nor chosen by a seed, until step 23
+  gives it towns and a recipe of its own.
+- Later: the tide coming in and out, streams and small estuaries to cross.
 
 ## Step 23 (W): The coast region
 
@@ -1498,6 +1503,14 @@ and the seed shuffles what's within it.
   place of the fixed ones, with a choice of engine.
 - Special trains, fog, trains running late, an engine failed on the road.
 - The computer drives a sample of every region's turns over many seeds.
+
+## Later: the Big Four
+
+- The LMS comes first, on the coast as in the mill towns: something like its
+  North Wales line, with the look of Cornwall.
+- Then the other companies, each with its own engines, coaches, wagons,
+  signals, stations and routes: the **Great Western** first, then the LNER and
+  the Southern. A region names the companies it can be worked by.
 
 ## Where to begin
 

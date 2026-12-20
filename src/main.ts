@@ -111,6 +111,7 @@ import { createCrossingGates, createGoodsShedMesh, createLevelCrossing, createPl
 import { createWaterColumns } from './render/waterColumnMesh';
 import { RAIL_TOP } from './render/trackMesh';
 import { createDocksMesh } from './render/dockMesh';
+import { createShore } from './render/shoreMesh';
 import { createWater } from './render/waterMesh';
 import { createBecks } from './render/beckMesh';
 import { createHillWorks } from './render/viaductMesh';
@@ -629,7 +630,7 @@ const city = generateTowns(network, seed, [...sampleTrack(track), ...network.res
 network.terrain.setCanals(city.canals.map((c) => c.path));
 // The canals, down in their cuttings, let into the ground with the river, docks and sea.
 const canalWater = createWater(canalCuts(city.canals).map((water) => ({ water, waterLevel: CANAL.level })));
-world.cutGround([...waters.map((w) => w.water), ...canalCuts(city.canals)]);
+world.cutGround([...waters.map((w) => w.water), ...(network.shore ? [network.shore.outline] : []), ...canalCuts(city.canals)]);
 world.scene.add(freeze(canalWater.group), fogCull.add(freeze(createCanalFeatures(city.canals))));
 const groundAt = (x: number, z: number) => network.terrain.heightAt(x, z);
 const countryside = new Countryside(network.terrain, seed ^ 0xf1e1d);
@@ -743,6 +744,9 @@ marker.rotation.x = Math.PI;
 world.scene.add(marker);
 
 const particles = new ParticleSystem();
+/** The shore along the line, and the sea on it. */
+const shoreView = network.shore ? createShore(network.shore, network.terrain, seed, particles) : null;
+if (shoreView) world.scene.add(fogCull.add(freeze(shoreView.group)), shoreView.birds);
 shadeTunnels([particles.mesh.material as THREE.Material]);
 world.scene.add(particles.mesh);
 const locoEffects = new LocoEffects(particles, railway, loco);
@@ -1596,6 +1600,10 @@ world.renderer.setAnimationLoop(() => {
   // Busy by day; a few hands about at night.
   const working = clock > 6 && clock < 20 ? 1 : clock > 5 && clock < 22 ? 0.6 : 0.25;
   sound.ambience(dt, places, working * (rainfall > 0.5 ? 0.7 : 1));
+  if (shoreView) {
+    const deep = network.terrain.underground(ear.x, ear.y, ear.z);
+    sound.surf(dt, shoreView.edge(ear.x, ear.z), rainfall, deep ? 0.08 : cabCamera.inCab ? 0.75 : 1, clock > 5 && clock < 21 && !deep ? 1 : 0);
+  }
   sound.industry(dt, industries, working, clock);
   if (dockside) sound.cranes(
     dockside.work.cranes.map((c) => {
@@ -1619,6 +1627,7 @@ world.renderer.setAnimationLoop(() => {
     }
   }
   water.update(dt);
+  shoreView?.update(dt, world.camera.position, rainfall, clock > 5.5 && clock < 20.5 ? 1 : 0);
   becks.update(dt);
   canalWater.update(dt);
 

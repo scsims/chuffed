@@ -1,4 +1,5 @@
 import type { Bounds, Vec2 } from './city';
+import type { Shore } from './coast';
 import { Dale, type Upland, type Water } from './dale';
 import { signedDistance } from './harbour';
 import { fbm, noise, smoothstep } from './relief';
@@ -37,6 +38,12 @@ export interface Hill {
   /** The summit's distance north of the line, m, and how broad the hill is across it. */
   peak: number;
   breadth: number;
+  /** A headland: it keeps its height south of the line, to where the sea cuts it off, rather than falling to the river's bluff. */
+  toSea?: boolean;
+  /** It rises between these distances north of the line, m, not from the river's bluff: a bluff behind a sea wall. */
+  foot?: [number, number];
+  /** It rises to its height in this distance from each end, and keeps it between, m; rather than rounded from end to end. */
+  ends?: number;
 }
 
 /**
@@ -308,6 +315,9 @@ export class Terrain {
   /** Water in the open country: the sea off a fishing harbour, a river crossing it; each outline's box with the shore round it. */
   private readonly waters: Array<{ outline: Vec2[]; minX: number; maxX: number; minZ: number; maxZ: number }> = [];
 
+  /** The coast along the line, if it's by the sea. */
+  shore: Shore | null = null;
+
   /** The branches' strips of country. */
   readonly valleys: Valley[] = [];
   /** The hills each branch goes over, with its box on the ground. */
@@ -364,13 +374,19 @@ export class Terrain {
   }
 
   /** How far a point is from that water, m (negative out on it); Infinity with none near. */
-  fromWater(x: number, z: number): number {
+  private fromPools(x: number, z: number): number {
     let best = Infinity;
     for (const w of this.waters) {
       if (x < w.minX || x > w.maxX || z < w.minZ || z > w.maxZ) continue;
       best = Math.min(best, signedDistance({ x, z }, w.outline));
     }
     return best;
+  }
+
+  /** The same, the sea along the coast with it: Infinity well inland. */
+  fromWater(x: number, z: number): number {
+    const inland = this.shore?.from(x, z) ?? Infinity;
+    return Math.min(inland < SHORE ? inland : Infinity, this.fromPools(x, z));
   }
 
   /** Keep the canal's valley open: the hills fall to its towpaths. */
@@ -465,9 +481,11 @@ export class Terrain {
     }
     // Down to the water: the hills end in a slope to the shore or the river's banks, nothing above the water out on it.
     if (h > 0 && this.waters.length) {
-      const d = this.fromWater(x, z);
+      const d = this.fromPools(x, z);
       if (d < SHORE) h = Math.min(h, Math.max(0, (d - 15) * 0.35));
     }
+    // The sea cuts the land off short, in a cliff where it's high.
+    if (h > 0 && this.shore && this.shore.brink(x) < z) return 0;
     return h;
   }
 
@@ -629,8 +647,9 @@ export class Terrain {
   /** The hill's own ground, before the railway and canal cut it: c along the line, t north of it. */
   private hill(h: Hill, c: number, t: number, x: number, z: number): number {
     const u = (2 * (c - h.c0)) / (h.c1 - h.c0) - 1;
-    const along = Math.abs(u) >= 1 ? 0 : Math.cos((Math.PI / 2) * u) ** 3;
-    const across = smoothstep(BLUFF, BLUFF + 90, t) * Math.exp(-(((t - h.peak) / h.breadth) ** 2));
+    const along = h.ends ? smoothstep(h.c0, h.c0 + h.ends, c) * (1 - smoothstep(h.c1 - h.ends, h.c1, c)) : Math.abs(u) >= 1 ? 0 : Math.cos((Math.PI / 2) * u) ** 3;
+    const [foot, risen] = h.foot ?? [BLUFF, BLUFF + 90];
+    const across = (h.toSea ? 1 : smoothstep(foot, risen, t)) * Math.exp(-(((t - h.peak) / h.breadth) ** 2));
     return h.height * along * across * (1 + 0.22 * fbm(x, z)) - 0.15;
   }
 
