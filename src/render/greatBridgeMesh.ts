@@ -234,7 +234,7 @@ export function createGreatBridge(river: RiverCrossing, centreline: Network['cen
  * from 0, in line, to 1, square across and over its jetty. It starts and
  * stops gently.
  */
-export function turnSpan(parts: Array<{ group: THREE.Object3D; from: number }>, turn: number): void {
+export function turnSpan(parts: Array<{ group: THREE.Object3D; from: number }>, turn: number, way = 1): void {
   const eased = turn * turn * (3 - 2 * turn);
-  for (const { group, from } of parts) group.rotation.y = from + (eased * Math.PI) / 2;
+  for (const { group, from } of parts) group.rotation.y = from + (way * eased * Math.PI) / 2;
 }

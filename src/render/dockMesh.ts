@@ -1,17 +1,16 @@
 import * as THREE from 'three/webgpu';
-import { craneRoads, deckAt, DOCK, keelAt, mulberry32, range, type Docks, type MooredShip } from '../world';
+import { craneRoads, DOCK, dockToWorld, mulberry32, range, type Docks } from '../world';
 import { narrowBoat } from './boatMesh';
-import { Kit, M, paint, type V3 } from './kit';
-import { ship } from './shipModel';
+import { Kit, M, paint } from './kit';
 
 /**
  * The docks' furniture, in the docks' frame (x along the line, z south):
  *
- * - the rails the cranes travel on (the cranes are craneMesh's);
- * - cargo steamers and a coaster moored along the quays (shipModel's), their
- *   ropes out to the bollards;
+ * - the rails the cranes travel on (the cranes are craneMesh's, the ships
+ *   shipMesh's);
  * - goods stacked along the quayside under the cranes;
- * - the swing bridge carrying the quay road over the entrance channel;
+ * - the swing bridge carrying the quay road over the entrance channel (apart,
+ *   to be turned);
  * - bollards, crane rails, the cobbled quay road, and lamps.
  *
  * Every part of one material is merged into one mesh.
@@ -20,7 +19,7 @@ import { ship } from './shipModel';
 const rotY = (a: number) => new THREE.Matrix4().makeRotationY(a);
 const at = (x: number, y: number, z: number) => new THREE.Matrix4().makeTranslation(x, y, z);
 
-export function createDocksMesh(docks: Docks, seed: number): THREE.Group {
+export function createDocksMesh(docks: Docks, seed: number): { group: THREE.Group; span: THREE.Group } {
   const group = new THREE.Group();
   group.name = 'docks';
   group.position.set(docks.origin.x, 0, docks.origin.z);
@@ -38,12 +37,6 @@ export function createDocksMesh(docks: Docks, seed: number): THREE.Group {
 
   // And by the cut corner, to warp a ship round on.
   for (const t of [0.15, 0.5, 0.85]) kit.post(M.black, [channel.x0 - DOCK.corner * (1 - t) - 0.5, 0, basin.z1 + DOCK.corner * t + 0.5], 0.22, 0.6, 10);
-
-  // ---- Ships, bows any way round, moored to each quay ----
-  for (const s of docks.ships) {
-    ship(kit, at(s.x, keelAt(s.spec), s.z).multiply(rotY(s.west ? Math.PI : 0)), s.spec, s, rng);
-    moorings(kit, docks, s);
-  }
 
   // ---- The narrow boats in off the canal, between the ships ----
   for (const b of docks.boats) narrowBoat(kit, at(b.x, docks.waterLevel, b.z).multiply(rotY(b.west ? Math.PI : 0)), b);
@@ -69,44 +62,19 @@ export function createDocksMesh(docks: Docks, seed: number): THREE.Group {
   const { bridge } = docks;
   kit.box(M.setts, [(road.x0 + bridge.x0) / 2, 0.04, road.z], [bridge.x0 - road.x0, 0.08, road.width]);
   kit.box(M.setts, [(bridge.x1 + road.x1) / 2, 0.04, road.z], [road.x1 - bridge.x1, 0.08, road.width]);
-  swingBridge(kit, docks);
+  const span = swingBridge(kit, docks);
 
   for (let x = basin.x0 + 10; x < basin.x1 - 5; x += 30) kit.lampPost(x, basin.z0 - 1.6);
   for (let x = road.x0 + 8; x < bridge.x0 - 4; x += 30) kit.lampPost(x, road.z - road.width / 2 - 0.6);
-  for (let x = basin.x0 - 20; x < road.x1; x += 40) if (x < channel.x0 - 4 || x > channel.x1 + 4) kit.lampPost(x, channel.z1 - 2.4);
+  for (let x = basin.x0 - 20; x < road.x1; x += 40) if (x < channel.x0 - 40 || x > channel.x1 + 4) kit.lampPost(x, channel.z1 - 2.4);
   kit.lampPost(bridge.x0 - 1, road.z - road.width / 2 - 0.6);
   kit.lampPost(bridge.x1 + 1, road.z + road.width / 2 + 0.6);
 
   kit.build(group);
-  return group;
+  return { group, span };
 }
 
 const GOODS = { bale: paint(0x9a8560, 0.95), crate: paint(0x80613c, 0.9), timber: paint(0xa88352, 0.9), cask: paint(0x5c4128, 0.8) };
-const ROPE = paint(0x857453, 0.95);
-
-/** A ship's ropes: head and stern lines and springs, out to the quay's bollards and sagging. */
-function moorings(kit: Kit, docks: Docks, s: MooredShip): void {
-  const north = s.quay === 'north';
-  const edge = north ? docks.basin.z0 - 0.7 : docks.basin.z1 + 0.7;
-  const side = north ? -1 : 1;
-  const bow = s.west ? -1 : 1;
-  // (The bollards stand every 14 m along.)
-  const bollard = (x: number) => docks.basin.x0 + 6 + Math.round((x - docks.basin.x0 - 6) / 14) * 14;
-  for (const [u, along] of [[0.93, 12], [0.9, -14], [0.07, -12], [0.1, 14]] as const) {
-    const x = s.x + bow * (u - 0.5) * s.spec.length;
-    const y = keelAt(s.spec) + deckAt(s.spec, u) + (s.spec.aft ? 1.5 : 2.1);
-    const from: V3 = [x, y, s.z + side * s.spec.beam * (u > 0.5 ? 0.2 : 0.3)];
-    const to: V3 = [Math.max(docks.basin.x0 + 6, bollard(x + bow * along)), 0.45, edge];
-    let last = from;
-    for (let k = 1; k <= 8; k++) {
-      const t = k / 8;
-      const p: V3 = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t - 2.4 * t * (1 - t), from[2] + (to[2] - from[2]) * t];
-      kit.bar(ROPE, last, p, 0.07);
-      last = p;
-    }
-  }
-}
-
 // ---- The swing bridge ---------------------------------------------------------------
 
 /**
@@ -114,9 +82,10 @@ function moorings(kit: Kit, docks: Docks, s: MooredShip): void {
  * the west bank, the long arm spanning the channel and the short tail
  * weighted over the land.
  */
-function swingBridge(kit: Kit, docks: Docks): void {
-  const { bridge, channel, quayRoad } = docks;
-  const pivot = channel.x0 - 3.5;
+function swingBridge(quay: Kit, docks: Docks): THREE.Group {
+  const { bridge, channel, quayRoad, origin } = docks;
+  const pivot = channel.x0 - DOCK.pivot;
+  const kit = new Kit();
   const width = quayRoad.width + 1;
   const girder = new THREE.Shape();
   girder.moveTo(bridge.x0, -0.4);
@@ -135,9 +104,19 @@ function swingBridge(kit: Kit, docks: Docks): void {
   }
   kit.box(M.bridge, [(bridge.x0 + bridge.x1) / 2, -0.12, bridge.z], [bridge.x1 - bridge.x0, 0.36, width - 0.4]);
   kit.box(M.setts, [(bridge.x0 + bridge.x1) / 2, 0.07, bridge.z], [bridge.x1 - bridge.x0, 0.04, width - 0.8]);
-  // The turntable ring and the bridge-man's hut.
-  kit.post(M.iron, [pivot, -0.05, bridge.z], 3.4, 0.12, 24);
-  kit.box(M.house, [pivot - 2, 1.3, bridge.z - width / 2 - 2.2], [2.2, 2.6, 2.4]);
-  kit.box(M.glass, [pivot - 2, 1.6, bridge.z - width / 2 - 0.98], [1.2, 0.8, 0.04]);
-  kit.box(M.iron, [pivot - 2, 2.7, bridge.z - width / 2 - 2.2], [2.6, 0.2, 2.8]);
+  // The turntable ring and the bridge-man's hut, clear of the tail as it swings.
+  quay.post(M.iron, [pivot, -0.05, bridge.z], 3.4, 0.12, 24);
+  const hut = pivot - 9;
+  quay.box(M.house, [hut, 1.3, bridge.z - width / 2 - 2.2], [2.2, 2.6, 2.4]);
+  quay.box(M.glass, [hut, 1.6, bridge.z - width / 2 - 0.98], [1.2, 0.8, 0.04]);
+  quay.box(M.iron, [hut, 2.7, bridge.z - width / 2 - 2.2], [2.6, 0.2, 2.8]);
+  // About its pivot.
+  const about = new THREE.Group();
+  kit.build(about);
+  for (const o of about.children) (o as THREE.Mesh).geometry.translate(-pivot, 0, -bridge.z);
+  const p = dockToWorld(docks, pivot, bridge.z);
+  about.name = 'quay road span';
+  about.position.set(p.x, 0, p.z);
+  about.rotation.y = -origin.heading;
+  return about;
 }

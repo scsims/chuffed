@@ -122,7 +122,8 @@ export class DutyRun {
     this.duty.tasks.forEach((t, i) => {
       if (!this.done[i] && (!t.last || this.done.every((d, k) => d || k === i)) && this.check(t)) {
         this.done[i] = true;
-        news.push(`Done: ${t.text}`);
+        const late = t.by === undefined ? 0 : Math.round((now - t.by) / 60);
+        news.push(`Done: ${t.text}${t.by === undefined ? '' : late > 0 ? ` (${late} min late)` : `, with ${-late} min in hand`}`);
       }
     });
 

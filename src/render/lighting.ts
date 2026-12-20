@@ -99,8 +99,16 @@ export const lampLight = (at: THREE.Node<'vec3'>, normal: THREE.Node<'vec3'>, al
     return light.mul(albedo.mul(diffuse).mul(1.6).add(sheen.mul(0.18)));
   })();
 
+/** What shows only with the lamps lit, and of that, only in the wet. */
+const litOnly: THREE.Material[] = [];
+const wetOnly: THREE.Material[] = [];
+
 /** Bring the nearest lamps to the camera up to date: once a frame. */
 export function updateNearLamps(camera: THREE.Vector3): void {
+  // By day there are a hundred thousand glows with nothing in them: leave them out.
+  const lit = lampsLit.value > 0;
+  for (const m of litOnly) m.visible = lit;
+  for (const m of wetOnly) m.visible = lit && groundWetness.value > 0;
   if (!lampIndex || lampIndex.count !== placedLamps.length) {
     const cells = new Map<string, THREE.Vector4[]>();
     const v = new THREE.Vector3();
@@ -261,6 +269,7 @@ export function haloSprite(colour: THREE.ColorRepresentation, size: number, stre
     fog: false,
   });
   m.opacityNode = texture(map).a.mul(lampsLit).mul(strength);
+  litOnly.push(m);
   const s = new THREE.Sprite(m);
   s.scale.setScalar(size);
   s.renderOrder = 11;
@@ -311,6 +320,7 @@ export function createLamps(lamps: Lamp[]): THREE.Group {
   halos.colorNode = instancedBufferAttribute(new THREE.InstancedBufferAttribute(rgb, 3), 'vec3');
   const fade = exp(distance(modelWorldMatrix.mul(vec4(position, 1)).xyz, cameraPosition).div(-450));
   halos.opacityNode = texture(halo()).a.mul(lampsLit).mul(fade);
+  litOnly.push(halos);
   const haloMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), halos);
   haloMesh.count = n;
   haloMesh.frustumCulled = false;
@@ -324,6 +334,7 @@ export function createLamps(lamps: Lamp[]): THREE.Group {
     const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
     m.colorNode = vec3(0.24, 0.21, 0.18);
     m.opacityNode = texture(map).a.mul(lampsLit);
+    litOnly.push(m);
     m.polygonOffset = true;
     m.polygonOffsetFactor = -4;
     const plane = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
@@ -397,6 +408,7 @@ function wetReflections(lamps: Lamp[]): THREE.Mesh {
   const fade = exp(far.div(-140));
   m.colorNode = colour.mul(0.9);
   m.opacityNode = middle.mul(middle).mul(lengthwise).mul(clamp(shimmer, 0, 1.3)).mul(groundWetness).mul(lampsLit).mul(fade).mul(0.55);
+  wetOnly.push(m);
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), m);
   mesh.name = 'wet reflections';
   mesh.count = n;

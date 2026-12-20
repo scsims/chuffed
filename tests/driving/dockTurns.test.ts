@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildDockBox, buildYardBox, CLEAR_OF_TOES, columnInReach, DutyRun, LineShunter, LONG_MOVES, Railway, railwayTime, Timetable, yardPilots, type PointsId, type SegmentId, type SignallingEvent, type TimetabledTrain, type TrackPosition, type Vehicle } from '../../src/sim';
-import { allYards, dockEngine, dockPoints, dockWaiting, DockWork, generateNetwork, mulberry32, playerDuties, standWarehouse, warehouseStock, workingDay, type Network } from '../../src/world';
+import { allYards, DockShipping, dockEngine, dockPoints, dockWaiting, DockWork, generateNetwork, mulberry32, playerDuties, standWarehouse, warehouseStock, workingDay, type Network } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -65,6 +65,14 @@ describe('a shift on the docks engine', () => {
     const work = new DockWork(railway, n.docks, mulberry32(seed), dockWaiting(n));
     const { box, signalman } = buildDockBox(railway, n.docks.junction, 'Docks');
     void box;
+    // The ships coming and going the while, and the one that's waiting for the coal.
+    const { berth, at } = duty.sailing!;
+    const steamer = n.docks.ships[berth]!;
+    const shipping = new DockShipping(n.docks, n.bridges.filter((b) => b.opens).slice(0, 1), work, seed, duty.bookOn, { berth, at, ready: () => coal.every((v) => v.load === 0) });
+    work.moored = () => shipping.moored;
+    expect(duty.tasks[0]!.text).toContain(railwayTime(duty.tasks[0]!.by!));
+    let coaled = Infinity;
+    let sailed = Infinity;
     const run = new DutyRun(railway, duty, hand.engine);
     expect(run.update(0)).toEqual([]);
     expect(run.done.some(Boolean)).toBe(false);
@@ -78,6 +86,9 @@ describe('a shift on the docks engine', () => {
       hand.update(DT);
       railway.step(DT);
       work.update(DT);
+      shipping.update(DT, duty.bookOn + t, null);
+      if (run.done[0]) coaled = Math.min(coaled, t);
+      if (shipping.drainNews().some((x) => x.toUpperCase().includes(`THE ${steamer.name} IS CASTING OFF`))) sailed = Math.min(sailed, t);
       signalman.update(DT);
       for (const e of signalman.drainEvents()) if (e.type === 'spad') trouble.push('passed a signal at danger');
       for (const e of railway.drainEvents()) {
@@ -93,6 +104,15 @@ describe('a shift on the docks engine', () => {
     // With time in hand for a player who's slower about it.
     expect(t / 60).toBeLessThan(80);
     expect(coal.every((v) => v.load === 0)).toBe(true);
+    expect(duty.bookOn + coaled).toBeLessThan(duty.tasks[0]!.by!);
+    // She's not gone before she's due to.
+    for (; sailed === Infinity && t < 100 * 60; t += 0.25) {
+      work.update(0.25);
+      shipping.update(0.25, duty.bookOn + t, null);
+      if (shipping.drainNews().some((x) => x.toUpperCase().includes(`THE ${steamer.name} IS CASTING OFF`))) sailed = t;
+    }
+    expect(duty.bookOn + sailed).toBeGreaterThanOrEqual(at);
+    expect(duty.bookOn + sailed).toBeLessThan(at + 8 * 60);
     expect(railway.coupledSet(fish[0]!)).toHaveLength(fish.length + dockWaiting(n).length);
     // All as the goods wants it: the south quay empty, and nobody in its way.
     expect(railway.vehicles.filter((v) => v.position.seg === n.docks.quays.south)).toEqual([]);

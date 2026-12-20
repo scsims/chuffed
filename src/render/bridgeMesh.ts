@@ -141,6 +141,12 @@ function slab(b: Bridge, top: (x: number) => number, from: number, to: number): 
   return extrude([...line, ...[...line].reverse().map(([x, y]) => [x, y - 0.8] as [number, number])], b.width + 0.6);
 }
 
+/** The roadway between two places: a strip of setts on the deck. */
+function roadwayOf(b: Bridge, top: (x: number) => number, from: number, to: number): THREE.BufferGeometry {
+  const road = along(b, top, 0.03, from, to);
+  return extrude([...road, ...[...road].reverse().map(([x, y]) => [x, y - 0.05] as [number, number])], b.width);
+}
+
 /** A pair of cast-iron columns in the river, and the crosshead on them. */
 function columns(b: Bridge, top: (x: number) => number, x: number): THREE.BufferGeometry[] {
   const h = top(x) - 0.8 - (b.waterLevel - 1);
@@ -151,21 +157,22 @@ function columns(b: Bridge, top: (x: number) => number, x: number): THREE.Buffer
 }
 
 /**
- * The opening span, shut: two arms balanced on a drum on the pivot pier,
+ * The opening span (to be turned) and what it stands on: two arms balanced on a drum on the pivot pier,
  * their girders deepest over it; the timber jetty up and down stream that
  * the span lies over when it's open, to keep ships off it; and the
  * bridgeman's cabin, out of its way on the jetty's end.
  */
-function openingSpan(b: Bridge, top: (x: number) => number): { stone: THREE.BufferGeometry[]; iron: THREE.BufferGeometry[]; timber: THREE.BufferGeometry[] } {
+function openingSpan(b: Bridge, top: (x: number) => number): { stone: THREE.BufferGeometry[]; drum: THREE.BufferGeometry[]; span: THREE.BufferGeometry[]; timber: THREE.BufferGeometry[] } {
   const { half, jetty } = OPENING;
   const end = half - 0.15;
   const under = top(0) - 0.8;
   const foot = b.waterLevel - 2;
-  const iron = [slab(b, top, -end, end)];
-  for (const side of [-1, 1]) iron.push(...girder(b, top, side, -end, end, (x) => 2 + 4.2 * (1 - Math.abs(x) / end)));
+  const span = [slab(b, top, -end, end)];
+  for (const side of [-1, 1]) span.push(...girder(b, top, side, -end, end, (x) => 2 + 4.2 * (1 - Math.abs(x) / end)));
   // Portals over the road at the pivot.
-  for (const x of [-2, 2]) iron.push(new THREE.BoxGeometry(0.35, 0.5, b.width + 0.9).translate(x, top(0) + 5.7, 0));
-  iron.push(new THREE.CylinderGeometry(4.2, 4.2, 1.2, 32).translate(0, under - 0.6, 0));
+  for (const x of [-2, 2]) span.push(new THREE.BoxGeometry(0.35, 0.5, b.width + 0.9).translate(x, top(0) + 5.7, 0));
+  const drum: THREE.BufferGeometry[] = [];
+  drum.push(new THREE.CylinderGeometry(4.2, 4.2, 1.2, 32).translate(0, under - 0.6, 0));
   const pier = under - 1.2;
   const stone = [new THREE.CylinderGeometry(4.8, 5.2, pier - foot, 32).translate(0, (pier + foot) / 2, 0)];
   const timber: THREE.BufferGeometry[] = [];
@@ -181,10 +188,12 @@ function openingSpan(b: Bridge, top: (x: number) => number): { stone: THREE.Buff
     timber.push(new THREE.BoxGeometry(2 * jetty - 0.4, 1.6, 0.3).translate(0, deck - 0.9, side * reach));
   }
   timber.push(new THREE.BoxGeometry(2.6, 2.6, 2.4).translate(0, deck + 1.35, reach - 1.5), new THREE.BoxGeometry(3, 0.2, 2.8).translate(0, deck + 2.75, reach - 1.5));
-  return { stone, iron, timber };
+  return { stone, drum, span, timber };
 }
 
-export function createBridges(bridges: readonly Bridge[]): THREE.Group {
+/** The bridges; and the spans of those that open, in order, each about its pivot. */
+export function createBridges(bridges: readonly Bridge[]): { group: THREE.Group; spans: Array<{ bridge: Bridge; span: THREE.Group }> } {
+  const spans: Array<{ bridge: Bridge; span: THREE.Group }> = [];
   const group = new THREE.Group();
   group.name = 'bridges';
   const lamps: Lamp[] = [];
@@ -201,7 +210,14 @@ export function createBridges(bridges: readonly Bridge[]): THREE.Group {
     if (b.opens) {
       const o = openingSpan(b, top);
       stone.push(...o.stone);
-      iron.push(...o.iron);
+      iron.push(...o.drum);
+      const span = new THREE.Group();
+      span.name = 'opening span';
+      span.position.copy(g.position);
+      span.rotation.y = -b.angle;
+      for (const geometry of o.span) span.add(new THREE.Mesh(geometry, IRON));
+      span.add(new THREE.Mesh(roadwayOf(b, top, -OPENING.half + 0.15, OPENING.half - 0.15), ROAD));
+      spans.push({ bridge: b, span });
       timber.push(...o.timber);
     }
     /** The stretches of it that don't open. */
@@ -238,19 +254,20 @@ export function createBridges(bridges: readonly Bridge[]): THREE.Group {
       }
     }
     // The roadway: a strip of setts on the deck.
-    const road = along(b, top, 0.03);
-    const roadway = extrude([...road, ...[...road].reverse().map(([x, y]) => [x, y - 0.05] as [number, number])], b.width);
     const merge = (list: THREE.BufferGeometry[], m: THREE.Material) => {
       for (const geometry of list) g.add(new THREE.Mesh(geometry, m));
     };
     merge(stone, STONE);
     merge(iron, IRON);
     merge(timber, TIMBER);
-    g.add(new THREE.Mesh(roadway, ROAD));
+    for (const [from, to] of fixed(L)) g.add(new THREE.Mesh(roadwayOf(b, top, from, to), ROAD));
     group.add(g);
     // Lamps on the parapets.
     const spacing = b.kind === 'humpback' ? b.length - 6 : 22;
-    for (let x = -L + 3; x <= L - 3 + 0.01; x += spacing) {
+    // (None on a span that opens.)
+    const posts: number[] = [];
+    for (let x = -L + 3; x <= L - 3 + 0.01; x += spacing) if (!b.opens || Math.abs(x) > OPENING.half) posts.push(x);
+    for (const x of posts) {
       for (const side of [-1, 1]) {
         const lx = b.x + x * Math.cos(b.angle) - side * (b.width / 2 + 0.25) * Math.sin(b.angle);
         const lz = b.z + x * Math.sin(b.angle) + side * (b.width / 2 + 0.25) * Math.cos(b.angle);
@@ -258,10 +275,10 @@ export function createBridges(bridges: readonly Bridge[]): THREE.Group {
       }
     }
     // Posts for the lamps.
-    for (let x = -L + 3; x <= L - 3 + 0.01; x += spacing) {
+    for (const x of posts) {
       for (const side of [-1, 1]) g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 3.4, 6).translate(x, top(x) + 1.7, side * (b.width / 2 + 0.25)), IRON));
     }
   }
   group.add(createLamps(lamps));
-  return group;
+  return { group, spans };
 }

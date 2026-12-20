@@ -42,7 +42,7 @@ import { branchTownBounds, townBounds } from './townBounds';
 import { DOCK, dockToWorld, planDocks, type Docks } from './docks';
 import { planHarbour, signedDistance, type Harbour } from './harbour';
 import { deadEnd, place, placeId, roadOf, toBuffers, type Place } from './places';
-import { bridgeClearance, type Bridge } from './bridges';
+import { OPENING, bridgeClearance, type Bridge } from './bridges';
 import { CUTTING_HALF_WIDTH, LineFrame, planCountry, planHills, Terrain, type Cut, type Knoll } from './terrain';
 import { planUpland } from './dale';
 import { chance, intRange, mulberry32, pick, range, type Rng } from './random';
@@ -1196,6 +1196,16 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
     reserved.push(...bridgeClearance(bridge, 30, 9));
   }
 
+  // The ships' way from the docks to the sea: down the middle of the river, and to the south side of each bridge's pivot.
+  const gates = bridges.filter((b) => b.opens).map((b) => frame.locate(b.x, b.z)!.c).filter((c) => c < dockFeature.c0);
+  for (let c = dockFeature.c0 + docks.channel.x1 + 8; c > Math.min(...gates) - SEAWARD; c -= 5) {
+    const k = Math.min(centreline.length - 1, Math.max(0, Math.round(c / 5)));
+    const p = centreline[k]!;
+    const on = c - p.chainage;
+    const t = (river.north + river.south) / 2 + gates.reduce((s, g) => s + ((OPENING.half + OPENING.jetty) / 2) * (1 - ease(70, 300, Math.abs(c - g))), 0);
+    docks.fairway.push({ x: p.x + Math.cos(p.heading) * on - Math.sin(p.heading) * t, z: p.z + Math.sin(p.heading) * on + Math.cos(p.heading) * t });
+  }
+
   // Hills in the longest open stretches, where nothing of the railway's or
   // the river's needs the ground level.
   // The country stays plain valley floor for now: the hills are the towns'.
@@ -1498,10 +1508,6 @@ function riverCourse(centreline: Network['centreline'], k: CrossingPlan, rng: Rn
   const f = { x: Math.cos(at.heading), z: Math.sin(at.heading) };
   // North: left of the line looking east.
   const n = { x: Math.sin(at.heading), z: -Math.cos(at.heading) };
-  const ease = (from: number, to: number, s: number) => {
-    const t = Math.min(1, Math.max(0, (s - from) / (to - from)));
-    return t * t * (3 - 2 * t);
-  };
   const [a1, a2] = [range(rng, 80, 140), range(rng, 30, 60)];
   const [l1, l2] = [range(rng, 320, 480), range(rng, 120, 180)];
   const [p1, p2] = [range(rng, 0, Math.PI * 2), range(rng, 0, Math.PI * 2)];
@@ -1541,6 +1547,13 @@ function riverCourse(centreline: Network['centreline'], k: CrossingPlan, rng: Rn
   // (Its signals are sited once the line's laid.)
   return { ...course, piers, great: { swing, ...channel, signals: undefined as never }, southBank: (c) => south + ESTUARY.out * (1 - ease(ESTUARY.reach * 0.25, ESTUARY.reach, Math.abs(c - mid))) };
 }
+
+/** The docks' ships are followed this far beyond the last bridge, m. */
+const SEAWARD = 1200;
+const ease = (from: number, to: number, s: number) => {
+  const t = Math.min(1, Math.max(0, (s - from) / (to - from)));
+  return t * t * (3 - 2 * t);
+};
 
 /** How far east of the pivot ships pass, m: midway between it and the span's end. */
 const CHANNEL_OFF = 19;

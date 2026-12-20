@@ -7,7 +7,7 @@ import { ao } from 'three/addons/tsl/display/GTAONode.js';
  * under the sleepers and the wheels, in the corners of the cab, along the
  * foot of a wall, the light of an overcast sky that can't reach in.
  *
- * Worked out on the screen (ground-truth AO, at half resolution) from the
+ * Worked out on the screen (ground-truth AO, at half resolution or less) from the
  * depth of the one scene pass, so nothing is drawn twice; the normals are
  * found from the depth too, so the stones' painted relief doesn't count as
  * shape. It's laid over the picture and fades into the fog with distance,
@@ -30,8 +30,9 @@ export interface Occlusion {
   close(on: boolean): void;
 }
 
-const OUTSIDE = { radius: 0.6, thickness: 1, scale: 0.9, samples: 8 };
-const FOOTPLATE = { radius: 0.22, thickness: 0.35, scale: 1.25, samples: 12 };
+const OUTSIDE = { radius: 0.6, thickness: 1, scale: 0.9, samples: 8, resolution: 0.5 };
+// Everything's close to on the footplate, so its shade's broad on the screen: fewer points will do, with more samples at each.
+const FOOTPLATE = { radius: 0.22, thickness: 0.35, scale: 1.25, samples: 12, resolution: 0.35 };
 
 export function createOcclusion(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): Occlusion {
   const fog = scene.fog as THREE.Fog;
@@ -40,13 +41,13 @@ export function createOcclusion(renderer: THREE.WebGPURenderer, scene: THREE.Sce
   const depth = scenePass.getTextureNode('depth');
   // No normals given: GTAO finds them from the depth.
   const occlusion = ao(depth, null as unknown as THREE.Node, camera);
-  occlusion.resolutionScale = 0.5;
   // Outside, half the default samples: barely different to look at, and cheaper.
   const tune = (t: typeof OUTSIDE) => {
     occlusion.radius.value = t.radius;
     occlusion.thickness.value = t.thickness;
     occlusion.scale.value = t.scale;
     occlusion.samples.value = t.samples;
+    occlusion.resolutionScale = t.resolution;
   };
   tune(OUTSIDE);
 

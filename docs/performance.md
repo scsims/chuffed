@@ -55,6 +55,15 @@ looking along (`Railway.on`).
 - A vehicle's parts are merged into a mesh to a material, and vehicles alike
   share the geometry (`pooled`).
 - Hedges and tree crowns are drawn plainer beyond 130 m.
+- Aboard, your own engine is drawn before anything else (`engineFirst`), so
+  the scenery the cab hides isn't shaded. Skipping what can't be seen through
+  the cab's openings was tried, and gained nothing: the scenery's in pieces
+  too big for it.
+- The lamps' glows, their pools of light and their streaks in the wet aren't
+  drawn by day (`updateNearLamps`). Anything new that shows only when the
+  lamps are lit belongs in `litOnly` there.
+- The shading in corners is worked out at half resolution outside, and about
+  a third in the cab.
 
 **The shaders** use `smoothNoise`, read from a texture, not `mx_noise_float`,
 which is worked out for every pixel. The lamps' light on the stock is skipped
@@ -75,8 +84,10 @@ restart the browser.
 
 - On the Intel chip, the graphics card is the limit nearly everywhere; the
   processor needs 5–11 ms a frame.
-- The heaviest views are from the cab among the large works, and close in
-  among a full marshalling yard: 35–40 a second.
+- The heaviest view is close in among a full marshalling yard: 35–40 a second.
+- The cab at the steelworks (seed 3) was 37, and is 48. Of what's left there,
+  the country's hedges and trees take some 3 ms a frame, and the cab's own
+  paint and the track under 2 each.
 - Of the loading, about 7 s goes on the towns and the ground, 4 s on the
   lineside and 3 s on the stock.
 

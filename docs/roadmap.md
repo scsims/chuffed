@@ -1415,8 +1415,17 @@ rail and canal, and what the town makes should go out.
     back 20 m, the South quay's road, cranes and sheds ending short of it.
     The road bridges were too low for any ship, so those between the docks
     and the sea (it's to the west), and between the docks and an estuary
-    where there's one, have a swing span on a round pier in midstream. They
-    stand shut: the ships in the basin don't move.
+    where there's one, have a swing span on a round pier in midstream.
+  - The ships come and go (`world/dockShipping.ts`), one at a time: a first
+    move within ten minutes, and then every quarter of an hour or so. The
+    cranes over her stand back, her ropes are let go, she's hauled out of
+    the basin, the quay road's bridge and the river's swing for her and shut
+    behind her, and she goes down to the sea; another comes up to the empty
+    berth. A steam tug (`world/dockTug.ts`) takes a line from each steamer
+    to swing her in the river. The coasters manage by themselves.
+  - The shift's coal is for a steamer that's booked to sail an hour and a
+    quarter after it starts, and it's wanted ten minutes before. She waits
+    up to twenty minutes past her time for it, and then goes without.
 
 ## Where to begin
 

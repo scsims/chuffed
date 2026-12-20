@@ -43,6 +43,8 @@ export const DOCK = {
   basinLength: 330,
   basin: { z0: 46, z1: 104 },
   channelWidth: 24,
+  /** The quay road's swing bridge turns on a pivot this far from the channel: far enough to lie clear of it, open. */
+  pivot: 4.2,
   /** The basin's corner at the channel, cut back this far each way: a ship's length of room to turn out of the basin. */
   corner: 20,
   /** The river's banks, offset from the centre line all along it. */
@@ -76,6 +78,8 @@ export interface Docks {
   /** The swing bridge carrying the quay road over the channel. */
   bridge: { x0: number; x1: number; z: number };
   waterLevel: number;
+  /** The ships' way down the river to the sea, from abreast of the channel: every few metres, through the bridges' open sides. */
+  fairway: Vec2[];
   /** The water in the world (river, channel and basin as one outline), anticlockwise seen from above. */
   water: Vec2[];
 }
@@ -212,6 +216,8 @@ export function planDocks(o: {
       quayRoad: { x0: x0 - 30, x1: channel.x1 + 70, z: DOCK.quayRoad.z, width: DOCK.quayRoad.width },
       bridge: { x0: bridgeX0, x1: channel.x1 + 2, z: DOCK.quayRoad.z },
       waterLevel: DOCK.waterLevel,
+      // (Laid once the bridges are.)
+      fairway: [],
       water,
     },
     buildings,

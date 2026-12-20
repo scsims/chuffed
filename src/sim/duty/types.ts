@@ -33,6 +33,8 @@ export interface DutyTask {
   preparation?: boolean;
   /** Work at a call (the place's id): the train isn't away from there until it's done. */
   call?: string;
+  /** When it's wanted by. */
+  by?: GameTime;
   /** Only counts once every other job's done. */
   last?: boolean;
 }
@@ -71,4 +73,6 @@ export interface Duty {
   works?: { name: string; line: number };
   /** A shift at the docks, on the dock company's own engine. */
   docks?: boolean;
+  /** A ship that's booked to sail while it's on, waiting for the first job: her berth, by its place in `Docks.ships`, and when. */
+  sailing?: { berth: number; at: GameTime };
 }

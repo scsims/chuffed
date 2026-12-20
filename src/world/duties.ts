@@ -1,5 +1,6 @@
 import { internalPoints, pilotLabel, PSI, railwayTime, RECEPTION_ROADS, trackOf, type Cargo, type Duty, type DutyTask, type GameTime, type InternalRoad, type PointsId, type TimetabledTrain } from '../sim';
 import { dockWaiting, internalEngine, internalRailwaySpecs, marshallingRoads, mineralSidingsSpec, tripWaiting } from './dayTimetable';
+import { shipName } from './dockShipping';
 import { dockEngine, warehouseStock } from './dockWork';
 import type { Network, NetworkMineral } from './network';
 import { roadOf } from './places';
@@ -474,6 +475,8 @@ export function dockPoints(network: Network): [PointsId, PointsId, PointsId] {
 
 /** A shift at the docks starts this long before a goods is due there, to have its wagons ready, s. */
 const DOCK_SHIFT = 100 * 60;
+/** The steamer on the South quay sails this long after it starts, s, her coal wanted aboard this long before. */
+const SAILING = { berth: 3, after: 75 * 60, before: 10 * 60 };
 /** When one can start by day. */
 const DOCK_SHIFT_HOURS = { from: 6 * 3600, to: 17 * 3600, usual: 8 * 3600 };
 
@@ -496,27 +499,31 @@ function dockShifts(network: Network, goods: TimetabledTrain[]): Duty[] {
   const starts = there.map((c) => c.arrive - DOCK_SHIFT).filter((t) => t >= DOCK_SHIFT_HOURS.from && t <= DOCK_SHIFT_HOURS.to && free(t));
   const hours = Array.from({ length: (DOCK_SHIFT_HOURS.to - DOCK_SHIFT_HOURS.usual) / 3600 + 1 }, (_, k) => DOCK_SHIFT_HOURS.usual + k * 3600);
   const day = starts[0] ?? hours.find(free) ?? DOCK_SHIFT_HOURS.usual;
+  const steamer = docks.ships[SAILING.berth]!;
   const shift = (bookOn: GameTime): Duty => {
+    const sails = bookOn + SAILING.after;
+    const wanted = sails - SAILING.before;
     const next = there.find((c) => c.arrive >= bookOn && c.arrive <= bookOn + 4 * 3600);
     return {
       id: 'docks',
       title: `${docks.name} Docks engine`,
       summary:
         `${label} (${engine.name}), at the end of the headshunt between the quays, facing out, her water column beside her. The quays and the siding behind the warehouses are dead ends opening the same way, all on hand points. ` +
-        `First the ${coal.length} wagons of coal at the near end of the warehouse siding (${p2} reversed, key 1; ${p4} reversed, key 3), to the South quay (${p2} normal, key 1; ${p3} reversed, key 2), well along under the cranes: uncouple and come away, and they'll be emptied into the ships, a quarter of an hour's work or more. ` +
+        `First the ${coal.length} wagons of coal at the near end of the warehouse siding (${p2} reversed, key 1; ${p4} reversed, key 3), to the South quay (${p2} normal, key 1; ${p3} reversed, key 2), well along under the cranes: uncouple and come away, and they'll be emptied into the ships, a quarter of an hour's work or more. They're to be empty by ${railwayTime(wanted)}: the ${shipName(steamer)}, the steamer further along that quay, is waiting for coal and sails at ${railwayTime(sails)}. She'll wait a little past her time, but not for long. ` +
         `Meanwhile fetch the ${fish.length} fish vans from further down the warehouse siding, and put them on the front of the wagons waiting on the North quay (${p2} reversed, key 1; ${p4} normal, key 3), coupled to them, to be loaded. Then the empty coal wagons back to the warehouse siding, and the engine home to the headshunt (${p2} normal, key 1; ${p3} normal, key 2). ` +
         `Each time, set back on to the wagons, couple up (X, behind the engine), and let off the hand brake on the one that has it pinned down (select it with the up and down arrow keys, or click it on the map, then H). Draw out clear of the points before you throw them, but not past the dock exit signal. ` +
         (next ? `The goods is due at ${railwayTime(next.arrive)} for what's on the North quay, and sets back into the South: have that empty, and be out of the way in the headshunt, or it'll be sent on without.` : `There's no goods due while you're on.`),
       bookOn,
       engine: label,
       tasks: [
-        { text: `The ${coal.length} wagons of coal to the South quay, and wait while the cranes empty them`, check: { type: 'stand', labels: coal, segments: [docks.quays.south], detached: true, empty: true } },
+        { text: `The ${coal.length} wagons of coal to the South quay, and wait while the cranes empty them, by ${railwayTime(wanted)} for the ${shipName(steamer)} to sail`, check: { type: 'stand', labels: coal, segments: [docks.quays.south], detached: true, empty: true }, by: wanted },
         { text: `The ${fish.length} fish vans to the North quay, coupled on to the wagons waiting there`, check: { type: 'stand', labels: fish, segments: [docks.quays.north], detached: true, on: waiting[0]! } },
         { text: 'The empty coal wagons back to the warehouse siding', check: { type: 'stand', labels: coal, segments: [docks.quays.warehouse], detached: true, empty: true } },
         { text: 'Stand the engine in the headshunt', check: { type: 'engine', segments: [docks.quays.headshunt] }, last: true },
       ],
       destinations: Object.fromEntries([...coal.map((l) => [l, 'South quay, then back']), ...fish.map((l) => [l, 'North quay'])]),
       docks: true,
+      sailing: { berth: SAILING.berth, at: sails },
     };
   };
   return [shift(day), { ...shift(22 * 3600), id: 'docks-night', title: `${docks.name} Docks engine, by night`, night: true }];

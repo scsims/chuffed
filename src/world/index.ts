@@ -12,6 +12,8 @@ export * from './dayTimetable';
 export * from './diagrams';
 export * from './duties';
 export * from './docks';
+export * from './dockShipping';
+export * from './dockTug';
 export * from './dockArm';
 export * from './industryPlaces';
 export * from './ironBridges';

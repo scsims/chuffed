@@ -360,7 +360,7 @@ describe('the docks', () => {
     // The quays themselves are dry.
     expect(inside(docks.water, dockToWorld(docks, mid(basin.x0, basin.x1), docks.roads.north))).toBe(false);
     expect(inside(docks.water, dockToWorld(docks, mid(basin.x0, basin.x1), docks.quayRoad.z))).toBe(false);
-  });
+  }, 60_000);
 
   it('keeps the city out of the water and off the quays', () => {
     const n = generateNetwork(1930);

@@ -2,7 +2,8 @@ import { BOGIE_BOLSTER, CONFLAT, FISH_VAN, importFor, OPEN_WAGON_12T, ORE_HOPPER
 import type { Docks } from './docks';
 import type { Network } from './network';
 import { roadOf } from './places';
-import { craneRoads, deckAt, hatchAt, hatchesOf, keelAt, type CraneRoad } from './moorings';
+import type { ClearZone, CraneGang } from './dockShipping';
+import { craneRoads, deckAt, hatchAt, hatchesOf, keelAt, type CraneRoad, type MooredShip } from './moorings';
 import type { Rng } from './random';
 
 /**
@@ -176,6 +177,17 @@ export class QuayCrane {
     this.wait = 5;
   }
 
+  /** Its jib turned along the quay and luffed right up, out of a ship's way. */
+  aside = false;
+
+  standAside(dt: number): void {
+    const along = Math.round(this.slew.at / Math.PI - 0.5) * Math.PI + Math.PI / 2;
+    const slewed = this.slew.to(along, CRANE.slew, dt);
+    const luffed = this.out.to(CRANE.reach.least, CRANE.luff, dt);
+    const up = this.hook.to(CRANE.carry, CRANE.hoist, dt);
+    this.aside = slewed && luffed && up;
+  }
+
   /** Looking for something to do. */
   get free(): boolean {
     return this.phase === 'idle' && this.wait <= 0;
@@ -289,7 +301,11 @@ function slingFor(v: Vehicle, cargo: Cargo): Sling {
   return v.spec === OPEN_WAGON_12T ? 'crates' : 'bales';
 }
 
-export class DockWork {
+export class DockWork implements CraneGang {
+  /** Where a ship's on the move: the cranes there stand clear of her. */
+  keepClear: ClearZone[] = [];
+  /** The ships lying at the quays. */
+  moored: () => readonly MooredShip[] = () => this.docks.ships;
   readonly cranes: QuayCrane[] = [];
   /** Where each wagon left on the quays is in being turned round. */
   private readonly stages = new Map<Vehicle, { stage: Stage; cargo: Cargo; target: number }>();
@@ -324,6 +340,18 @@ export class DockWork {
     }
   }
 
+  private inWay(c: QuayCrane, x: number): boolean {
+    return this.keepClear.some((z) => z.quay === c.road.quay && x > z.x0 && x < z.x1);
+  }
+
+  get clear(): boolean {
+    return this.cranes.every((c) => (c.aside || !this.inWay(c, c.x.at)) && (!c.job || !this.inWay(c, c.job.at)));
+  }
+
+  working(zone: ClearZone): boolean {
+    return this.standing.some((s) => s.quay === zone.quay && s.x > zone.x0 && s.x < zone.x1 && this.stages.get(s.v)?.stage !== 'done');
+  }
+
   /** Whether everything on the quays is ready to go. */
   get ready(): boolean {
     return this.standing.every(({ v }) => v.spec.capacity <= 0 || this.stages.get(v)?.stage === 'done');
@@ -350,7 +378,14 @@ export class DockWork {
         if (!c.load) c.giveUp();
         else if (c.job!.to.wagon) c.job!.to = this.quaySpot(c, c.x.at);
       }
-      if (c.free) this.find(c);
+      // A ship on the move by it: what's on the hook is seen to, then the jib's turned out of her way.
+      if (this.keepClear.length && (this.inWay(c, c.x.at) || (c.job && this.inWay(c, c.job.at)))) {
+        if (c.job && !c.load && c.phase !== 'clear') c.giveUp();
+        if (!c.job) c.standAside(dt);
+      } else {
+        c.aside = false;
+        if (c.free) this.find(c);
+      }
       c.update(dt);
     }
   }
@@ -386,7 +421,7 @@ export class DockWork {
       const d = Math.hypot(s.x - x, s.z - c.z);
       return d >= CRANE.reach.least && d <= CRANE.reach.most;
     };
-    const ships = this.docks.ships.filter((s) => s.quay === c.road.quay).flatMap((s) =>
+    const ships = this.moored().filter((s) => s.quay === c.road.quay).flatMap((s) =>
       hatchesOf(s.spec).map((u): Spot => ({ ...hatchAt(s, u), y: keelAt(s.spec) + deckAt(s.spec, u) - 1.2, what: 'ship' })),
     );
     const boats = this.docks.boats.filter((b) => b.quay === c.road.quay).map((b): Spot => ({ x: b.x + (b.west ? -2 : 2), z: b.z, y: this.docks.waterLevel + 1.6, what: 'boat' }));
@@ -395,7 +430,7 @@ export class DockWork {
 
   /** Whether a crane could stand at a place, with the others where they are and where they're going. */
   private room(c: QuayCrane, x: number): boolean {
-    if (x < c.road.x0 + 3 || x > c.road.x1 - 3) return false;
+    if (x < c.road.x0 + 3 || x > c.road.x1 - 3 || this.inWay(c, x)) return false;
     const [lo, hi] = [Math.min(x, c.x.at) - CRANE.apart, Math.max(x, c.x.at) + CRANE.apart];
     return this.cranes.every((o) => {
       if (o === c || o.road !== c.road) return true;
