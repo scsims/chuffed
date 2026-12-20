@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import type { Bridge } from '../world';
+import { OPENING, type Bridge } from '../world';
 import { createLamps, type Lamp } from './lighting';
 
 /**
@@ -11,13 +11,16 @@ import { createLamps, type Lamp } from './lighting';
  * - over the river, a long stone bridge of segmental arches on piers in
  *   the water, the road ramped up to it on embanked approaches;
  * - or a wrought-iron bridge: the same approaches, cast-iron piers in the
- *   river, and a lattice girder each side of the roadway.
+ *   river, and a lattice girder each side of the roadway;
+ * - and either of those, on the ships' way to the docks, with a swing span
+ *   on a round pier amid it.
  *
  * Gas lamps along the parapets, lit at dusk.
  */
 
 const STONE = new THREE.MeshStandardMaterial({ color: 0x5e5446, roughness: 0.92 });
 const ROAD = new THREE.MeshStandardMaterial({ color: 0x3a3632, roughness: 0.9 });
+const TIMBER = new THREE.MeshStandardMaterial({ color: 0x4a3b2a, roughness: 0.95 });
 const IRON = new THREE.MeshStandardMaterial({ color: 0x23282a, roughness: 0.6, metalness: 0.45 });
 
 /** The top of the roadway at x along a bridge. */
@@ -65,6 +68,15 @@ function arches(b: Bridge, top: (x: number) => number): Arch[] {
     return [[0, b.span / 2, springing, 2.3 - springing]];
   }
   if (b.kind === 'girder') return [];
+  if (b.opens) {
+    // One broad arch either side of the opening span.
+    const from = OPENING.half + OPENING.pier;
+    const half = (b.span / 2 - from) / 2;
+    const springing = b.waterLevel + 0.6;
+    const c = from + half;
+    const rise = Math.min(half * 0.7, Math.min(top(from), top(b.span / 2)) - 1.4 - springing);
+    return [[-c, half, springing, rise], [c, half, springing, rise]];
+  }
   const n = 5;
   const pier = 3.5;
   const half = (b.span - (n - 1) * pier) / n / 2;
@@ -98,13 +110,10 @@ function parapets(b: Bridge, top: (x: number) => number, from: number, to: numbe
   return [-1, 1].map((side) => extrude(outline, thick, side * (b.width / 2 + thick / 2)));
 }
 
-/** A wrought-iron lattice girder along one side over the water: chords, posts and diagonals. */
-function girder(b: Bridge, top: (x: number) => number, side: number): THREE.BufferGeometry[] {
+/** A wrought-iron lattice girder along one side from `x0` to `x1`, `height` over the deck: chords, posts and diagonals. */
+function girder(b: Bridge, top: (x: number) => number, side: number, x0: number, x1: number, height: (x: number) => number = () => 3): THREE.BufferGeometry[] {
   const out: THREE.BufferGeometry[] = [];
   const z = side * (b.width / 2 + 0.3);
-  const h = 3;
-  const x0 = -b.span / 2 - 4;
-  const x1 = b.span / 2 + 4;
   const bar = (ax: number, ay: number, bx: number, by: number, t: number) => {
     const len = Math.hypot(bx - ax, by - ay);
     const g = new THREE.BoxGeometry(len, t, t);
@@ -117,13 +126,62 @@ function girder(b: Bridge, top: (x: number) => number, side: number): THREE.Buff
     const xa = x;
     const xb = Math.min(x1, x + step);
     bar(xa, top(xa) - 0.2, xb, top(xb) - 0.2, 0.35); // bottom chord
-    bar(xa, top(xa) + h, xb, top(xb) + h, 0.35); // top chord
-    bar(xa, top(xa) - 0.2, xa, top(xa) + h, 0.18);
-    bar(xa, top(xa) - 0.2, xb, top(xb) + h, 0.1);
-    bar(xa, top(xa) + h, xb, top(xb) - 0.2, 0.1);
+    bar(xa, top(xa) + height(xa), xb, top(xb) + height(xb), 0.35); // top chord
+    bar(xa, top(xa) - 0.2, xa, top(xa) + height(xa), 0.18);
+    bar(xa, top(xa) - 0.2, xb, top(xb) + height(xb), 0.1);
+    bar(xa, top(xa) + height(xa), xb, top(xb) - 0.2, 0.1);
   }
-  bar(x1, top(x1) - 0.2, x1, top(x1) + h, 0.25);
+  bar(x1, top(x1) - 0.2, x1, top(x1) + height(x1), 0.25);
   return out;
+}
+
+/** The deck between two places, as an iron slab. */
+function slab(b: Bridge, top: (x: number) => number, from: number, to: number): THREE.BufferGeometry {
+  const line = along(b, top, 0, from, to);
+  return extrude([...line, ...[...line].reverse().map(([x, y]) => [x, y - 0.8] as [number, number])], b.width + 0.6);
+}
+
+/** A pair of cast-iron columns in the river, and the crosshead on them. */
+function columns(b: Bridge, top: (x: number) => number, x: number): THREE.BufferGeometry[] {
+  const h = top(x) - 0.8 - (b.waterLevel - 1);
+  return [
+    ...[-b.width / 2, b.width / 2].map((z) => new THREE.CylinderGeometry(0.7, 0.9, h, 14).translate(x, b.waterLevel - 1 + h / 2, z)),
+    new THREE.BoxGeometry(1.2, 0.8, b.width).translate(x, top(x) - 1.2, 0),
+  ];
+}
+
+/**
+ * The opening span, shut: two arms balanced on a drum on the pivot pier,
+ * their girders deepest over it; the timber jetty up and down stream that
+ * the span lies over when it's open, to keep ships off it; and the
+ * bridgeman's cabin, out of its way on the jetty's end.
+ */
+function openingSpan(b: Bridge, top: (x: number) => number): { stone: THREE.BufferGeometry[]; iron: THREE.BufferGeometry[]; timber: THREE.BufferGeometry[] } {
+  const { half, jetty } = OPENING;
+  const end = half - 0.15;
+  const under = top(0) - 0.8;
+  const foot = b.waterLevel - 2;
+  const iron = [slab(b, top, -end, end)];
+  for (const side of [-1, 1]) iron.push(...girder(b, top, side, -end, end, (x) => 2 + 4.2 * (1 - Math.abs(x) / end)));
+  // Portals over the road at the pivot.
+  for (const x of [-2, 2]) iron.push(new THREE.BoxGeometry(0.35, 0.5, b.width + 0.9).translate(x, top(0) + 5.7, 0));
+  iron.push(new THREE.CylinderGeometry(4.2, 4.2, 1.2, 32).translate(0, under - 0.6, 0));
+  const pier = under - 1.2;
+  const stone = [new THREE.CylinderGeometry(4.8, 5.2, pier - foot, 32).translate(0, (pier + foot) / 2, 0)];
+  const timber: THREE.BufferGeometry[] = [];
+  const reach = half + 3;
+  const deck = b.waterLevel + 2.4;
+  for (const x of [-jetty + 0.2, jetty - 0.2]) {
+    for (let z = -reach; z <= reach; z += 3.1) timber.push(new THREE.CylinderGeometry(0.18, 0.2, deck - foot, 8).translate(x, (deck + foot) / 2, z));
+    for (const y of [b.waterLevel + 0.5, b.waterLevel + 1.4, deck - 0.2]) timber.push(new THREE.BoxGeometry(0.3, 0.3, 2 * reach + 0.6).translate(x, y, 0));
+  }
+  for (const side of [-1, 1]) {
+    // Decked from the pier to its end, and closed there.
+    timber.push(new THREE.BoxGeometry(2 * jetty - 0.4, 0.15, reach - 5).translate(0, deck, side * (reach + 5) / 2));
+    timber.push(new THREE.BoxGeometry(2 * jetty - 0.4, 1.6, 0.3).translate(0, deck - 0.9, side * reach));
+  }
+  timber.push(new THREE.BoxGeometry(2.6, 2.6, 2.4).translate(0, deck + 1.35, reach - 1.5), new THREE.BoxGeometry(3, 0.2, 2.8).translate(0, deck + 2.75, reach - 1.5));
+  return { stone, iron, timber };
 }
 
 export function createBridges(bridges: readonly Bridge[]): THREE.Group {
@@ -139,34 +197,42 @@ export function createBridges(bridges: readonly Bridge[]): THREE.Group {
     const foot = b.kind === 'humpback' ? Math.min(-0.3, b.waterLevel - 1) : b.waterLevel - 2;
     const stone: THREE.BufferGeometry[] = [];
     const iron: THREE.BufferGeometry[] = [];
+    const timber: THREE.BufferGeometry[] = [];
+    if (b.opens) {
+      const o = openingSpan(b, top);
+      stone.push(...o.stone);
+      iron.push(...o.iron);
+      timber.push(...o.timber);
+    }
+    /** The stretches of it that don't open. */
+    const fixed = (end: number): Array<[number, number]> => (b.opens ? [[-end, -OPENING.half], [OPENING.half, end]] : [[-end, end]]);
     if (b.kind === 'girder') {
       // Embanked approaches in stone on the land, iron over the water.
       stone.push(extrude(body(b, top, -L, -b.span / 2 - 4, foot, []), b.width + 1));
       stone.push(extrude(body(b, top, b.span / 2 + 4, L, foot, []), b.width + 1));
       stone.push(...parapets(b, top, -L, -b.span / 2 - 4, 1.1, 0.5), ...parapets(b, top, b.span / 2 + 4, L, 1.1, 0.5));
       // The deck slab, and the piers: pairs of cast-iron columns in the river.
-      const slab = along(b, top, 0, -b.span / 2 - 4, b.span / 2 + 4);
-      iron.push(extrude([...slab, ...[...slab].reverse().map(([x, y]) => [x, y - 0.8] as [number, number])], b.width + 0.6));
-      for (const x of [-b.span / 4, 0, b.span / 4]) {
-        for (const z of [-b.width / 2, b.width / 2]) {
-          const h = top(x) - 0.8 - (b.waterLevel - 1);
-          iron.push(new THREE.CylinderGeometry(0.7, 0.9, h, 14).translate(x, b.waterLevel - 1 + h / 2, z));
-        }
-        iron.push(new THREE.BoxGeometry(1.2, 0.8, b.width).translate(x, top(x) - 1.2, 0));
+      for (const [from, to] of fixed(b.span / 2 + 4)) {
+        iron.push(slab(b, top, from, to));
+        for (const side of [-1, 1]) iron.push(...girder(b, top, side, from, to));
       }
-      for (const side of [-1, 1]) iron.push(...girder(b, top, side));
+      const rest = OPENING.half + 1;
+      for (const x of b.opens ? [-rest, rest] : [-b.span / 4, 0, b.span / 4]) iron.push(...columns(b, top, x));
     } else {
-      stone.push(extrude(body(b, top, -L, L, foot, arches(b, top)), b.width + 0.8));
-      stone.push(...parapets(b, top, -L, L, b.kind === 'humpback' ? 1.0 : 1.15, 0.45));
+      const cut = arches(b, top);
+      for (const [from, to] of fixed(L)) {
+        stone.push(extrude(body(b, top, from, to, foot, cut.filter(([c]) => c > from && c < to)), b.width + 0.8));
+        stone.push(...parapets(b, top, from, to, b.kind === 'humpback' ? 1.0 : 1.15, 0.45));
+      }
       // Cutwaters on the piers, pointed upstream and down.
       if (b.kind === 'stoneArches') {
-        const a = arches(b, top);
-        for (let i = 0; i < a.length - 1; i++) {
-          const x = (a[i]![0] + a[i]![1] + a[i + 1]![0] - a[i + 1]![1]) / 2;
+        const rest = OPENING.half + OPENING.pier / 2;
+        const piers = b.opens ? [-rest, rest] : cut.slice(1).map((a, i) => (cut[i]![0] + cut[i]![1] + a[0] - a[1]) / 2);
+        for (const x of piers) {
           for (const side of [-1, 1]) {
-            const cut = new THREE.ConeGeometry(1.75, 2.4, 4, 1).rotateY(Math.PI / 4).scale(1, 1, 1).rotateX((side * Math.PI) / 2);
-            cut.translate(x, b.waterLevel + 1.2, side * (b.width / 2 + 1.6));
-            stone.push(cut.toNonIndexed());
+            const water = new THREE.ConeGeometry(1.75, 2.4, 4, 1).rotateY(Math.PI / 4).scale(1, 1, 1).rotateX((side * Math.PI) / 2);
+            water.translate(x, b.waterLevel + 1.2, side * (b.width / 2 + 1.6));
+            stone.push(water.toNonIndexed());
           }
         }
       }
@@ -179,6 +245,7 @@ export function createBridges(bridges: readonly Bridge[]): THREE.Group {
     };
     merge(stone, STONE);
     merge(iron, IRON);
+    merge(timber, TIMBER);
     g.add(new THREE.Mesh(roadway, ROAD));
     group.add(g);
     // Lamps on the parapets.

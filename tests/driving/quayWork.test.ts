@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { AutoFireman, BRAKE_VAN_20T, buildDockBox, engineAtFront, FOWLER_4F, OPEN_WAGON_12T, QuayWork, Railway, type VehicleSpec } from '../../src/sim';
-import { dockWaiting, generateNetwork } from '../../src/world';
+import { AutoFireman, BRAKE_VAN_20T, buildDockBox, engineAtFront, FOWLER_4F, OPEN_WAGON_12T, QUAYS_BLOCKED, QuayWork, Railway, type VehicleSpec } from '../../src/sim';
+import { dockEngine, dockWaiting, generateNetwork } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -49,4 +49,39 @@ it.each([0, 1])('a goods swaps its wagons for the ones on the other quay (waitin
   expect(quays.train.some((v) => v.handBrakeOn)).toBe(false);
   for (const v of brought) expect(v.position.seg).toBe(work.roads[1 - full]!.stand.seg);
   expect(brought.at(-1)!.handBrakeOn).toBe(true);
+}, 300_000);
+
+/** Kept on the main by an engine about the quays, or wagons on both of them: he doesn't go in on top of them, and is sent on with his own train. */
+it.each(['an engine in the way', 'wagons on both quays', 'the engine gets out of the way'])('a goods with no room at the docks is sent on: %s', (why) => {
+  const n = generateNetwork(1930);
+  const railway = new Railway(n.track);
+  const work = n.docks.working;
+  const { box, signalman } = buildDockBox(railway, n.docks.junction, 'Docks');
+  const own = dockEngine(n);
+  const shunter = railway.addVehicle(own.spec, why === 'wagons on both quays' ? own.at : { seg: n.docks.quays.warehouse, s: 40, dir: 1 }, own.label);
+  shunter.handBrakeOn = true;
+  for (const [i, road] of work.roads.entries()) if (i === 0 || why === 'wagons on both quays') railway.placeRake({ ...road.stand, dir: -road.stand.dir as 1 | -1 }, [[BRAKE_VAN_20T, `van ${i}`], [OPEN_WAGON_12T, `wagon ${i}`]])[0]!.handBrakeOn = true;
+  const stop = n.places.find((p) => p.kind === 'docks')!.roads[0]!.at;
+  const items: Array<[VehicleSpec, string]> = [[BRAKE_VAN_20T, 'van'], [OPEN_WAGON_12T, 'his'], ...engineAtFront(FOWLER_4F, 'LMS 4400').map((c): [VehicleSpec, string] => [c.spec, c.label])];
+  const laid = items.reduce((m, [spec]) => m + spec.lengthOverBuffers + spec.couplingSlack, 0);
+  const tail = n.track.move({ ...stop, dir: -stop.dir as 1 | -1 }, laid).position;
+  const train = railway.placeRake({ ...tail, dir: -tail.dir as 1 | -1 }, items).reverse();
+  train.find((v) => v.engine)!.engine!.standIdle();
+  const at = train.map((v) => v.position.s);
+  const quays = new QuayWork(railway, train, work, [box]);
+  let t = 0;
+  for (; t < QUAYS_BLOCKED + 60 && !quays.done; t += DT) {
+    if (why === 'the engine gets out of the way' && t > 60) railway.teleport([shunter], own.at);
+    quays.update(DT);
+    railway.step(DT);
+    signalman.update(DT);
+  }
+  if (why === 'the engine gets out of the way') {
+    expect(quays.turnedAway).toBe(false);
+    expect(quays.phase).not.toBe('ask');
+    return;
+  }
+  expect([quays.done, quays.turnedAway, quays.snapped]).toEqual([true, true, false]);
+  expect(quays.train).toEqual(train);
+  train.forEach((v, i) => expect(v.position.s).toBeCloseTo(at[i]!, 0));
 }, 300_000);

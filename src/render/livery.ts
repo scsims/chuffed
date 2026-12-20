@@ -428,7 +428,7 @@ export function coachLettering(label: string, length: number, height: number, do
 }
 
 /** The kinds of works that keep an engine (as `IndustrialOwner` in the simulation). */
-export type WorksKindName = 'colliery' | 'powerStation' | 'brickworks' | 'quarry' | 'steelworks';
+export type WorksKindName = 'colliery' | 'powerStation' | 'brickworks' | 'quarry' | 'steelworks' | 'docks';
 
 /**
  * A works engine's paint: the body colour (for the materials), the lining
@@ -445,7 +445,7 @@ export interface WorksLivery {
  * The colours each kind of works chose from: the collieries in deep greens,
  * maroon or lined black, the corporation power stations in a brighter green
  * or blue, the brickworks in a red to hide their own dust, the quarries in
- * green or grey. Each works keeps to one, the same every time.
+ * green or grey, the dock companies in blue, red or green. Each works keeps to one, the same every time.
  */
 const WORKS_LIVERIES: Record<WorksKindName, WorksLivery[]> = {
   colliery: [
@@ -468,6 +468,11 @@ const WORKS_LIVERIES: Record<WorksKindName, WorksLivery[]> = {
   quarry: [
     { body: 0x35502f, lining: '#d8b45a', letters: '#e3cf8a', shade: '#141a10' },
     { body: 0x3a4652, lining: '#a3271c', letters: '#ece4cc', shade: '#141a20' },
+  ],
+  docks: [
+    { body: 0x1f3550, lining: '#ece4cc', letters: '#ece4cc', shade: '#0c1520' },
+    { body: 0x5a1f1a, lining: '#141414', letters: '#e3cf8a', shade: '#1d0d0b' },
+    { body: 0x23402f, lining: '#a3271c', letters: '#d8b45a', shade: '#0f1a12' },
   ],
 };
 

@@ -92,7 +92,7 @@ import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Air, allYards, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockWaiting, stockPlaces, DockWork, industryPlaces, ironBridges, keelAt, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
+import { Air, allYards, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, standWarehouse, stockPlaces, DockWork, industryPlaces, ironBridges, keelAt, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -201,6 +201,8 @@ const loco = (() => {
     const ready = (internal ?? [steelworks?.iron, steelworks?.steel][duty.works!.line])!.stabling!.ready;
     return railway.addVehicle(spec, track.move({ ...stand, dir: (-stand.dir) as 1 | -1 }, ready).position, duty.engine);
   }
+  // The docks' own engine, in their headshunt.
+  if (duty.docks) return railway.addVehicle(dockEngine(network).spec, dockEngine(network).at, duty.engine);
   if (!t) return railway.addVehicle(JINTY, { seg: home.layout.headshunt, s: 40, dir: 1 }, 'LMS 7456');
   // Made up in the depot's headshunt: its hand points set for the way out, under the train.
   const made = t.calls[0]?.work.find((w) => w.type === 'refuge' && w.start);
@@ -455,20 +457,16 @@ railway.placeRake({ seg: network.terminus.bay, s: 120, dir: 1 }, [
 
 // On the siding behind the warehouses: coal for the ships' bunkers, and fish vans for the catch landed on the north quay.
 // (What's on the quays themselves comes and goes by train, worked by the cranes.)
-const dockName = network.docks.name;
-railway.placeRake({ seg: network.docks.quays.warehouse, s: 60, dir: 1 }, [
-  [OPEN_WAGON_12T, `${dockName} Bunkering 7`],
-  [OPEN_WAGON_12T, 'Ashworth Coal Co. 140'],
-  [OPEN_WAGON_12T, `${dockName} Dock Co. 3`],
-]).forEach((v, i) => {
-  loaded(v);
-  if (i === 0) v.handBrakeOn = true;
-});
-railway.placeRake({ seg: network.docks.quays.warehouse, s: 130, dir: 1 }, [
-  [FISH_VAN, 'LMS 40108'],
-  [FISH_VAN, 'LMS 40121'],
-  [FISH_VAN, 'LMS 40156'],
-])[0]!.handBrakeOn = true;
+standWarehouse(railway, network.docks);
+// Their own engine in the headshunt, in steam, if she isn't the player's.
+if (!duty.docks) {
+  const { spec, label, at } = dockEngine(network);
+  const hers = railway.addVehicle(spec, at, label);
+  hers.engine!.standIdle();
+  hers.autoFireman = new AutoFireman();
+  hers.handBrakeOn = true;
+  standing.push(hers);
+}
 
 // ---- Scene ------------------------------------------------------------------
 
@@ -843,7 +841,10 @@ const networkMap = new NetworkMap(
   network,
   railway,
   boxes,
-  yards.map((y) => ({ name: y.name, frame: y.layout.frame, box: y.box })),
+  [
+    ...yards.map((y) => ({ name: y.name, frame: y.layout.frame, box: y.box })),
+    { name: network.docks.name, frame: { ...dockToWorld(network.docks, 300, 0), y: 0, heading: network.docks.origin.heading }, box: dockJunction.box, docks: true },
+  ],
   (text) => note(text),
   (v) => (selected = v),
 );
@@ -977,8 +978,9 @@ function describeTrain(v: Vehicle): string | undefined {
   if (!set.includes(loco) || !duty.train) return undefined;
   // A mineral trip runs under its works's description, there and back, whatever it's coupled to.
   if (duty.train.kind === 'mineral') return duty.train.route;
-  // Made up when the train's last vehicle is on behind the engine.
-  return describeRunning(dutyRun.route, set.some((x) => x.label === duty.train!.formation[0]!.label));
+  // Made up when the train's last vehicle is on behind the engine: the one it started with, or the one it's to leave somewhere with.
+  const rears = [duty.train.formation[0]!.label, ...Object.values(duty.rearFrom ?? {})];
+  return describeRunning(dutyRun.route, set.some((x) => rears.includes(x.label)));
 }
 function nearestYard(): Yard {
   const p = railway.bodyPose(loco);
@@ -994,13 +996,21 @@ function nearestYard(): Yard {
   };
   return yards.reduce((a, b) => (d(b) < d(a) ? b : a));
 }
+/** Whether the docks' points are the ones to hand: the engine's down there, or stood on the main with a train to set back in. */
+function atDocks(): boolean {
+  const { working, quays } = network.docks;
+  const at = dutyRun.nextCall;
+  return working.area.includes(loco.position.seg) || loco.position.seg === quays.headshunt || (at?.arrived !== undefined && at.call.work.some((w) => w.type === 'quays'));
+}
 /**
  * The hand points on the number keys: the nearest yard's ladder (and 4, a town yard's works siding's), or at a
  * works the exchange sidings' (1 the near end's, 2 Road 3's, 3 the far end's, 0 the works line's), or at a
- * branch's terminus its crossovers (1 the throat's, 2 the release). On a works's own railway, its points from 1.
+ * branch's terminus its crossovers (1 the throat's, 2 the release). On a works's own railway, its points from 1;
+ * and at the docks theirs.
  */
 function handPoints(): string[] {
   if (worksLine) return ['', ...internalPoints(worksLine.spec)];
+  if (atDocks()) return ['', ...dockPoints(network)];
   const crossovers = crossoverHands.find((x) => x.inReach)?.crossovers;
   if (crossovers) return ['', crossovers.throat.arrival, crossovers.release.arrival];
   const p = railway.bodyPose(loco);
@@ -1384,8 +1394,8 @@ try {
 } catch (e) {
   console.warn('Shaders not compiled ahead', e);
 }
-// Among a works's buildings, she's seen first from over the track ahead of her, which is clear.
-if (worksLine) {
+// Among a works's buildings, or the warehouses, she's seen first from over the track ahead of her, which is clear.
+if (worksLine || duty.docks) {
   const { x, z, heading } = railway.bodyPose(loco);
   const [ahead, up, side] = [24, 9, 3];
   world.controls.target.set(x, 0, z);

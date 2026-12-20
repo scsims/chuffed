@@ -436,7 +436,9 @@ export class Timetable {
     const old = r.driver;
     const i = old.options.stops.indexOf(old.nextStop!);
     const entry = r.record.find((e) => e.call.at === old.nextStop!.at)!;
-    if (entry.call.depart !== undefined && now < entry.call.depart - (x instanceof QuayWork ? UP_FROM_QUAYS : 0)) return;
+    // (Turned away from the docks he goes at once: he's on the main, in everybody's way.)
+    const turnedAway = x instanceof QuayWork && x.turnedAway;
+    if (!turnedAway && entry.call.depart !== undefined && now < entry.call.depart - (x instanceof QuayWork ? UP_FROM_QUAYS : 0)) return;
     if (x instanceof RunRound && !x.setOut()) return;
     const train = x.train;
     r.vehicles.splice(0, r.vehicles.length, ...train);

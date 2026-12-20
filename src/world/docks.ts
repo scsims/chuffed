@@ -14,7 +14,7 @@ import { mulberry32, pick, range, type Rng } from './random';
  *        10  warehouses ▓▓▓▓▓▓▓▓▓▓▓▓  ▓▓▓▓▓▓▓▓▓▓▓▓  ▓▓▓▓▓▓▓▓▓▓▓▓
  *        36  warehouse siding, then the north quay road under the cranes
  *        46  ~~~~~~~~~~~~~~~~~ the basin, ships along each quay ~~~~~~~~~
- *       104  south quay road, transit sheds, the quay road   ~channel~
+ *       104  south quay road, transit sheds, the quay road   \~channel~
  *       150  ~~~~~~~~~~~~~~~~~~~~~~~~~~~ the river ~~~~~~~~~~~~~~~~~~~~~~~~~
  *       260
  *
@@ -43,6 +43,8 @@ export const DOCK = {
   basinLength: 330,
   basin: { z0: 46, z1: 104 },
   channelWidth: 24,
+  /** The basin's corner at the channel, cut back this far each way: a ship's length of room to turn out of the basin. */
+  corner: 20,
   /** The river's banks, offset from the centre line all along it. */
   river: { north: 150, south: 260 },
   quayRoad: { z: 129, width: 6 },
@@ -60,8 +62,8 @@ export interface Docks {
   /** The entrance from the river, across the basin's east end. */
   channel: { x0: number; x1: number; z0: number; z1: number };
   roads: { line: number; north: number; warehouse: number; south: number };
-  /** The quays' rail roads. */
-  quays: { north: SegmentId; warehouse: SegmentId; south: SegmentId };
+  /** The quays' rail roads, and the headshunt between them where the docks' own engine lives. */
+  quays: { north: SegmentId; warehouse: SegmentId; south: SegmentId; headshunt: SegmentId };
   /** What lies in the basin: ships along the quays, and narrow boats. */
   ships: MooredShip[];
   boats: BasinBoat[];
@@ -150,7 +152,7 @@ export function planDocks(o: {
     if (x >= channel.x0 && x <= channel.x1) continue;
     if (x > channel.x1 && !notched) {
       notched = true;
-      water.push(at(channel.x0, DOCK.river.north), at(channel.x0, basin.z1), at(basin.x0, basin.z1), at(basin.x0, basin.z0), at(basin.x1, basin.z0), at(channel.x1, DOCK.river.north));
+      water.push(at(channel.x0, DOCK.river.north), at(channel.x0, basin.z1 + DOCK.corner), at(channel.x0 - DOCK.corner, basin.z1), at(basin.x0, basin.z1), at(basin.x0, basin.z0), at(basin.x1, basin.z0), at(channel.x1, DOCK.river.north));
     }
     water.push(bank(p, DOCK.river.north));
   }
@@ -182,7 +184,7 @@ export function planDocks(o: {
   }
   // Low transit sheds on the south quay, between the quay road and the rails.
   for (let x = x0 + 6; x < channel.x0 - 40; ) {
-    const length = Math.min(range(o.rng, 60, 85), channel.x0 - 8 - x);
+    const length = Math.min(range(o.rng, 60, 85), channel.x0 - DOCK.corner - x);
     building(x + length / 2, (DOCK.transitSheds.z0 + DOCK.transitSheds.z1) / 2, length, DOCK.transitSheds.z1 - DOCK.transitSheds.z0, {
       kind: 'warehouse',
       height: 6.5,

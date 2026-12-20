@@ -1,5 +1,7 @@
-import { BOGIE_BOLSTER, CONFLAT, importFor, OPEN_WAGON_12T, ORE_HOPPER, type Cargo, type ConsistItem, type Railway, type Vehicle } from '../sim';
+import { BOGIE_BOLSTER, CONFLAT, FISH_VAN, importFor, OPEN_WAGON_12T, ORE_HOPPER, standingAtHome, worksEngine, type Cargo, type ConsistItem, type Railway, type TrackPosition, type Vehicle, type VehicleSpec } from '../sim';
 import type { Docks } from './docks';
+import type { Network } from './network';
+import { roadOf } from './places';
 import { craneRoads, deckAt, hatchAt, hatchesOf, keelAt, type CraneRoad } from './moorings';
 import type { Rng } from './random';
 
@@ -16,6 +18,34 @@ import type { Rng } from './random';
  * more than its own speed, gathering way and slowing again, and what's on
  * the hook swings with it.
  */
+
+/** The docks' own engine, and where she stands: at the end of the headshunt, facing out, her water column beside her. */
+export function dockEngine(network: Network): { spec: VehicleSpec; label: string; home: TrackPosition; at: TrackPosition } {
+  const { spec, label } = worksEngine('docks', network.docks.name, 1 + (network.seed % 4));
+  const home = roadOf(network.places.find((p) => p.kind === 'docks')!, 'Headshunt').at;
+  return { spec, label, home, at: standingAtHome(network.track, home, spec) };
+}
+
+/** What stands on the siding behind the warehouses: coal for the ships' bunkers, and beyond it fish vans for the catch landed on the north quay. */
+export function warehouseStock(docks: Pick<Docks, 'name'>): { coal: string[]; fish: string[] } {
+  return { coal: [7, 9, 12].map((k) => `${docks.name} Bunkering ${k}`), fish: ['LMS 40108', 'LMS 40121', 'LMS 40156'] };
+}
+
+/** Put it there, a brake pinned down on each lot. */
+export function standWarehouse(railway: Railway, docks: Docks): { coal: Vehicle[]; fish: Vehicle[] } {
+  const { coal, fish } = warehouseStock(docks);
+  const put = (s: number, spec: VehicleSpec, labels: string[]) => {
+    const placed = railway.placeRake({ seg: docks.quays.warehouse, s, dir: 1 }, labels.map((l) => [spec, l]));
+    placed[0]!.handBrakeOn = true;
+    return placed;
+  };
+  const stood = { coal: put(60, OPEN_WAGON_12T, coal), fish: put(130, FISH_VAN, fish) };
+  for (const v of stood.coal) {
+    v.cargo = 'coal';
+    v.load = v.spec.capacity;
+  }
+  return stood;
+}
 
 export const CRANE = {
   /** The jib: its foot's height above the quay and how far out from the middle, and its length, m. */

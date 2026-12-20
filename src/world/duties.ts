@@ -1,5 +1,6 @@
-import { internalPoints, pilotLabel, PSI, railwayTime, RECEPTION_ROADS, trackOf, type Cargo, type Duty, type DutyTask, type GameTime, type InternalRoad, type TimetabledTrain } from '../sim';
-import { internalEngine, internalRailwaySpecs, marshallingRoads, mineralSidingsSpec, tripWaiting } from './dayTimetable';
+import { internalPoints, pilotLabel, PSI, railwayTime, RECEPTION_ROADS, trackOf, type Cargo, type Duty, type DutyTask, type GameTime, type InternalRoad, type PointsId, type TimetabledTrain } from '../sim';
+import { dockWaiting, internalEngine, internalRailwaySpecs, marshallingRoads, mineralSidingsSpec, tripWaiting } from './dayTimetable';
+import { dockEngine, warehouseStock } from './dockWork';
 import type { Network, NetworkMineral } from './network';
 import { roadOf } from './places';
 
@@ -12,7 +13,9 @@ import { roadOf } from './places';
  * with the branch's train staff to swap wagons; and two long turns, over the
  * hills to the branch's far town and back with the same coaches, and one the
  * length of the region, from there on across the country to the main line's
- * other end; and a shift on the engine of each large works's own railway.
+ * other end; and a shift on the engine of each large works's own railway;
+ * and at the docks, the goods down to the quays and back, and a shift on the
+ * dock company's engine.
  * Then the night turns: the yard pilot
  * again, a steelworks's iron and slag, and the goods that run from the evening to the small hours. Each
  * can be taken with the engine ready in steam, or found cold to be
@@ -316,6 +319,39 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
       train: { ...base.train!, name, calls: base.train!.calls.map((c) => ({ ...c, work: c.work.map((w) => (w.type === 'run-round' ? { ...w, route: x.description } : w)) })) },
     };
   };
+  /**
+   * The docks's goods as a turn: set back off the main to the empty quay,
+   * its wagons left for the cranes, and the loaded ones off the other quay
+   * taken on to the depot. (The day begins with those on the north one.)
+   */
+  const dockGoods = (t: TimetabledTrain): Duty => {
+    const base = turn(t);
+    const { docks } = network;
+    const [p2, p3, p4] = dockPoints(network);
+    const i = t.calls.findIndex((c) => c.work.some((w) => w.type === 'quays'));
+    const call = t.calls[i]!;
+    const back = t.calls.at(-1)!;
+    const depot = back.name.replace(/ \(into the yard\)$/, '');
+    const engine = t.formation.find((c) => c.spec.traction)!;
+    const brought = t.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender')).map((c) => c.label);
+    const waiting = dockWaiting(network).map((c) => c.label);
+    return {
+      ...base,
+      ...(atNight(t.enters.time) ? { night: true } : {}),
+      summary:
+        `${engine.label} (${engine.spec.name}), made up at ${t.calls[0]!.name}, the marshalling yard, with ${brought.length - 1} wagons for the ships and a van, the engine just inside the exit signal: whistle there for the road out. ` +
+        `It's a short run on the Up main to ${docks.name} Docks, due ${railwayTime(call.arrive!)}. Draw on past the dock connection till your van's beyond the disc, and whistle there. Set ${p2} normal (key 1) and ${p3} reversed (key 2), and set the train back down to the South quay, well along under the cranes. ` +
+        `Uncouple behind the engine and come forward clear of ${p2}, but not past the dock exit signal. Reverse ${p2} (key 1), with ${p4} normal (key 3), and set back on to the ${waiting.length - 1} wagons and van waiting on the North quay. ` +
+        `Couple up, draw up to the exit signal and whistle there: you're booked out on to the main at ${railwayTime(call.depart!)}. Take them on to ${depot}, the goods depot, and stand on the Up main there short of the crossover, due ${railwayTime(back.arrive!)}: the yard's pilot takes them in.`,
+      tasks: [
+        { text: `Leave your wagons and van on the South quay at ${docks.name} Docks`, check: { type: 'stand', labels: brought, segments: [docks.quays.south], detached: true }, call: call.place },
+        { text: 'Couple on to the wagons waiting on the North quay', check: { type: 'coupled', labels: waiting }, call: call.place },
+      ],
+      destinations: Object.fromEntries([...brought.map((l) => [l, `${docks.name} Docks, South quay`]), ...waiting.map((l) => [l, depot])]),
+      // (The van's the far end of what's waiting, by the buffers.)
+      rearFrom: { [call.place]: waiting[0]! },
+    };
+  };
   const engineOf = (t: TimetabledTrain) => t.formation.find((c) => c.spec.traction)!.label;
   const tank = (t: TimetabledTrain) => !t.formation.some((c) => c.label.startsWith('LMS tender'));
   const longTurns = LONG_TURNS.flatMap((after) => {
@@ -370,7 +406,11 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   // A fishing harbour's: the empty vans out to it in the morning, and the catch away of an evening.
   const fish = day.filter((t) => /^[DU]F\d/.test(t.id)).map((t) => fishTurn(t));
   const works = network.minerals.flatMap((m) => worksTurns(network, m));
-  return [pilot, ...trains, ...fish.filter((d) => !d.night), ...marshallingPilot(network, day), ...tripTurns, ...works.filter((d) => !d.night), ...longTurns, nightPilot, ...works.filter((d) => d.night), ...fish.filter((d) => d.night), ...goods];
+  // The docks: the first goods of the morning down to the quays, or whichever there is; and a shift there.
+  const dockDay = day.filter((t) => t.id.startsWith('UQ'));
+  const toDocks = dockDay.find((t) => !atNight(t.enters.time) && t.enters.time >= 6 * 3600) ?? dockDay[0];
+  const docks = [...(toDocks ? [dockGoods(toDocks)] : []), ...dockShifts(network, dockDay)];
+  return [pilot, ...trains, ...fish.filter((d) => !d.night), ...marshallingPilot(network, day), ...tripTurns, ...works.filter((d) => !d.night), ...docks.filter((d) => !d.night), ...longTurns, nightPilot, ...works.filter((d) => d.night), ...docks.filter((d) => d.night), ...fish.filter((d) => d.night), ...goods];
 }
 
 /** What a works's own wagons are called, by what's in them; and what's done with it, where they're taken. */
@@ -424,6 +464,62 @@ function worksTurns(network: Network, m: NetworkMineral): Duty[] {
     };
     return iron ? [duty, { ...duty, id: `${duty.id}-night`, title: `${duty.title}, by night`, bookOn: 22 * 3600, night: true }] : [duty];
   });
+}
+
+/** The docks' hand points, in order from the main: to the north quay or the rest, to the south quay or the headshunt, and to the warehouse siding. */
+export function dockPoints(network: Network): [PointsId, PointsId, PointsId] {
+  const { fan } = network.docks.working;
+  return [fan, fan.replace(/2$/, '3'), fan.replace(/2$/, '4')];
+}
+
+/** A shift at the docks starts this long before a goods is due there, to have its wagons ready, s. */
+const DOCK_SHIFT = 100 * 60;
+/** When one can start by day. */
+const DOCK_SHIFT_HOURS = { from: 6 * 3600, to: 17 * 3600, usual: 8 * 3600 };
+
+/**
+ * A shift on the dock company's engine: coal off the warehouse siding to be
+ * lifted into the ships, the fish vans from behind it on to the goods that's
+ * making up on the north quay, and the empties back. By day it's against the
+ * clock if there's a goods to have it ready for; by night there's the light
+ * of the ships and the cranes.
+ */
+function dockShifts(network: Network, goods: TimetabledTrain[]): Duty[] {
+  const { docks } = network;
+  const { spec: engine, label } = dockEngine(network);
+  const [p2, p3, p4] = dockPoints(network);
+  const { coal, fish } = warehouseStock(docks);
+  const waiting = dockWaiting(network).map((c) => c.label);
+  const there = goods.map((t) => t.calls.find((c) => c.work.some((w) => w.type === 'quays'))!).map((c) => ({ arrive: c.arrive!, depart: c.depart! })).sort((a, b) => a.arrive - b.arrive);
+  // Before a goods, the one before it away.
+  const free = (from: GameTime) => there.every((c) => c.depart <= from || c.arrive >= from + DOCK_SHIFT);
+  const starts = there.map((c) => c.arrive - DOCK_SHIFT).filter((t) => t >= DOCK_SHIFT_HOURS.from && t <= DOCK_SHIFT_HOURS.to && free(t));
+  const hours = Array.from({ length: (DOCK_SHIFT_HOURS.to - DOCK_SHIFT_HOURS.usual) / 3600 + 1 }, (_, k) => DOCK_SHIFT_HOURS.usual + k * 3600);
+  const day = starts[0] ?? hours.find(free) ?? DOCK_SHIFT_HOURS.usual;
+  const shift = (bookOn: GameTime): Duty => {
+    const next = there.find((c) => c.arrive >= bookOn && c.arrive <= bookOn + 4 * 3600);
+    return {
+      id: 'docks',
+      title: `${docks.name} Docks engine`,
+      summary:
+        `${label} (${engine.name}), at the end of the headshunt between the quays, facing out, her water column beside her. The quays and the siding behind the warehouses are dead ends opening the same way, all on hand points. ` +
+        `First the ${coal.length} wagons of coal at the near end of the warehouse siding (${p2} reversed, key 1; ${p4} reversed, key 3), to the South quay (${p2} normal, key 1; ${p3} reversed, key 2), well along under the cranes: uncouple and come away, and they'll be emptied into the ships, a quarter of an hour's work or more. ` +
+        `Meanwhile fetch the ${fish.length} fish vans from further down the warehouse siding, and put them on the front of the wagons waiting on the North quay (${p2} reversed, key 1; ${p4} normal, key 3), coupled to them, to be loaded. Then the empty coal wagons back to the warehouse siding, and the engine home to the headshunt (${p2} normal, key 1; ${p3} normal, key 2). ` +
+        `Each time, set back on to the wagons, couple up (X, behind the engine), and let off the hand brake on the one that has it pinned down (select it with the up and down arrow keys, or click it on the map, then H). Draw out clear of the points before you throw them, but not past the dock exit signal. ` +
+        (next ? `The goods is due at ${railwayTime(next.arrive)} for what's on the North quay, and sets back into the South: have that empty, and be out of the way in the headshunt, or it'll be sent on without.` : `There's no goods due while you're on.`),
+      bookOn,
+      engine: label,
+      tasks: [
+        { text: `The ${coal.length} wagons of coal to the South quay, and wait while the cranes empty them`, check: { type: 'stand', labels: coal, segments: [docks.quays.south], detached: true, empty: true } },
+        { text: `The ${fish.length} fish vans to the North quay, coupled on to the wagons waiting there`, check: { type: 'stand', labels: fish, segments: [docks.quays.north], detached: true, on: waiting[0]! } },
+        { text: 'The empty coal wagons back to the warehouse siding', check: { type: 'stand', labels: coal, segments: [docks.quays.warehouse], detached: true, empty: true } },
+        { text: 'Stand the engine in the headshunt', check: { type: 'engine', segments: [docks.quays.headshunt] }, last: true },
+      ],
+      destinations: Object.fromEntries([...coal.map((l) => [l, 'South quay, then back']), ...fish.map((l) => [l, 'North quay'])]),
+      docks: true,
+    };
+  };
+  return [shift(day), { ...shift(22 * 3600), id: 'docks-night', title: `${docks.name} Docks engine, by night`, night: true }];
 }
 
 /** The marshalling yard's pilot is on duty this long after a through goods is in, s: it's been put on a reception road. */

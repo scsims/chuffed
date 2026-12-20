@@ -39,7 +39,7 @@ import {
 } from '../sim';
 import type { Building, City, Vec2 } from './city';
 import { branchTownBounds, townBounds } from './townBounds';
-import { DOCK, planDocks, type Docks } from './docks';
+import { DOCK, dockToWorld, planDocks, type Docks } from './docks';
 import { planHarbour, signedDistance, type Harbour } from './harbour';
 import { deadEnd, place, placeId, roadOf, toBuffers, type Place } from './places';
 import { bridgeClearance, type Bridge } from './bridges';
@@ -366,6 +366,9 @@ export interface Network {
   country: Array<[number, number]>;
 }
 
+/** From the buffers of the docks' headshunt to their engine's tank filler, as she stands there (8 m short of them, as `toBuffers`), m. */
+const DOCK_FILLER = 13.9;
+
 interface Piece {
   c0: number;
   length: number;
@@ -656,7 +659,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
   const dockAlong = (p: Pose) => (p.x - dockOrigin.x) * Math.cos(dockOrigin.heading) + (p.z - dockOrigin.z) * Math.sin(dockOrigin.heading);
   const dockPrefix = `${initials(dockFeature.name)} `;
   let basinX0 = 0;
-  const quays = { north: -1, warehouse: -1, south: -1 };
+  const quays = { north: -1, warehouse: -1, south: -1, headshunt: -1 };
   /** The dock branch's first segment off the main. */
   let dockBranch = -1;
   /**
@@ -691,13 +694,13 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
       const south = swing(b.reverse, DOCK.roads.south - DOCK.roads.line, 'right', 'South quay', 20);
       basinX0 = Math.max(dockAlong(north.pose), dockAlong(south.pose)) + 6;
       const basinX1 = basinX0 + DOCK.basinLength;
-      b.normal.straight(basinX0 - 5 - dockAlong(b.normal.pose), { name: 'Dock headshunt' });
+      quays.headshunt = b.normal.straight(basinX0 - 5 - dockAlong(b.normal.pose), { name: 'Dock headshunt' }).openEnd!.seg;
       // The warehouse siding behind the north quay road.
       const q = north.straight(10, { name: 'North quay' }).points(`${dockPrefix}P4`, { hand: 'left', ...YARD_TURNOUT });
       const w = crossOver(q.reverse, DOCK.roads.north - DOCK.roads.warehouse, 'left', 'Warehouse siding');
       quays.warehouse = w.straight(basinX1 - 6 - dockAlong(w.pose), { name: 'Warehouse siding' }).openEnd!.seg;
       quays.north = q.normal.straight(basinX1 - 4 - dockAlong(q.normal.pose), { name: 'North quay' }).openEnd!.seg;
-      quays.south = south.straight(basinX1 - DOCK.channelWidth - 6 - dockAlong(south.pose), { name: 'South quay' }).openEnd!.seg;
+      quays.south = south.straight(basinX1 - DOCK.channelWidth - DOCK.corner - 2 - dockAlong(south.pose), { name: 'South quay' }).openEnd!.seg;
       return p.normal;
     },
   });
@@ -1079,6 +1082,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
         type: 'quays' as const,
         disc: up(toe - DOCK.signals.disc, 1),
         fan: P(2),
+        area: track.segments.slice(dockBranch, quays.south + 1).map((s) => s.id).filter((id) => id !== quays.headshunt),
         roads: [
           { name: 'North quay', stand: stand(quays.north), points: [[P(2), 'reverse'], [P(4), 'normal']] as Array<[string, 'normal' | 'reverse']> },
           { name: 'South quay', stand: stand(quays.south), points: [[P(2), 'normal'], [P(3), 'reverse']] as Array<[string, 'normal' | 'reverse']> },
@@ -1132,7 +1136,8 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
 
   // Water: a column at the end of each terminus platform, one between the
   // shed's first two roads with its tank on a tower beyond, and one beside
-  // each yard's headshunt, where a yard engine stands between jobs.
+  // each yard's headshunt, where a yard engine stands between jobs, and the
+  // docks's, at its buffers, for theirs.
   const atTerminus = (x: number, z: number, y = 0): WaterColumn => {
     const r = rightOf(origin.heading);
     return { x: origin.x + Math.cos(origin.heading) * x + r.x * z, y, z: origin.z + Math.sin(origin.heading) * x + r.z * z, heading: origin.heading };
@@ -1147,6 +1152,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
       return { ...yardToWorld(f, -55, -2.7), y: f.y, heading: f.heading };
     }),
     ...branchWater,
+    { ...dockToWorld(docks, docks.basin.x0 - 5 - DOCK_FILLER, docks.roads.line - 2.5), y: track.poseAt({ seg: quays.headshunt, s: 0, dir: 1 }).y, heading: docks.origin.heading },
     ...minerals.flatMap((m) => [m.internal, m.steelworks?.iron, m.steelworks?.steel].flatMap((w) => (w?.stabling ? [w.stabling.column] : []))),
   ];
   const towerAt = atTerminus(shedColumnX + 2, t.shedRoads[2] + 7.5);
@@ -1154,7 +1160,9 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
   for (let x = -6; x <= 6; x += 3) for (let z = -5; z <= 5; z += 3) reserved.push({ x: towerAt.x + Math.cos(origin.heading) * x - Math.sin(origin.heading) * z, z: towerAt.z + Math.sin(origin.heading) * x + Math.cos(origin.heading) * z });
 
   // Road bridges over the river, in the towns: two in the first, clear of
-  // the dock estate, and one in each of the others.
+  // the dock estate, and one in each of the others. The sea's away to the
+  // west: those that ships for the docks come through, from there or down
+  // from an estuary, have a span that opens.
   const bridges: Bridge[] = [];
   const dockFrom = dockFeature.c0 - 150;
   const dockTo = dockFeature.c0 + DOCK.straight + 150;
@@ -1182,6 +1190,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
       width: 10,
       waterLevel: DOCK.waterLevel,
       span: river.south - river.north,
+      opens: c < dockFeature.c0 || (!!crossingRiver?.great && c < crossingRiver.c0),
     };
     bridges.push(bridge);
     reserved.push(...bridgeClearance(bridge, 30, 9));
@@ -1284,7 +1293,7 @@ function layNetwork(seed: number, rng: Rng, plan: Plan, used: Set<string>, acros
       { name: 'North quay', at: toBuffers(track, docks.quays.north) },
       { name: 'Warehouse siding', at: toBuffers(track, docks.quays.warehouse) },
       { name: 'South quay', at: toBuffers(track, docks.quays.south) },
-      { name: 'Headshunt', at: toBuffers(track, deadEnd(track, 'Dock headshunt')) },
+      { name: 'Headshunt', at: toBuffers(track, quays.headshunt) },
     ]),
     ...branchPlaces,
     ...mineralPlaces,

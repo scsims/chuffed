@@ -125,7 +125,7 @@ export function craneRoads(docks: Pick<Docks, 'basin' | 'channel' | 'roads'>): C
   const { basin, channel, roads } = docks;
   return [
     { quay: 'north', x0: basin.x0 + 4, x1: basin.x1 - 4, z: (roads.warehouse + roads.north) / 2, half: 5.75, count: 6 },
-    { quay: 'south', x0: basin.x0 + 4, x1: channel.x0 - 6, z: roads.south, half: 2.9, count: 4 },
+    { quay: 'south', x0: basin.x0 + 4, x1: channel.x0 - DOCK.corner - 5, z: roads.south, half: 2.9, count: 4 },
   ];
 }
 

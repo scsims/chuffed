@@ -99,7 +99,7 @@ export class DutyRun {
       if (k.type !== 'stand' && k.type !== 'coupled' && k.type !== 'run-round') continue;
       // Running round, it's the far end of the train she's to go to.
       const labels = k.type === 'run-round' ? [k.next] : k.labels;
-      const wagons = this.railway.vehicles.filter((v) => labels.includes(v.label) && (k.type === 'stand' ? !standsAs(k, v, ours) : k.type === 'run-round' || !ours.has(v)));
+      const wagons = this.railway.vehicles.filter((v) => labels.includes(v.label) && (k.type === 'stand' ? !standsAs(k, v, ours) || (k.on !== undefined && !this.railway.coupledSet(v).some((x) => x.label === k.on)) : k.type === 'run-round' || !ours.has(v)));
       if (wagons.length) return { text: t.text, wagons, to: k.type === 'stand' ? k.segments : [] };
     }
     return null;
@@ -196,7 +196,7 @@ export class DutyRun {
         const ours = new Set(this.train);
         return k.labels.every((label) => {
           const v = this.railway.vehicles.find((x) => x.label === label);
-          return v !== undefined && standsAs(k, v, ours);
+          return v !== undefined && standsAs(k, v, ours) && (!k.on || this.railway.coupledSet(v).some((x) => x.label === k.on));
         });
       }
       case 'engine':

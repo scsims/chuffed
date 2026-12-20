@@ -94,12 +94,15 @@ Brick warehouses line the north quay and transit sheds the south, and
 cargo steamers and a coaster lie alongside with smoke at their funnels,
 their ports and wheelhouses lit at night. The dock junction's signalman
 lets goods trains set back off the Up main to leave wagons on one quay and
-take the loaded ones from the other. The electric cranes travel, slew and
+take the loaded ones from the other. You can take that goods yourself, or
+a shift on the dock company's own engine, by day or night. The electric cranes travel, slew and
 luff between wagons, ships, quayside and narrow boats, emptying what came
 and loading it again. The canal has an arm to the docks, under the main
 line and up a lock, its boats lettered for their carrying companies or the
 boatmen who own them. The basin opens on to the river, which follows the
-railway across the city, through a channel crossed by a swing bridge.
+railway across the city, through a channel crossed by a swing bridge, with
+room for each ship to turn out of it; the road bridges between there and
+the sea, away to the west, have swing spans too.
 
 You can also climb aboard. The buttons at the bottom of the screen (or V)
 put you on the footplate at the driver's side (left, as on the LMS) or the

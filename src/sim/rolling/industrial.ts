@@ -11,11 +11,11 @@ import type { VehicleSpec } from './Vehicle';
 
 const ft = (feet: number, inches = 0) => feet * FOOT + inches * INCH;
 
-/** The kinds of works with a mineral branch (as `WorksKind` in src/world). */
-export type IndustrialOwner = 'colliery' | 'powerStation' | 'brickworks' | 'quarry' | 'steelworks';
+/** The kinds of works with a mineral branch (as `WorksKind` in src/world), and a dock company. */
+export type IndustrialOwner = 'colliery' | 'powerStation' | 'brickworks' | 'quarry' | 'steelworks' | 'docks';
 
 /** How a works of each kind is named: "Hollinwood Colliery". */
-const SUFFIX: Record<IndustrialOwner, string> = { colliery: 'Colliery', powerStation: 'Power Station', brickworks: 'Brickworks', quarry: 'Quarry', steelworks: 'Steelworks' };
+const SUFFIX: Record<IndustrialOwner, string> = { colliery: 'Colliery', powerStation: 'Power Station', brickworks: 'Brickworks', quarry: 'Quarry', steelworks: 'Steelworks', docks: 'Dock Co.' };
 
 /**
  * Andrew Barclay 14 in 0-4-0ST, Kilmarnock's standard industrial shunter:

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { craneRoads, deckAt, keelAt, mulberry32, range, type Docks, type MooredShip } from '../world';
+import { craneRoads, deckAt, DOCK, keelAt, mulberry32, range, type Docks, type MooredShip } from '../world';
 import { narrowBoat } from './boatMesh';
 import { Kit, M, paint, type V3 } from './kit';
 import { ship } from './shipModel';
@@ -34,7 +34,10 @@ export function createDocksMesh(docks: Docks, seed: number): THREE.Group {
 
   // ---- Bollards along the quay edges ----
   for (let x = basin.x0 + 6; x < basin.x1 - 4; x += 14) kit.post(M.black, [x, 0, basin.z0 - 0.7], 0.22, 0.6, 10);
-  for (let x = basin.x0 + 6; x < channel.x0 - 4; x += 14) kit.post(M.black, [x, 0, basin.z1 + 0.7], 0.22, 0.6, 10);
+  for (let x = basin.x0 + 6; x < channel.x0 - DOCK.corner - 2; x += 14) kit.post(M.black, [x, 0, basin.z1 + 0.7], 0.22, 0.6, 10);
+
+  // And by the cut corner, to warp a ship round on.
+  for (const t of [0.15, 0.5, 0.85]) kit.post(M.black, [channel.x0 - DOCK.corner * (1 - t) - 0.5, 0, basin.z1 + DOCK.corner * t + 0.5], 0.22, 0.6, 10);
 
   // ---- Ships, bows any way round, moored to each quay ----
   for (const s of docks.ships) {
@@ -59,7 +62,7 @@ export function createDocksMesh(docks: Docks, seed: number): THREE.Group {
     }
   };
   for (let x = basin.x0 + 12; x < basin.x1 - 10; x += range(rng, 5, 12)) if (rng() < 0.75) stack(x, roads.warehouse - 2.9);
-  for (let x = basin.x0 + 12; x < channel.x0 - 14; x += range(rng, 5, 12)) if (rng() < 0.75) stack(x, roads.south + 4.6);
+  for (let x = basin.x0 + 12; x < channel.x0 - 14; x += range(rng, 5, 12)) if (rng() < 0.75 && x < channel.x0 - DOCK.corner) stack(x, roads.south + 4.6);
 
   // ---- The quay road, the swing bridge, and lamps ----
   const road = docks.quayRoad;

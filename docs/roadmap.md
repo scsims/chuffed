@@ -1392,6 +1392,31 @@ rail and canal, and what the town makes should go out.
 
 - The player takes the docks' goods down to the quays, or works the docks
   for a shift with an engine that stays there.
+- *Done:*
+  - The goods: from the marshalling yard, set back off the Up main to the
+    South quay, its wagons left for the cranes, and the loaded ones off the
+    North quay taken on to the city's depot. The first of the morning is
+    offered, or whichever the seed has.
+  - The shift, by day or by night, on the dock company's own saddle tank,
+    which lives in the headshunt between the quays with a water column
+    beside her. Coal goes under the cranes to be emptied into the ships;
+    the fish vans from behind it go on the front of the goods making up on
+    the North quay; the empties go back. By day it starts an hour and forty
+    minutes before a goods is due, where the timetable has one to suit.
+  - A goods that finds an engine about the quays, or wagons on both of
+    them, waits five minutes on the main and is sent on with the train it
+    came with. It used to wait half an hour, and then be put down on top of
+    what was there.
+  - The map has a close-up of the docks, the water between the roads
+    squeezed up, with the next job's wagons ringed and their road lit. The
+    docks' hand points are on keys 1 to 3.
+  - Room for the ships to come and go. The larger steamers couldn't have
+    turned from the basin into its channel: the corner between them is cut
+    back 20 m, the South quay's road, cranes and sheds ending short of it.
+    The road bridges were too low for any ship, so those between the docks
+    and the sea (it's to the west), and between the docks and an estuary
+    where there's one, have a swing span on a round pier in midstream. They
+    stand shut: the ships in the basin don't move.
 
 ## Where to begin
 

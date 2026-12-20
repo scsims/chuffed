@@ -16,6 +16,10 @@ import { beyond, easing, ShuntingHands } from './shunting';
  * the ordinary driver takes it up to the exit signal at its time.
  *
  * What he brought is left on its quay for the cranes.
+ *
+ * He can't go in with another engine about the quays, nor with wagons on
+ * both of them. If it isn't put right in a few minutes he's blocking the
+ * main, and is sent on with the train he came with.
  */
 
 export type QuaysWork = Extract<Work, { type: 'quays' }>;
@@ -31,12 +35,16 @@ const SHORT_OF = 6;
 const LIGHT = 3;
 /** The whole thing takes about a quarter of an hour; not done in this long, s, it's put straight to how it should end. */
 export const QUAYS_LIMIT = 30 * 60;
+/** Kept waiting on the main by whatever's in the way there this long, he's sent on, s. */
+export const QUAYS_BLOCKED = 5 * 60;
 
 const engineEnd = (v: Vehicle) => !!v.engine || v.spec.kind === 'tender';
 
 export class QuayWork {
   phase: Phase = 'ask';
   snapped = false;
+  /** Sent on without going in: there was no room for him. */
+  turnedAway = false;
   /** The engine and her tender, front first. */
   readonly loco: Vehicle[];
   /** What it brought, left on the quay. */
@@ -48,6 +56,7 @@ export class QuayWork {
   private road: QuayRoad | null = null;
   private time = 0;
   private whistleAt = 0;
+  private blocked = 0;
 
   constructor(
     readonly railway: Railway,
@@ -77,6 +86,7 @@ export class QuayWork {
 
   /** The train he takes away, front first. */
   get train(): Vehicle[] {
+    if (this.turnedAway) return [...this.loco, ...this.left];
     const back = this.loco.at(-1)!;
     const rest = this.railway.coupledSet(back).filter((v) => !this.loco.includes(v));
     const in_ = this.work.roads[0]!.stand;
@@ -96,7 +106,15 @@ export class QuayWork {
       case 'ask': {
         this.hands.stand();
         this.road ??= this.work.roads.find((x) => this.on(x).length === 0) ?? null;
-        if (!this.road || !this.set(this.road)) return;
+        if (!this.road || this.busy()) {
+          this.blocked += dt;
+          if (this.blocked < QUAYS_BLOCKED) return;
+          this.turnedAway = true;
+          this.phase = 'done';
+          if (this.disc) this.disc.box.giveUps.push(this.disc.signal.lever);
+          return;
+        }
+        if (!this.set(this.road)) return;
         if (!this.disc || this.disc.box.isOff(this.disc.signal)) this.phase = 'in';
         else if (this.time >= this.whistleAt) {
           this.engine.controls!.whistle = true;
@@ -187,6 +205,11 @@ export class QuayWork {
     c.regulator = 0;
     c.brake = 1;
     this.ready();
+  }
+
+  /** Whether another engine's about the quays, in the way. */
+  private busy(): boolean {
+    return this.railway.vehicles.some((v) => v.engine && !this.loco.includes(v) && this.work.area.includes(v.position.seg));
   }
 
   /** What's standing on a quay road. */

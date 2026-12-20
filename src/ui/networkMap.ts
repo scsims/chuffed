@@ -53,6 +53,8 @@ export interface MapYard {
   name: string;
   frame: SmallYard['frame'];
   box: SignalBox;
+  /** The docks, drawn with the water between their roads squeezed up (`DOCK_ROWS`): the frame's on the main abreast of them. */
+  docks?: boolean;
 }
 
 /** How much of a yard's frame the yard diagram shows, m: along the line, and across it (left of it, positive). */
@@ -68,6 +70,13 @@ const WORKS_VIEW: View = { x0: -60, x1: 590, z0: -12, z1: 12 };
 const LARGE_WORKS_VIEW: View = { x0: -60, x1: 1010, z0: -35, z1: 12 };
 const ASH_WORKS_VIEW: View = { x0: -60, x1: 840, z0: -35, z1: 12 };
 const STEELWORKS_VIEW: View = { x0: -60, x1: 1250, z0: -50, z1: 35 };
+/**
+ * The docks: from where a goods stands on the main to the quays' ends. How
+ * far each part lies to the right of the main, m, and how far down it's
+ * drawn: the basin and the warehouses are wide, and the roads by them close.
+ */
+const DOCK_ROWS: Array<[number, number]> = [[-6, 0], [4, 8], [30, 15], [36, 21], [40.5, 33], [74, 51], [108, 69], [114, 76]];
+const DOCKS_VIEW: View = { x0: -440, x1: 480, z0: -76, z1: 0 };
 /** Where the Down and Up lines are drawn, what's north and south of them, and the labels of the lines that join. */
 const Y = { down: 92, up: 122, north: 66, south: 150, joins: 182 };
 /** Stations' names, above the yards'. */
@@ -137,7 +146,7 @@ export class NetworkMap {
       this.signalling.set(line.id, { signals, sections: blockSections(signals, line.length) });
     }
     this.yards = planYards(railway, [
-      ...yards.map((yard) => ({ yard, view: YARD_VIEW })),
+      ...yards.map((yard) => ({ yard, view: yard.docks ? DOCKS_VIEW : YARD_VIEW })),
       ...network.minerals.map((m) => ({ yard: { name: m.name, frame: m.works }, view: m.steelworks ? STEELWORKS_VIEW : !m.internal ? WORKS_VIEW : m.kind === 'powerStation' ? ASH_WORKS_VIEW : LARGE_WORKS_VIEW })),
     ]);
     this.element.addEventListener('pointermove', (e) => this.hover(e));
@@ -502,7 +511,8 @@ export class NetworkMap {
     if (this.yards.length === 0) return;
     const { railway } = this;
     const at = railway.bodyPose(focus);
-    const plan = this.yards.reduce((a, b) =>
+    // (At the docks it's theirs, however near another yard's box.)
+    const plan = this.yards.find((p) => p.yard.docks && inView(frameOf(p.yard)(at.x, at.z), p.view)) ?? this.yards.reduce((a, b) =>
       Math.hypot(b.yard.frame.x - at.x, b.yard.frame.z - at.z) < Math.hypot(a.yard.frame.x - at.x, a.yard.frame.z - at.z) ? b : a,
     );
     const { yard, view } = plan;
@@ -512,8 +522,8 @@ export class NetworkMap {
     const left = 70;
     const right = w - 30;
     const X = (x: number) => left + ((x - view.x0) / (view.x1 - view.x0)) * (right - left);
-    // (A works's roads reach right up to the edge of its view: below the heading.)
-    const from = box ? top : top + 24;
+    // (A works's roads, and the main by the docks, reach right up to the edge of the view: below the heading.)
+    const from = box && !yard.docks ? top : top + 24;
     const Y = (z: number) => from + ((view.z1 - z) / (view.z1 - view.z0)) * (bottom - from);
 
     ctx.strokeStyle = '#4a4134';
@@ -524,7 +534,7 @@ export class NetworkMap {
     ctx.stroke();
     ctx.fillStyle = COLOURS.text;
     ctx.font = 'bold 12px system-ui, sans-serif';
-    ctx.fillText(box ? `${yard.name.toUpperCase()} YARD — ${box.name}` : `${yard.name.toUpperCase()} — its exchange sidings`, 12, top);
+    ctx.fillText(yard.docks ? `${yard.name.toUpperCase()} DOCKS` : box ? `${yard.name.toUpperCase()} YARD — ${box.name}` : `${yard.name.toUpperCase()} — its exchange sidings`, 12, top);
     ctx.font = '11px system-ui, sans-serif';
 
     // The legs points aren't lying for, dimmed.
@@ -559,7 +569,7 @@ export class NetworkMap {
     }
 
     // Vehicles, each as a bar along its track.
-    const toFrame = frameOf(yard.frame);
+    const toFrame = frameOf(yard);
     /** Round each lot of wagons for the next job that stand together: left, top, right and bottom. */
     const lots = new Map<Vehicle, [number, number, number, number]>();
     for (const v of railway.vehicles) {
@@ -669,15 +679,24 @@ function drawJob(ctx: CanvasRenderingContext2D, { text, to }: WagonJob, w: numbe
   ctx.fillText(shown, 32, y);
 }
 
-/** World (x, z) to a yard's frame. */
-function frameOf(f: SmallYard['frame']): (x: number, z: number) => [number, number] {
+/** World (x, z) to a yard's frame, as it's drawn. */
+function frameOf({ frame: f, docks }: Pick<MapYard, 'frame' | 'docks'>): (x: number, z: number) => [number, number] {
   const c = Math.cos(f.heading);
   const s = Math.sin(f.heading);
   return (x, z) => {
     const dx = x - f.x;
     const dz = z - f.z;
-    return [dx * c + dz * s, dx * s - dz * c];
+    const z1 = dx * s - dz * c;
+    return [dx * c + dz * s, docks ? -drawnDown(-z1) : z1];
   };
+}
+
+/** How far down the docks' diagram something so far to the right of the main is drawn. */
+function drawnDown(right: number): number {
+  let k = 1;
+  while (k < DOCK_ROWS.length - 1 && right > DOCK_ROWS[k]![0]) k++;
+  const [[a, p], [b, q]] = [DOCK_ROWS[k - 1]!, DOCK_ROWS[k]!];
+  return p + ((right - a) / (b - a)) * (q - p);
 }
 
 const inView = ([x, z]: [number, number], v: View) => x >= v.x0 && x <= v.x1 && z >= v.z0 && z <= v.z1;
@@ -737,7 +756,7 @@ function planYards(railway: Railway, yards: Array<Pick<YardPlan, 'yard' | 'view'
     return { seg: seg.id, pts };
   });
   return yards.map(({ yard, view }) => {
-    const toFrame = frameOf(yard.frame);
+    const toFrame = frameOf(yard);
     // A cheap test first: the view's corners lie within this of the frame's origin.
     const reach = Math.hypot(view.x1, view.z0) + SAMPLE;
     const paths: YardPlan['paths'] = [];

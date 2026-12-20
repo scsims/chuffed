@@ -3,7 +3,8 @@ import type { Vec2 } from './city';
 /**
  * Road bridges: hump-backed stone bridges carrying the streets over the
  * canal, and over the river, long bridges on piers standing in the water,
- * one of stone arches, one of wrought-iron girders.
+ * one of stone arches, one of wrought-iron girders; those on the ships' way
+ * between the docks and the sea with a swing span in the middle.
  */
 export type BridgeKind = 'humpback' | 'stoneArches' | 'girder';
 
@@ -20,7 +21,16 @@ export interface Bridge {
   waterLevel: number;
   /** The gap to be spanned, centred: water and towpaths, or the river from bank to bank. */
   span: number;
+  /** Its middle opens for ships, on `OPENING`'s lines. */
+  opens?: boolean;
 }
+
+/**
+ * A river bridge's opening span: swung on a round pier in midstream, m each
+ * way along the road from it. Ships pass either side, between the timber
+ * jetty the span lies over when it's open and the pier its end rests on.
+ */
+export const OPENING = { half: 28, jetty: 6.2, pier: 3.5 } as const;
 
 /** Points along and either side of a bridge and its approaches, for keeping buildings off it. */
 export function bridgeClearance(b: Bridge, approach: number, half: number): Vec2[] {
