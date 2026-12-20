@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { SIGHT, type Clarity } from '../world';
+import { SIGHT, type Clarity, type Extent } from '../world';
 import { daylightAt, sunDirection, type Daylight } from './daylight';
 import { float, mix, normalWorldGeometry, smoothstep, uniform, vec2 } from 'three/tsl';
 import { smoothNoise } from './noise';
@@ -22,8 +22,8 @@ export interface World {
   setWetness(wetness: number): void;
   /** Change how far can be seen for where the camera is (see `Air`). */
   setAir(air: Clarity): void;
-  /** Cut the river and docks, and any sea (each an outline in the ground plane), out of the ground. */
-  cutGround(water: Array<Array<{ x: number; z: number }>>): void;
+  /** Lay the ground as far as it has to go, with the river and docks, and any sea (each an outline in the ground plane), cut out of it. */
+  cutGround(water: Array<Array<{ x: number; z: number }>>, extent: Extent): void;
   /** Move the sun (or the moon) and light the lamps for a time of day, hours 0–24. */
   setTimeOfDay(hours: number): Daylight;
 }
@@ -190,9 +190,9 @@ export async function createWorld(container: HTMLElement, fairSky = false): Prom
     wetness = Math.min(Math.max(value, 0), 1);
     apply();
   };
-  const cutGround = (water: Array<Array<{ x: number; z: number }>>) => {
+  const cutGround = (water: Array<Array<{ x: number; z: number }>>, extent: Extent) => {
     ground.geometry.dispose();
-    ground.geometry = groundWithHole(water);
+    ground.geometry = groundWithHole(water, extent);
     ground.rotation.x = 0;
   };
   const setTimeOfDay = (hours: number) => {

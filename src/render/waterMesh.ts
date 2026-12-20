@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import type { Docks, Vec2 } from '../world';
+import type { Docks, Extent, Vec2 } from '../world';
 import { FACADES, facadeTexture } from './cityMesh';
 import { normalMap } from './surfaceDetail';
 import { reflectSky } from './vehicleMesh';
@@ -10,22 +10,13 @@ import { reflectSky } from './vehicleMesh';
  * out of it so the walls show.
  */
 
-/** Half the width of the ground plane, m. */
-const GROUND_HALF = 10000;
 /** How far the walls go below the water, so their foot is never seen. */
 const WALL_FOOT = 2.5;
 /** Size of one tile of ripples on the water, m. */
 export const RIPPLE_TILE = 7;
 
-/** The ground: a great square with the water (each outline of it) cut out of it. */
-export function groundWithHole(waters: Vec2[][]): THREE.BufferGeometry {
-  // Out a good way past the water, which runs the length of the line.
-  const H = GROUND_HALF;
-  const water = waters.flat();
-  const x0 = Math.min(-H, ...water.map((p) => p.x - H / 2));
-  const x1 = Math.max(H, ...water.map((p) => p.x + H / 2));
-  const z0 = Math.min(-H, ...water.map((p) => p.z - H / 2));
-  const z1 = Math.max(H, ...water.map((p) => p.z + H / 2));
+/** The ground: a great rectangle with the water (each outline of it) cut out of it. */
+export function groundWithHole(waters: Vec2[][], { x0, x1, z0, z1 }: Extent): THREE.BufferGeometry {
   // Shape coordinates are (x, -z), so turning the shape flat puts it the right way round.
   const shape = new THREE.Shape([new THREE.Vector2(x0, -z0), new THREE.Vector2(x1, -z0), new THREE.Vector2(x1, -z1), new THREE.Vector2(x0, -z1)]);
   for (const w of waters) shape.holes.push(new THREE.Path(w.map((p) => new THREE.Vector2(p.x, -p.z))));

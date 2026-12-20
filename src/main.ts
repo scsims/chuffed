@@ -91,7 +91,7 @@ import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Air, allYards, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
+import { Air, allYards, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -634,7 +634,8 @@ const city = generateTowns(network, seed, [...sampleTrack(track), ...network.res
 network.terrain.setCanals(city.canals.map((c) => c.path));
 // The canals, down in their cuttings, let into the ground with the river, docks and sea.
 const canalWater = createWater(canalCuts(city.canals).map((water) => ({ water, waterLevel: CANAL.level })));
-world.cutGround([...waters.map((w) => w.water), ...(network.shore ? [network.shore.outline] : []), ...canalCuts(city.canals)]);
+const cuts = [...waters.map((w) => w.water), ...(network.shore ? [network.shore.outline] : []), ...canalCuts(city.canals)];
+world.cutGround(cuts, groundExtent(network, cuts));
 world.scene.add(freeze(canalWater.group), fogCull.add(freeze(createCanalFeatures(city.canals))));
 const groundAt = (x: number, z: number) => network.terrain.heightAt(x, z);
 const countryside = new Countryside(network.terrain, seed ^ 0xf1e1d);

@@ -21,6 +21,7 @@ export * from './ironBridges';
 export * from './moorings';
 export * from './dockWork';
 export * from './harbour';
+export * from './extent';
 export * from './craft';
 export * from './coast';
 export * from './seaside';
