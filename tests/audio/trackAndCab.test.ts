@@ -62,7 +62,9 @@ describe('sounds of the cab and the line', () => {
       slow.push(...take().map((h) => h.what));
     }
     slow.push(...run(1));
-    expect(slow.filter((w) => w === 'squeak').length).toBeGreaterThanOrEqual(4);
+    expect(slow.filter((w) => w === 'squeak').length).toBeGreaterThanOrEqual(2);
+    // But not over and over, like mice.
+    expect(slow.filter((w) => w === 'squeak').length).toBeLessThanOrEqual(3);
     expect(slow.filter((w) => w === 'lever')).toHaveLength(1);
   });
 

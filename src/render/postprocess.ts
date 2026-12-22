@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { float, mix, pass, reference, smoothstep, vec4 } from 'three/tsl';
+import { float, max, mix, pass, reference, smoothstep, uniform, vec4 } from 'three/tsl';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 
 /**
@@ -11,7 +11,9 @@ import { ao } from 'three/addons/tsl/display/GTAONode.js';
  * depth of the one scene pass, so nothing is drawn twice; the normals are
  * found from the depth too, so the stones' painted relief doesn't count as
  * shape. It's laid over the picture and fades into the fog with distance,
- * as the fog already hides that detail. See-through things (smoke, halos)
+ * as the fog already hides that detail; and before that where its reach comes
+ * down to a dot or two on the screen, and all there'd be to see is the grain
+ * it's sampled in: a lattice of dark points that goes along with the watcher. See-through things (smoke, halos)
  * write no depth, so they don't cast it; and smoke and steam leave in the
  * picture's alpha how much shows through them, so what's behind them isn't
  * shaded on top of them.
@@ -30,9 +32,12 @@ export interface Occlusion {
   close(on: boolean): void;
 }
 
-const OUTSIDE = { radius: 0.6, thickness: 1, scale: 0.9, samples: 8, resolution: 0.5 };
+/** `fades`: from the first of these distances to the second it's gone, m. */
+const OUTSIDE = { radius: 0.6, thickness: 1, scale: 0.9, samples: 8, resolution: 0.5, fades: [35, 90] };
 // Everything's close to on the footplate, so its shade's broad on the screen: fewer points will do, with more samples at each.
-const FOOTPLATE = { radius: 0.22, thickness: 0.35, scale: 1.25, samples: 12, resolution: 0.35 };
+const FOOTPLATE = { radius: 0.22, thickness: 0.35, scale: 1.25, samples: 12, resolution: 0.35, fades: [5, 14] };
+/** So little shade is the grain of it, even close to: on the flat, seen from low down. */
+const GRAIN = 0.05;
 
 export function createOcclusion(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): Occlusion {
   const fog = scene.fog as THREE.Fog;
@@ -42,7 +47,9 @@ export function createOcclusion(renderer: THREE.WebGPURenderer, scene: THREE.Sce
   // No normals given: GTAO finds them from the depth.
   const occlusion = ao(depth, null as unknown as THREE.Node, camera);
   // Outside, half the default samples: barely different to look at, and cheaper.
+  const [fadeFrom, fadeTo] = [uniform(0), uniform(1)];
   const tune = (t: typeof OUTSIDE) => {
+    [fadeFrom.value, fadeTo.value] = t.fades as [number, number];
     occlusion.radius.value = t.radius;
     occlusion.thickness.value = t.thickness;
     occlusion.scale.value = t.scale;
@@ -51,8 +58,11 @@ export function createOcclusion(renderer: THREE.WebGPURenderer, scene: THREE.Sce
   };
   tune(OUTSIDE);
 
-  const haze = smoothstep(reference('near', 'float', fog), reference('far', 'float', fog).mul(0.6), scenePass.getViewZNode().negate());
-  const shade = mix(float(1), mix(occlusion.getTextureNode().r, float(1), haze), colour.a);
+  const away = scenePass.getViewZNode().negate();
+  const haze = smoothstep(reference('near', 'float', fog), reference('far', 'float', fog).mul(0.6), away);
+  const lost = max(haze, smoothstep(fadeFrom, fadeTo, away));
+  const occluded = float(1).sub(max(float(1).sub(occlusion.getTextureNode().r).sub(GRAIN), 0).div(1 - GRAIN));
+  const shade = mix(float(1), mix(occluded, float(1), lost), colour.a);
 
   const pipeline = new THREE.RenderPipeline(renderer);
   pipeline.outputNode = vec4(colour.rgb.mul(shade), float(1));

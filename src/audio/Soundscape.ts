@@ -51,6 +51,8 @@ const WHISTLE_IDLE = 3;
 
 /** The small sounds of the footplate are only at their full level to somebody on it, m. */
 const IN_THE_CAB = 4;
+/** The cab's ironwork and the couplings' chains against the rest: heard, but under the engine's own noise. */
+const IRONWORK = 0.5;
 const REFERENCE_DISTANCE = 15; // m at which a sound is at full level
 
 /** A place where work goes on and makes itself heard: where, over how wide an area, and how busy. */
@@ -469,6 +471,7 @@ export class Soundscape {
     const out = this.output(at, 0.05);
     if (!out) return;
     const { input, when } = out;
+    input.gain.value *= IRONWORK;
     const s = Math.min(1, 0.22 + Math.sqrt(speed / 1.2));
     const pitch = 0.9 + Math.random() * 0.2;
     if (how === 'loose') {
@@ -518,7 +521,7 @@ export class Soundscape {
 
   // ---- On the footplate -------------------------------------------------------------
 
-  /** Dry iron turning in iron: it sticks and slips, so its note wavers and breaks up. `pitch` Hz, for `length` s. */
+  /** Dry iron turning in iron: a low creak more than a squeal, that sticks and slips, so its note wavers and breaks up. `pitch` Hz, for `length` s. */
   squeak(at: Vec3, pitch: number, length: number, level: number): void {
     const out = this.output(at, 0, 0, IN_THE_CAB);
     if (!out) return;
@@ -533,22 +536,22 @@ export class Soundscape {
       f *= 1 + (Math.random() - 0.5) * 0.07;
       notes[i] = f * (1 + (bend * i) / n);
       // Catching and letting go, more than half the time singing.
-      loud[i] = i === 0 || i === n - 1 ? 0 : level * 0.2 * (Math.random() < 0.3 ? 0.15 : 0.6 + 0.4 * Math.random());
+      loud[i] = i === 0 || i === n - 1 ? 0 : level * 0.09 * (Math.random() < 0.3 ? 0.15 : 0.6 + 0.4 * Math.random());
     }
     const osc = ctx.createOscillator();
-    osc.type = 'sawtooth';
+    osc.type = 'triangle';
     osc.frequency.setValueCurveAtTime(notes, when, length);
     const body = ctx.createBiquadFilter();
     body.type = 'bandpass';
-    body.frequency.value = pitch * 2.4;
-    body.Q.value = 1.6;
+    body.frequency.value = pitch * 1.5;
+    body.Q.value = 0.8;
     const env = ctx.createGain();
     env.gain.value = 0;
     env.gain.setValueCurveAtTime(loud, when, length);
     osc.connect(body).connect(env).connect(input);
     osc.start(when);
     osc.stop(when + length + 0.01);
-    this.noiseBurst(input, when, [['bandpass', pitch * 4, 2]], 0.06 * level, length * 0.3, length * 0.7);
+    this.noiseBurst(input, when, [['bandpass', pitch * 3, 1.5]], 0.05 * level, length * 0.3, length * 0.7);
     this.runsTill(input, when + length);
   }
 
@@ -557,6 +560,7 @@ export class Soundscape {
     const out = this.output(at, 0.02, 0, IN_THE_CAB);
     if (!out) return;
     const { input } = out;
+    input.gain.value *= IRONWORK;
     const when = out.when + late;
     const pitch = (1.5 - 0.65 * weight) * (0.94 + Math.random() * 0.12);
     const s = 0.35 + 0.65 * weight;
@@ -571,6 +575,7 @@ export class Soundscape {
   ratchet(at: Vec3, clicks: number, length: number): void {
     const out = this.output(at, 0, 0, IN_THE_CAB);
     if (!out) return;
+    out.input.gain.value *= IRONWORK;
     for (let i = 0; i < clicks; i++) {
       const t = out.when + ((i + Math.random() * 0.3) * length) / clicks;
       this.noiseBurst(out.input, t, [['bandpass', 2300 + Math.random() * 500, 2.5]], 0.3, 0.001, 0.02);
@@ -583,6 +588,7 @@ export class Soundscape {
     const out = this.output(at, 0.05, 0, IN_THE_CAB);
     if (!out) return;
     const { input, when } = out;
+    input.gain.value *= 0.7;
     this.noiseBurst(input, when, [['bandpass', 1500, 1.2]], 0.28, 0.04, 0.16);
     const home = when + 0.17;
     this.noiseBurst(input, home, [['lowpass', 420, 0.8]], 0.9, 0.002, 0.12);

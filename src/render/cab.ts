@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { PSI, type Vehicle } from '../sim';
-import { JINTY_CAB, cabSide, footplateOf, lookoutOutline, tenderFrontOf, type CabSpec, type Lookout } from './vehicleMesh';
+import { JINTY_CAB, SHEET, cabSide, footplateOf, lookoutOutline, tenderFrontOf, type CabSpec, type Lookout } from './vehicleMesh';
 import { backheadFinish, cabFloor, cabPaint, cabRoof, enclosed, fittingShade, worn, type BackheadBox } from './cabFinish';
 
 /**
@@ -857,30 +857,24 @@ function cabLining(c: CabSpec, backhead: BackheadBox, coalAt: number): THREE.Gro
   }
   // The sides, round their openings.
   const length = c.front - c.back;
-  const { x0, x1, y0, y1 } = c.opening;
+  const { x0, y0, y1 } = c.opening;
   for (const side of [-1, 1]) {
     const s = cabSide(c, c.floor, 0.04);
     g.add(new THREE.Mesh(new THREE.ShapeGeometry(s, 8).translate(c.back, 0, side * inner), paint));
-    // The opening's edge: the sheet's thickness, painted, between the lining and the outside.
-    const round = (o: CabSpec['opening']): Array<[number, number, number, number]> => [
-      [o.x0, o.y0, o.x0, o.y1],
-      [o.x1, o.y0, o.x1, o.y1],
-      [o.x0, o.y0, o.x1, o.y0],
-    ];
-    // A cut-away side has rounded corners and no back edge: its strips stop short of them.
-    const edges = [
-      ...(c.cutaway ? ([[x1, y0 + 0.28, x1, y1 - 0.28], [0.04, y0, x1 - 0.28, y0]] as Array<[number, number, number, number]>) : round(c.opening)),
-      ...(c.window ? round(c.window) : []),
-    ];
-    for (const [ax, ay, bx, by] of edges) {
-      const w = Math.hypot(bx - ax, by - ay);
-      // Built in place (the paint's patterns are in the engine's frame, read from the geometry).
-      const strip = new THREE.PlaneGeometry(ax === bx ? IN : w, ax === bx ? w : IN);
-      if (ax === bx) strip.rotateY(Math.PI / 2);
-      else strip.rotateX(-Math.PI / 2);
-      strip.translate(c.back + (ax + bx) / 2, (ay + by) / 2, side * (c.halfWidth - IN / 2));
-      g.add(new THREE.Mesh(strip, paint));
+    // Its openings' edges, closing the gap between the lining and the sheet outside, whose own edge is seen beyond:
+    // all the way round, corners too, and no further out, or the two would show through each other.
+    const { shape: outer, holes } = s.extractPoints(8);
+    const cut = outer.map((p, i) => [p, outer[(i + 1) % outer.length]!] as const).filter(([p, q]) => [p, q].every((v) => v.y > y0 - 0.01 && v.y < y1 + 0.01) && Math.max(p.x, q.x) > 0.05);
+    const edge: number[] = [];
+    const [zi, zo] = [side * inner, side * (c.halfWidth - SHEET)];
+    for (const [p, q] of [...(c.cutaway ? cut : []), ...holes.flatMap((h) => h.map((v, i) => [v, h[(i + 1) % h.length]!] as const))]) {
+      const [ax, bx] = [c.back + p.x, c.back + q.x];
+      edge.push(ax, p.y, zi, bx, q.y, zi, bx, q.y, zo, ax, p.y, zi, bx, q.y, zo, ax, p.y, zo);
     }
+    const band = new THREE.BufferGeometry();
+    band.setAttribute('position', new THREE.Float32BufferAttribute(edge, 3));
+    band.computeVertexNormals();
+    g.add(new THREE.Mesh(band, paint));
     // A tip-up seat on its iron bracket under the opening, towards its back.
     const seatX = c.back + x0 + 0.32;
     const seatY = y0 - 0.14;

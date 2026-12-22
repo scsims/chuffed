@@ -1547,7 +1547,7 @@ export const JINTY_CAB = {
   lookout: { z: 0.94, y: 3.2, pane: { half: 0.15, sill: 2.94, outer: 3.48, inner: 3.48, corner: 0.1 } },
 };
 
-const SHEET = 0.05;
+export const SHEET = 0.05;
 /** A cab window's glass, seen through from both sides. */
 const cabGlass = mat(0xb9c8c8, 0.08);
 cabGlass.transparent = true;

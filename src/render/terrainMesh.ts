@@ -13,6 +13,8 @@ const STEP = 5;
 /** The tunnel's bore: side walls to the springing, then a semicircular arch, m above the rails. */
 const BORE_HALF = 4.6;
 const SPRINGING = 4.0;
+/** Its floor either side of the ballast, over the ground it's dug through, m above the rails' formation. */
+const TUNNEL_FLOOR = 0.03;
 
 const MOOR = [new THREE.Color(0x5b6142), new THREE.Color(0x6b6a44), new THREE.Color(0x4f5a3c), new THREE.Color(0x6f5f3e)];
 const CLAY = new THREE.Color(0x6a5642);
@@ -21,7 +23,7 @@ const ROCK = new THREE.Color(0x58524a);
 const QUARRY_FACE = new THREE.Color(0x9d988c);
 const QUARRY_FLOOR = new THREE.Color(0x6f6b63);
 /** The valley floor's trodden earth (see ground.ts), a little darkened as its blotches darken it: low ground fades into it. */
-const EARTH = new THREE.Color(0x544b3c);
+export const EARTH = new THREE.Color(0x544b3c);
 /** Wet grass and rushes along a beck. */
 const BECKSIDE = new THREE.Color(0x4a5632);
 /** The fields: grazed grass, hay meadow, plough, rough grazing, and the floor of a wood. */
@@ -204,6 +206,8 @@ function detailMesh(terrain: Terrain, box: { minX: number; maxX: number; minZ: n
 
 /** The country's grid, m, and the strip along the line drawn finer so the cuttings come out true: its reach either side, and its steps along and across. */
 const COUNTRY_STEP = 10;
+/** Within this of a cutting's floor its sides are kept low, m. */
+const BY_CUT = 9;
 const STRIP = { reach: 85, along: 5, across: 2.5, inside: 70 };
 
 /**
@@ -222,7 +226,9 @@ function countryMeshes(terrain: Terrain, k: Country, fields?: Countryside): THRE
     const f = terrain.line.locate(p.x, p.z);
     return !!f && Math.abs(f.t) < STRIP.inside;
   };
-  const far = new THREE.Mesh(groundMesh(terrain, nx, nz, at, inside, fields), groundMaterial(true));
+  // Beside a cutting on a works's line the sides start low, or a step this long would carry them out over its rails.
+  const sink = (x: number, z: number) => (terrain.clearOfCuts(x, z) < BY_CUT ? 0.65 * terrain.heightAt(x, z) : 0);
+  const far = new THREE.Mesh(groundMesh(terrain, nx, nz, at, inside, fields, sink), groundMaterial(true));
   far.name = 'terrain:country';
   const [c0, c1] = [k.c0 + 300, k.c1 - 300];
   const na = Math.ceil((c1 - c0) / STRIP.along) + 1;
@@ -285,6 +291,19 @@ function bore(): Array<[number, number]> {
 
 /** Within this of a branch, its own strip of ground is drawn instead of the tiles', m. */
 const BRANCH_STRIP = 30;
+
+/**
+ * Where `createTerrain` draws the ground by the main line, finely: the
+ * tiles leave it to that, for theirs is too coarse for the cuttings, and
+ * would lie over the rails. Its hills and country, the works's ground, and
+ * by the line itself, on its embankments.
+ */
+function drawnFinely(terrain: Terrain): (x: number, z: number) => boolean {
+  const boxes = [...terrain.country.map((k) => terrain.countryBox(k)), ...terrain.hills.map((h) => terrain.box(h)), ...terrain.details];
+  return (x, z) => boxes.some((b) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) || Math.abs(terrain.line.locate(x, z)?.t ?? Infinity) < MAIN_STRIP;
+}
+/** So near the main line no tile's ground is drawn, m: more than one of their widest cells across, corner to corner. */
+const MAIN_STRIP = 34;
 export const FIELD_GROUND = groundMaterial(true);
 
 /**
@@ -296,7 +315,7 @@ export function createFieldTile(fields: Countryside, tx: number, tz: number): TH
   const { terrain } = fields;
   if (!terrain.valleys.length) return null;
   const n = COUNTRY_TILE / COUNTRY_STEP + 1;
-  const drawn = [...terrain.country.map((k) => terrain.countryBox(k)), ...terrain.details];
+  const drawn = drawnFinely(terrain);
   const at = (i: number, j: number) => ({ x: tx * COUNTRY_TILE + i * COUNTRY_STEP, z: tz * COUNTRY_TILE + j * COUNTRY_STEP });
   // Nor by the line itself, whose cuttings and banks are too fine for it: `createBranchGround` draws those.
   const already = (k: number) => {
@@ -304,7 +323,7 @@ export function createFieldTile(fields: Countryside, tx: number, tz: number): TH
     // Nor by the becks, likewise: `createBeckGround`.
     if (terrain.dales.some(({ dale }) => ((f) => f && dale.byWater(f.c, f.t))(dale.line.locate(p.x, p.z)))) return true;
     if (terrain.valleys.some((v) => Math.abs(v.line.locate(p.x, p.z)?.t ?? Infinity) < BRANCH_STRIP)) return true;
-    return drawn.some((b) => p.x >= b.minX && p.x <= b.maxX && p.z >= b.minZ && p.z <= b.maxZ);
+    return drawn(p.x, p.z);
   };
   const g = groundMesh(terrain, n, n, at, already, fields);
   if (!g.getIndex()!.count) return null;
@@ -400,7 +419,7 @@ const SKIRT = 4;
 export function distantGround(fields: Countryside, tx: number, tz: number): THREE.BufferGeometry | null {
   const { terrain } = fields;
   const n = COUNTRY_TILE / DISTANT_STEP + 1;
-  const drawn = [...terrain.country.map((k) => terrain.countryBox(k)), ...terrain.details];
+  const drawn = drawnFinely(terrain);
   const at = (i: number, j: number) => ({ x: tx * COUNTRY_TILE + i * DISTANT_STEP, z: tz * COUNTRY_TILE + j * DISTANT_STEP });
   const by = (x: number, z: number) => {
     for (const { dale } of terrain.dales) {
@@ -412,7 +431,7 @@ export function distantGround(fields: Countryside, tx: number, tz: number): THRE
   const already = (k: number) => {
     const p = at(k % n, Math.floor(k / n));
     const near = by(p.x, p.z);
-    return near.off < BRANCH_STRIP || near.water || drawn.some((b) => p.x >= b.minX && p.x <= b.maxX && p.z >= b.minZ && p.z <= b.maxZ);
+    return near.off < BRANCH_STRIP || near.water || drawn(p.x, p.z);
   };
   const sink = (x: number, z: number) => {
     const near = by(x, z);
@@ -454,8 +473,10 @@ function frameAt(line: LineFrame, c: number): THREE.Matrix4 {
 }
 
 function lining(line: LineFrame, c0: number, c1: number): THREE.BufferGeometry {
-  // Closed underneath: up in the hills there's no valley floor below it.
-  const profile = [...bore(), bore()[0]!];
+  // Closed underneath: up in the hills there's no valley floor below it, and where there is one, its ground isn't dark as the tunnel's is.
+  const walls = bore();
+  walls[0]![1] = walls.at(-1)![1] = TUNNEL_FLOOR;
+  const profile = [...walls, walls[0]!];
   const pos: number[] = [];
   const v = new THREE.Vector3();
   const ring = (c: number) => {

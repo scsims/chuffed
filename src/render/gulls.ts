@@ -3,7 +3,7 @@ import type { Shore } from '../world';
 
 /**
  * Gulls along the shore near whoever's looking: a score of them wheeling
- * over the water's edge, gliding into the wind and now and then beating
+ * over the sea at the water's edge, gliding into the wind and now and then beating
  * their wings. They go with the watcher from place to place along it.
  */
 
@@ -41,7 +41,7 @@ export class Gulls {
   private readonly birds = Array.from({ length: COUNT }, (_, i) => {
     const r = (n: number) => (Math.sin(i * 91.7 + n * 47.3) * 43758.5453) % 1;
     const u = (n: number) => Math.abs(r(n));
-    return { along: r(1) * 190, out: 8 + r(2) * 45, up: 4 + u(3) * 22, round: 9 + u(4) * 26, speed: (0.16 + 0.14 * u(5)) * (r(6) < 0 ? -1 : 1), phase: u(7) * 40 };
+    return { along: r(1) * 190, out: 6 + u(2) * 45, up: 4 + u(3) * 22, round: 9 + u(4) * 26, speed: (0.16 + 0.14 * u(5)) * (r(6) < 0 ? -1 : 1), phase: u(7) * 40 };
   });
 
   constructor(private readonly shore: Shore) {
@@ -74,7 +74,11 @@ export class Gulls {
       const home = Math.round((eye.x - b.along) / 400) * 400 + b.along;
       const a = this.t * b.speed + b.phase;
       const x = home + Math.cos(a) * b.round * 1.6;
-      const z = this.shore.brink(home) + 12 + b.out + Math.sin(a) * b.round;
+      // Out over the sea all the way round: never in over the line, nor into the cliffs.
+      const reach = b.round * 1.6;
+      let edge = -Infinity;
+      for (let k = -4; k <= 4; k++) edge = Math.max(edge, this.shore.brink(home + (reach * k) / 4));
+      const z = edge + b.out + (1 + Math.sin(a)) * b.round;
       const y = this.shore.level + b.up + 2 * Math.sin(this.t * 0.31 + b.phase);
       // Nose along the way it's going, banked into the turn.
       const way = Math.sign(b.speed);

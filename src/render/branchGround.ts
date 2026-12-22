@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { PLATFORM_EDGE, PLATFORM_WIDTH, TRACK_SPACING, type Network, type Terrain, type Vec2 } from '../world';
-import { boreCheck, dalesRows } from './terrainMesh';
+import { boreCheck, dalesRows, EARTH } from './terrainMesh';
 
 /**
  * The ground a branch runs through, between the rails and its fields: a
@@ -33,6 +33,14 @@ const VERGE = [
 /** On raised ground, the verge lies this far over the tiles', m. */
 const LAP = 0.04;
 const STEP = 5;
+/**
+ * Towards its ends, the towns and the main line it sinks and fades into the
+ * bare earth, over so far, m: it's left off a piece at a time there, the
+ * nearest the rails last, and would end in steps.
+ */
+const FADE = 40;
+/** It ends this far from the main line, m. */
+const FROM_MAIN = 26;
 /** Drawn in lengths of this many steps, so that what's out of sight is skipped. */
 const LENGTH = 60;
 /** Behind a platform, the verge starts at its back. */
@@ -49,6 +57,9 @@ class Ground {
   private readonly pos: number[] = [];
   private readonly col: number[] = [];
 
+  /** `grown`: how much of it's grass at a place, 0 to 1, the rest bare earth. */
+  constructor(private readonly grown: (x: number, z: number) => number = () => 1) {}
+
   quad(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, skip?: (...tri: THREE.Vector3[]) => boolean): void {
     for (const [p, q, r] of [[a, b, c], [a, c, d]] as const) {
       if (skip?.(p, q, r)) continue;
@@ -63,6 +74,7 @@ class Ground {
           const bare = 0.5 + 0.5 * Math.sin(v.x * 0.21 + Math.sin(v.z * 0.17) * 2) * Math.cos(v.z * 0.19);
           c.lerp(v.y > 12 ? ROCK : CLAY, Math.min(0.85, (steep - 0.12) * 8) * bare);
         }
+        c.lerp(EARTH, 1 - this.grown(v.x, v.z));
         this.col.push(c.r, c.g, c.b);
       }
     }
@@ -124,10 +136,18 @@ export function createBranchGround({ terrain, branches, crossCountry }: Pick<Net
     const [c0, c1] = b.country;
     /** Where it's the branch's to draw: not in a town, nor by the main line or the water. */
     const ours = (p: THREE.Vector3) =>
-      !towns.some((t) => p.x > t.minX && p.x < t.maxX && p.z > t.minZ && p.z < t.maxZ) && Math.abs(terrain.line.locate(p.x, p.z)?.t ?? Infinity) > 26 && terrain.fromWater(p.x, p.z) > 5 &&
+      !towns.some((t) => p.x > t.minX && p.x < t.maxX && p.z > t.minZ && p.z < t.maxZ) && Math.abs(terrain.line.locate(p.x, p.z)?.t ?? Infinity) > FROM_MAIN && terrain.fromWater(p.x, p.z) > 5 &&
       !(across && terrain.valleys.some((v, k) => k < i && Math.abs(v.line.locate(p.x, p.z)?.t ?? Infinity) < 26));
-    const point = (c0: number, t: number, h: number) => {
-      const c = dale ? dale.withStream(c0, -t * dale.plan.beck) : c0;
+    /** A branch's runs from town to town; the line across the country's, from another's verge to another's. */
+    const grown = (x: number, z: number) => {
+      const main = Math.abs(terrain.line.locate(x, z)?.t ?? Infinity) - FROM_MAIN;
+      const c = across ? null : line.locate(x, z)?.c;
+      const ends = c === null || c === undefined ? Infinity : Math.min(c - c0, c1 - c);
+      const town = Math.min(...towns.map((t) => Math.max(t.minX - x, x - t.maxX, t.minZ - z, z - t.maxZ)));
+      return Math.max(0, Math.min(1, main / FADE, ends / FADE, town / FADE));
+    };
+    const point = (along: number, t: number, h: number) => {
+      const c = dale ? dale.withStream(along, -t * dale.plan.beck) : along;
       const p = line.at(c);
       const x = p.x + Math.sin(p.heading) * t;
       const z = p.z - Math.cos(p.heading) * t;
@@ -136,6 +156,7 @@ export function createBranchGround({ terrain, branches, crossCountry }: Pick<Net
         const d = toLead(x, z);
         if (d < LEAD.full) h = Math.min(h, -0.3 + (Math.max(0, d - LEAD.near) / (LEAD.full - LEAD.near)) * (h + 0.3));
       }
+      if (h > 0) h *= grown(x, z);
       return new THREE.Vector3(x, Math.max(h, ground + (ground > 0 && Math.abs(t) > 6 ? LAP : 0)), z);
     };
     const row = (c: number, side: number) => {
@@ -144,7 +165,7 @@ export function createBranchGround({ terrain, branches, crossCountry }: Pick<Net
     };
     const rows = dalesRows(dale, c0, c1);
     for (let n = 0; n < rows.length - 1; n += LENGTH) {
-      const verge = new Ground();
+      const verge = new Ground(grown);
       for (const side of [1, -1]) {
         let prev = row(rows[n]!, side);
         for (const c of rows.slice(n + 1, n + LENGTH + 1)) {

@@ -24,7 +24,7 @@ interface Switch {
 }
 
 /** Moved this much of its travel, it squeaks again; and less than this in all is nothing. */
-const EVERY = 0.14;
+const EVERY = 0.3;
 const NOTHING = 0.012;
 /** Still this long, s, it's been let go. */
 const LET_GO = 0.12;
@@ -44,24 +44,24 @@ export class CabSounds {
     const e = loco.engine!;
     const f = e.fireman;
     const handles: Handle[] = [
-      { read: () => c.regulator, lo: 0, hi: 1, pitch: 520, squeak: 0.8, weight: 0.8 },
-      { read: () => c.reverser, lo: -1, hi: 1, pitch: 340, squeak: 0.6, weight: 1, clicks: true },
-      { read: () => c.brake, lo: 0, hi: 1, pitch: 860, squeak: 0.5, weight: 0.45 },
-      { read: () => f.damper, lo: 0, hi: 1, pitch: 410, squeak: 0.9, weight: 0.9, clicks: true },
-      { read: () => f.blower, lo: 0, hi: 1, pitch: 1250, squeak: 0.6, weight: 0.2 },
+      { read: () => c.regulator, lo: 0, hi: 1, pitch: 330, squeak: 0.6, weight: 0.8 },
+      { read: () => c.reverser, lo: -1, hi: 1, pitch: 240, squeak: 0.3, weight: 1, clicks: true },
+      { read: () => c.brake, lo: 0, hi: 1, pitch: 450, squeak: 0.4, weight: 0.45 },
+      { read: () => f.damper, lo: 0, hi: 1, pitch: 280, squeak: 0.6, weight: 0.9, clicks: true },
+      { read: () => f.blower, lo: 0, hi: 1, pitch: 520, squeak: 0.4, weight: 0.2 },
     ];
     const valve = (pitch: number) => (at: Vec3) => {
-      sound.squeak(at, pitch, 0.28, 0.6);
+      sound.squeak(at, pitch, 0.24, 0.4);
       sound.lever(at, 0.25, 0.26);
     };
     const switches: Switch[] = [
       { read: () => f.fireholeDoor, play: (at, open) => sound.fireDoors(at, open) },
-      { read: () => f.injectors[0], play: valve(1080) },
-      { read: () => f.injectors[1], play: valve(1190) },
+      { read: () => f.injectors[0], play: valve(480) },
+      { read: () => f.injectors[1], play: valve(530) },
       {
         read: () => loco.sanding,
         play: (at) => {
-          sound.squeak(at, 700, 0.14, 0.5);
+          sound.squeak(at, 400, 0.14, 0.4);
           sound.lever(at, 0.4, 0.12);
         },
       },
@@ -69,7 +69,7 @@ export class CabSounds {
         // A long rod down to the cylinders: the lever over, then the slack taken up all along it.
         read: () => e.cylinderCocks,
         play: (at) => {
-          sound.squeak(at, 460, 0.2, 0.8);
+          sound.squeak(at, 310, 0.2, 0.5);
           sound.lever(at, 0.8, 0.16);
           sound.lever(at, 0.35, 0.27);
         },
@@ -78,7 +78,7 @@ export class CabSounds {
         read: () => braked.handBrakeOn,
         play: (at, on) => {
           sound.ratchet(at, 9, 0.9);
-          sound.squeak(at, on ? 300 : 360, 0.8, 0.8);
+          sound.squeak(at, on ? 210 : 250, 0.6, 0.5);
           if (on) sound.lever(at, 0.9, 0.95);
         },
       },
