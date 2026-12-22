@@ -37,13 +37,16 @@ const engineEnd = (c: ConsistItem) => !!c.spec.traction || c.label.startsWith('L
 export function planDiagrams(trains: TimetabledTrain[], network: Network): Diagram[] {
   /** Trains whose engines can be swapped between: the classes the shed puts on each kind. */
   // (The trains across the country are the branch's town's shed's, which has engines and coaches of its own for them.)
-  const group = (t: TimetabledTrain) => (network.crossCountry && t.route === network.crossCountry.description ? 'cross-country' : t.kind);
+  // (A yard's fish vans are its own too, and the engine that brings them back takes them out again.)
+  const fromYard = (t: TimetabledTrain) => t.kind === 'parcels' && yards.has((t.id[0] === 'D' ? t.enters.place : t.calls.at(-1)!.place) ?? '');
+  const yards = new Set(network.places.filter((p) => p.kind === 'yard').map((p) => p.id));
+  const group = (t: TimetabledTrain) => (fromYard(t) ? 'perishables' : network.crossCountry && t.route === network.crossCountry.description ? 'cross-country' : t.kind);
   const termini = new Set(network.places.filter((p) => p.kind === 'terminus').map((p) => p.id));
   /** Where a train starts and ends: a terminus, the yard a branch's goods goes into, or the east end. */
   const startOf = (t: TimetabledTrain) => t.enters.place ?? 'east';
   const endOf = (t: TimetabledTrain) => {
     const last = t.calls.at(-1)!;
-    if (t.kind === 'goods' && t.route === 'branch') return last.place;
+    if ((t.kind === 'goods' && t.route === 'branch') || (fromYard(t) && yards.has(last.place) && last.arrive !== undefined)) return last.place;
     return termini.has(last.place) && last.arrive !== undefined ? last.place : 'east';
   };
   const lastTime = (t: TimetabledTrain): GameTime => {
@@ -74,7 +77,7 @@ export function planDiagrams(trains: TimetabledTrain[], network: Network): Diagr
       const set = t.formation.filter((c) => !engineEnd(c)).reverse();
       d = { id: `Turn ${diagrams.length + 1}`, engine: label, spec: engine.spec, trains: [], set, free: { at, from: 0 } };
       diagrams.push(d);
-    } else if (t.kind !== 'goods' && t.kind !== 'mineral') {
+    } else if (t.kind !== 'goods' && t.kind !== 'mineral' && !fromYard(t)) {
       // Run round: the set turned end for end.
       d.set = [...d.set].reverse();
     }
@@ -82,7 +85,7 @@ export function planDiagrams(trains: TimetabledTrain[], network: Network): Diagr
     // A goods's (or a mineral trip's) wagons are its own: only the engine is the diagram's.
     // (Loaded as this train is, though: the fish vans go back empty.)
     const own = new Map(t.formation.map((c) => [c.label, c.load]));
-    const set = t.kind === 'goods' || t.kind === 'mineral' ? t.formation.filter((c) => !engineEnd(c)) : [...d.set].reverse().map((c) => (own.get(c.label) !== undefined ? { ...c, load: own.get(c.label)! } : c));
+    const set = t.kind === 'goods' || t.kind === 'mineral' || fromYard(t) ? t.formation.filter((c) => !engineEnd(c)) : [...d.set].reverse().map((c) => (own.get(c.label) !== undefined ? { ...c, load: own.get(c.label)! } : c));
     t.formation = [...set, ...engineAtFront(d.spec, d.engine)];
     d.free = { at: endOf(t), from: freeAfter(t) };
   }

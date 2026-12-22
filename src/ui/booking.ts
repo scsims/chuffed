@@ -1,5 +1,5 @@
 import { railwayTime, type Duty, type TimetabledTrain } from '../sim';
-import { aboutNetwork, dayTimetable, generateNetwork, linesOf, playerDuties, REGION_KINDS, regionNamed, regionOf, REGIONS, type Network, type RegionKind } from '../world';
+import { aboutDay, aboutNetwork, dateFrom, dateOfSeed, dateText, dayTimetable, generateNetwork, linesOf, playerDuties, REGION_KINDS, regionNamed, regionOf, REGIONS, tellDate, type GameDate, type Network, type RegionKind } from '../world';
 import { drawn, stage } from './splash';
 import { SurveyMap, surveyShape } from './surveyMap';
 
@@ -14,15 +14,17 @@ import { SurveyMap, surveyShape } from './surveyMap';
 export interface Offer {
   seed: number;
   region: RegionKind;
+  /** The day it is; none, an ordinary one (as an address from before there were dates has it). */
+  date: GameDate | null;
   network: Network;
   day: TimetabledTrain[];
   offered: Duty[];
 }
 
-export function offerOf(seed: number, region: RegionKind): Offer {
+export function offerOf(seed: number, region: RegionKind, date: GameDate | null = null): Offer {
   const network = generateNetwork(seed, region);
-  const day = dayTimetable(network);
-  return { seed, region, network, day, offered: playerDuties(network, day) };
+  const day = dayTimetable(network, date ? { date } : {});
+  return { seed, region, date, network, day, offered: playerDuties(network, day) };
 }
 
 /** Seeds go from nought to this. */
@@ -38,8 +40,11 @@ const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) 
 export type RegionChoice = RegionKind | 'any';
 export const regionFor = (choice: RegionChoice, seed: number): RegionKind => (choice === 'any' ? regionOf(seed) : choice);
 
-/** `region` is what's picked at first; what is picked is kept to from one seed to the next. */
-export async function bookOn(first: number, region: RegionChoice): Promise<Offer & { id: string; prepare: boolean; region: RegionKind; picked: RegionChoice }> {
+/**
+ * `region` and `date` are what's picked at first (no date: each seed's own day); what is picked is kept to from one
+ * seed to the next.
+ */
+export async function bookOn(first: number, region: RegionChoice, date: GameDate | null): Promise<Offer & { id: string; prepare: boolean; region: RegionKind; picked: RegionChoice; pickedDate: GameDate | null }> {
   const sheet = byId('splash-duties');
   const list = byId('splash-duty-list');
   const book = byId<HTMLButtonElement>('splash-book');
@@ -53,6 +58,9 @@ export async function bookOn(first: number, region: RegionChoice): Promise<Offer
   );
   let picked = region;
   country.value = picked;
+  const day = byId<HTMLInputElement>('splash-date');
+  const seedsDay = byId<HTMLButtonElement>('splash-date-seed');
+  let pickedDate = date;
   const canvas = byId<HTMLCanvasElement>('splash-map');
 
   let offer: Offer | null = null;
@@ -97,6 +105,9 @@ export async function bookOn(first: number, region: RegionChoice): Promise<Offer
     const mine = ++latest;
     seed = inRange(next);
     entry.value = String(seed);
+    const date = pickedDate ?? dateOfSeed(seed);
+    day.value = dateText(date);
+    seedsDay.disabled = !pickedDate;
     offer = null;
     book.disabled = true;
     about.textContent = `Surveying ${seed}…`;
@@ -109,14 +120,15 @@ export async function bookOn(first: number, region: RegionChoice): Promise<Offer
       map = new SurveyMap(network, lines);
       canvas.style.aspectRatio = String(1 / surveyShape(lines));
       const words = aboutNetwork(network).join('; ');
-      about.textContent = `${REGIONS[region].name}: ${words}.`;
+      const today = aboutDay(date, region);
+      about.textContent = `${REGIONS[region].name}: ${words}. ${tellDate(date)}${today ? `: ${today}` : ''}.`;
       list.replaceChildren(heading('Making out the day’s trains…'));
       redraw();
       await drawn();
       if (mine !== latest) return;
-      const day = dayTimetable(network);
-      const offered = playerDuties(network, day);
-      offer = { seed, region, network, day, offered };
+      const trains = dayTimetable(network, { date });
+      const offered = playerDuties(network, trains);
+      offer = { seed, region, date, network, day: trains, offered };
       id = (offered.find((d) => d.id === id && kindOf(id) === wanted) ?? offered.find((d) => kindOf(d.id) === wanted) ?? offered[0]!).id;
       showTurns(offered);
       redraw();
@@ -145,6 +157,15 @@ export async function bookOn(first: number, region: RegionChoice): Promise<Offer
     picked = country.value === 'any' ? 'any' : (regionNamed(country.value) ?? picked);
     void survey(seed);
   });
+  // (Cleared, it's the seed's own day again.)
+  day.addEventListener('change', () => {
+    pickedDate = dateFrom(day.value);
+    void survey(seed);
+  });
+  seedsDay.addEventListener('click', () => {
+    pickedDate = null;
+    void survey(seed);
+  });
   byId('splash-seed-back').addEventListener('click', () => void survey(seed - 1));
   byId('splash-seed-on').addEventListener('click', () => void survey(seed + 1));
   byId('splash-seed-any').addEventListener('click', () => void survey(Math.random() * 10_000));
@@ -158,7 +179,7 @@ export async function bookOn(first: number, region: RegionChoice): Promise<Offer
       resized.disconnect();
       latest++;
       sheet.hidden = true;
-      resolve({ ...offer, id, picked, prepare: byId<HTMLInputElement>('splash-prepare').checked });
+      resolve({ ...offer, id, picked, pickedDate, prepare: byId<HTMLInputElement>('splash-prepare').checked });
     };
     const onKey = (e: KeyboardEvent) => {
       // Enter books on, but among the seed's own controls it's theirs.

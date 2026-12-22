@@ -1492,12 +1492,41 @@ and the seed shuffles what's within it.
 
 ## Step 24 (T): The coast's traffic
 
-- Fish away each evening against the clock, from the harbour to the junction.
-- Broccoli, potatoes, flowers, fruit and milk in their seasons, loaded at the
-  country stations.
-- **The season**: the day's date is chosen, or left to the seed. Out of
-  season a thin service; on a summer Saturday long trains of visitors, reliefs
-  and extra engines, the sidings full of empty coaches.
+- *24a done:* the date, and the traffic it brings (`src/world/calendar.ts`).
+  - The day's date, in 1934, is picked on the start screen or left to the
+    seed, which chooses any day but a Sunday, and one time in five a summer
+    Saturday. An address with a turn and no date has the ordinary day it
+    always had. The mill towns' trains are the same all the year.
+  - Each fishing port's catch goes away east every evening from half past
+    six, made up in the port's yard: eight fish vans, run fast to the
+    morning's markets. The empties come in from the east each morning.
+  - The farms' produce goes by the trainload in the afternoon, whatever's in
+    season: broccoli in the winter and April, spring flowers, early potatoes,
+    soft fruit, apples. Milk goes every evening of the year. Both are loaded
+    in the first goods yard with country round it.
+  - Out of season, and on Sundays, fewer trains run. On a summer Saturday the
+    expresses have eight coaches and the stopping trains six, all full;
+    relief expresses run behind them from about eleven till four, with engines
+    of their own; the goods mostly keep to the night; and the terminus's bay and
+    siding are full of empty coaches.
+  - The perishables have their paths before the goods do. All of it can be
+    taken as turns.
+- **24b. The weather**: each day's own, by its month and region, changing
+  through the hours; K still changes it by hand.
+  - Clear, broken cloud, grey overcast, rain, mist and fog, and snow.
+  - Wind, with a strength and a direction: it carries the smoke, steam, rain,
+    snow and sails, and raises the sea; it's heard about the cab, over open
+    country and on viaducts and the sea wall, and not in tunnels; and a strong
+    head or side wind adds to a train's resistance.
+  - The rails: frost early on cold mornings, wet snow, and the greasy film of
+    fallen leaves in autumn, worst in wooded cuttings.
+- **24c. The look of the seasons**:
+  - Trees in fresh green, then gold and brown with the leaves coming down,
+    then bare; evergreens as they are.
+  - Fields ploughed, in young corn, ripe, and in stubble; hedges and verges
+    with them.
+  - Frost and snow on fields, roofs and sleepers, the rails swept clear by the
+    trains: common on the hill branches, rare by the sea.
 
 ## Step 25 (T): Excursions
 

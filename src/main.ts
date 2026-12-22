@@ -91,7 +91,7 @@ import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Air, allYards, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
+import { Air, allYards, dateFrom, dateText, serviceOn, tellDate, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -143,10 +143,11 @@ const asked = Number(params.get('seed') ?? 1930);
 // A link from before there were regions has none in it: it's the mill towns'.
 // With nothing asked for, the seed decides.
 const country = regionNamed(params.get('region')) ?? (params.get('region') === 'any' || !params.has('seed') ? 'any' : 'mill');
-const choice = params.has('duty') ? { ...offerOf(asked, regionFor(country, asked)), id: params.get('duty')!, prepare: params.get('prepare') === '1', picked: country } : await bookOn(asked, country);
-const { seed, network, day, offered } = choice;
+const askedDate = dateFrom(params.get('date'));
+const choice = params.has('duty') ? { ...offerOf(asked, regionFor(country, asked), askedDate), id: params.get('duty')!, prepare: params.get('prepare') === '1', picked: country, pickedDate: askedDate } : await bookOn(asked, country, askedDate);
+const { seed, network, day, offered, date } = choice;
 // So that loading the page again comes back to the same country.
-if (!params.has('duty')) history.replaceState(null, '', `?${new URLSearchParams([...[...params].filter(([k]) => k !== 'seed' && k !== 'region'), ['region', choice.picked], ['seed', String(seed)]])}`);
+if (!params.has('duty')) history.replaceState(null, '', `?${new URLSearchParams([...[...params].filter(([k]) => k !== 'seed' && k !== 'region' && k !== 'date'), ['region', choice.picked], ['seed', String(seed)], ...(choice.pickedDate ? [['date', dateText(choice.pickedDate)]] : [])])}`);
 const { track } = network;
 const railway = new Railway(track);
 /** Each yard with its signal box and signalman, west to east; the branch's last. */
@@ -447,18 +448,20 @@ for (const [n, specs] of [
 }
 
 // Coaches standing in the terminus: a set in the bay, spares on the carriage siding.
+const crowded = network.region === 'coast' && date !== null && serviceOn(date) === 'summerSaturday';
 for (const [seg, s, specs] of [
-  [network.terminus.bay, 40, [LMS_BRAKE_THIRD, LMS_THIRD, LMS_THIRD, LMS_BRAKE_THIRD]],
-  [network.terminus.siding, 35, [LMS_THIRD, LMS_THIRD, LMS_BRAKE_THIRD]],
+  [network.terminus.bay, crowded ? 14 : 40, crowded ? [LMS_BRAKE_THIRD, ...Array.from({ length: 6 }, () => LMS_THIRD), LMS_BRAKE_THIRD] : [LMS_BRAKE_THIRD, LMS_THIRD, LMS_THIRD, LMS_BRAKE_THIRD]],
+  // (On a summer Saturday by the sea it's full of them, from the trains that have brought the visitors.)
+  [network.terminus.siding, crowded ? 12 : 35, crowded ? [LMS_BRAKE_THIRD, ...Array.from({ length: Math.min(8, Math.floor((track.segment(network.terminus.siding).length - 20) / 18.6) - 2) }, () => LMS_THIRD), LMS_BRAKE_THIRD] : [LMS_THIRD, LMS_THIRD, LMS_BRAKE_THIRD]],
 ] as const) {
   railway.placeRake({ seg, s, dir: 1 }, [...specs]).forEach((v) => (v.handBrakeOn = true));
 }
 // Vans for the parcels and the fish traffic, beyond the coaches.
-railway.placeRake({ seg: network.terminus.siding, s: 95, dir: 1 }, [
+if (!crowded) railway.placeRake({ seg: network.terminus.siding, s: 95, dir: 1 }, [
   [BOGIE_VAN, 'LMS 31215'],
   [SIX_WHEEL_VAN, 'LMS 33870'],
 ]);
-railway.placeRake({ seg: network.terminus.bay, s: 120, dir: 1 }, [
+if (!crowded) railway.placeRake({ seg: network.terminus.bay, s: 120, dir: 1 }, [
   [FISH_VAN, 'LMS 40312'],
   [FISH_VAN, 'LMS 40377'],
 ]);
@@ -1348,7 +1351,8 @@ function drawHud() {
     .join('');
   const s = selected;
   hud.innerHTML = `
-    <h1>Chuffed · ${clockText(clock)}${gameClock.rate > 1 ? ` <span class="reverse">×${gameClock.rate}</span>` : ''} · ${duty.title}</h1>
+    <h1>Chuffed · ${clockText(clock)}${gameClock.rate > 1 ? ` <span class="reverse">×${gameClock.rate}</span>` : ''} · ${duty.title}</h1>${date ? `
+    <div>${tellDate(date)}</div>` : ''}
     <div><b>${loco.label}</b> ${(Math.abs(loco.velocity) / MPH).toFixed(1)} mph${staffFor ? ` · carrying the staff for ${staffFor}` : ''}</div>
     <div>Next trains: ${traffic.upcoming(2).map((t) => t.name).join(' · ') || 'none till morning'}</div>
     <div>Regulator ${(c.regulator * 100).toFixed(0)}% · ${gear} · brake ${(c.brake * 100).toFixed(0)}%</div>

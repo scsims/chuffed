@@ -141,7 +141,9 @@ where the streets are older and poorer. The same seed always builds the same cit
 another, type a seed on the booking-on sheet or step through them: each
 shows a rough map of its country, its lines and works, with the turn you
 pick drawn on it (`ui/booking.ts`, `ui/surveyMap.ts`). `?seed=N` in the URL
-starts there.
+starts there. The date's picked there too, or left to the seed (`&date=1934-08-04`): on the
+coast it sets how busy the line is and what the farms are sending away
+(`world/calendar.ts`).
 
 In a dev build, `window.chuffed` exposes the railway, track and engine for poking at
 from the browser console.

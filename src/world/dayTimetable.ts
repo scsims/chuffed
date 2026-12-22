@@ -17,6 +17,8 @@ import {
   ORE_HOPPER,
   parcelsTrain,
   fishTrain,
+  perishablesTrain,
+  type Perishable,
   railwayTime,
   RECEPTION_ROADS,
   SLAG_LADLE,
@@ -39,6 +41,7 @@ import {
 } from '../sim';
 import { planDiagrams, type Diagram } from './diagrams';
 import { mulberry32 } from './random';
+import { cropOn, serviceOn, type GameDate } from './calendar';
 import { allYards, type Network, type NetworkBranch, type NetworkMineral } from './network';
 import { DOCK } from './docks';
 import { COAL_REACH, type Stabling } from './stabling';
@@ -250,12 +253,14 @@ export interface DayOptions {
   /** First and last hours trains start in. */
   from?: number;
   to?: number;
+  /** The day it is: by the sea, it tells how busy the line is and what's in season. Without one, it's an ordinary day. */
+  date?: GameDate;
 }
 
-type Kind = 'stopping' | 'express' | 'parcels' | 'goods';
-const SPEED: Record<Kind, number> = { stopping: 45 * MPH, express: 60 * MPH, parcels: 40 * MPH, goods: 30 * MPH };
+type Kind = 'stopping' | 'express' | 'parcels' | 'goods' | 'perishables';
+const SPEED: Record<Kind, number> = { stopping: 45 * MPH, express: 60 * MPH, parcels: 40 * MPH, goods: 30 * MPH, perishables: 40 * MPH };
 /** Booked dwell at a station, s (at parcels stations, the time to load the vans; at a yard, to put off the goods's wagons). */
-const DWELL: Record<Kind, number> = { stopping: 60, express: 60, parcels: 180, goods: 10 * 60 };
+const DWELL: Record<Kind, number> = { stopping: 60, express: 60, parcels: 180, goods: 10 * 60, perishables: 60 };
 /** Trains on the same line keep at least this far apart at every place, s. */
 const HEADWAY = 4 * 60;
 /** A branch train up comes on to the main this long after its place in the hour's pattern, s. */
@@ -281,6 +286,18 @@ const NIGHT_GOODS_WITHIN = 4.5 * 3600;
 const GOODS_APART = 40 * 60;
 /** Before departure, when a train starting at the terminus is put in the platform, s. */
 const READY_BEFORE = 4 * 60;
+/** A summer Saturday's relief expresses: an hour's, if there's a path in it; and so far from any other train starting or ending at the terminus, s. */
+const RELIEF_HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
+const RELIEF_APART = 8 * 60;
+/** From the coast's yards, from when they run, h, and within how long: a port's empty fish vans in, and the catch away; the day's picking; and the milk. */
+interface SpecialHours {
+  hour: number;
+  within: number;
+  night?: boolean;
+}
+const FISH_HOURS: Record<'empties' | 'away', SpecialHours> = { empties: { hour: 6.5, within: 7 }, away: { hour: 18.5, within: 4.5, night: true } };
+const CROP_HOUR: SpecialHours = { hour: 13.5, within: 6 };
+const MILK_HOUR: SpecialHours = { hour: 16.5, within: 3.5 };
 /** A fish train's got ready this far from any other train starting where it does, s. */
 const FISH_APART = 12 * 60;
 /**
@@ -331,7 +348,16 @@ export function trainsFrom(day: TimetabledTrain[], from: GameTime): TimetabledTr
 export function workingDay(network: Network, options: DayOptions = {}): WorkingDay {
   const from = options.from ?? 5;
   const to = options.to ?? 23;
-  const pattern = planPattern(network.seed);
+  const coast = network.region === 'coast';
+  const service = coast && options.date ? serviceOn(options.date) : 'ordinary';
+  const busy = service === 'summerSaturday';
+  const thin = service === 'thin';
+  const planned = planPattern(network.seed);
+  // Out of season fewer trains run; and on a summer Saturday the goods keep out of the way till the evening, all but one,
+  // and the stopping trains make room for the expresses.
+  const pattern: Pattern = thin ? { ...planned, stoppers: 60, express: 'peaks' } : busy ? { ...planned, stoppers: 60, express: 'hourly', goods: planned.goods.slice(0, 1) } : planned;
+  /** The hours whose trains all run: out of season, only the busiest of the morning and the evening. */
+  const peak = (h: number) => (thin ? h === 8 || h === 17 : PEAK(h));
   const terminus = network.places.find((p) => p.kind === 'terminus' && !p.branch)!;
   const stations = network.places.filter((p) => p.kind === 'station' && !p.branch);
   // The expresses call at a through town's large station, and nowhere else between the terminus and the east.
@@ -375,7 +401,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     let c: number;
     let stopped: boolean;
     // A goods starts from, or runs in to, the depot.
-    const goods = kind === 'goods';
+    const goods = kind === 'goods' || kind === 'perishables';
     const origin = goods ? (from ?? (line === 'Down' ? depot : null)) : null;
     const made = origin?.start(formation, time) ?? null;
     if (made) {
@@ -426,11 +452,11 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     const end =
       line === 'Down' ? (kind === 'express' ? 'the east' : ([...calls].reverse().find((x) => x.arrive !== undefined)?.name ?? 'the east')) : goods ? into.name : terminus.name;
     const startName = origin ? origin.place.name : line === 'Down' ? terminus.name : 'the east';
-    const what = kind === 'stopping' ? '' : ` ${kind}`;
+    const what = kind === 'stopping' || kind === 'perishables' ? '' : ` ${kind}`;
     const train: TimetabledTrain = {
       id: `${line[0]}${kind[0]!.toUpperCase()}${railwayTime(time).replace('.', '')}`,
       name: `${railwayTime(time)} ${startName} to ${end}${what}`,
-      kind,
+      kind: kind === 'perishables' ? 'parcels' : kind,
       enters: made
         ? { at: made.rearOf, time: time - origin!.lead, place: origin!.place.id }
         : line === 'Down'
@@ -441,7 +467,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       lineSpeed: v,
       crew: 'ai',
       // A goods calling at the yards: the yard signalmen give its engine the road back to it.
-      ...(kind === 'goods' ? { route: 'main:pick-up' } : {}),
+      ...(goods ? { route: 'main:pick-up' } : {}),
     };
     if (keep) trains.push(train);
     return train;
@@ -469,13 +495,13 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
   const upExpress = behind('Up');
   const { down, up } = pattern;
   for (let h = from; h <= to; h++) {
-    const half = pattern.stoppers === 30 || PEAK(h);
-    for (const m of half ? [0, 30] : [0]) add('stopping', 'Down', h * 3600 + (down + m) * 60, stoppingTrain(nth('stopping')), all);
-    for (const m of half ? [0, 30] : [0]) add('stopping', 'Up', h * 3600 + (up + m) * 60, stoppingTrain(nth('stopping')), all);
+    const half = pattern.stoppers === 30 || peak(h);
+    for (const m of half ? [0, 30] : [0]) add('stopping', 'Down', h * 3600 + (down + m) * 60, stoppingTrain(nth('stopping'), busy), all);
+    for (const m of half ? [0, 30] : [0]) add('stopping', 'Up', h * 3600 + (up + m) * 60, stoppingTrain(nth('stopping'), busy), all);
     if (h >= 7 && h <= 21) {
-      if (pattern.express === 'hourly' || PEAK(h) || h % 2 === 0) {
-        add('express', 'Down', h * 3600 + (down + downExpress) * 60, expressTrain(nth('express')), expressStops);
-        add('express', 'Up', h * 3600 + (up + upExpress) * 60, expressTrain(nth('express')), expressStops);
+      if (pattern.express === 'hourly' || peak(h) || h % 2 === 0) {
+        add('express', 'Down', h * 3600 + (down + downExpress) * 60, expressTrain(nth('express'), busy), expressStops);
+        add('express', 'Up', h * 3600 + (up + upExpress) * 60, expressTrain(nth('express'), busy), expressStops);
       }
     } else if (h % 2 === 0) {
       // The parcels at night, out of the expresses' way.
@@ -527,6 +553,8 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     /** From the branch terminus to the junction, s: trains up leave early enough to come on to the main in their path. */
     const toJunction = run(0, home).at(-1)!.pass!;
     for (let h = Math.max(from, 6); h <= Math.min(to, 21); h++) {
+      // Out of season, every other hour between the morning and the evening.
+      if (thin && h % 2 && !peak(h)) continue;
       // Behind the half-past stopper, and clear of the hour's express.
       const down = h * 3600 + (pattern.down + 35) * 60;
       const up = h * 3600 + (pattern.up + 30) * 60 + AT_JUNCTION - toJunction;
@@ -626,6 +654,33 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       }
     }
   }
+  // On a summer Saturday the expresses run in two parts, where there's a path for the second.
+  if (busy) {
+    const chainage = new Map(network.places.filter((p) => !p.branch).map((p) => [p.id, p.chainage]));
+    const junctions = network.places.filter((p) => p.kind === 'junction' && !p.branch);
+    for (const line of ['Down', 'Up'] as const) {
+      const mineToo = (t: TimetabledTrain) => (t.id[0] === 'D') === (line === 'Down');
+      const others = trains.filter(mineToo).map((t) => withRunBy(passing(t), t, network));
+      const starts = trains.filter((t) => t.enters.place === terminus.id).map((t) => t.calls[0]!.depart!);
+      const ends = trains.filter((t) => t.calls.at(-1)!.place === terminus.id).map((t) => t.calls.at(-1)!.arrive!);
+      // The branch's trains cross the other line at the junction.
+      const crossing = trains.filter((t) => t.route === 'branch' && !mineToo(t)).flatMap((t) => t.calls.filter((c) => c.pass !== undefined && junctions.some((j) => j.id === c.place)).map((c) => ({ place: c.place, at: c.pass! })));
+      for (const h of RELIEF_HOURS) {
+        for (let time = h * 3600; time < (h + 1) * 3600; time += 60) {
+          const base = add('express', line, time, [], expressStops, false);
+          const mine = withRunBy(passing(base), base, network);
+          const apart = (times: number[], at: number) => times.every((t) => Math.abs(t - at) >= RELIEF_APART);
+          if (line === 'Down' ? !apart(starts, time) : !apart(ends, base.calls.at(-1)!.arrive!)) continue;
+          if (!others.every((o) => clear(mine, o))) continue;
+          if (crossing.some((x) => Math.abs((timeAt(base, chainage, chainage.get(x.place)!) ?? Infinity) - x.at) < HEADWAY)) continue;
+          trains.push({ ...base, id: base.id.replace(/^(.)E/, '$1R'), name: base.name.replace(/ express$/, ' relief express'), formation: expressTrain(nth('express'), true) });
+          others.push(mine);
+          (line === 'Down' ? starts : ends).push(line === 'Down' ? time : base.calls.at(-1)!.arrive!);
+          break;
+        }
+      }
+    }
+  }
   trains.push(...crossCountryTrains(network, trains, (i) => stoppingTrain(CROSS_COUNTRY_SETS + i)));
   // The goods, each in the first path at or after the time it would like that's clear of every other train.
   const lineOf = (t: TimetabledTrain) => (t.id[0] === 'D' ? 'Down' : 'Up');
@@ -658,12 +713,12 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       if (g) trains.push(g);
     }
   };
-  /** A goods's path from the time it would like, or none. */
-  const pathIn = (base: TimetabledTrain, line: 'Down' | 'Up', preferred: GameTime, night: boolean): TimetabledTrain | null => {
+  /** A goods's path from the time it would like, or none. `only`: within so long of it or not at all, s, however near another goods. */
+  const pathIn = (base: TimetabledTrain, line: 'Down' | 'Up', preferred: GameTime, night: boolean, only?: number): TimetabledTrain | null => {
     let others = trains.flatMap((t) => onLine(t, line)).map((t) => withRunBy(passing(t), t, network));
     // Round midnight: the trains of the day before, and the day after.
     if (night) others = others.flatMap((o) => [o, ...[-DAY, DAY].map((d) => new Map([...o].map(([k, t]) => [k, t + d] as const)))]);
-    const goodsTimes = trains.filter((t) => t.kind === 'goods' && t.route !== 'branch' && lineOf(t) === line).map((t) => t.enters.time);
+    const goodsTimes = only !== undefined ? [] : trains.filter((t) => t.kind === 'goods' && t.route !== 'branch' && lineOf(t) === line).map((t) => t.enters.time);
     const path = (held: number, within: number, from = 0) => pathGoods(network, base, {
       others,
       down: trains.filter((t) => lineOf(t) === 'Down').map((t) => onMain(network, t)),
@@ -677,6 +732,10 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       within,
     });
     let g: TimetabledTrain | null = null;
+    if (only !== undefined) {
+      for (const held of [...HELD, ...HELD_LONG]) g ??= path(held, only);
+      return g;
+    }
     let from = 0;
     for (const within of night ? [NIGHT_GOODS_WITHIN] : DAY_GOODS_WITHIN) {
       for (const held of HELD) g ??= path(held, within, from);
@@ -739,6 +798,36 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     const night = after >= 20 * 3600 || after < 5.5 * 3600;
     return pathIn({ ...base, id: base.id.replace(/^(.)G/, '$1M') }, line, after, night);
   };
+  /**
+   * By the sea, what won't keep: from its yard inland to the markets, off the east end. It has its paths before the
+   * goods; but on a day with no date after them all, so that they run as they always have.
+   */
+  const perishables = () => {
+    if (!coast) return;
+    const portYards = yards.filter((p) => network.towns.some((t) => t.kind === 'port' && p.chainage >= t.c0 && p.chainage <= t.c1));
+    const country = yards.filter((p) => p !== depot.place && !portYards.includes(p));
+    const special = (letter: string, called: string, line: 'Down' | 'Up', place: Place, { hour, within, night }: SpecialHours, formation: ConsistItem[]) => {
+      const start = line === 'Down' ? yardStart(network, place, false, READY_BEFORE) : undefined;
+      const base = add('perishables', line, 0, formation, () => false, false, line === 'Up' ? place : undefined, start);
+      const named = { ...base, id: `${line[0]}${letter}${base.id.slice(2)}`, name: `${line === 'Down' ? base.name.replace(/ to .*$/, ' to the east') : base.name} ${called}` };
+      const g = pathIn(named, line, hour * 3600, !!night, within * 3600);
+      // (Two ports' may be away at the same minute.)
+      if (g) trains.push(trains.some((t) => t.id === g.id) ? { ...g, id: `${g.id}2` } : g);
+    };
+    if (options.date?.weekday !== 0) {
+      portYards.forEach((p, i) => {
+        special('F', 'empty fish vans', 'Up', p, FISH_HOURS.empties, fishTrain(false, 8, i));
+        special('F', 'fish', 'Down', p, FISH_HOURS.away, fishTrain(true, 8, i));
+      });
+    }
+    // The farms', from the first yard with country round it; in a line with none, the port's.
+    const farms = country[0] ?? portYards[0];
+    const crop = options.date && options.date.weekday !== 0 ? cropOn(options.date) : null;
+    const perishable = (letter: string, called: string, what: Perishable, hour: SpecialHours, n: number, vans: number) => farms && special(letter, called, 'Down', farms, hour, perishablesTrain(what, n, vans));
+    if (crop) perishable('V', crop.name, crop.crop, CROP_HOUR, 0, crop.crop === 'flowers' ? 5 : 10);
+    if (options.date) perishable('K', 'milk', 'milk', MILK_HOUR, 1, 5);
+  };
+  if (options.date) perishables();
   pattern.goods.forEach((hour, i) => runGoods(hour, i, false));
   pattern.through.forEach((hour, i) => runThrough(hour, i, false));
   planTrips(network, trains, pattern, yardUse, downMainUse, (m) => m.kind !== 'steelworks');
@@ -782,6 +871,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     trains.push(g);
     collecting++;
   }
+  if (!options.date) perishables();
   trains.sort((a, b) => a.enters.time - b.enters.time);
   const diagrams = planDiagrams(trains, network);
   return { pattern, trains, diagrams };

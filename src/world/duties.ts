@@ -38,6 +38,8 @@ const TRAIN_TURNS: Array<[string, number]> = [
   ['DB', 14 * 3600],
   // Across the country, from the branch's town.
   ['DX', 9 * 3600],
+  // A summer Saturday's relief express, by the sea.
+  ['DR', 9 * 3600],
   // The first Down goods of the day.
   ['DG', 6 * 3600],
   // And the first out of the marshalling yard.
@@ -202,6 +204,25 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
       destinations,
     };
     return duty;
+  };
+  /** What won't keep, away from a yard by the sea to the east for the markets, or its empty vans in, as a turn. */
+  const perishableTurn = (t: TimetabledTrain): Duty => {
+    const base = turn(t);
+    const engine = t.formation.find((c) => c.spec.traction)!;
+    const vans = t.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender')).length - 1;
+    const first = t.calls[0]!;
+    const last = t.calls.at(-1)!;
+    const what = t.name.replace(/^.* to the east /, '');
+    const cattle = t.formation.some((c) => c.spec.kind === 'cattle-wagon');
+    const load = what === 'fish' ? "fish vans, the day's catch in ice," : what === 'milk' ? 'vans of milk in churns' : `${cattle ? 'vans and scrubbed-out cattle wagons' : 'vans'} of ${what}`;
+    return {
+      ...base,
+      ...(atNight(t.enters.time) ? { night: true } : {}),
+      summary: t.id.startsWith('U')
+        ? `${engine.label} (${engine.spec.name}), coming on from the east with ${vans} empty fish vans and the guard's van for ${last.name.replace(/ \(into the yard\)$/, '')}, due ${railwayTime(last.arrive!)}, not stopping on the way. Stand on the Up main there short of the crossover: the yard's pilot takes them in from there, for the evening's catch.`
+        : `${engine.label} (${engine.spec.name}), made up in the headshunt at ${first.name} with ${vans} ${load} and the guard's van. Whistle at the exit signal for the road out, away at ${railwayTime(first.depart!)}, and run fast to the east without a stop. ` +
+          (what === 'milk' ? "It's for tomorrow's doorsteps, and it won't wait." : what === 'fish' ? "It's for the morning's markets inland, and it won't keep." : `It was ${what.endsWith('potatoes') ? 'lifted' : what === 'broccoli' ? 'cut' : 'picked'} this morning, for tomorrow's markets.`),
+    };
   };
   /** A fish train, the vans empty or loaded, as a turn. */
   const fishTurn = (t: TimetabledTrain): Duty => {
@@ -406,7 +427,10 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     .sort((a, b) => ((a.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)) - ((b.enters.time + 24 * 3600 - NIGHT.from) % (24 * 3600)))
     .map((t) => ({ ...turn(t, true), night: true }));
   // A fishing harbour's: the empty vans out to it in the morning, and the catch away of an evening.
-  const fish = day.filter((t) => /^[DU]F\d/.test(t.id)).map((t) => fishTurn(t));
+  const vans = day.filter((t) => /^[DU][FVK]\d/.test(t.id));
+  const ownYard = (t: TimetabledTrain) => t.calls.some((c) => c.work.some((w) => w.type === 'refuge'));
+  // (By the sea they're the ports' own yards': the first each way, and the first of the farms' trains of each kind.)
+  const fish = vans.filter((t) => !ownYard(t) || vans.find((o) => o.id.slice(0, 2) === t.id.slice(0, 2)) === t).map((t) => (ownYard(t) ? perishableTurn(t) : fishTurn(t)));
   const works = network.minerals.flatMap((m) => worksTurns(network, m));
   // The docks: the first goods of the morning down to the quays, or whichever there is; and a shift there.
   const dockDay = day.filter((t) => t.id.startsWith('UQ'));

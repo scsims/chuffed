@@ -104,16 +104,19 @@ const TURNS: VehicleSpec[] = [FOWLER_4P_TANK, BLACK_FIVE, FOWLER_4P_TANK, JUBILE
 /**
  * The `n`th stopping passenger train, rear first: a four-coach suburban
  * set, with now and then a van for parcels or fish behind it, and its
- * engine. Coaches and vans are a third full.
+ * engine. Coaches and vans are a third full. `busy`: made up to six
+ * coaches and full, for a summer Saturday.
  */
-export function stoppingTrain(n: number): ConsistItem[] {
+export function stoppingTrain(n: number, busy = false): ConsistItem[] {
   const engine = TURNS[n % TURNS.length]!;
   const coaches: ConsistItem[] = [
     { spec: LMS_BRAKE_THIRD, label: `LMS ${16000 + n * 4}`, load: 0.35 },
     { spec: LMS_THIRD, label: `LMS ${12500 + n * 4}`, load: 0.35 },
     { spec: LMS_THIRD, label: `LMS ${12501 + n * 4}`, load: 0.35 },
+    ...(busy ? [12502, 12503].map((from) => ({ spec: LMS_THIRD, label: `LMS ${from + n * 4}`, load: 0.35 })) : []),
     { spec: LMS_BRAKE_THIRD, label: `LMS ${16001 + n * 4}`, load: 0.35 },
-  ];
+  ].map((c) => (busy ? { ...c, load: 0.95 } : c));
+  if (busy) return [...coaches, ...engineAtFront(engine, engineLabel(engine, n))];
   const van = [BOGIE_VAN, null, FISH_VAN, null, SIX_WHEEL_VAN][n % 5];
   const tail: ConsistItem[] = van ? [{ spec: van, label: `LMS ${van === FISH_VAN ? 40000 + n : 30000 + n * 3}`, load: 0.35 }] : [];
   return [...tail, ...coaches, ...engineAtFront(engine, engineLabel(engine, n))];
@@ -124,15 +127,17 @@ const EXPRESS_TURNS: VehicleSpec[] = [ROYAL_SCOT, JUBILEE, ROYAL_SCOT, JUBILEE, 
 
 /**
  * The `n`th express, rear first: six coaches, a van, and a big engine.
- * Short enough to stand at the terminus platform.
+ * Short enough to stand at the terminus platform. `busy`: eight coaches,
+ * full, on a summer Saturday, the luggage in their own vans.
  */
-export function expressTrain(n: number): ConsistItem[] {
+export function expressTrain(n: number, busy = false): ConsistItem[] {
   const engine = EXPRESS_TURNS[n % EXPRESS_TURNS.length]!;
   const coaches: ConsistItem[] = [
     { spec: LMS_BRAKE_THIRD, label: `LMS ${26100 + n * 6}`, load: 0.6 },
-    ...[1, 2, 3, 4].map((i) => ({ spec: LMS_THIRD, label: `LMS ${22100 + n * 6 + i}`, load: 0.6 })),
+    ...(busy ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4]).map((i) => ({ spec: LMS_THIRD, label: `LMS ${22100 + n * 6 + i}`, load: 0.6 })),
     { spec: LMS_BRAKE_THIRD, label: `LMS ${26101 + n * 6}`, load: 0.6 },
-  ];
+  ].map((c) => (busy ? { ...c, load: 1 } : c));
+  if (busy) return [...coaches, ...engineAtFront(engine, engineLabel(engine, n + 3))];
   return [...coaches, { spec: BOGIE_VAN, label: `LMS ${31000 + n}`, load: 0.5 }, ...engineAtFront(engine, engineLabel(engine, n + 3))];
 }
 
@@ -150,13 +155,41 @@ export function parcelsTrain(n: number): ConsistItem[] {
 /**
  * The fish train, rear first: a passenger brake van, then the fish vans,
  * iced and loaded at the harbour (or going back empty), behind a
- * mixed-traffic engine. It runs fast, vacuum braked throughout.
+ * mixed-traffic engine. It runs fast, vacuum braked throughout. `n` tells
+ * one harbour's vans from another's.
  */
-export function fishTrain(loaded: boolean, vans = 8): ConsistItem[] {
+export function fishTrain(loaded: boolean, vans = 8, n = 0): ConsistItem[] {
   return [
-    { spec: SIX_WHEEL_VAN, label: 'LMS 32990', load: loaded ? 0.4 : 0.1 },
-    ...Array.from({ length: vans }, (_, i) => ({ spec: FISH_VAN, label: `LMS ${40900 + i}`, load: loaded ? 0.85 : 0 })),
-    ...engineAtFront(BLACK_FIVE, engineLabel(BLACK_FIVE, 21)),
+    { spec: SIX_WHEEL_VAN, label: `LMS ${32990 + n}`, load: loaded ? 0.4 : 0.1 },
+    ...Array.from({ length: vans }, (_, i) => ({ spec: FISH_VAN, label: `LMS ${40900 + 20 * n + i}`, load: loaded ? 0.85 : 0 })),
+    ...engineAtFront(BLACK_FIVE, engineLabel(BLACK_FIVE, 21 + n)),
+  ];
+}
+
+/** The vans a farm's or a creamery's traffic goes in. */
+export type Perishable = 'broccoli' | 'flowers' | 'potatoes' | 'fruit' | 'apples' | 'milk';
+const PERISHABLE_VANS: Record<Perishable, VehicleSpec[]> = {
+  // Cut in the morning, and stacked in crates: it needs the air, and cattle wagons scrubbed out give it that.
+  broccoli: [COVERED_VAN, CATTLE_WAGON, CATTLE_WAGON],
+  flowers: [SIX_WHEEL_VAN, BOGIE_VAN],
+  potatoes: [COVERED_VAN],
+  fruit: [COVERED_VAN, COVERED_VAN, SIX_WHEEL_VAN],
+  apples: [COVERED_VAN],
+  milk: [SIX_WHEEL_VAN],
+};
+
+/** A train of something that won't keep, rear first: the guard's van, `vans` more, and a mixed-traffic engine. Vacuum braked throughout, to run fast. */
+export function perishablesTrain(what: Perishable, n: number, vans: number): ConsistItem[] {
+  const kinds = PERISHABLE_VANS[what];
+  const engine = n % 2 ? CRAB : BLACK_FIVE;
+  return [
+    { spec: SIX_WHEEL_VAN, label: `LMS ${32800 + n}`, load: 0.2 },
+    ...Array.from({ length: vans }, (_, i) => {
+      const spec = kinds[i % kinds.length]!;
+      const from = spec === COVERED_VAN ? 517000 : spec === CATTLE_WAGON ? 15000 : spec === BOGIE_VAN ? 31600 : 33600;
+      return { spec, label: `LMS ${from + n * 20 + i}`, load: 0.6 };
+    }),
+    ...engineAtFront(engine, engineLabel(engine, 24 + n)),
   ];
 }
 

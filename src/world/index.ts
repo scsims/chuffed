@@ -8,6 +8,7 @@ export * from './random';
 export * from './PointField';
 export * from './network';
 export * from './regions';
+export * from './calendar';
 export * from './places';
 export * from './dayTimetable';
 export * from './diagrams';
