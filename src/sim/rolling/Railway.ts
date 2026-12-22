@@ -94,7 +94,14 @@ interface Kept {
   /** Nothing to work out for it this step. */
   rest: boolean;
   force: number;
+  /** When the wind on it was last looked at, and what there was along it, towards its front, and across it, m/s. */
+  feltAt: number;
+  along: number;
+  across: number;
 }
+
+/** The wind's drag on an engine and on what it draws, N per (m/s)²; a side wind's by the flanges, for each metre of length; and how often it's looked at, s. */
+const WIND = { engine: 3.5, vehicle: 1, flanges: 0.11, every: 1 };
 
 /** A link, with the two it's between, and whether it's just been looked at afresh. */
 interface Found {
@@ -128,8 +135,12 @@ const endSign = (end: VehicleEnd): Direction => (end === 'front' ? 1 : -1);
 export class Railway {
   readonly vehicles: Vehicle[] = [];
   readonly couplings: Coupling[] = [];
-  /** State of the rail everywhere, for now: one yard, one weather. */
+  /** State of the rail everywhere, but where the leaves lie. */
   railCondition: RailCondition = 'dry';
+  /** Where fallen leaves lie on the rails, in autumn. */
+  leavesOn: ((at: TrackPosition) => boolean) | null = null;
+  /** The wind felt at a place, m/s, x east and z south; none, and it's still air. */
+  windAt: ((x: number, y: number, z: number) => { x: number; z: number }) | null = null;
   /** Neighbour links from the last step, for display and debugging. */
   links: Link[] = [];
   private pendingEvents: RailwayEvent[] = [];
@@ -478,7 +489,7 @@ export class Railway {
     for (const k of this.kept) {
       const { v } = k;
       k.rest = k.settled && !k.stirred && !v.engine && v.handBrakeOn === k.handBrakeOn && v.trainBrake === k.trainBrake && v.load === k.load && this.railCondition === k.rail;
-      if (!k.rest) k.force = this.tractionForce(v, h) + this.gradeForce(v);
+      if (!k.rest) k.force = this.tractionForce(v, h) + this.gradeForce(v) + this.windForce(k);
     }
 
     for (const f of this.found) {
@@ -542,6 +553,9 @@ export class Railway {
         rail: this.railCondition,
         rest: false,
         force: 0,
+        feltAt: -Infinity,
+        along: 0,
+        across: 0,
       }));
       this.index();
     } else {
@@ -623,7 +637,7 @@ export class Railway {
 
     const traction = v.spec.traction!;
     const load = engine.spec.adhesiveMass * GRAVITY;
-    const grip = adhesion(v.velocity, this.railCondition, sanded) * load;
+    const grip = adhesion(v.velocity, this.railUnder(v), sanded) * load;
     const sliding = grip * KINETIC_FRACTION;
     const wheelAngle = v.wheelTravel / (v.spec.wheelDiameter / 2);
     const effort = engine.tractiveForce * crankEffortFactor(wheelAngle);
@@ -659,6 +673,35 @@ export class Railway {
     return railForce;
   }
 
+  /** The rail under a vehicle: the leaves make a dry or a damp one worse, and rain, frost and snow are the same all over. */
+  railUnder(v: Vehicle): RailCondition {
+    const all = this.railCondition;
+    return this.leavesOn && (all === 'dry' || all === 'damp') && this.leavesOn(v.position) ? 'leaves' : all;
+  }
+
+  /**
+   * What the wind adds to the still air's resistance on a moving vehicle,
+   * positive towards its front: a head wind holds it back, a side wind
+   * presses its flanges to the rail, and a following one helps a little.
+   */
+  private windForce(k: Kept): number {
+    const { v } = k;
+    if (!this.windAt || Math.abs(v.velocity) < 0.3) return 0;
+    if (this.time >= k.feltAt + WIND.every) {
+      k.feltAt = this.time;
+      const p = this.bodyPose(v);
+      const w = this.windAt(p.x, p.y, p.z);
+      k.along = w.x * Math.cos(p.heading) + w.z * Math.sin(p.heading);
+      k.across = w.z * Math.cos(p.heading) - w.x * Math.sin(p.heading);
+    }
+    const u = v.velocity;
+    const through = u - k.along;
+    const drag = (v.engine ? WIND.engine : WIND.vehicle) * (through * Math.abs(through) - u * Math.abs(u));
+    const held = Math.sign(u) * drag + WIND.flanges * v.halfLength * 2 * k.across * k.across;
+    // It never drives a vehicle along: only eases it.
+    return -Math.sign(u) * Math.max(held, -0.6 * v.spec.rollingResistance * v.mass * GRAVITY);
+  }
+
   /** Gravity along the track, positive towards the vehicle's front. */
   private gradeForce(v: Vehicle): number {
     const grade = this.track.segment(v.position.seg).geometry.grade * v.position.dir;
@@ -682,7 +725,7 @@ export class Railway {
     }
 
     const load = v.mass * GRAVITY;
-    const grip = adhesion(v.velocity, this.railCondition, v.sanding && v.sand > 0) * load;
+    const grip = adhesion(v.velocity, this.railUnder(v), v.sanding && v.sand > 0) * load;
     const sliding = grip * KINETIC_FRACTION;
     const moving = Math.abs(v.velocity) >= STOP_SPEED;
     if (!moving) {

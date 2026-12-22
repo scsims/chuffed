@@ -11,6 +11,22 @@ import { groundWithHole } from './waterMesh';
 /** Smoky, overcast northern-industrial light. */
 export const SMOG = 0xb9b3a2;
 
+/** What there is to see of the weather, each 0 to 1: `wet`, the rain and what it lies on. */
+export interface Look {
+  wet: number;
+  cloud: number;
+  fog: number;
+  snow: number;
+}
+
+/** A sky with this much cloud has its usual few; past `grey` it closes over, and by `shut` there's no blue left. */
+const CLOUD = { few: 0.3, grey: 0.6, shut: 0.95 };
+/** What can be seen in the thickest fog and in heavy snow, m; and their colours. */
+const FOG = { sight: 85, colour: new THREE.Color(0xc3c5c2) };
+const SNOW = { sight: 230, colour: new THREE.Color(0xaeb3b8) };
+/** How blue the mill country's sky gets, out of the smoke. */
+const UPLAND = 0.6;
+
 export interface World {
   renderer: THREE.WebGPURenderer;
   scene: THREE.Scene;
@@ -18,8 +34,8 @@ export interface World {
   controls: OrbitControls;
   /** The smoggy sky over dark ground, prefiltered, for shiny things to reflect. */
   environment: THREE.Texture;
-  /** Change the light, fog and ground for the weather: 0 dry, 1 pouring. */
-  setWetness(wetness: number): void;
+  /** Change the light, the sky, the fog and the ground for the weather. */
+  setWeather(weather: Look): void;
   /** Change how far can be seen for where the camera is (see `Air`). */
   setAir(air: Clarity): void;
   /** Lay the ground as far as it has to go, with the river and docks, and any sea (each an outline in the ground plane), cut out of it. */
@@ -116,31 +132,36 @@ export async function createWorld(container: HTMLElement, fairSky = false): Prom
   const sky = scene.background as THREE.Color;
   /** How fair it is, 0 to 1: the blue of the sky over the horizon's colour. */
   const fairness = uniform(0);
+  /** More cloud than the usual few, or less. */
+  const cover = uniform(0);
   const [horizon, zenith, cloud] = [uniform(new THREE.Color()), uniform(FAIR.zenith.clone()), uniform(FAIR.cloud.clone())];
-  if (fairSky) {
+  {
     const up = normalWorldGeometry.normalize();
     // The clouds lie on a level sheet, closer together the lower they're seen.
     const at = vec2(up.x, up.z).div(up.y.max(0).add(0.09));
     const billows = smoothNoise(at, 1.9).mul(0.6).add(smoothNoise(at, 0.63, 1).mul(0.3)).add(smoothNoise(at, 0.21, 2).mul(0.14));
-    const clouds = smoothstep(0.02, 0.5, billows).mul(smoothstep(0.015, 0.16, up.y)).mul(0.8);
+    const clouds = smoothstep(0.02, 0.5, billows.add(cover)).mul(smoothstep(0.015, 0.16, up.y)).mul(0.8);
     const blue = smoothstep(0, 0.55, up.y).pow(float(0.8));
     scene.backgroundNode = mix(mix(horizon, zenith, blue.mul(fairness)), cloud, clouds.mul(fairness));
   }
-  let wetness = 0;
+  let look: Look = { wet: 0, cloud: CLOUD.few, fog: 0, snow: 0 };
   let light = daylightAt(13);
   let air: Clarity = { sight: SIGHT.town, clear: 0 };
   const day = new THREE.Color();
   const dark = new THREE.Color();
   const apply = () => {
-    const w = wetness;
+    const w = look.wet;
+    const shut = THREE.MathUtils.smoothstep(look.cloud, CLOUD.grey, CLOUD.shut);
+    const open = (1 - w) * (1 - shut) * (1 - look.fog) * (1 - Math.min(1, look.snow * 3));
     const { dry, wet } = WEATHER;
     const d = light.daylight;
     // The sky: the weather's colour by day, reddened at dusk, brown-black by night.
     const clear = Math.sqrt(air.clear);
     day.lerpColors(dry.sky, wet.sky, w).lerp(dark.lerpColors(CLEAR.dry, CLEAR.wet, w), clear).lerp(DUSK.sky, light.glow * 0.55 * (1 - 0.7 * w));
     dark.copy(w > 0.5 ? NIGHT.wetSky : NIGHT.sky).lerp(CLEAR.night, clear);
-    const fair = fairSky ? (1 - w) * (1 - 0.75 * light.glow) * d : 0;
-    day.lerp(FAIR.horizon, fair);
+    const fair = open * (fairSky ? 1 : UPLAND * air.clear) * (1 - 0.75 * light.glow) * d;
+    day.lerp(FAIR.horizon, fair).lerp(SNOW.colour, Math.min(1, look.snow * 2) * 0.7).lerp(FOG.colour, look.fog * 0.8);
+    cover.value = (look.cloud - CLOUD.few) * 0.9;
     sky.lerpColors(dark, day, d);
     horizon.value.copy(sky);
     fairness.value = fair;
@@ -148,6 +169,12 @@ export async function createWorld(container: HTMLElement, fairSky = false): Prom
     const nightFog = (0.75 + 0.25 * d) * (air.sight / SIGHT.town);
     fog.near = (dry.near + (wet.near - dry.near) * w) * nightFog;
     fog.far = (dry.far + (wet.far - dry.far) * w) * nightFog;
+    // Snow and fog close it in, however clear the air is behind them.
+    for (const [k, sight] of [[look.snow, SNOW.sight], [look.fog, FOG.sight]] as const) {
+      if (k <= 0 || fog.far <= sight) continue;
+      fog.far *= (sight / fog.far) ** Math.min(1, k);
+      fog.near = Math.min(fog.near, fog.far * 0.08);
+    }
     groundWetness.value = w;
     skyInWater.value.copy(sky);
 
@@ -161,7 +188,7 @@ export async function createWorld(container: HTMLElement, fairSky = false): Prom
     }
 
     const sunUp = Math.max(0, Math.min(1, (light.elevation + 0.02) / 0.15));
-    const weatherSun = dry.sun + (wet.sun - dry.sun) * w;
+    const weatherSun = (dry.sun + (wet.sun - dry.sun) * w) * (1 - 0.55 * Math.max(shut, look.fog));
     if (sunUp > 0) {
       const [x, y, z] = sunDirection(light);
       sun.position.set(x * 150, Math.max(y, 0.02) * 150, z * 150);
@@ -176,7 +203,7 @@ export async function createWorld(container: HTMLElement, fairSky = false): Prom
       const [x, , z] = sunDirection(light);
       sun.position.set(-x * 80, 120, -z * 80);
       sun.color.copy(NIGHT.moon);
-      sun.intensity = NIGHT.moonIntensity * (1 - 0.8 * w) * (1 - d);
+      sun.intensity = NIGHT.moonIntensity * (1 - 0.8 * Math.max(w, shut)) * (1 - d);
     }
     // Smoke, steam and rain are lit by the sky, not by the lights.
     setLampsLit(light.lamps, 0.13 + 0.87 * d);
@@ -186,8 +213,8 @@ export async function createWorld(container: HTMLElement, fairSky = false): Prom
     air = a;
     apply();
   };
-  const setWetness = (value: number) => {
-    wetness = Math.min(Math.max(value, 0), 1);
+  const setWeather = (weather: Look) => {
+    look = weather;
     apply();
   };
   const cutGround = (water: Array<Array<{ x: number; z: number }>>, extent: Extent) => {
@@ -202,7 +229,7 @@ export async function createWorld(container: HTMLElement, fairSky = false): Prom
   };
   apply();
 
-  return { renderer, scene, camera, controls, environment: skyEnvironment(renderer), setWetness, setTimeOfDay, setAir, cutGround };
+  return { renderer, scene, camera, controls, environment: skyEnvironment(renderer), setWeather, setTimeOfDay, setAir, cutGround };
 }
 
 /**

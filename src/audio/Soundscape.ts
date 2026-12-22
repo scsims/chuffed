@@ -204,6 +204,19 @@ export class Soundscape {
       ['highpass', 500, 0.5],
       ['lowpass', 3800, 0.6],
     ], { to: this.background });
+    // The wind: the low buffet of it, the rush over the ground, and its note about the cab and the wires.
+    this.makeLoop('windLow', [
+      ['lowpass', 190, 0.7],
+      ['highpass', 35, 0.6],
+    ], { to: this.background });
+    this.makeLoop('windRush', [
+      ['bandpass', 520, 0.6],
+      ['lowpass', 1500, 0.6],
+    ], { to: this.background });
+    this.makeLoop('windHowl', [
+      ['bandpass', 640, 9],
+      ['bandpass', 690, 6],
+    ], { to: this.background });
     // Rain: a wash of high hiss either side, and the low roar of it on the roofs all round.
     this.makeLoop('rainLeft', [
       ['highpass', 1400, 0.5],
@@ -652,6 +665,27 @@ export class Soundscape {
     const drips = (where === 'tunnel' ? 0.8 : 2.5) * level;
     const span = Math.min(dt, 0.1);
     for (let n = poisson(drips * span); n > 0; n--) this.drip(now + 0.02 + Math.random() * span, where === 'tunnel');
+  }
+
+  private gusting = 0;
+  /** The wind, for this frame: how strong where the listener is, m/s (none down a tunnel), and whether that's in the cab, with it whistling round the sheets. */
+  wind(dt: number, speed: number, inCab: boolean): void {
+    if (!this.ctx) return;
+    this.gusting += dt;
+    const t = this.gusting;
+    const gust = 0.7 + 0.3 * Math.sin(t * 0.71 + 2 * Math.sin(t * 0.19)) + 0.18 * Math.sin(t * 1.9 + Math.sin(t * 0.53));
+    // Hardly to be heard in a light air; a gale's a roar.
+    const blow = Math.min(1.2, Math.max(0, (speed - 1.5) / 14)) ** 1.4 * gust;
+    const howl = Math.min(1, Math.max(0, (speed * gust - 7) / 9));
+    const set = (name: string, gain: number, pan: number) => {
+      const loop = this.loops.get(name);
+      if (!loop) return;
+      this.glide(loop.gain.gain, gain, 0.5);
+      this.glide(loop.pan.pan, pan, 0.5);
+    };
+    set('windLow', 0.34 * blow * (inCab ? 0.8 : 1), 0.2 * Math.sin(t * 0.31));
+    set('windRush', 0.13 * blow * (inCab ? 0.45 : 1), 0.4 * Math.sin(t * 0.23));
+    set('windHowl', 0.16 * howl * (inCab ? 1 : 0.5), 0.3 * Math.sin(t * 0.4));
   }
 
   /** A fat drip falling off an eave or a tender lip into a puddle (or, in a tunnel, from the roof, echoing). */

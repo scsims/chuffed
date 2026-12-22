@@ -8,21 +8,26 @@
  * industrial city could leave a rail like soap.
  */
 
-export type RailCondition = 'dry' | 'wet' | 'damp';
-
-export const RAIL_CONDITIONS: RailCondition[] = ['dry', 'damp', 'wet'];
+export type RailCondition = 'dry' | 'wet' | 'damp' | 'frost' | 'snow' | 'leaves';
 
 /** Adhesion as a fraction of the Curtius–Kniffler dry-rail value. */
 const CONDITION_FACTOR: Record<RailCondition, number> = {
   dry: 0.85,
   wet: 0.6,
   damp: 0.4,
+  frost: 0.5,
+  snow: 0.42,
+  // Rolled to a black film: the worst there is.
+  leaves: 0.28,
 };
 
 export const RAIL_CONDITION_NAMES: Record<RailCondition, string> = {
   dry: 'dry rail',
   wet: 'wet rail (rain)',
-  damp: 'greasy rail (drizzle)',
+  damp: 'greasy rail (damp)',
+  frost: 'frost on the rail',
+  snow: 'snow on the rail',
+  leaves: 'leaves on the rail',
 };
 
 /** Extra adhesion from sand on the rail, never better than a dry rail. */

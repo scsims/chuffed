@@ -1,20 +1,23 @@
 import * as THREE from 'three/webgpu';
+import { wind } from './wind';
 
 /**
  * Falling rain as short streaks in a box that follows the camera. Drops
- * fall with a little wind; any that leave the box wrap round to the other
+ * slant with the wind; any that leave the box wrap round to the other
  * side, so the rain never runs out.
  */
 
 const BOX = { half: 40, height: 30 };
-const WIND = { x: 1.2, z: 0.7 };
+
+/** Where the camera is, for what falls about it: out in it, under the cab's roof, or down a tunnel. */
+export type Shelter = 'open' | 'cab' | 'tunnel';
+/** Whether a drop would fall inside the cab the camera's in. */
+export const hiddenIndoors = (shelter: Shelter, x: number, z: number, camera: THREE.Vector3) => shelter === 'cab' && (x - camera.x) ** 2 + (z - camera.z) ** 2 < 6;
 
 /** Keep a coordinate within half a box of the centre, wrapping round. */
-function wrap(value: number, centre: number): number {
-  let rel = value - centre;
-  if (rel > BOX.half) rel -= 2 * BOX.half;
-  if (rel < -BOX.half) rel += 2 * BOX.half;
-  return centre + rel;
+export function wrap(value: number, centre: number, half = BOX.half): number {
+  const rel = value - centre;
+  return Math.abs(rel) <= half ? value : centre + (((rel + half) % (2 * half)) + 2 * half) % (2 * half) - half;
 }
 
 export class Rain {
@@ -54,11 +57,11 @@ export class Rain {
   /** 0 for none, about 0.3 for drizzle, 1 for steady rain. */
   setIntensity(intensity: number): void {
     this.intensity = intensity;
-    this.lines.visible = intensity > 0;
   }
 
-  update(dt: number, around: THREE.Vector3): void {
-    if (this.intensity <= 0) return;
+  update(dt: number, around: THREE.Vector3, shelter: Shelter): void {
+    this.lines.visible = this.intensity > 0.02 && shelter !== 'tunnel';
+    if (!this.lines.visible) return;
     const count = Math.floor(this.max * this.intensity);
     // Drizzle falls slower and in shorter streaks.
     const fall = 0.55 + 0.45 * this.intensity;
@@ -67,21 +70,24 @@ export class Rain {
     for (let i = 0; i < count; i++) {
       const i3 = i * 3;
       const v = this.speed[i]! * fall;
-      let y = d[i3 + 1]! - v * dt;
-      if (y < 0) y += BOX.height;
+      const y = wrap(d[i3 + 1]! - v * dt, around.y + 4, BOX.height / 2);
       // Drift with the wind, wrapping horizontally to stay round the camera.
-      const x = wrap(d[i3]! + WIND.x * dt, around.x);
-      const z = wrap(d[i3 + 2]! + WIND.z * dt, around.z);
+      const x = wrap(d[i3]! + wind.x * dt, around.x);
+      const z = wrap(d[i3 + 2]! + wind.z * dt, around.z);
       d[i3] = x;
       d[i3 + 1] = y;
       d[i3 + 2] = z;
       const p = i * 6;
+      if (hiddenIndoors(shelter, x, z, around)) {
+        this.positions.fill(-1000, p, p + 6);
+        continue;
+      }
       this.positions[p] = x;
       this.positions[p + 1] = y;
       this.positions[p + 2] = z;
-      this.positions[p + 3] = x - WIND.x * streak * 0.1;
+      this.positions[p + 3] = x - (wind.x / v) * (streak + v * streak * 0.1);
       this.positions[p + 4] = y + v * streak * 0.1 + streak;
-      this.positions[p + 5] = z - WIND.z * streak * 0.1;
+      this.positions[p + 5] = z - (wind.z / v) * (streak + v * streak * 0.1);
     }
     this.geometry.setDrawRange(0, count * 2);
     this.geometry.attributes.position!.needsUpdate = true;

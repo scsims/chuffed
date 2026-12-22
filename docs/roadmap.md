@@ -1511,7 +1511,7 @@ and the seed shuffles what's within it.
     siding are full of empty coaches.
   - The perishables have their paths before the goods do. All of it can be
     taken as turns.
-- **24b. The weather**: each day's own, by its month and region, changing
+- **24b. The weather** (done): each day's own, by its month and region, changing
   through the hours; K still changes it by hand.
   - Clear, broken cloud, grey overcast, rain, mist and fog, and snow.
   - Wind, with a strength and a direction: it carries the smoke, steam, rain,
@@ -1520,6 +1520,7 @@ and the seed shuffles what's within it.
     head or side wind adds to a train's resistance.
   - The rails: frost early on cold mornings, wet snow, and the greasy film of
     fallen leaves in autumn, worst in wooded cuttings.
+  - An address with no date in it has the ordinary weather of before.
 - **24c. The look of the seasons**:
   - Trees in fresh green, then gold and brown with the leaves coming down,
     then bare; evergreens as they are.

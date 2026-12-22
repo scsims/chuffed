@@ -998,16 +998,17 @@ export class Sailing {
     this.all.push({ cruise, waterLevel, hull, rig, radius: craft.length, phase: craft.seed % 628, pleasure: craft.kind === 'cutter' || craft.kind === 'yawl' });
   }
 
-  /** `time` in seconds of the day; `wind`, 0 a breeze to 1 a blow. The yachts are in by dark. */
-  update(time: number, wind: number, camera: THREE.Vector3, far: number): void {
+  /** `time` in seconds of the day; `blow`, the way the wind's going, and `wind` how hard, 0 a breeze to 1 a gale. The yachts are in by dark. */
+  update(time: number, blow: { x: number; z: number }, wind: number, camera: THREE.Vector3, far: number): void {
     const hour = (((time / 3600) % 24) + 24) % 24;
     for (const b of this.all) {
       const p = cruiseAt(b.cruise, time);
       const { hull } = b;
       hull.visible = Math.hypot(p.x - camera.x, p.z - camera.z) - b.radius < far && !(b.pleasure && (hour < 6 || hour > 20));
       if (!hull.visible) continue;
-      // The breeze is off the land: it's always from her landward side, so her sails swing over as she goes about.
-      const lee = Math.max(-1, Math.min(1, Math.cos(p.heading - b.cruise.craft.heading) * 2.2));
+      // Her sails swing out to the side away from the wind, and over as she goes about.
+      const across = (blow.z * Math.cos(p.heading) - blow.x * Math.sin(p.heading)) / Math.max(0.1, Math.hypot(blow.x, blow.z));
+      const lee = Math.max(-1, Math.min(1, across * 4));
       b.rig.scale.z = Math.abs(lee) < 0.06 ? (lee < 0 ? -0.06 : 0.06) : lee;
       const t = time + b.phase;
       const small = Math.min(1, 14 / b.radius);

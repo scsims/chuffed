@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { instancedDynamicBufferAttribute, mul, texture } from 'three/tsl';
 import { airLight } from './lighting';
+import { wind } from './wind';
 
 /**
  * Billboard particles for smoke and steam: one instanced draw, simulated on
@@ -31,8 +32,6 @@ export interface ParticleSpawn {
   /** The ground under it, if it's low enough to matter: it spreads up from there as it grows, not down through it. */
   floor?: number;
 }
-
-const WIND = { x: 1.2, y: 0, z: 0.7 }; // m/s, a light westerly
 
 function softDisc(): THREE.Texture {
   const size = 64;
@@ -66,6 +65,10 @@ export class ParticleSystem {
   private readonly drag: Float32Array;
   private readonly buoyancy: Float32Array;
   private readonly floor: Float32Array;
+  /** 1 out in the wind, 0 where there's none. */
+  private readonly blown: Float32Array;
+  /** Whether a place is out of the wind, down a tunnel. */
+  still: ((x: number, y: number, z: number) => boolean) | null = null;
   // GPU attributes.
   private readonly posAttr: THREE.InstancedBufferAttribute;
   private readonly sizeAttr: THREE.InstancedBufferAttribute;
@@ -85,6 +88,7 @@ export class ParticleSystem {
     this.drag = new Float32Array(max);
     this.buoyancy = new Float32Array(max);
     this.floor = new Float32Array(max);
+    this.blown = new Float32Array(max);
 
     this.posAttr = new THREE.InstancedBufferAttribute(new Float32Array(max * 3), 3);
     this.sizeAttr = new THREE.InstancedBufferAttribute(new Float32Array(max), 1);
@@ -138,6 +142,7 @@ export class ParticleSystem {
     this.drag[i] = s.drag;
     this.buoyancy[i] = s.buoyancy;
     this.floor[i] = s.floor ?? -Infinity;
+    this.blown[i] = this.still?.(s.x, s.y, s.z) ? 0 : 1;
   }
 
   update(dt: number): void {
@@ -150,9 +155,9 @@ export class ParticleSystem {
       }
       const i3 = i * 3;
       const k = Math.min(1, this.drag[i]! * dt);
-      this.v[i3]! += (WIND.x - this.v[i3]!) * k;
-      this.v[i3 + 1]! += (WIND.y - this.v[i3 + 1]!) * k + this.buoyancy[i]! * dt;
-      this.v[i3 + 2]! += (WIND.z - this.v[i3 + 2]!) * k;
+      this.v[i3]! += (wind.x * this.blown[i]! - this.v[i3]!) * k;
+      this.v[i3 + 1]! -= this.v[i3 + 1]! * k - this.buoyancy[i]! * dt;
+      this.v[i3 + 2]! += (wind.z * this.blown[i]! - this.v[i3 + 2]!) * k;
       this.p[i3]! += this.v[i3]! * dt;
       this.p[i3 + 1]! += this.v[i3 + 1]! * dt;
       this.p[i3 + 2]! += this.v[i3 + 2]! * dt;
@@ -192,7 +197,7 @@ export class ParticleSystem {
       arr[i3 + 1] = arr[l3 + 1]!;
       arr[i3 + 2] = arr[l3 + 2]!;
     }
-    for (const arr of [this.age, this.life, this.size0, this.size1, this.alpha0, this.drag, this.buoyancy, this.floor]) {
+    for (const arr of [this.age, this.life, this.size0, this.size1, this.alpha0, this.drag, this.buoyancy, this.floor, this.blown]) {
       arr[i] = arr[last]!;
     }
   }

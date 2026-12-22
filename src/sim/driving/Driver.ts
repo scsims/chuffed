@@ -257,7 +257,7 @@ export class Driver {
     // ---- Slipping: shut off, sand, and try again ----------------------------
     const e = this.engine;
     if (e.slipping) c.regulator = Math.max(0, c.regulator - dt * 3);
-    e.sanding = e.slipping || (this.railway.railCondition !== 'dry' && speed < 4 && c.regulator > 0.3);
+    e.sanding = e.slipping || (this.railway.railUnder(e) !== 'dry' && speed < 4 && c.regulator > 0.3);
   }
 
   private limits(): Limit[] {

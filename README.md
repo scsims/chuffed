@@ -39,7 +39,7 @@ signal box:
 - C / X couple or uncouple the selected vehicle's front / rear (buffers must be
   close). With nothing within reach at that end, either key couples the other.
 - H pin down or release a hand brake, L load or empty a wagon
-- G sanders on or off, K weather (dry, drizzle on a greasy rail, heavy rain).
+- G sanders on or off, K weather: clear, overcast, drizzle, heavy rain, a gale, fog, frost, snow, and round to the day's own.
   You hear the rain: a wash all round and drops pattering close by out in
   the open, drumming on the cab roof on the footplate, and only the odd
   echoing drip in a tunnel.
@@ -143,7 +143,9 @@ shows a rough map of its country, its lines and works, with the turn you
 pick drawn on it (`ui/booking.ts`, `ui/surveyMap.ts`). `?seed=N` in the URL
 starts there. The date's picked there too, or left to the seed (`&date=1934-08-04`): on the
 coast it sets how busy the line is and what the farms are sending away
-(`world/calendar.ts`).
+(`world/calendar.ts`). Each date has its own weather, by the month and the country, changing
+through the hours (`world/weather.ts`): the wind, the fog and the snow, and the frost and the
+autumn leaves on the rails, are all to be driven through.
 
 In a dev build, `window.chuffed` exposes the railway, track and engine for poking at
 from the browser console.

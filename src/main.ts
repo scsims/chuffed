@@ -43,7 +43,6 @@ import {
   radToDeg,
   Railway,
   RAIL_CONDITION_NAMES,
-  RAIL_CONDITIONS,
   MineralSidings,
   InternalPilot,
   PrivateSiding,
@@ -54,7 +53,6 @@ import {
   WorksPilot,
   worksEngine,
   Timetable,
-  type RailCondition,
   type RailwayEvent,
   type Vehicle,
   type VehicleEnd,
@@ -85,13 +83,15 @@ import { RailJoints } from './audio/RailJoints';
 import { CabSounds } from './audio/CabSounds';
 import { CouplingSounds } from './audio/CouplingSounds';
 import { Rain } from './render/rain';
+import { Snow } from './render/snow';
+import { wind } from './render/wind';
 import { CityStreamer, createStreetLamps } from './render/cityMesh';
 import { CountryStreamer } from './render/countryMesh';
 import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { Air, allYards, dateFrom, dateText, serviceOn, tellDate, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
+import { DayWeather, exposure, LeafFall, leavesDown, ORDINARY, railOf, SKIES, tellWeather, windVector, Air, allYards, dateFrom, dateText, serviceOn, tellDate, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -927,8 +927,41 @@ function trafficArrivals() {
 
 const rain = new Rain();
 world.scene.add(rain.lines);
-/** How the sky looks for each rail condition: 0 dry, 1 pouring. */
-const WETNESS: Record<RailCondition, number> = { dry: 0, damp: 0.45, wet: 1 };
+const snow = new Snow();
+world.scene.add(snow.mesh);
+/** The day's own weather; or, an address with no date, none but the ordinary. */
+const dayWeather = date ? new DayWeather(date, network.region, seed) : null;
+/** Which of `SKIES` the player's asked for in its place, if any. */
+let askedSky: number | null = null;
+let weather = ORDINARY;
+/** How hard it's raining, 0–1: for the rain drawn and heard. */
+let rainfall = 0;
+/** How rough the sea is, 0–1. */
+let rough = 0;
+if (date && leavesDown(date)) {
+  const leaves = new LeafFall(track, greenery.trees, groundAt, (x, z) => countryside.fieldAt(x, z)?.kind === 'wood');
+  railway.leavesOn = (at) => leaves.on(at);
+}
+/** What's felt of the wind at a place: the whole of it out in the open, more up on a viaduct, less in a cutting and none in a tunnel. */
+const windFelt = (x: number, y: number, z: number) => (network.terrain.underground(x, y, z) ? 0 : exposure(groundAt, x, y, z));
+const feltWind = (x: number, y: number, z: number) => {
+  const k = windFelt(x, y, z);
+  const w = windVector(weather.wind);
+  return { x: w.x * k, z: w.z * k };
+};
+particles.still = (x, y, z) => network.terrain.underground(x, y, z);
+/** Make everything as the weather is at this hour. */
+function showWeather() {
+  weather = askedSky !== null ? SKIES[askedSky]!.weather : (dayWeather?.at(clock) ?? ORDINARY);
+  railway.railCondition = askedSky !== null || !dayWeather ? railOf(weather, 6) : dayWeather.rail(clock);
+  railway.windAt = weather.wind.speed > 3 ? feltWind : null;
+  rainfall = weather.rain;
+  rough = Math.min(1, Math.max(0.7 * weather.rain, (weather.wind.speed - 3) / 13));
+  world.setWeather({ wet: Math.min(1, rainfall * 1.5), cloud: weather.cloud, fog: weather.fog, snow: weather.snow });
+  rain.setIntensity(rainfall);
+  snow.setIntensity(weather.snow);
+  Object.assign(wind, windVector(weather.wind));
+}
 /** The time of day, hours, as last shown. */
 let clock = gameClock.hours;
 function setClock(hours: number) {
@@ -939,6 +972,7 @@ function setClock(hours: number) {
 }
 function showTime() {
   clock = gameClock.hours;
+  showWeather();
   const light = world.setTimeOfDay(clock);
   setStockReflection(STOCK_REFLECTION * (0.1 + 0.9 * light.daylight));
   rain.setLight(0.13 + 0.87 * light.daylight);
@@ -974,14 +1008,6 @@ const industries = industryPlaces(network, city);
 /** The last ship heard to sound her horn. */
 let blownFor: number | undefined;
 
-/** How hard it's raining, 0–1: for the rain drawn and heard. */
-let rainfall = 0;
-function setWeather(condition: RailCondition) {
-  railway.railCondition = condition;
-  world.setWetness(WETNESS[condition]);
-  rainfall = condition === 'dry' ? 0 : condition === 'damp' ? 0.3 : 1;
-  rain.setIntensity(rainfall);
-}
 
 // ---- Sound ------------------------------------------------------------------
 
@@ -1209,9 +1235,9 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'KeyK':
       if (!e.repeat) {
-        const next = RAIL_CONDITIONS[(RAIL_CONDITIONS.indexOf(railway.railCondition) + 1) % RAIL_CONDITIONS.length]!;
-        setWeather(next);
-        note(`Weather: ${RAIL_CONDITION_NAMES[next]}`);
+        askedSky = askedSky === null ? 0 : askedSky + 1 < SKIES.length ? askedSky + 1 : null;
+        showWeather();
+        note(`Weather: ${askedSky === null ? "the day's own" : SKIES[askedSky]!.name} (${tellWeather(weather)}; ${RAIL_CONDITION_NAMES[railway.railUnder(loco)]})`);
       }
       break;
     case 'BracketRight':
@@ -1353,6 +1379,7 @@ function drawHud() {
   hud.innerHTML = `
     <h1>Chuffed · ${clockText(clock)}${gameClock.rate > 1 ? ` <span class="reverse">×${gameClock.rate}</span>` : ''} · ${duty.title}</h1>${date ? `
     <div>${tellDate(date)}</div>` : ''}
+    <div>Weather: ${tellWeather(weather)}</div>
     <div><b>${loco.label}</b> ${(Math.abs(loco.velocity) / MPH).toFixed(1)} mph${staffFor ? ` · carrying the staff for ${staffFor}` : ''}</div>
     <div>Next trains: ${traffic.upcoming(2).map((t) => t.name).join(' · ') || 'none till morning'}</div>
     <div>Regulator ${(c.regulator * 100).toFixed(0)}% · ${gear} · brake ${(c.brake * 100).toFixed(0)}%</div>
@@ -1364,13 +1391,13 @@ function drawHud() {
       W/S regulator · A/D reverser · Space steam brake · . (full stop) cylinder cocks<br>
       0–4 throw hand points · ↑/↓ next vehicle ahead or behind · Tab next engine<br>
       C/X couple (either end) or uncouple front/rear · H hand brake · L load<br>
-      [ / ] run time slower or faster · T / Shift+T time of day ±1 hour · K weather<br>
+      [ / ] run time slower or faster · T / Shift+T time of day ±1 hour · K weather, round to the day's own<br>
       N take water at a column · Q whistle (at a signal: ask for the road) · M sound ${sound.muted ? 'off' : sound.started ? 'on' : '(press any key)'}<br>
       V outside / driver / fireman · Z lean out · U hide panels · P map of the line · J shading on/off<br>
       On the footplate: drag handles, click valves and coal, drag to look
     </div>
     <div class="log">${log.join('<br>')}</div>`;
-  footplate.innerHTML = renderFootplate(loco, railway.railCondition, loco.autoFireman !== null);
+  footplate.innerHTML = renderFootplate(loco, railway.railUnder(loco), loco.autoFireman !== null);
   const nearestBox = signalling.reduce((a, b) => (Math.hypot(b.at.x - here.x, b.at.z - here.z) < Math.hypot(a.at.x - here.x, a.at.z - here.z) ? b : a));
   signalboxPanel.innerHTML = renderSignalBox(nearestBox.box, nearestBox.signalman);
   // The road ahead, for the gradients and the distance to the next call.
@@ -1582,7 +1609,7 @@ world.renderer.setAnimationLoop(() => {
   streetLamps.update(world.camera.position);
   trackMesh.update(world.camera.position);
   fogCull.update(world.camera.position, fogFar);
-  sailing.update(gameClock.time, rainfall, world.camera.position, fogFar);
+  sailing.update(gameClock.time, wind, rough, world.camera.position, fogFar);
   cityMesh.update(world.camera.position, fogFar);
   countryMesh.update(world.camera.position, fogFar, 3);
   updateNearLamps(world.camera.position);
@@ -1609,16 +1636,20 @@ world.renderer.setAnimationLoop(() => {
     slip: loco.slipping ? loco.wheelSpeed - loco.velocity : 0,
     skid: railway.vehicles.reduce((m, v) => (v.skidding ? Math.max(m, Math.abs(v.velocity)) : m), 0),
   });
-  rain.update(dt, world.camera.position);
   const ear = world.camera.position;
-  sound.rain(dt, rainfall, network.terrain.underground(ear.x, ear.y, ear.z) ? 'tunnel' : cabCamera.inCab ? 'cab' : 'open');
+  const shelter = network.terrain.underground(ear.x, ear.y, ear.z) ? 'tunnel' : cabCamera.inCab ? 'cab' : 'open';
+  rain.update(dt, ear, shelter);
+  snow.update(dt, ear, shelter);
+  sound.rain(dt, rainfall, shelter);
+  const bySea = shoreView ? 1 + 0.25 * Math.max(0, 1 - shoreView.edge(ear.x, ear.z).d / 60) : 1;
+  sound.wind(dt, weather.wind.speed * windFelt(ear.x, ear.y, ear.z) * bySea, shelter === 'cab');
   places ??= ambientPlaces();
   // Busy by day; a few hands about at night.
   const working = clock > 6 && clock < 20 ? 1 : clock > 5 && clock < 22 ? 0.6 : 0.25;
   sound.ambience(dt, places, working * (rainfall > 0.5 ? 0.7 : 1));
   if (shoreView) {
     const deep = network.terrain.underground(ear.x, ear.y, ear.z);
-    sound.surf(dt, shoreView.edge(ear.x, ear.z), rainfall, deep ? 0.08 : cabCamera.inCab ? 0.75 : 1, clock > 5 && clock < 21 && !deep ? 1 : 0);
+    sound.surf(dt, shoreView.edge(ear.x, ear.z), rough, deep ? 0.08 : cabCamera.inCab ? 0.75 : 1, clock > 5 && clock < 21 && !deep ? 1 : 0);
   }
   sound.industry(dt, industries, working, clock);
   if (dockside) sound.cranes(
@@ -1643,7 +1674,7 @@ world.renderer.setAnimationLoop(() => {
     }
   }
   water.update(dt);
-  shoreView?.update(dt, world.camera.position, rainfall, clock > 5.5 && clock < 20.5 ? 1 : 0);
+  shoreView?.update(dt, world.camera.position, rough, clock > 5.5 && clock < 20.5 ? 1 : 0);
   becks.update(dt);
   canalWater.update(dt);
 

@@ -1,5 +1,5 @@
 import { railwayTime, type Duty, type TimetabledTrain } from '../sim';
-import { aboutDay, aboutNetwork, dateFrom, dateOfSeed, dateText, dayTimetable, generateNetwork, linesOf, playerDuties, REGION_KINDS, regionNamed, regionOf, REGIONS, tellDate, type GameDate, type Network, type RegionKind } from '../world';
+import { DayWeather, tellDay, aboutDay, aboutNetwork, dateFrom, dateOfSeed, dateText, dayTimetable, generateNetwork, linesOf, playerDuties, REGION_KINDS, regionNamed, regionOf, REGIONS, tellDate, type GameDate, type Network, type RegionKind } from '../world';
 import { drawn, stage } from './splash';
 import { SurveyMap, surveyShape } from './surveyMap';
 
@@ -121,7 +121,7 @@ export async function bookOn(first: number, region: RegionChoice, date: GameDate
       canvas.style.aspectRatio = String(1 / surveyShape(lines));
       const words = aboutNetwork(network).join('; ');
       const today = aboutDay(date, region);
-      about.textContent = `${REGIONS[region].name}: ${words}. ${tellDate(date)}${today ? `: ${today}` : ''}.`;
+      about.textContent = `${REGIONS[region].name}: ${words}. ${tellDate(date)}: ${[tellDay(new DayWeather(date, region, seed)), today].filter(Boolean).join('; ')}.`;
       list.replaceChildren(heading('Making out the day’s trains…'));
       redraw();
       await drawn();
