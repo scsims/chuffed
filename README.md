@@ -112,7 +112,10 @@ clears the screen). The strip along the top has the next signal, the next stop a
 the icons open the panels one at a time, and the last has the settings and the keys. Phones get
 a lighter picture (`light=1` or `light=0` in the address says either way), and sliders on the
 screen for the regulator, reverser and brake, with the whistle by them; the settings have them
-for the desktop too. J turns off the
+for the desktop too. In the cab, tap a window to go to it and again to step back, drag to look
+round, and pinch (or turn the wheel) to look closer. From outside, tap the icons between standing
+wagons to couple or uncouple them, and those on hand points to move them over. The button under
+the icons fills the screen. J turns off the
 ambient occlusion (the soft shading where things meet), for a slow machine. On the footplate the
 engine can be worked with the mouse alone: drag the regulator, the steam
 brake handle and the damper lever; drag the reverser and blower wheels up

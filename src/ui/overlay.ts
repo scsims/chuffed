@@ -14,6 +14,8 @@ export interface Settings {
   early: boolean;
   /** The driving controls on the screen. */
   levers: boolean;
+  /** Icons on couplings and hand points, out on the railway. */
+  icons: boolean;
 }
 
 const ICONS: Array<{ id: PanelId; title: string; draw: string }> = [
@@ -27,7 +29,7 @@ const ICONS: Array<{ id: PanelId; title: string; draw: string }> = [
 
 const STORE = 'chuffed.settings';
 function stored(touch: boolean): Settings {
-  const standard: Settings = { units: 'miles', early: false, levers: touch };
+  const standard: Settings = { units: 'miles', early: false, levers: touch, icons: true };
   try {
     return { ...standard, ...(JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Settings>) };
   } catch {
@@ -125,6 +127,7 @@ export class Overlay {
       if (!b) return;
       if (b.dataset.set === 'units') this.settings.units = this.settings.units === 'miles' ? 'km' : 'miles';
       if (b.dataset.set === 'early') this.settings.early = !this.settings.early;
+      if (b.dataset.set === 'icons') this.settings.icons = !this.settings.icons;
       if (b.dataset.set === 'levers') this.settings.levers = !this.settings.levers;
       try {
         localStorage.setItem(STORE, JSON.stringify(this.settings));
@@ -134,6 +137,19 @@ export class Overlay {
       this.drawSettings();
     });
     this.drawSettings();
+    // Filling the screen takes the browser's address bar off it, and the phone's own.
+    const full = document.getElementById('fullscreen')!;
+    full.hidden = !document.fullscreenEnabled;
+    full.addEventListener('click', () => {
+      full.blur();
+      if (document.fullscreenElement) return void document.exitFullscreen();
+      void document.documentElement
+        .requestFullscreen({ navigationUI: 'hide' })
+        // On its side, where it'll go.
+        .then(() => (touch ? (screen.orientation as unknown as { lock?(way: string): Promise<void> }).lock?.('landscape') : undefined))
+        .catch(() => undefined);
+    });
+    document.addEventListener('fullscreenchange', () => full.classList.toggle('on', document.fullscreenElement !== null));
   }
 
   toggle(id: PanelId): void {
@@ -178,12 +194,13 @@ export class Overlay {
   }
 
   private drawSettings(): void {
-    const { units, early, levers } = this.settings;
+    const { units, early, levers, icons } = this.settings;
+    document.body.classList.toggle('no-markers', !icons);
     document.body.classList.toggle('levers', levers);
     const row = (set: string, text: string, value: string) => `<div class="row"><span>${text}</span><button type="button" data-set="${set}">${value}</button></div>`;
     put(
       document.getElementById('settings')!,
-      `<h2>Settings</h2>${row('units', 'Distances in', units === 'miles' ? 'miles and yards' : 'kilometres')}${row('early', 'Show how signals stand before they’re in sight', early ? 'on' : 'off')}${row('levers', 'Driving controls on the screen', levers ? 'on' : 'off')}${this.touch ? '' : KEYS}`,
+      `<h2>Settings</h2>${row('units', 'Distances in', units === 'miles' ? 'miles and yards' : 'kilometres')}${row('early', 'Show how signals stand before they’re in sight', early ? 'on' : 'off')}${row('levers', 'Driving controls on the screen', levers ? 'on' : 'off')}${row('icons', 'Icons on couplings and hand points, from outside', icons ? 'on' : 'off')}${this.touch ? '' : KEYS}`,
     );
   }
 }
@@ -198,4 +215,4 @@ const KEYS = `<h2 class="second">Keys</h2><div class="keys">
   <b>[ ]</b> time slower, faster · <b>T</b> an hour on, with Shift back · <b>K</b> weather<br>
   <b>V</b> views · <b>Z</b> lean out · <b>P</b> map · <b>U</b> open or shut the panel, with Shift clear the screen<br>
   <b>M</b> sound · <b>J</b> soft shading<br>
-  On the footplate: drag handles, click valves and coal, drag to look</div>`;
+  On the footplate: drag handles, click valves and coal, click a window to go to it, again to step back; drag to look, wheel to look closer</div>`;

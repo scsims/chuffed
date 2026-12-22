@@ -94,6 +94,7 @@ import { FogCull } from './render/fogCull';
 import { TOUCH } from './render/quality';
 import { Overlay, put } from './ui/overlay';
 import { Levers } from './ui/levers';
+import { Markers, type Marker } from './ui/markers';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
 import { lyingOn, DayWeather, exposure, LeafFall, leavesDown, ORDINARY, railOf, SKIES, tellWeather, windVector, Air, allYards, dateFrom, dateText, serviceOn, tellDate, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
@@ -128,6 +129,7 @@ import { createGreatBridge, turnSpan } from './render/greatBridgeMesh';
 import { createCanalFeatures } from './render/canalMesh';
 import { Cab } from './render/cab';
 import { CabCamera, CabInput, type ViewMode } from './render/cabView';
+import type { CabWindow } from './render/cabWindows';
 
 const VIEW_ORDER: ViewMode[] = ['outside', 'driver', 'fireman'];
 import { describeSignallingEvent, renderSignalBox } from './ui/signalbox';
@@ -578,7 +580,7 @@ cabDetail.add(
 );
 cab.group.add(cabDetail);
 const cabCamera = new CabCamera();
-const cabInput = new CabInput(world.renderer.domElement, world.camera, cab, cabCamera, document.getElementById('cabtip')!);
+const cabInput = new CabInput(world.renderer.domElement, world.camera, cab, cabCamera, document.getElementById('cabtip')!, locoRoot, tapInCab);
 /** Where the orbiting camera sat relative to its target before climbing aboard. */
 const orbitOffset = new THREE.Vector3();
 /**
@@ -606,9 +608,22 @@ function setView(mode: ViewMode) {
   } else {
     // On the footplate you're on your own engine.
     selected = loco;
+    if (!windowsTold) note(`${TOUCH ? 'Tap' : 'Click'} a window to go to it, and again to step back`);
+    windowsTold = true;
   }
   drawViewButtons();
 }
+/** A tap in the cab on none of its controls: to a window, across to the other side, or back from where you'd gone. */
+function tapInCab(e: PointerEvent, seen: CabWindow | null) {
+  if (cabCamera.leaning || cabCamera.glass) {
+    if (worldPicker.over(e)) return;
+    cabCamera.setLeaning(false);
+  } else if (seen && seen.side !== cabCamera.side) setView(seen.side < 0 ? 'driver' : 'fireman');
+  else if (seen?.at === 'lookout') cabCamera.setGlass(true);
+  else if (seen) cabCamera.setLeaning(true);
+  drawViewButtons();
+}
+let windowsTold = false;
 function toggleLean() {
   if (!cabCamera.inCab) return;
   cabCamera.setLeaning(!cabCamera.leaning);
@@ -618,6 +633,14 @@ const viewBar = document.getElementById('views')!;
 function drawViewButtons() {
   const b = (label: string, on: boolean, action: string, disabled = false) =>
     `<button class="${on ? 'on' : ''}" data-action="${action}" ${disabled ? 'disabled' : ''}>${label}</button>`;
+  if (TOUCH) {
+    // The windows do the rest.
+    const away = cabCamera.leaning || cabCamera.glass;
+    viewBar.innerHTML = cabCamera.inCab
+      ? b('Outside', false, 'outside') + (away ? b('Step back', false, 'back') : b('Cross over', false, 'cross'))
+      : b('On the footplate', false, 'driver');
+    return;
+  }
   viewBar.innerHTML = [
     b('Outside', cabCamera.mode === 'outside', 'outside'),
     b("Driver's side", cabCamera.mode === 'driver', 'driver'),
@@ -628,7 +651,11 @@ function drawViewButtons() {
 viewBar.addEventListener('click', (e) => {
   const action = (e.target as HTMLElement).closest('button')?.dataset.action;
   if (action === 'lean') toggleLean();
-  else if (action) setView(action as ViewMode);
+  else if (action === 'cross') setView(cabCamera.side < 0 ? 'fireman' : 'driver');
+  else if (action === 'back') {
+    cabCamera.setLeaning(false);
+    drawViewButtons();
+  } else if (action) setView(action as ViewMode);
 });
 drawViewButtons();
 const couplingViews = new CouplingViews();
@@ -762,7 +789,8 @@ const worldPicker = new WorldPicker(
     ),
   ],
   document.getElementById('cabtip')!,
-  (e) => cabInput.over(e),
+  // (In the cab, a tap on a window goes to it before anything beyond is worked.)
+  (e) => cabInput.over(e) || (cabCamera.inCab && !cabCamera.leaning && !cabCamera.glass && cabInput.window(e) !== null),
 );
 
 const marker = new THREE.Mesh(
@@ -1211,6 +1239,67 @@ function toggleCoupling(end: VehicleEnd) {
   }
 }
 
+function throwByHand(id: string) {
+  const hands = crossoverHands.find((x) => x.inReach);
+  note((hands ? hands.work(id) : workPoints(railway, boxes, id)).text);
+}
+
+// ---- Icons on what can be worked from outside ---------------------------------
+const markers = new Markers(document.getElementById('markers')!);
+/** The points with no box to work them, and where their blades are. */
+const byHand = track.allPoints.filter((p) => !leverFor(boxes, p.id)).map((p) => ({ id: p.id, at: track.endPoseOutward(p.normal) }));
+/** Round what you're looking at, m: couplings, and points; and as many as this of each. */
+const NEAR = { couplings: 60, points: 130, most: 8 };
+/** The couplings to make or part, once they're standing, and the hand points. */
+function workable(): Marker[] {
+  if (cabCamera.inCab || !overlay.settings.icons) return [];
+  const here = railway.bodyPose(selected);
+  const from = (p: { x: number; z: number }) => Math.hypot(p.x - here.x, p.z - here.z);
+  const nearest = (list: Array<Marker & { far: number }>) => list.sort((a, b) => a.far - b.far).slice(0, NEAR.most);
+  const joints: Array<Marker & { far: number }> = [];
+  for (const l of railway.links) {
+    const { a, b } = l;
+    // Not another train's, nor an engine and her tender.
+    if (!b || Math.abs(a.velocity) > 0.3 || (!l.coupling && l.gap > 1.2) || serviceVehicles.has(a) || serviceVehicles.has(b) || [a, b].some((v) => v.spec.kind === 'tender')) continue;
+    const p = railway.bodyPose(a);
+    const out = (a.halfLength + l.gap / 2) * (l.aEnd === 'front' ? 1 : -1);
+    const at = { x: p.x + Math.cos(p.heading) * out, y: p.y + 1.6, z: p.z + Math.sin(p.heading) * out };
+    const far = from(at);
+    if (far > NEAR.couplings) continue;
+    const ends = [`${a.id}${l.aEnd}`, `${b.id}${l.bEnd}`].sort().join('-');
+    joints.push({
+      key: `joint:${ends}`,
+      ...at,
+      far,
+      kind: l.coupling ? 'coupled' : 'apart',
+      title: `${l.coupling ? 'Uncouple' : 'Couple'} ${a.label} and ${b.label}`,
+      act: () => {
+        if (railway.couplingAt(a, l.aEnd)) {
+          railway.uncouple(a, l.aEnd);
+          note(`Uncoupled ${a.label} from ${b.label}`);
+        } else {
+          const r = railway.couple(a, l.aEnd);
+          if (!r.ok) return note(`Can't couple: ${r.reason}`);
+          note(`Coupled ${a.label} to ${b.label}`);
+        }
+        sound.chain(centreOf(a), 0.3, 'loose');
+        hudTimer = 0;
+      },
+    });
+  }
+  const points = byHand
+    .map((p) => ({ ...p, far: from(p.at) }))
+    .filter((p) => p.far < NEAR.points)
+    .map(({ id, at, far }) => {
+      const { setting } = track.points(id);
+      return { key: `points:${id}`, x: at.x, y: at.y + 0.6, z: at.z, far, kind: setting, title: `${id}, lying ${setting}: move them over`, act: () => {
+        throwByHand(id);
+        hudTimer = 0;
+      } };
+    });
+  return [...nearest(joints), ...nearest(points)];
+}
+
 window.addEventListener('keydown', (e) => {
   held.add(e.code);
   const c = loco.controls!;
@@ -1365,8 +1454,7 @@ window.addEventListener('keydown', (e) => {
       break;
     default: {
       const id = e.code.startsWith('Digit') ? handPoints()[Number(e.code.slice(5))] : undefined;
-      const hands = crossoverHands.find((x) => x.inReach);
-      if (id && !e.repeat) note((hands ? hands.work(id) : workPoints(railway, boxes, id)).text);
+      if (id && !e.repeat) throwByHand(id);
     }
   }
 });
@@ -1771,7 +1859,9 @@ world.renderer.setAnimationLoop(() => {
   if (hudTimer <= 0) {
     showTime();
     drawHud();
+    markers.set(workable());
     hudTimer = 0.1;
   }
+  markers.place(world.camera, world.renderer.domElement.clientWidth, world.renderer.domElement.clientHeight);
   occlusion.render();
 });

@@ -1669,7 +1669,7 @@ function cabShell(c: CabSpec): THREE.Group {
   return g;
 }
 
-const JINTY_SHELL: CabSpec = { ...JINTY_CAB, rise: 0.2, opening: { x0: 0.28, x1: 1.6, y0: 2.38, y1: 3.36 }, backSheet: 2.9 };
+export const JINTY_SHELL: CabSpec = { ...JINTY_CAB, rise: 0.2, opening: { x0: 0.28, x1: 1.6, y0: 2.38, y1: 3.36 }, backSheet: 2.9 };
 
 /** The 2-6-4T's cab, its floor on the running plate, its front over the back of the last coupled wheels. */
 const FOWLER_4P_CAB: CabSpec = {

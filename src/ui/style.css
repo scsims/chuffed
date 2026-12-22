@@ -253,6 +253,91 @@ body {
   stroke-linecap: round;
 }
 
+/* ---- Filling the screen: under the icons, and there while it loads ---- */
+#fullscreen {
+  position: absolute;
+  top: calc(310px + env(safe-area-inset-top));
+  left: calc(10px + env(safe-area-inset-left));
+  z-index: 960;
+  width: 44px;
+  height: 44px;
+  padding: 9px;
+  background: rgba(28, 24, 20, 0.82);
+  color: #efe6cf;
+  border: 1px solid #6b5a3c;
+  cursor: pointer;
+}
+
+#fullscreen.on {
+  background: #6b5a3c;
+}
+
+#fullscreen svg,
+#markers svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+/* ---- Icons on what can be worked, out on the railway ---- */
+#markers {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+body.no-markers #markers {
+  display: none;
+}
+
+#markers button {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 40px;
+  height: 40px;
+  padding: 7px;
+  background: rgba(28, 24, 20, 0.78);
+  color: #efe6cf;
+  border: 1px solid #6b5a3c;
+  border-radius: 50%;
+  pointer-events: auto;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+#markers button:hover {
+  border-color: #c9a54a;
+}
+
+#markers button[hidden] {
+  display: none;
+}
+
+#markers .apart {
+  border-style: dashed;
+}
+
+#markers .normal,
+#markers .reverse {
+  color: #f2c35b;
+}
+
+#markers .other {
+  opacity: 0.35;
+}
+
+#markers .set {
+  stroke-width: 3;
+}
+
 /* ---- Messages, that come and go ---- */
 #messages {
   position: absolute;
@@ -476,6 +561,8 @@ body.overlay-off #icons,
 body.overlay-off #messages,
 body.overlay-off #views,
 body.overlay-off #levers,
+body.overlay-off #markers,
+body.overlay-off #fullscreen,
 body.overlay-off #hud,
 body.overlay-off #footplate,
 body.overlay-off #signalbox,

@@ -1556,8 +1556,8 @@ and the seed shuffles what's within it.
 - **27c. Driving by touch** (done; `src/ui/levers.ts`): the regulator and reverser as sliders that stay
   put, the brake as one that springs back, with a latch, and the whistle, in
   a bottom corner clear of the phone's own gestures.
-- **27d. Looking about by touch**: drag to look, pinch to zoom, tap a window
-  to go to it. Icons at the joints between wagons to couple and uncouple, and
+- **27d. Looking about by touch** (done; `src/ui/markers.ts`): drag to look,
+  pinch to zoom, tap a window to go to it. A button to fill the screen. Icons at the joints between wagons to couple and uncouple, and
   on hand points.
 - **27e. Finishing**: a start screen that fits, loading that doesn't freeze the
   page, a pause when the player goes to something else, and the home screen.

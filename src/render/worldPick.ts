@@ -53,10 +53,16 @@ export class WorldPicker {
     this.objects = items.map((i) => i.object);
     this.ray.far = REACH;
     dom.addEventListener('pointerdown', (e) => {
-      if (e.button === 0) this.pressed = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      // A second finger's looking closer, not tapping; and what has it when it goes down has it when it comes up.
+      this.pressed = e.button === 0 && e.isPrimary && !this.busy(e) ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
     });
     window.addEventListener('pointerup', (e) => this.release(e));
     window.addEventListener('pointermove', (e) => this.move(e));
+  }
+
+  /** Whether there's something out there to work under the pointer. */
+  over(e: PointerEvent): boolean {
+    return this.pick(e) !== null;
   }
 
   private pick(e: PointerEvent): Pickable | null {
@@ -72,11 +78,12 @@ export class WorldPicker {
     const p = this.pressed;
     if (p?.id !== e.pointerId) return;
     this.pressed = null;
-    if ( e.button !== 0 || Math.hypot(e.clientX - p.x, e.clientY - p.y) > CLICK_SLOP) return;
+    if (e.button !== 0 || Math.hypot(e.clientX - p.x, e.clientY - p.y) > CLICK_SLOP) return;
     const item = this.pick(e);
     if (!item) return;
     item.act();
-    this.show(item, e);
+    // (A finger lifted leaves nothing to hang the label on.)
+    if (e.pointerType !== 'touch') this.show(item, e);
   }
 
   private move(e: PointerEvent): void {
