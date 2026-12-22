@@ -13,8 +13,9 @@ export function theatresOf(town: TownKind): number {
 }
 
 /** The main station of the town furthest down the line that a special's crowd, or company, would be going to. */
-export function specialTo(network: Network, what: 'football' | 'races' | 'theatre'): string | undefined {
-  if (what === 'races') return network.racecourse?.station;
+export function specialTo(network: Network, what: 'football' | 'races' | 'theatre' | 'circus'): string | undefined {
+  // (The circus pitches on the grass inside the course.)
+  if (what === 'races' || what === 'circus') return network.racecourse?.station;
   const towns = network.towns.slice(1).filter((t) => (what === 'football' ? footballOf(t.kind ?? 'market') !== 'field' : theatresOf(t.kind ?? 'market') > 0));
   for (const t of towns.reverse()) {
     const stations = network.places.filter((p) => p.kind === 'station' && !p.branch && p.chainage >= t.c0 && p.chainage <= (t.c1 || Infinity));

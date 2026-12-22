@@ -1,4 +1,5 @@
 import { addPitch } from './pitches';
+import { addCricket, addFair, addGame, addPool } from './leisure';
 import { freeze } from './freeze';
 import * as THREE from 'three/webgpu';
 import { attribute, float, mix, step, vec3 } from 'three/tsl';
@@ -378,7 +379,7 @@ export function facadeMaterial(material: Material, windows: boolean, lit: boolea
 
 // ---- Building the meshes -----------------------------------------------------
 
-type Part = 'slate' | 'flatRoof' | 'glass' | 'pavement' | 'gasholder' | 'tank' | 'water' | 'towpath' | 'setts' | 'sign' | 'grass' | 'chalk' | 'allotment' | 'shed' | 'railings' | 'bandstand' | 'headstone';
+type Part = 'slate' | 'flatRoof' | 'glass' | 'pavement' | 'gasholder' | 'tank' | 'water' | 'towpath' | 'setts' | 'sign' | 'grass' | 'chalk' | 'paintwork' | 'pool' | 'gravel' | 'allotment' | 'shed' | 'railings' | 'bandstand' | 'headstone';
 export type Key = `${Material}` | `${Material}:plain` | `${Material}:works` | Part;
 
 const PART_COLOURS: Record<Part, number> = {
@@ -390,6 +391,10 @@ const PART_COLOURS: Record<Part, number> = {
   sign: 0xffffff,
   grass: 0x46552f,
   chalk: 0xd8d8cc,
+  // Coloured as it's added.
+  paintwork: 0xffffff,
+  pool: 0x3f93a6,
+  gravel: 0x6e6656,
   allotment: 0xffffff,
   shed: 0x3b2f24,
   railings: 0x1e2021,
@@ -518,7 +523,7 @@ class CityMaterials {
     let m = this.materials.get(key);
     if (!m) {
       this.materials.set(key, (m = cityMaterial(key)));
-      if (key !== 'water' && key !== 'glass' && key !== 'sign') this.treat(m);
+      if (key !== 'water' && key !== 'pool' && key !== 'glass' && key !== 'sign') this.treat(m);
     }
     return m;
   }
@@ -714,6 +719,9 @@ function cityMaterial(key: Key): THREE.Material {
   } else if (key === 'chalk') {
     // The lines on a pitch, over its grass.
     material = new THREE.MeshStandardMaterial({ color: PART_COLOURS.chalk, vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
+  } else if (key === 'gravel') {
+    // Paths over grass.
+    material = new THREE.MeshStandardMaterial({ color: PART_COLOURS.gravel, vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 });
   } else if (key === 'grass') {
     material = new THREE.MeshStandardMaterial({ color: PART_COLOURS.grass, vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
   } else if (key === 'setts' || key === 'pavement') {
@@ -724,7 +732,7 @@ function cityMaterial(key: Key): THREE.Material {
     material = new THREE.MeshStandardMaterial({
       color: PART_COLOURS[part],
       vertexColors: true,
-      roughness: part === 'water' ? 0.15 : part === 'glass' ? 0.3 : 0.95,
+      roughness: part === 'water' ? 0.15 : part === 'pool' ? 0.35 : part === 'paintwork' ? 0.6 : part === 'glass' ? 0.3 : 0.95,
       metalness: part === 'gasholder' || part === 'tank' ? 0.3 : 0,
       side: THREE.DoubleSide,
     });
@@ -1172,6 +1180,14 @@ function addPark(b: (k: Key) => MeshBuilder, park: Park): void {
     addSquare(b, park);
     return;
   }
+  if (park.pitch === 'cricket') {
+    addCricket(b, park);
+    return;
+  }
+  if (park.resort) {
+    (park.resort === 'pool' ? addPool : addFair)(b, park);
+    return;
+  }
   if (park.pitch) {
     addPitch(b, park);
     return;
@@ -1185,9 +1201,12 @@ function addPark(b: (k: Key) => MeshBuilder, park: Park): void {
   const P = blockFramer(park.corners, park.angle);
   const along = Math.hypot(ring[1][0] - ring[0][0], ring[1][2] - ring[0][2]) / 2;
   const across = Math.hypot(ring[3][0] - ring[0][0], ring[3][2] - ring[0][2]) / 2;
-  // Gravel paths, edge to edge both ways.
-  const path = b('towpath');
-  path.quad(P(-along, 0.16, -1.5), P(-along, 0.16, 1.5), P(along, 0.16, 1.5), P(along, 0.16, -1.5), [0, 0, 1, 1], 1);
+  const games = park.games ?? [];
+  for (const g of games) addGame(b, park, g);
+  // Gravel paths, edge to edge both ways, but for what's laid out across them.
+  const reach = (side: 1 | -1) => Math.min(along, ...games.filter((g) => Math.sign(g.x) === side && Math.abs(g.z) < g.depth / 2 + 1.5).map((g) => Math.abs(g.x) - g.length / 2 - 1.6));
+  const path = b('gravel');
+  path.quad(P(-reach(-1), 0.16, -1.5), P(-reach(-1), 0.16, 1.5), P(reach(1), 0.16, 1.5), P(reach(1), 0.16, -1.5), [0, 0, 1, 1], 1);
   path.quad(P(-1.5, 0.16, -across), P(-1.5, 0.16, across), P(1.5, 0.16, across), P(1.5, 0.16, -across), [0, 0, 1, 1], 1);
   // The bandstand: an octagon on a plinth, iron columns, an ogee roof.
   const r = 4;
@@ -1220,7 +1239,7 @@ function addCemetery(b: (k: Key) => MeshBuilder, park: Park): void {
   const P = blockFramer(park.corners, park.angle);
   const along = Math.hypot(ring[1][0] - ring[0][0], ring[1][2] - ring[0][2]) / 2;
   const across = Math.hypot(ring[3][0] - ring[0][0], ring[3][2] - ring[0][2]) / 2;
-  b('towpath').quad(P(-along, 0.16, -1.5), P(-along, 0.16, 1.5), P(along, 0.16, 1.5), P(along, 0.16, -1.5), [0, 0, 1, 1], 1);
+  b('gravel').quad(P(-along, 0.16, -1.5), P(-along, 0.16, 1.5), P(along, 0.16, 1.5), P(along, 0.16, -1.5), [0, 0, 1, 1], 1);
   const stone = new THREE.BoxGeometry(0.55, 0.7, 0.1);
   const tall = new THREE.BoxGeometry(0.5, 1.8, 0.5);
   let n = 0;

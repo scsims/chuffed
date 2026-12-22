@@ -160,7 +160,7 @@ through the hours (`world/weather.ts`): the wind, the fog and the snow, and the 
 autumn leaves on the rails, are all to be driven through. In thick fog there are fogmen at the
 distants, with detonators down while they're at caution. Some trains come on late
 (`world/happenings.ts`), some dates have a special (`world/specials.ts`), to the town with
-the football ground, the racecourse or the theatre for it (`world/venues.ts`, `world/racecourse.ts`), and there's a turn taking
+the football ground, the racecourse (where the circus pitches too) or the theatre for it (`world/venues.ts`, `world/racecourse.ts`), and there's a turn taking
 an engine out to a train that's failed on the road (`world/breakdown.ts`). The trees, the hedges and the fields go by the date too
 (`world/seasons.ts`), and frost and snow lie on the ground and the roofs (`render/mantle.ts`).
 

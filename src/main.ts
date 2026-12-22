@@ -103,7 +103,7 @@ import { fullscreenButton } from './ui/fullscreen';
 import { Markers, type Marker } from './ui/markers';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { isCoast, lyingOn, DayWeather, DAY_KINDS, exposure, LeafFall, leavesDown, ORDINARY, railOf, SKIES, tellWeather, windVector, Air, allYards, dateFrom, dateText, serviceOn, tellDate, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, townsInPieces, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, asItTurnsOut, pilotShift, standYardWagons, withEngine, withPreparation, parkInStreets, hutCorners, worksGroundInPieces, planBoundaries, planPlatelayersHuts, vegetationInPieces, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
+import { isCoast, specialOn, lyingOn, DayWeather, DAY_KINDS, exposure, LeafFall, leavesDown, ORDINARY, railOf, SKIES, tellWeather, windVector, Air, allYards, dateFrom, dateText, serviceOn, tellDate, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, townsInPieces, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, asItTurnsOut, pilotShift, standYardWagons, withEngine, withPreparation, parkInStreets, hutCorners, worksGroundInPieces, planBoundaries, planPlatelayersHuts, vegetationInPieces, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -126,6 +126,7 @@ import { RAIL_TOP } from './render/trackMesh';
 import { createDocksMesh } from './render/dockMesh';
 import { shoreInPieces } from './render/shoreMesh';
 import { seasideInPieces } from './render/seasideMesh';
+import { createCircus } from './render/circusMesh';
 import { createRacecourse, RACECOURSE_GROUND } from './render/racecourseMesh';
 import { Sailing } from './render/craftMesh';
 import { createWater } from './render/waterMesh';
@@ -761,6 +762,14 @@ if (network.racecourse) {
   mantle(RACECOURSE_GROUND);
   world.scene.add(fogCull.add(freeze(createRacecourse(network.racecourse, network.terrain))));
 }
+/** The big top, if the circus comes today: up some hours after its train's in. */
+const circus = network.racecourse && date && specialOn(date, seed, isCoast(network.region))?.to === 'circus' ? fogCull.add(freeze(createCircus(network.racecourse, network.terrain))) : null;
+if (circus) world.scene.add(circus);
+const circusUp = (() => {
+  const calls = day.find((t) => t.id.startsWith('DZ'))?.calls;
+  const arrive = calls?.find((c) => c.place === network.racecourse?.station)?.arrive;
+  return arrive === undefined ? 0 : arrive / 3600 + 3;
+})();
 await breathe();
 const cityMesh = new CityStreamer(city, (m) => mantle([m]));
 await breathe();
@@ -1168,6 +1177,7 @@ function setClock(hours: number) {
 function showTime() {
   clock = gameClock.hours;
   showWeather();
+  if (circus) circus.visible = clock >= circusUp;
   const light = world.setTimeOfDay(clock);
   setStockReflection(STOCK_REFLECTION * (0.1 + 0.9 * light.daylight));
   rain.setLight(0.13 + 0.87 * light.daylight);

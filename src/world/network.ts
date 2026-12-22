@@ -2974,7 +2974,9 @@ function planVillage(rng: Rng, at: Pose): { buildings: Building[]; reserved: Vec
   if (hall) buildings.push({ ...spot(churchSide * 38, 66), length: 18, depth: 9, angle: at.heading, material: 'redBrick', tint: own(), kind: 'club', height: 4.6, storeys: 1, roof: 'pitched', sign: { kind: 'hall', front: 1, variant: Math.floor(own() * 4) } });
   const angle = at.heading + Math.PI / 2;
   const corner = (x: number, out: number) => spot(other * x, out);
-  const pitch: Park | null = own() < 0.7 ? { corners: [corner(24, 94), corner(24, 184), corner(78, 184), corner(78, 94)], angle, bandstand: spot(other * 51, 139), pitch: 'field', y: 0.3 } : null;
+  // (Football in half, cricket in some of the rest.)
+  const game = own() < 0.5 ? 'field' : own() < 0.4 ? 'cricket' : null;
+  const pitch: Park | null = game ? { corners: [corner(24, 94), corner(24, 184), corner(78, 184), corner(78, 94)], angle, bandstand: spot(other * 51, 139), pitch: game, y: 0.3 } : null;
   return { buildings, reserved, ground: { ...spot(0, 110), r: 135, ...(pitch ? { pitch } : {}) } };
 }
 

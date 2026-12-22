@@ -189,7 +189,7 @@ export function* vegetationInPieces({ city, rail, reserved, yards, rng, ground, 
 
   // Recreation grounds: a ring of trees inside the railings.
   for (const park of city.parks) {
-    if (park.pitch) continue;
+    if (park.pitch || park.resort) continue;
     const c = park.corners;
     const cx = (c[0].x + c[2].x) / 2;
     const cz = (c[0].z + c[2].z) / 2;

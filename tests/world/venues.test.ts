@@ -62,18 +62,50 @@ describe('places to go of a Saturday', () => {
     const rail = sampleTrack(n.track, 3);
     for (const options of townOptions(n, seed, [...sampleTrack(n.track), ...n.reserved]).slice(0, 3)) {
       const city = generateCity(options);
-      const [pitch] = city.parks.filter((p) => p.pitch);
+      const green = planVegetation({ city, rail, reserved: n.reserved, yards: [], rng: mulberry32(seed) });
+      const grounds = city.parks.filter((p) => p.pitch || p.resort);
+      expect(grounds.length).toBeGreaterThan(0);
+      for (const pitch of grounds) {
       const [a, b, c] = pitch!.corners;
       const half = { l: Math.hypot(b.x - a.x, b.z - a.z) / 2, d: Math.hypot(c.x - b.x, c.z - b.z) / 2 };
       const on = (p: { x: number; z: number }) => {
         const [dx, dz, k, s] = [p.x - pitch!.bandstand.x, p.z - pitch!.bandstand.z, Math.cos(pitch!.angle), Math.sin(pitch!.angle)];
         return Math.abs(dx * k + dz * s) < half.l && Math.abs(-dx * s + dz * k) < half.d;
       };
-      const green = planVegetation({ city, rail, reserved: n.reserved, yards: [], rng: mulberry32(seed) });
       expect([...green.trees, ...green.bushes].filter(on)).toEqual([]);
       expect(city.buildings.filter(on)).toEqual([]);
+      }
     }
   });
+
+  it('has a few greens, courts and cricket grounds, and a pool and one funfair at the great resort', () => {
+    const cities = [RAILWAYS[0]!, RAILWAYS[2]!, RAILWAYS[4]!].map(([seed, region]) => {
+      const n = generateNetwork(seed, region);
+      return { region, towns: townOptions(n, seed, [...sampleTrack(n.track), ...n.reserved]).map((o) => generateCity(o)) };
+    });
+    const towns = cities.flatMap((c) => c.towns);
+    const parks = towns.flatMap((t) => t.parks.filter((p) => !p.pitch && !p.resort && !p.paved && !p.cemetery));
+    for (const kind of ['bowls', 'tennis'] as const) {
+      const share = parks.filter((p) => p.games?.some((g) => g.kind === kind)).length / parks.length;
+      expect(share).toBeGreaterThan(0.05);
+      expect(share).toBeLessThan(0.35);
+    }
+    // Inside the railings, and clear of the bandstand.
+    for (const p of parks) for (const g of p.games ?? []) {
+      const [a, b, c] = p.corners;
+      expect(Math.abs(g.x) + g.length / 2).toBeLessThan(Math.hypot(b.x - a.x, b.z - a.z) / 2);
+      expect(Math.abs(g.z) + g.depth / 2).toBeLessThan(Math.hypot(c.x - b.x, c.z - b.z) / 2);
+      expect(Math.abs(g.x) - g.length / 2).toBeGreaterThan(5);
+    }
+    const cricket = towns.filter((t) => t.parks.some((p) => p.pitch === 'cricket')).length;
+    expect(cricket).toBeGreaterThan(0);
+    expect(cricket).toBeLessThan(towns.length * 0.8);
+    for (const { region, towns } of cities) {
+      const count = (what: string) => towns.reduce((k, t) => k + t.parks.filter((p) => p.resort === what).length, 0);
+      expect(count('fair')).toBe(region === 'mill' ? 0 : 1);
+      expect(count('pool') > 0).toBe(region !== 'mill');
+    }
+  }, 60_000);
 
   it('has some villages with a pitch and a hall, and some without', () => {
     const all = Array.from({ length: 10 }, (_, i) => generateNetwork(1930 + i, 'mill'));
@@ -81,6 +113,7 @@ describe('places to go of a Saturday', () => {
     const pitches = all.reduce((k, n) => k + n.pitches.length, 0);
     expect(pitches).toBeGreaterThan(villages.length * 0.3);
     expect(villages.some((v) => !v.pitch)).toBe(true);
+    expect(new Set(villages.flatMap((v) => (v.pitch ? [v.pitch.pitch] : [])))).toEqual(new Set(['field', 'cricket']));
     expect(all.some((n) => n.buildings.some((b) => b.sign?.kind === 'hall'))).toBe(true);
   });
 });

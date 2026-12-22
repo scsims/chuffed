@@ -66,6 +66,7 @@ describe("the coast's traffic", () => {
     [7, 'mill', '1934-10-13', 'UZ', 'football'],
     [7, 'coast', '1934-04-11', 'DZ', 'races'],
     [2134, 'wakes', '1934-04-11', 'UZ', 'races'],
+    [1930, 'mill', '1934-05-14', 'DZ', 'circus'],
   ] as const)('runs a special to where it is wanted, among the rest: seed %i, %s, on %s, %s for the %s', (seed, region, date, kind, what) => {
     let id = '';
     const { trouble, late } = work(

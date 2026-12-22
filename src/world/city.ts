@@ -220,7 +220,7 @@ export interface District extends Vec2 {
 export interface Block {
   corners: [Vec2, Vec2, Vec2, Vec2];
   district: number;
-  /** A football ground's: no gardens on it, wherever it is. */
+  /** A football ground's, say: no gardens on it, wherever it is. */
   bare?: boolean;
   /**
    * How far the road runs out from the block's kerb, m: half the street,
@@ -249,7 +249,11 @@ export interface Park {
   /** A cemetery: headstones in rows either side of the path, its chapel at the gate (drawn with the buildings). */
   cemetery?: boolean;
   /** A football ground: a big club's, a small one's, or a pitch with a rope round it. */
-  pitch?: 'stadium' | 'ground' | 'field';
+  pitch?: 'stadium' | 'ground' | 'field' | 'cricket';
+  /** At a resort: an open-air pool, or a funfair. */
+  resort?: 'pool' | 'fair';
+  /** The greens and courts laid out in a park, from its middle, along it and across, m. */
+  games?: Array<{ kind: 'bowls' | 'tennis'; x: number; z: number; length: number; depth: number }>;
   /** The ground's height, if it isn't a town's, m. */
   y?: number;
 }
@@ -431,7 +435,7 @@ const STYLES: Record<DistrictKind, Style> = {
   boarding: { blockLength: 100, blockDepth: 46, street: 11 },
 };
 
-type Special = 'hotel' | 'church' | 'townHall' | 'square' | 'principal' | 'housing' | 'cemetery' | 'tip' | 'gasworks' | 'powerStation' | 'ironworks' | 'colliery' | 'pumpingStation' | 'allotments' | 'park' | 'baths' | 'cinema' | 'chapel' | 'club' | 'theatre' | 'football';
+type Special = 'hotel' | 'church' | 'townHall' | 'square' | 'principal' | 'housing' | 'cemetery' | 'tip' | 'gasworks' | 'powerStation' | 'ironworks' | 'colliery' | 'pumpingStation' | 'allotments' | 'park' | 'baths' | 'cinema' | 'chapel' | 'club' | 'theatre' | 'football' | 'cricket' | 'pool' | 'fair';
 
 /** How many names each kind of painted front has to choose from (the renderer's atlas holds this many). */
 export const SIGN_VARIANTS: Record<SignKind, number> = { shop: 12, pub: 8, cinema: 4, club: 4, baths: 4, theatre: 4, hall: 4 };
@@ -755,9 +759,11 @@ function* planInPieces(options: CityOptions): Pieces<TownPlan> {
     const f = middling[1 + 3 * k] ?? (k === 0 ? middling[0] : undefined);
     if (f) special.set(f.id, 'theatre');
   }
-  layFootball(frames, special, districts, centreDistrict, town, (f) =>
+  const clearGround = (f: Frame): boolean =>
     samplePoints(f).every((p) => inBounds(p, bounds) && !rail.near(p.x, p.z, RAIL_CLEARANCE) && !canalField.near(p.x, p.z, CANAL_CLEARANCE) && !bridgeField.near(p.x, p.z, 4) && !open.near(p.x, p.z, 8)) &&
-    !(powerLine && underWires(f, powerLine)), rail);
+    !(powerLine && underWires(f, powerLine));
+  layGround(frames, special, districts, centreDistrict, 'football', FOOTBALL[footballOf(town)], 110, clearGround, rail);
+  moreLeisure(options.seed, frames, special, districts, centreDistrict, town, bounds, rail, seaside, clearGround);
 
   return { seed: options.seed, bounds, districts, canal, arm, bridges, special, frames, rail, canalField, centre: centreDistrict, powerLine, kind: town, rural };
 }
@@ -781,7 +787,7 @@ export function generateCityTile(plan: TownPlan, tx: number, tz: number): CityTi
     const pts = samplePoints(f);
     const clear = Math.min(...pts.map((p) => Math.min(rail.distance(p.x, p.z, 60) - 4.5, canalField.distance(p.x, p.z, 60) - CANAL_WIDTH / 2 - CANAL.towpath - 0.5)));
     const street = STYLES[districts[f.district]!.kind].street;
-    city.blocks.push({ corners: blockCorners(f), district: f.district, road: Math.max(0, Math.min(street / 2 + 0.5, clear)), ...(plan.special.get(f.id) === 'football' ? { bare: true } : {}) });
+    city.blocks.push({ corners: blockCorners(f), district: f.district, road: Math.max(0, Math.min(street / 2 + 0.5, clear)), ...(['football', 'cricket', 'pool', 'fair'].includes(plan.special.get(f.id) ?? '') ? { bare: true } : {}) });
     const d = districts[f.district]!;
     const near = canalField.distance(f.x, f.z, 200) < 160;
   switch (plan.special.get(f.id) ?? d.kind) {
@@ -804,7 +810,14 @@ export function generateCityTile(plan: TownPlan, tx: number, tz: number): CityTi
       allotments(rng, f, city);
       break;
     case 'park':
-      park(f, city);
+      park(f, city, parkGames(f, plan.seed));
+      break;
+    case 'cricket':
+      city.parks.push({ corners: blockCorners(f), angle: f.angle, bandstand: { x: f.x, z: f.z }, pitch: 'cricket' });
+      break;
+    case 'pool':
+    case 'fair':
+      city.parks.push({ corners: blockCorners(f), angle: f.angle, bandstand: { x: f.x, z: f.z }, resort: plan.special.get(f.id) as 'pool' | 'fair' });
       break;
     case 'football':
       city.parks.push({ corners: blockCorners(f), angle: f.angle, bandstand: { x: f.x, z: f.z }, pitch: footballOf(plan.kind) });
@@ -1217,30 +1230,62 @@ function graveyardAndTips(districts: District[], frames: Frame[], special: Map<s
 }
 
 /** What a football ground takes up, with its stands, m; the next size down if there isn't the room. */
-const FOOTBALL = { stadium: [[158, 114], [132, 92]], ground: [[132, 92], [118, 78]], field: [[118, 78], [104, 66]] } as const;
+const FOOTBALL: Record<'stadium' | 'ground' | 'field', ReadonlyArray<readonly [number, number]>> = { stadium: [[158, 114], [132, 92]], ground: [[132, 92], [118, 78]], field: [[118, 78], [104, 66]] };
 
 /**
- * The town's football ground, in among the houses where they'd make way for
+ * The town's football ground, or its cricket ground, in among the houses where they'd make way for
  * it, and where it can be seen from the railway if possible: it takes the
  * place of whatever ordinary blocks it lies across.
  */
-function layFootball(frames: Frame[], special: Map<string, Special>, districts: District[], centre: District, town: TownKind, clear: (f: Frame) => boolean, rail: PointField): void {
+function layGround(frames: Frame[], special: Map<string, Special>, districts: District[], centre: District, what: 'football' | 'cricket', sizes: ReadonlyArray<readonly [number, number]>, offRail: number, clear: (f: Frame) => boolean, rail: PointField): void {
   const ordinary = (f: Frame) => !special.has(f.id) || special.get(f.id) === 'housing';
   const places = frames
     .filter((f) => districts[f.district]!.kind !== 'centre' && ordinary(f))
-    .map((f) => ({ f, cost: Math.abs(rail.distance(f.x, f.z, 500) - 110) + 0.25 * Math.max(0, Math.abs(Math.hypot(f.x - centre.x, f.z - centre.z) - 700)) }))
+    .map((f) => ({ f, cost: Math.abs(rail.distance(f.x, f.z, 500) - offRail) + 0.25 * Math.max(0, Math.abs(Math.hypot(f.x - centre.x, f.z - centre.z) - 700)) }))
     .sort((a, b) => a.cost - b.cost);
-  for (const [length, depth] of FOOTBALL[footballOf(town)]) {
+  for (const [length, depth] of sizes) {
     for (const { f } of places) {
-      const ground: Frame = { ...f, length, depth, id: `${f.id} football` };
+      const ground: Frame = { ...f, length, depth, id: `${f.id} ${what}` };
       const across = frames.filter((g) => Math.hypot(g.x - f.x, g.z - f.z) < 190 && overlap(ground, g, 5));
       if (!across.every(ordinary) || !clear(ground)) continue;
       for (const g of across) frames.splice(frames.indexOf(g), 1);
       frames.push(ground);
-      special.set(ground.id, 'football');
+      special.set(ground.id, what);
       return;
     }
   }
+}
+
+/** Half the towns have a cricket ground, further out than the football; the great resort an open-air pool and a funfair near the front, and a lesser one a pool perhaps. */
+function moreLeisure(seed: number, frames: Frame[], special: Map<string, Special>, districts: District[], centre: District, town: TownKind, bounds: { minX: number; maxX: number }, rail: PointField, sea: Seaside | null, clear: (f: Frame) => boolean): void {
+  const rng = streamFor(seed, 'leisure');
+  const [cricket, pool] = [rng(), rng()];
+  if (town === 'resort' && sea) {
+    const great = bounds.maxX - bounds.minX > 6000;
+    const near = frames
+      .filter((f) => !special.has(f.id) && districts[f.district]!.kind !== 'centre' && f.length >= 84 && f.depth >= 40 && sea.out(f) > 0 && sea.out(f) < 700)
+      .sort((a, b) => sea.out(a) + 0.15 * Math.abs(a.x - centre.x) - sea.out(b) - 0.15 * Math.abs(b.x - centre.x));
+    if (near[0] && (great || pool < 0.5)) special.set(near[0].id, 'pool');
+    // (Not next door: there's enough noise.)
+    const away = near.find((f) => f !== near[0] && Math.hypot(f.x - near[0]!.x, f.z - near[0]!.z) > 220);
+    if (great && away) special.set(away.id, 'fair');
+  }
+  if (town !== 'port' && cricket < 0.5) layGround(frames, special, districts, centre, 'cricket', [[124, 104], [112, 92]], 160, clear, rail);
+}
+
+/** A few parks have a bowling green, or a tennis court or two: at the ends, clear of the bandstand. */
+function parkGames(f: Frame, seed: number): NonNullable<Park['games']> {
+  const rng = streamFor(seed, `${f.id} games`);
+  const [bowls, tennis] = [rng() < 0.2, rng() < 0.2];
+  const games: NonNullable<Park['games']> = [];
+  if (f.length < 90) return games;
+  const deep = f.depth > 70;
+  if (bowls) {
+    const size = Math.min(34, (deep ? f.depth / 2 : f.depth) - 13);
+    games.push({ kind: 'bowls', x: f.length / 4 + 2, z: deep ? -f.depth / 4 : -1.5, length: size, depth: size });
+  }
+  if (tennis) for (const z of deep ? [f.depth / 4 - 8, f.depth / 4 + 9] : [0]) games.push({ kind: 'tennis', x: -f.length / 4 - 2, z, length: 34, depth: 15.5 });
+  return games;
 }
 
 /** Whether two blocks come within `margin` of each other: parted along none of their own four ways. */
@@ -1874,8 +1919,8 @@ function cemetery(rng: Rng, f: Frame, city: City): void {
 }
 
 /** A recreation ground: grass, paths across, a bandstand in the middle. */
-function park(f: Frame, city: City): void {
-  city.parks.push({ corners: blockCorners(f), angle: f.angle, bandstand: { x: f.x, z: f.z } });
+function park(f: Frame, city: City, games: NonNullable<Park['games']>): void {
+  city.parks.push({ corners: blockCorners(f), angle: f.angle, bandstand: { x: f.x, z: f.z }, ...(games.length ? { games } : {}) });
 }
 
 /** A block with a public building on one street and a terrace row on the other. */

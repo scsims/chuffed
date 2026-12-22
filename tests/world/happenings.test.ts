@@ -53,8 +53,21 @@ describe('special trains', () => {
     expect(names('1934-11-04')).toEqual(new Set(['theatrical special', undefined]));
     expect(names('1934-06-02')).toEqual(new Set(['pigeon special', undefined]));
     expect(names('1934-01-15')).toEqual(new Set([undefined]));
+    expect(names('1934-05-14')).toEqual(new Set(['circus special', undefined]));
     expect(dayTimetable(generateNetwork(1930)).some((t) => /^[DU]Z/.test(t.id))).toBe(false);
   });
+
+  it('bring the circus of a Monday, early, to the station by the racecourse', () => {
+    const date = on('1934-05-14');
+    const seed = seedWhere((s) => specialOn(date, s, false)?.to === 'circus');
+    const n = generateNetwork(seed);
+    const day = dayTimetable(n, { date });
+    const train = day.find((t) => t.id.startsWith('DZ'))!;
+    expect(train.name).toContain('circus special');
+    expect(train.calls.find((c) => c.place === n.racecourse!.station)!.arrive).toBeLessThan(11 * H);
+    // It stays a few days: nothing is booked home.
+    expect(day.some((t) => t.id.startsWith('UZ'))).toBe(false);
+  }, 60_000);
 
   it.each(['mill', 'coast', 'wakes'] as const)('take the supporters there and home again, as a turn, with an engine of their own (%s)', (region) => {
     const date = on('1934-10-13');

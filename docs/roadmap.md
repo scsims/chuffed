@@ -1571,6 +1571,12 @@ Mill workers and their families to the seaside in wakes week.
   back for the crowd.
 - *Added to 26b:* the season and its weather are picked from a menu on the
   start screen, in place of a date (`src/world/conditions.ts`).
+- *Added to 26b:* a few more places to spend an afternoon
+  (`src/render/leisure.ts`): bowling greens and tennis courts in some of the
+  parks, cricket grounds in about half the towns and some villages, and at the
+  great resort an open-air pool and a funfair. Some Mondays the circus comes
+  by special train, and its big top's up inside the racecourse three hours
+  after (`src/render/circusMesh.ts`).
 - **26c.** The computer drives a sample of every region's turns over many seeds.
 
 ## Step 27 (T): On a phone
