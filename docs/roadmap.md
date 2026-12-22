@@ -1562,6 +1562,9 @@ and the seed shuffles what's within it.
 - **27e. Finishing** (done): a start screen that fits, loading that doesn't
   freeze the page (`src/world/pieces.ts`), a pause when the player goes to
   something else, and the home screen (`public/manifest.webmanifest`).
+- **27f. The coast's frame rate** (done): the towns' and lineside trees and
+  bushes in three shapes, plainer the further off, as the country's are
+  (`src/render/chunks.ts`), and nothing drawn past the fog.
 
 ## Later: the Big Four
 

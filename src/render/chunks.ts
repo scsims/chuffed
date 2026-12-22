@@ -1,4 +1,27 @@
 import * as THREE from 'three/webgpu';
+import { QUALITY } from './quality';
+
+/** The same things in another shape, for further off: 0 is in full, 1 plainer, 2 the plainest (see `showDetail`). */
+export function plainer(full: THREE.InstancedMesh, shape: THREE.BufferGeometry, level: 1 | 2): THREE.InstancedMesh {
+  const plain = new THREE.InstancedMesh(shape, full.material, full.count);
+  plain.name = `${full.name}:${level === 1 ? 'plain' : 'far'}`;
+  // (The very same places and colours: nothing more to hold.)
+  plain.instanceMatrix = full.instanceMatrix;
+  plain.instanceColor = full.instanceColor;
+  plain.boundingSphere = full.boundingSphere;
+  plain.castShadow = full.castShadow;
+  plain.visible = false;
+  full.userData.level = 0;
+  plain.userData.level = level;
+  return plain;
+}
+
+/** Draw what's in `group`, `d` m off, in the shape for that distance; what has only the one is left alone. */
+export function showDetail(group: THREE.Object3D, d: number): void {
+  const [close, middling] = QUALITY.plants as [number, number];
+  const level = d < close ? 0 : d < middling ? 1 : 2;
+  for (const o of group.children) if (o.userData.level !== undefined) o.visible = o.userData.level === level;
+}
 
 /**
  * Lots of small things (tufts of grass, parked carts) spread over the whole
@@ -40,9 +63,13 @@ export class Chunked {
     }
   }
 
-  /** Show only the chunks near enough to the camera to see. */
+  /** Show only the chunks near enough to the camera to see, and in the detail for how far off they are. */
   update(camera: THREE.Vector3, fogFar = 0): void {
-    const r2 = Math.min(this.most, Math.max(this.range, fogFar + this.size)) ** 2;
-    for (const c of this.chunks) c.group.visible = (c.x - camera.x) ** 2 + (c.z - camera.z) ** 2 < r2;
+    const r2 = (fogFar > 0 ? Math.min(this.most, fogFar + this.size) : this.range) ** 2;
+    for (const c of this.chunks) {
+      const [dx, dz] = [Math.abs(c.x - camera.x), Math.abs(c.z - camera.z)];
+      c.group.visible = dx * dx + dz * dz < r2;
+      if (c.group.visible) showDetail(c.group, Math.hypot(Math.max(0, dx - this.size / 2), Math.max(0, dz - this.size / 2)));
+    }
   }
 }

@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { cameraViewMatrix, vec4 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Plant, Vegetation } from '../world';
-import { Chunked } from './chunks';
+import { Chunked, plainer } from './chunks';
 import { inSeason, isBare, tuftColour, twigColour } from './season';
 
 /**
@@ -68,6 +68,14 @@ function clump(seed: number, lumps: number, plain = false): THREE.BufferGeometry
   return mergeGeometries(parts, false)!;
 }
 
+/** One lump as big as the whole of `shape`, for a distance. */
+function lump(shape: THREE.BufferGeometry): THREE.BufferGeometry {
+  shape.computeBoundingBox();
+  const box = shape.boundingBox!;
+  const [size, middle] = [box.getSize(new THREE.Vector3()), box.getCenter(new THREE.Vector3())];
+  return new THREE.IcosahedronGeometry(0.5, 0).scale(size.x, size.y, size.z).translate(middle.x, middle.y, middle.z).deleteAttribute('uv');
+}
+
 export function instances(geometry: THREE.BufferGeometry, material: THREE.Material, plants: Plant[], size: (p: Plant) => THREE.Vector3, colour: (p: Plant, c: THREE.Color) => void, name: string): THREE.InstancedMesh | null {
   if (plants.length === 0) return null;
   const mesh = new THREE.InstancedMesh(geometry, material, plants.length);
@@ -130,17 +138,21 @@ export function twigsMaterial(): THREE.Material {
 }
 
 /** Bark and leaves, and a trunk, crown and bush to dress them on: shared by the town's trees and the country's. */
-export function treeKit(): Record<'bark' | 'leaves' | 'twigs', THREE.Material> & Record<'bare' | 'trunk' | 'crown' | 'bush' | 'plainCrown' | 'plainBush', THREE.BufferGeometry> {
+export function treeKit(): Record<'bark' | 'leaves' | 'twigs', THREE.Material> & Record<'bare' | 'trunk' | 'crown' | 'bush' | 'plainCrown' | 'plainBush' | 'farCrown' | 'farBush', THREE.BufferGeometry> {
+  const crown = clump(9, 8).scale(3.2, 3.4, 3.2).translate(0, 3.6, 0);
+  const bush = clump(5, 6);
   return {
     bark: new THREE.MeshStandardMaterial({ color: 0x3a332c, roughness: 0.95 }),
     leaves: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }),
     twigs: twigsMaterial(),
     bare: bareGeometry(),
     trunk: new THREE.CylinderGeometry(0.1, 0.16, 4, 6).translate(0, 2, 0),
-    crown: clump(9, 8).scale(3.2, 3.4, 3.2).translate(0, 3.6, 0),
-    bush: clump(5, 6),
+    crown,
+    bush,
     plainCrown: clump(9, 8, true).scale(3.2, 3.4, 3.2).translate(0, 3.6, 0),
     plainBush: clump(5, 6, true),
+    farCrown: lump(crown),
+    farBush: lump(bush),
   };
 }
 
@@ -148,25 +160,20 @@ export function createVegetation(v: Vegetation): Chunked[] {
   const grass = new THREE.MeshStandardNodeMaterial({ map: bladesTexture(), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.95 });
   // Lit from above whichever side of a card is seen (the back of one would be turned to the ground, and black).
   grass.normalNode = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz.normalize();
-  const leaves = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
-  const bark = new THREE.MeshStandardMaterial({ color: 0x3a332c, roughness: 0.95 });
+  const { leaves, bark, bush, plainBush, farBush, trunk, crown, plainCrown, farCrown, bare, twigs } = treeKit();
   const tuft = tuftGeometry();
-  const bush = clump(5, 6);
-  const trunk = new THREE.CylinderGeometry(0.1, 0.16, 4, 6).translate(0, 2, 0);
-  const crown = clump(9, 8).scale(3.2, 3.4, 3.2).translate(0, 3.6, 0);
-  const [bare, twigs] = [bareGeometry(), twigsMaterial()];
+  const inAll = (full: THREE.InstancedMesh | null, plain: THREE.BufferGeometry, far: THREE.BufferGeometry) => (full ? [full, plainer(full, plain, 1), plainer(full, far, 2)] : []);
   const pick = (plants: Plant[]) => (list: number[]) => list.map((i) => plants[i]!);
   const tree = (p: Plant) => new THREE.Vector3(p.scale, p.scale * 1.4, p.scale);
   return [
     new Chunked('vegetation:grass', v.grass, (list) => [
       instances(tuft, grass, pick(v.grass)(list), (p) => new THREE.Vector3(p.scale, p.scale, p.scale), tuftColour, 'vegetation:grass')!,
     ], 160, 260),
-    new Chunked('vegetation:bushes', v.bushes, (list) => [
-      instances(bush, leaves, pick(v.bushes)(list), (p) => new THREE.Vector3(1.4 * p.scale, 1.1 * p.scale, 1.4 * p.scale), (p, c) => inSeason(p, c.setHSL(0.24 + p.shade * 0.08, 0.3, 0.16 + p.shade * 0.08), true), 'vegetation:bushes')!,
-    ]),
+    new Chunked('vegetation:bushes', v.bushes, (list) => inAll(
+      instances(bush, leaves, pick(v.bushes)(list), (p) => new THREE.Vector3(1.4 * p.scale, 1.1 * p.scale, 1.4 * p.scale), (p, c) => inSeason(p, c.setHSL(0.24 + p.shade * 0.08, 0.3, 0.16 + p.shade * 0.08), true), 'vegetation:bushes'), plainBush, farBush), 100, 620),
     new Chunked('vegetation:trees', v.trees, (list) => [
       instances(trunk, bark, pick(v.trees)(list), tree, (_, c) => c.setRGB(1, 1, 1), 'vegetation:trunks')!,
-      instances(crown, leaves, pick(v.trees)(list).filter((p) => !isBare(p)), tree, (p, c) => inSeason(p, c.setHSL(0.22 + p.shade * 0.1, 0.32, 0.17 + p.shade * 0.08)), 'vegetation:crowns'),
+      ...inAll(instances(crown, leaves, pick(v.trees)(list).filter((p) => !isBare(p)), tree, (p, c) => inSeason(p, c.setHSL(0.22 + p.shade * 0.1, 0.32, 0.17 + p.shade * 0.08)), 'vegetation:crowns'), plainCrown, farCrown),
       instances(bare, twigs, pick(v.trees)(list).filter(isBare), tree, twigColour, 'vegetation:bare'),
     ].filter((m) => m !== null), 160, 620, 1200),
   ];

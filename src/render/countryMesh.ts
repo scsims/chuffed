@@ -1,3 +1,4 @@
+import { plainer, showDetail } from './chunks';
 import { freeze } from './freeze';
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -15,8 +16,6 @@ import { instances, treeKit } from './vegetationMesh';
 
 /** A dry-stone wall's section: wide at the foot, battered to the cope, m. */
 const WALL = { base: 0.75, top: 0.42, height: 1.25 };
-/** Nearer than this, a tile's hedges and trees are drawn in full; further, plainer, m. */
-const CLOSE = 130;
 /** A hedge is a row of clumps this far apart, m. */
 const HEDGE_STEP = 1.6;
 
@@ -92,30 +91,7 @@ function hedges(tile: CountryTile, side: Countryside, kit: Kit): THREE.Instanced
     (p, c) => inSeason(p, c.setHSL(0.23 + p.shade * 0.06, 0.3, 0.14 + p.shade * 0.06), true),
     'country:hedges',
   );
-  return full ? [full, plainer(full, kit.plainBush)] : [];
-}
-
-/** The same plants in a plainer shape, for when the tile's a little way off (see `showDetail`). */
-function plainer(full: THREE.InstancedMesh, shape: THREE.BufferGeometry): THREE.InstancedMesh {
-  const plain = new THREE.InstancedMesh(shape, full.material, full.count);
-  plain.name = `${full.name}:plain`;
-  // (The very same places and colours: nothing more to hold.)
-  plain.instanceMatrix = full.instanceMatrix;
-  plain.instanceColor = full.instanceColor;
-  plain.boundingSphere = full.boundingSphere;
-  plain.castShadow = full.castShadow;
-  plain.visible = false;
-  full.userData.full = true;
-  plain.userData.plain = true;
-  return plain;
-}
-
-/** Draw a tile's plants in full close to, and plainer further off. */
-function showDetail(tile: THREE.Group, d: number): void {
-  for (const o of tile.children) {
-    if (o.userData.full) o.visible = d < CLOSE;
-    else if (o.userData.plain) o.visible = d >= CLOSE;
-  }
+  return full ? [full, plainer(full, kit.plainBush, 1), plainer(full, kit.farBush, 2)] : [];
 }
 
 const treeSize = (p: Plant) => new THREE.Vector3(p.scale * 1.5, p.scale * 1.9, p.scale * 1.5);
@@ -129,7 +105,7 @@ function trees(tile: CountryTile, kit: Kit): THREE.Object3D[] {
   ].filter((m): m is THREE.InstancedMesh => !!m);
   for (const m of out) m.castShadow = true;
   const crowns = out.find((m) => m.geometry === kit.crown);
-  if (crowns) out.push(plainer(crowns, kit.plainCrown));
+  if (crowns) out.push(plainer(crowns, kit.plainCrown, 1), plainer(crowns, kit.farCrown, 2));
   return out;
 }
 
