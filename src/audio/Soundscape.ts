@@ -44,8 +44,9 @@ const FULL = 80;
 const FAINT = 0.3;
 /** The compressor lifts quiet sounds by this much; what goes round it has the same. */
 const MAKE_UP = 1.07;
-/** Sounds are timed this far ahead of the picture, s: room to put each beat where it falls, not where the frame does. */
+/** Sounds are timed this far ahead of the picture, s: room to put each beat where it falls, not where the frame does. A phone's frames are longer, and need more. */
 const LEAD = 0.06;
+const LONG_LEAD = 0.14;
 /** A whistle's nodes are kept this long after it shuts, s. */
 const WHISTLE_IDLE = 3;
 
@@ -54,7 +55,10 @@ const IN_THE_CAB = 4;
 /** The cab's ironwork and the couplings' chains against the rest: heard, but under the engine's own noise. */
 const IRONWORK = 0.5;
 /** The wheels at the rail joints: a beat under everything else, not over it. */
-const JOINTS = 0.42;
+const JOINTS = 0.27;
+/** This many of them at once, at most, and none nearer to another than this, s: together they'd be one loud pop. */
+const KNOCKS = 12;
+const KNOCKS_APART = 0.012;
 const REFERENCE_DISTANCE = 15; // m at which a sound is at full level
 
 /** A place where work goes on and makes itself heard: where, over how wide an area, and how busy. */
@@ -117,6 +121,8 @@ export class Soundscape {
   private readonly targets = new WeakMap<AudioParam, number>();
   private joints: AudioBuffer[] = [];
   private booms: AudioBuffer[] = [];
+  /** The ways out for wheels at the joints, kept plugged in: they come too often to wire each up afresh. */
+  private knocks: Array<{ gain: GainNode; pan: StereoPannerNode; at: number; until: number }> = [];
   /** Rain and voices: round the compressor, or every beat of the exhaust would push them down. */
   private background!: GainNode;
   /** Everything, after the compressor: shut when muted. */
@@ -137,7 +143,10 @@ export class Soundscape {
   }
 
   /** `latency`: how much sound's kept in hand, s: more for a phone, whose processor's hard pressed. */
-  constructor(private readonly latency = 0.04) {}
+  constructor(private readonly latency = 0.04) {
+    this.lead = latency > 0.05 ? LONG_LEAD : LEAD;
+  }
+  private readonly lead: number;
 
   /** Everything stopped where it is, and on again. */
   private stopped = false;
@@ -268,6 +277,15 @@ export class Soundscape {
     }
     this.joints = [0, 1, 2, 3, 4, 5].map(() => railJointClip(ctx));
     this.booms = [0, 1, 2].map(() => girderClip(ctx));
+    const echo = ctx.createGain();
+    echo.gain.value = 0.12;
+    echo.connect(this.reverb);
+    this.knocks = Array.from({ length: KNOCKS }, () => {
+      const [gain, pan] = [ctx.createGain(), ctx.createStereoPanner()];
+      gain.connect(pan).connect(this.master);
+      pan.connect(echo);
+      return { gain, pan, at: -1, until: -1 };
+    });
     this.makeLoop('girders', [], { buffer: machineClip(ctx, 'girders') });
     for (const kind of MACHINES) this.makeLoop(kind, [], { to: this.background, buffer: machineClip(ctx, kind) });
   }
@@ -371,7 +389,7 @@ export class Soundscape {
     send.gain.value = 0.08 + 0.25 * (1 - gain) + echo;
     p.connect(send).connect(this.reverb);
     this.voice(g, [g, p, send]);
-    return { input: g, when: Math.max(ctx.currentTime + 0.003, this.clock() + LEAD - ago) };
+    return { input: g, when: Math.max(ctx.currentTime + 0.003, this.clock() + this.lead - ago) };
   }
 
   /** Note a sound begun, to be unplugged when it's over. */
@@ -532,18 +550,31 @@ export class Soundscape {
   /** A wheel crossing a rail joint: `heft` is how heavily, about 0.5–1.2; on an iron bridge, the girders boom under it. */
   railJoint(at: Vec3, speed: number, heft = 1, iron = false, ago = 0): void {
     if (Math.abs(speed) < 0.3) return;
+    const ctx = this.ctx;
+    if (!ctx || this._muted) return;
+    const strength = JOINTS * heft * Math.min(1, 0.25 + Math.abs(speed) / 14);
+    const start = (clips: AudioBuffer[], into: AudioNode, when: number): number => {
+      const src = ctx.createBufferSource();
+      src.buffer = clips[Math.floor(Math.random() * clips.length)]!;
+      src.connect(into);
+      src.start(when);
+      return when + src.buffer.duration;
+    };
+    const { gain, pan } = this.placement(at);
+    const when = this.clock() + this.lead - ago;
+    // Too late to be heard in its place, it's left out: put in now, it would fall on top of the others.
+    const free = when > ctx.currentTime + 0.003 && gain >= 0.02 && this.knocks.every((k) => Math.abs(k.at - when) >= KNOCKS_APART) && this.knocks.find((k) => k.until < ctx.currentTime);
+    if (free) {
+      free.gain.gain.value = gain * strength;
+      free.pan.pan.value = pan;
+      free.at = when;
+      free.until = start(this.joints, free.gain, when) + 0.02;
+    }
+    if (!iron) return;
     const out = this.output(at, 0, ago);
     if (!out) return;
-    out.input.gain.value *= JOINTS * heft * Math.min(1, 0.25 + Math.abs(speed) / 14);
-    const play = (clips: AudioBuffer[]) => {
-      const src = this.ctx!.createBufferSource();
-      src.buffer = clips[Math.floor(Math.random() * clips.length)]!;
-      src.connect(out.input);
-      src.start(out.when);
-      this.runsTill(out.input, out.when + src.buffer.duration);
-    };
-    play(this.joints);
-    if (iron) play(this.booms);
+    out.input.gain.value *= strength;
+    this.runsTill(out.input, start(this.booms, out.input, out.when));
   }
 
   /** The roar of an iron bridge with a train on it, 0–1, from the nearest of it; null when there's none. */

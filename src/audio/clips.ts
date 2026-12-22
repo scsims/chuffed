@@ -28,13 +28,13 @@ function tick(out: Float32Array[], at: number, rate: number, freq: number, q: nu
   }
 }
 
-/** Add a ringing note, dying away over `decay` s. */
-function ring(out: Float32Array[], at: number, rate: number, freq: number, peak: number, decay: number, pans: number[]): void {
+/** Add a ringing note, dying away over `decay` s, and coming up to its full strength over `rise` s. */
+function ring(out: Float32Array[], at: number, rate: number, freq: number, peak: number, decay: number, pans: number[], rise = 0): void {
   const fall = Math.exp(-9.2 / (decay * rate));
   let level = peak;
   const n = out[0]!.length;
   for (let i = 0; i < decay * rate; i++) {
-    const s = Math.sin((2 * Math.PI * freq * i) / rate) * level;
+    const s = Math.sin((2 * Math.PI * freq * i) / rate) * level * (rise ? Math.min(1, i / (rise * rate)) : 1);
     level *= fall;
     out.forEach((ch, c) => (ch[(at + i) % n]! += s * pans[c]!));
   }
@@ -70,11 +70,11 @@ export function railJointClip(ctx: BaseAudioContext): AudioBuffer {
   const out = [buffer.getChannelData(0)];
   const pitch = 0.94 + Math.random() * 0.12;
   const second = Math.floor(0.011 * rate);
-  tick(out, 0, rate, 1250 * pitch, 1.1, 0.35, 0.035, [1], 0.003);
-  tick(out, second, rate, 780 * pitch, 1.1, 1, 0.06, [1], 0.003);
-  ring(out, second, rate, 112 * pitch, 0.3, 0.11, [1]);
-  ring(out, second, rate, 1730 * pitch, 0.035, 0.1, [1]);
-  ring(out, second, rate, 2610 * pitch, 0.02, 0.07, [1]);
+  tick(out, 0, rate, 1250 * pitch, 1.1, 0.25, 0.035, [1], 0.005);
+  tick(out, second, rate, 780 * pitch, 1.1, 1, 0.06, [1], 0.005);
+  ring(out, second, rate, 112 * pitch, 0.2, 0.11, [1], 0.005);
+  ring(out, second, rate, 1730 * pitch, 0.035, 0.1, [1], 0.005);
+  ring(out, second, rate, 2610 * pitch, 0.02, 0.07, [1], 0.005);
   return buffer;
 }
 
