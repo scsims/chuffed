@@ -1,4 +1,5 @@
 import { internalPoints, pilotLabel, PSI, railwayTime, RECEPTION_ROADS, trackOf, type Cargo, type Duty, type DutyTask, type GameTime, type InternalRoad, type PointsId, type TimetabledTrain } from '../sim';
+import { breakdown } from './breakdown';
 import { dockWaiting, internalEngine, internalRailwaySpecs, marshallingRoads, mineralSidingsSpec, tripWaiting } from './dayTimetable';
 import { shipName } from './dockShipping';
 import { dockEngine, warehouseStock } from './dockWork';
@@ -39,6 +40,8 @@ const TRAIN_TURNS: Array<[string, number]> = [
   ['DB', 14 * 3600],
   // Across the country, from the branch's town.
   ['DX', 9 * 3600],
+  // The day's special, if there is one.
+  ['DZ', 0],
   // A summer Saturday's relief express, by the sea.
   ['DR', 9 * 3600],
   // The first Down goods of the day.
@@ -70,7 +73,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   const home = network.yards[0]!;
   const yardName = `${home.name} Sidings`;
   /** The depot's own trains during a pilot turn, which use its headshunt: the pilot keeps out of their way. */
-  const depotTrains = (from: GameTime, to: GameTime) => {
+  const depotTimes = () => {
     const here = (c: (typeof day)[number]['calls'][number] | undefined) => c?.name.replace(/ \(into the yard\)$/, '') === yardName;
     const times = day.flatMap((t) => {
       const first = t.calls[0];
@@ -79,8 +82,9 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
       const back = last && here(last) && last.depart === undefined && last.work.some((w) => w.type === 'refuge') ? [[last.arrive!, `the ${t.name.split(' ')[0]} in about ${railwayTime(last.arrive!)}`] as const] : [];
       return [...out, ...back];
     });
-    return times.filter(([t]) => t >= from && t < to).sort((a, b) => a[0] - b[0]).map(([, x]) => x);
+    return times;
   };
+  const depotTrains = (from: GameTime, to: GameTime) => depotTimes().filter(([t]) => t >= from && t < to).sort((a, b) => a[0] - b[0]).map(([, x]) => x);
   const keepClear = (from: GameTime) => {
     const due = depotTrains(from, from + 3 * 3600);
     return due.length
@@ -181,6 +185,8 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
               ? ` Booked into the yard out of the way of faster trains at ${refuges.join(' and ')}: once your train's made up, draw on beyond the points, whistle at the disc, and set the whole train back into the headshunt (hand points 0) till the engine's past the exit signal. Whistle there at your time to come out.`
               : ''
           }`
+        : t.about && stops.some((n) => n !== network.terminus.name)
+          ? `Set them down at ${stops.find((n) => n !== network.terminus.name)}, and run on empty to the end of the line, ${length} km in all.`
         : t.kind === 'express'
           ? stops.some((n) => n !== network.terminus.name)
             ? `Calls only at ${stops.filter((n) => n !== network.terminus.name).join(' and ')}, the large station on the way, ${length} km in all, through ${network.towns.slice(1).map((x) => x.name).join(' and ')}.`
@@ -191,7 +197,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     const duty: Duty = {
       id: t.id,
       title: t.name,
-      summary: `${engine.label} (${engine.spec.name}), ${starts}. ${what}${via}`,
+      summary: `${engine.label} (${engine.spec.name}), ${starts}. ${t.about ? `${t.about} ` : ''}${what}${via}`,
       // In time to look round the engine before the right away.
       bookOn: t.enters.place && first?.depart !== undefined ? first.depart - 5 * 60 : t.enters.time - 60,
       engine: engine.label,
@@ -491,7 +497,8 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   const docks = [...(toDocks ? [dockGoods(toDocks)] : []), ...(hasDocks(network) ? dockShifts(network, dockDay) : [])];
   const [toTheSea, backAgain] = ['UW', 'DW'].map((kind) => day.find((t) => t.id.startsWith(kind)));
   const wakes = toTheSea && backAgain && network.terminus.throat ? [excursion(toTheSea, backAgain)] : [];
-  return [pilot, ...trains, ...wakes, ...fish.filter((d) => !d.night), ...marshallingPilot(network, day), ...tripTurns, ...works.filter((d) => !d.night), ...docks.filter((d) => !d.night), ...longTurns, nightPilot, ...works.filter((d) => d.night), ...docks.filter((d) => d.night), ...fish.filter((d) => d.night), ...goods];
+  const failed = breakdown(network, day, depotTimes().map(([t]) => t));
+  return [pilot, ...trains, ...wakes, ...fish.filter((d) => !d.night), ...marshallingPilot(network, day), ...tripTurns, ...works.filter((d) => !d.night), ...docks.filter((d) => !d.night), ...longTurns, ...(failed ? [failed] : []), nightPilot, ...works.filter((d) => d.night), ...docks.filter((d) => d.night), ...fish.filter((d) => d.night), ...goods];
 }
 
 /** What a works's own wagons are called, by what's in them; and what's done with it, where they're taken. */

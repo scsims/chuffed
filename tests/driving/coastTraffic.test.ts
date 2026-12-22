@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildJunctionBox, buildYardBox, Railway, Timetable, type RailwayEvent } from '../../src/sim';
-import { allYards, dateFrom, dayTimetable, generateNetwork, playerDuties, type RegionKind } from '../../src/world';
+import { allYards, dateFrom, dayTimetable, generateNetwork, playerDuties, specialTo, type RegionKind } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -57,6 +57,35 @@ describe("the coast's traffic", () => {
     expect(mine.length, JSON.stringify(late)).toBeGreaterThan(0);
     for (const x of mine) expect(x.by, `${x.id} ${x.at}`).toBeLessThan(5 * 60);
     // And holds nobody else up by more than a few minutes.
+    for (const x of late) expect(x.by, `${x.id} ${x.at}`).toBeLessThan(8 * 60);
+  }, 900_000);
+
+  // Out to the town with the ground or the course, or back there for the crowd after.
+  it.each([
+    [2134, 'wakes', '1934-10-13', 'DZ', 'football'],
+    [7, 'mill', '1934-10-13', 'UZ', 'football'],
+    [7, 'coast', '1934-04-11', 'DZ', 'races'],
+    [2134, 'wakes', '1934-04-11', 'UZ', 'races'],
+  ] as const)('runs a special to where it is wanted, among the rest: seed %i, %s, on %s, %s for the %s', (seed, region, date, kind, what) => {
+    let id = '';
+    const { trouble, late } = work(
+      seed,
+      date,
+      (day) => {
+        const t = day.find((x) => x.id.startsWith(kind))!;
+        id = t.id;
+        const last = t.calls.at(-1)!;
+        return [t.enters.time - 10 * 60, (last.arrive ?? last.depart ?? last.pass)! + 5 * 60];
+      },
+      undefined,
+      region,
+    );
+    expect(trouble).toEqual([]);
+    const n = generateNetwork(seed, region);
+    const place = n.places.find((p) => p.id === specialTo(n, what))!.name;
+    const mine = late.filter((x) => x.id === id);
+    expect(mine.map((x) => x.at)).toEqual(expect.arrayContaining([`arrived ${place}`, `departed ${place}`]));
+    for (const x of mine) expect(x.by, `${x.id} ${x.at}`).toBeLessThan(5 * 60);
     for (const x of late) expect(x.by, `${x.id} ${x.at}`).toBeLessThan(8 * 60);
   }, 900_000);
 

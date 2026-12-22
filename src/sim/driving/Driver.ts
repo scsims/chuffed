@@ -31,6 +31,8 @@ export interface Stop {
 export interface DriverOptions {
   /** Line speed, m/s. */
   lineSpeed: number;
+  /** How much of it he runs at, 0 to 1, if not all: less in fog. */
+  caution?: () => number;
   /** Boxes whose signals he obeys. */
   boxes: SignalBox[];
   /** Stations to call at, in order. */
@@ -223,7 +225,8 @@ export class Driver {
     const room = nearest ? Math.max(0, nearest.distance - 1) : Infinity;
     // Falling towards it, gravity's against the brakes (a loose-coupled goods down a 1 in 72 has little left); rising, with them.
     const fall = nearest && nearest.distance < LOOKAHEAD ? this.fallTo(nearest.distance) : 0;
-    const target = Math.min(this.options.lineSpeed, Math.sqrt(Math.max(0, 2 * (this.planDecel * room - GRAVITY * fall))));
+    const top = this.options.lineSpeed * (this.options.caution?.() ?? 1);
+    const target = Math.min(top, Math.sqrt(Math.max(0, 2 * (this.planDecel * room - GRAVITY * fall))));
     if (nearest && nearest.distance < 2 && Math.abs(speed) < 0.2) {
       // Stood at a signal, behind a train or at the buffers: wait.
       c.regulator = 0;
@@ -251,7 +254,7 @@ export class Driver {
       c.brake = Math.max(0, c.brake - dt * 1.5);
       const want = target - speed > 3 ? 1 : Math.min(1, Math.max(0, 0.25 + (target - speed) * 0.2));
       c.regulator += Math.sign(want - c.regulator) * Math.min(Math.abs(want - c.regulator), dt * 0.3);
-      this.status = target >= this.options.lineSpeed - 0.1 ? 'Running at line speed' : `Running on to ${describe(nearest!, stop)}`;
+      this.status = target >= top - 0.1 ? 'Running at line speed' : `Running on to ${describe(nearest!, stop)}`;
     }
 
     // ---- Slipping: shut off, sand, and try again ----------------------------

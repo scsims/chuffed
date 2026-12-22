@@ -1,3 +1,4 @@
+import { footballOf, theatresOf } from './venues';
 import { atOnce, type Pieces } from './pieces';
 import { chance, intRange, mulberry32, pick, range, weighted, type Rng } from './random';
 import { PointField } from './PointField';
@@ -63,6 +64,7 @@ export type BuildingKind =
   | 'shop'
   | 'baths'
   | 'cinema'
+  | 'theatre'
   | 'chapel'
   | 'club'
   | 'villa'
@@ -84,7 +86,7 @@ export type BuildingKind =
  * (several pitched spans side by side, valley gutters between).
  */
 export type Roof = 'pitched' | 'flat' | 'sawtooth' | 'hipped' | 'monitor' | 'ridged';
-export type SignKind = 'shop' | 'pub' | 'cinema' | 'club' | 'baths';
+export type SignKind = 'shop' | 'pub' | 'cinema' | 'club' | 'baths' | 'theatre' | 'hall';
 
 export interface Building {
   kind: BuildingKind;
@@ -218,6 +220,8 @@ export interface District extends Vec2 {
 export interface Block {
   corners: [Vec2, Vec2, Vec2, Vec2];
   district: number;
+  /** A football ground's: no gardens on it, wherever it is. */
+  bare?: boolean;
   /**
    * How far the road runs out from the block's kerb, m: half the street,
    * less where the railway or canal comes close, so the setts stop short of
@@ -244,6 +248,10 @@ export interface Park {
   paved?: boolean;
   /** A cemetery: headstones in rows either side of the path, its chapel at the gate (drawn with the buildings). */
   cemetery?: boolean;
+  /** A football ground: a big club's, a small one's, or a pitch with a rope round it. */
+  pitch?: 'stadium' | 'ground' | 'field';
+  /** The ground's height, if it isn't a town's, m. */
+  y?: number;
 }
 
 export interface Canal {
@@ -423,10 +431,10 @@ const STYLES: Record<DistrictKind, Style> = {
   boarding: { blockLength: 100, blockDepth: 46, street: 11 },
 };
 
-type Special = 'hotel' | 'church' | 'townHall' | 'square' | 'principal' | 'housing' | 'cemetery' | 'tip' | 'gasworks' | 'powerStation' | 'ironworks' | 'colliery' | 'pumpingStation' | 'allotments' | 'park' | 'baths' | 'cinema' | 'chapel' | 'club';
+type Special = 'hotel' | 'church' | 'townHall' | 'square' | 'principal' | 'housing' | 'cemetery' | 'tip' | 'gasworks' | 'powerStation' | 'ironworks' | 'colliery' | 'pumpingStation' | 'allotments' | 'park' | 'baths' | 'cinema' | 'chapel' | 'club' | 'theatre' | 'football';
 
 /** How many names each kind of painted front has to choose from (the renderer's atlas holds this many). */
-export const SIGN_VARIANTS: Record<SignKind, number> = { shop: 12, pub: 8, cinema: 4, club: 4, baths: 4 };
+export const SIGN_VARIANTS: Record<SignKind, number> = { shop: 12, pub: 8, cinema: 4, club: 4, baths: 4, theatre: 4, hall: 4 };
 
 /** A block's own frame: centre, angle, and half sizes. */
 interface Frame {
@@ -736,6 +744,21 @@ function* planInPieces(options: CityOptions): Pieces<TownPlan> {
     ? planPowerLine({ x: power.x, z: power.z, radius: Math.hypot(power.length, power.depth) / 2 - 10 }, centreDistrict, bounds, rail, canalField)
     : null;
 
+  // The theatres, in the middle of the town, near its hall.
+  const roomy = frames.filter((f) => !special.has(f.id) && f.length >= 40 && f.depth >= 28);
+  const central = roomy.filter((f) => districts[f.district]!.kind === 'centre');
+  // (A small town's centre can be all taken up: then in the streets next to it.)
+  const middling = central.length ? central : roomy;
+  middling.sort((a, b) => Math.hypot(a.x - centreDistrict.x, a.z - centreDistrict.z) - Math.hypot(b.x - centreDistrict.x, b.z - centreDistrict.z));
+  // (Not the very next block to it, nor side by side.)
+  for (let k = 0; k < theatresOf(town); k++) {
+    const f = middling[1 + 3 * k] ?? (k === 0 ? middling[0] : undefined);
+    if (f) special.set(f.id, 'theatre');
+  }
+  layFootball(frames, special, districts, centreDistrict, town, (f) =>
+    samplePoints(f).every((p) => inBounds(p, bounds) && !rail.near(p.x, p.z, RAIL_CLEARANCE) && !canalField.near(p.x, p.z, CANAL_CLEARANCE) && !bridgeField.near(p.x, p.z, 4) && !open.near(p.x, p.z, 8)) &&
+    !(powerLine && underWires(f, powerLine)), rail);
+
   return { seed: options.seed, bounds, districts, canal, arm, bridges, special, frames, rail, canalField, centre: centreDistrict, powerLine, kind: town, rural };
 }
 
@@ -758,7 +781,7 @@ export function generateCityTile(plan: TownPlan, tx: number, tz: number): CityTi
     const pts = samplePoints(f);
     const clear = Math.min(...pts.map((p) => Math.min(rail.distance(p.x, p.z, 60) - 4.5, canalField.distance(p.x, p.z, 60) - CANAL_WIDTH / 2 - CANAL.towpath - 0.5)));
     const street = STYLES[districts[f.district]!.kind].street;
-    city.blocks.push({ corners: blockCorners(f), district: f.district, road: Math.max(0, Math.min(street / 2 + 0.5, clear)) });
+    city.blocks.push({ corners: blockCorners(f), district: f.district, road: Math.max(0, Math.min(street / 2 + 0.5, clear)), ...(plan.special.get(f.id) === 'football' ? { bare: true } : {}) });
     const d = districts[f.district]!;
     const near = canalField.distance(f.x, f.z, 200) < 160;
   switch (plan.special.get(f.id) ?? d.kind) {
@@ -783,6 +806,15 @@ export function generateCityTile(plan: TownPlan, tx: number, tz: number): CityTi
     case 'park':
       park(f, city);
       break;
+    case 'football':
+      city.parks.push({ corners: blockCorners(f), angle: f.angle, bandstand: { x: f.x, z: f.z }, pitch: footballOf(plan.kind) });
+      break;
+    case 'theatre': {
+      const from = counts(city);
+      theatre(rng, f, d, city, plan.rural);
+      if (!plan.rural) fillYards(rng, f, city, from, 'centre');
+      break;
+    }
     case 'square':
       city.parks.push({ corners: blockCorners(f), angle: f.angle, bandstand: { x: f.x, z: f.z }, paved: true });
       break;
@@ -1184,6 +1216,54 @@ function graveyardAndTips(districts: District[], frames: Frame[], special: Map<s
   spread(frames.filter((f) => free(f) && districts[f.district]!.kind === 'industrial'), Math.max(tipping, Math.round((tipping * districts.filter((d) => d.kind === 'industrial').length) / 12)), 1500 / tipping, 'tip');
 }
 
+/** What a football ground takes up, with its stands, m; the next size down if there isn't the room. */
+const FOOTBALL = { stadium: [[158, 114], [132, 92]], ground: [[132, 92], [118, 78]], field: [[118, 78], [104, 66]] } as const;
+
+/**
+ * The town's football ground, in among the houses where they'd make way for
+ * it, and where it can be seen from the railway if possible: it takes the
+ * place of whatever ordinary blocks it lies across.
+ */
+function layFootball(frames: Frame[], special: Map<string, Special>, districts: District[], centre: District, town: TownKind, clear: (f: Frame) => boolean, rail: PointField): void {
+  const ordinary = (f: Frame) => !special.has(f.id) || special.get(f.id) === 'housing';
+  const places = frames
+    .filter((f) => districts[f.district]!.kind !== 'centre' && ordinary(f))
+    .map((f) => ({ f, cost: Math.abs(rail.distance(f.x, f.z, 500) - 110) + 0.25 * Math.max(0, Math.abs(Math.hypot(f.x - centre.x, f.z - centre.z) - 700)) }))
+    .sort((a, b) => a.cost - b.cost);
+  for (const [length, depth] of FOOTBALL[footballOf(town)]) {
+    for (const { f } of places) {
+      const ground: Frame = { ...f, length, depth, id: `${f.id} football` };
+      const across = frames.filter((g) => Math.hypot(g.x - f.x, g.z - f.z) < 190 && overlap(ground, g, 5));
+      if (!across.every(ordinary) || !clear(ground)) continue;
+      for (const g of across) frames.splice(frames.indexOf(g), 1);
+      frames.push(ground);
+      special.set(ground.id, 'football');
+      return;
+    }
+  }
+}
+
+/** Whether two blocks come within `margin` of each other: parted along none of their own four ways. */
+function overlap(a: Frame, b: Frame, margin: number): boolean {
+  const [p, q] = [blockCorners(a), blockCorners(b)];
+  return [a.angle, a.angle + Math.PI / 2, b.angle, b.angle + Math.PI / 2].every((way) => {
+    const reach = (c: Vec2[]) => c.map((k) => k.x * Math.cos(way) + k.z * Math.sin(way));
+    const [u, v] = [reach(p), reach(q)];
+    return Math.min(...u) < Math.max(...v) + margin && Math.min(...v) < Math.max(...u) + margin;
+  });
+}
+
+/** Whether the grid's wires go over a block. */
+function underWires(f: Frame, { pylons }: PowerLine): boolean {
+  const reach = Math.hypot(f.length, f.depth) / 2 + 8;
+  return pylons.slice(1).some((c, i) => {
+    const a = pylons[i]!;
+    const [ux, uz] = [c.x - a.x, c.z - a.z];
+    const t = Math.max(0, Math.min(1, ((f.x - a.x) * ux + (f.z - a.z) * uz) / (ux * ux + uz * uz)));
+    return Math.hypot(f.x - a.x - ux * t, f.z - a.z - uz * t) < reach;
+  });
+}
+
 /** A steel town's blast furnaces are on blocks within this of the line, m. */
 const FURNACES_WITHIN = 120;
 /** A terrace block's rows want this depth each, house and yard, m. */
@@ -1371,7 +1451,7 @@ function toWorld(origin: Vec2, angle: number, lx: number, lz: number): Vec2 {
   return { x: origin.x + lx * c - lz * s, z: origin.z + lx * s + lz * c };
 }
 
-function blockCorners(f: Frame): [Vec2, Vec2, Vec2, Vec2] {
+export function blockCorners(f: Frame): [Vec2, Vec2, Vec2, Vec2] {
   const l = f.length / 2;
   const d = f.depth / 2;
   return [toWorld(f, f.angle, -l, -d), toWorld(f, f.angle, l, -d), toWorld(f, f.angle, l, d), toWorld(f, f.angle, -l, d)];
@@ -1824,6 +1904,37 @@ function leisure(rng: Rng, f: Frame, what: 'baths' | 'cinema' | 'chapel' | 'club
     if (rural) cottages(rng, back, city);
     else terraces(rng, back, city);
   }
+}
+
+/**
+ * A theatre, or a music hall: its front on one street, the auditorium
+ * behind, and over the stage at the back the fly tower, where the scenery's
+ * hauled up out of sight. The rest of the block's the centre's usual.
+ */
+function theatre(rng: Rng, f: Frame, d: District, city: City, rural: boolean): void {
+  const front = rural ? 24 : 30;
+  const whole = Math.min(f.depth - 4, 46);
+  // The stage takes the last of it, under the fly tower.
+  const stage = Math.min(12, whole * 0.35);
+  const depth = whole - stage;
+  const height = rural ? 11 : 15;
+  const lx = -f.length / 2 + front / 2;
+  put(city, f, lx, -(f.depth - depth) / 2, {
+    kind: 'theatre',
+    length: front,
+    depth,
+    height,
+    storeys: 3,
+    roof: 'hipped',
+    material: rural ? 'render' : d.stone === 'stone' ? 'blondSandstone' : d.stone,
+    ...(rural ? { wash: SOBER_WASHES[1] } : {}),
+    tint: rng(),
+    sign: { kind: 'theatre', front: -1, variant: intRange(rng, 0, SIGN_VARIANTS.theatre - 1) },
+  });
+  put(city, f, lx, -f.depth / 2 + depth + stage / 2, { kind: 'theatre', length: front - 6, depth: stage - 0.1, height: height + (rural ? 5 : 9), storeys: 1, roof: 'flat', material: rural ? 'render' : 'sootyBrick', tint: rng() });
+  const rest = along(f, front / 2 + 1, f.length - front - 2);
+  if (rural) highStreet(rng, rest, city);
+  else centre(rng, rest, d, city);
 }
 
 /** Sandstone tenements round the edge of the block, a back court inside. */

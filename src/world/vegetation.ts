@@ -168,6 +168,7 @@ export function* vegetationInPieces({ city, rail, reserved, yards, rng, ground, 
   // Villas' gardens: trees down the middle where the back gardens meet,
   // and a hedge along the front of each garden.
   for (const block of city.blocks) {
+    if (block.bare) continue;
     if (city.districts[block.district]?.kind !== 'villas') continue;
     yield;
     const [a, q, , d] = block.corners;
@@ -188,6 +189,7 @@ export function* vegetationInPieces({ city, rail, reserved, yards, rng, ground, 
 
   // Recreation grounds: a ring of trees inside the railings.
   for (const park of city.parks) {
+    if (park.pitch) continue;
     const c = park.corners;
     const cx = (c[0].x + c[2].x) / 2;
     const cz = (c[0].z + c[2].z) / 2;

@@ -59,7 +59,7 @@ describe('a refuge that gets stuck', () => {
       }
       rail.push(...railway.drainEvents());
       for (const e of timetable.drainEvents()) {
-        if (e.type === 'cancelled' || e.train.train !== goods) continue;
+        if (e.type === 'cancelled' || e.type === 'running-late' || e.train.train !== goods) continue;
         if (e.type === 'departed' && e.call.name === call.name) departed = now;
       }
       // Well on its way, a kilometre from where it stood to go in.

@@ -318,6 +318,15 @@ export class Terrain {
   /** The coast along the line, if it's by the sea. */
   shore: Shore | null = null;
 
+  /** Ground that's neither farmed nor built on: the racecourse. */
+  kept: Array<{ x: number; z: number; angle: number; length: number; depth: number }> = [];
+  isKept(x: number, z: number): boolean {
+    return this.kept.some((k) => {
+      const [dx, dz, c, s] = [x - k.x, z - k.z, Math.cos(k.angle), Math.sin(k.angle)];
+      return Math.abs(dx * c + dz * s) <= k.length / 2 && Math.abs(-dx * s + dz * c) <= k.depth / 2;
+    });
+  }
+
   /** The branches' strips of country. */
   readonly valleys: Valley[] = [];
   /** The hills each branch goes over, with its box on the ground. */

@@ -200,6 +200,14 @@ export class DutyRun {
           return v !== undefined && standsAs(k, v, ours) && (!k.on || this.railway.coupledSet(v).some((x) => x.label === k.on));
         });
       }
+      case 'at': {
+        const v = this.railway.vehicles.find((x) => x.label === k.label);
+        if (!v || Math.abs(v.velocity) > 0.1) return false;
+        const { track } = this.railway;
+        const front = track.poseAt(track.move(v.position, v.halfLength).position);
+        const mark = track.poseAt(k.at);
+        return Math.hypot(front.x - mark.x, front.z - mark.z) <= k.within;
+      }
       case 'engine':
         return k.segments.includes(this.engine.position.seg) && Math.abs(this.engine.velocity) < 0.1;
       case 'coupled': {

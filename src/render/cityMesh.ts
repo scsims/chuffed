@@ -1,3 +1,4 @@
+import { addPitch } from './pitches';
 import { freeze } from './freeze';
 import * as THREE from 'three/webgpu';
 import { attribute, float, mix, step, vec3 } from 'three/tsl';
@@ -377,8 +378,8 @@ export function facadeMaterial(material: Material, windows: boolean, lit: boolea
 
 // ---- Building the meshes -----------------------------------------------------
 
-type Part = 'slate' | 'flatRoof' | 'glass' | 'pavement' | 'gasholder' | 'tank' | 'water' | 'towpath' | 'setts' | 'sign' | 'grass' | 'allotment' | 'shed' | 'railings' | 'bandstand' | 'headstone';
-type Key = `${Material}` | `${Material}:plain` | `${Material}:works` | Part;
+type Part = 'slate' | 'flatRoof' | 'glass' | 'pavement' | 'gasholder' | 'tank' | 'water' | 'towpath' | 'setts' | 'sign' | 'grass' | 'chalk' | 'allotment' | 'shed' | 'railings' | 'bandstand' | 'headstone';
+export type Key = `${Material}` | `${Material}:plain` | `${Material}:works` | Part;
 
 const PART_COLOURS: Record<Part, number> = {
   slate: 0x3b3e44,
@@ -388,6 +389,7 @@ const PART_COLOURS: Record<Part, number> = {
   setts: 0xffffff,
   sign: 0xffffff,
   grass: 0x46552f,
+  chalk: 0xd8d8cc,
   allotment: 0xffffff,
   shed: 0x3b2f24,
   railings: 0x1e2021,
@@ -547,7 +549,7 @@ function buildTile(t: TileContents, city: City, materials: CityMaterials, name: 
     addRoad(b('setts'), block.corners, block.road);
     addBlock(b('pavement'), block.corners);
     // Villas stand in gardens: grass inside the pavement.
-    if (city.districts[block.district]?.kind === 'villas') {
+    if (!block.bare && city.districts[block.district]?.kind === 'villas') {
       const g = insetGround(block.corners, 2.2, 0.14);
       b('grass').quad(g[0], g[3], g[2], g[1], [0, 0, 1, 1], 1);
     }
@@ -709,6 +711,9 @@ function cityMaterial(key: Key): THREE.Material {
     material = glowAtNight(new THREE.MeshStandardMaterial({ map: atlas.map, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), 0xffc888, 0.3, atlas.lit);
   } else if (key === 'allotment') {
     material = new THREE.MeshStandardMaterial({ map: allotmentTexture(), vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+  } else if (key === 'chalk') {
+    // The lines on a pitch, over its grass.
+    material = new THREE.MeshStandardMaterial({ color: PART_COLOURS.chalk, vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
   } else if (key === 'grass') {
     material = new THREE.MeshStandardMaterial({ color: PART_COLOURS.grass, vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
   } else if (key === 'setts' || key === 'pavement') {
@@ -891,7 +896,8 @@ function addBuilding(b: (k: Key) => MeshBuilder, bldg: Building): void {
     const len = Math.hypot(x1 - x0, z1 - z0);
     const bays = Math.round(u(len));
     // A terrace's ends are blank gable walls.
-    const blankEnd = (bldg.kind === 'terrace' || bldg.kind === 'cottage' || bldg.kind === 'boarding') && i % 2 === 1;
+    // A theatre has windows only at the front of house.
+    const blankEnd = ((bldg.kind === 'terrace' || bldg.kind === 'cottage' || bldg.kind === 'boarding') && i % 2 === 1) || (bldg.kind === 'theatre' && i !== (bldg.sign ? 1 - bldg.sign.front : -1));
     if (walls === plain || bays < 1 || blankEnd || top <= 0) {
       plain.quad(P(x0, 0, z0), P(x1, 0, z1), P(x1, H, z1), P(x0, H, z0), [0, 0, u(len), v(H)], tint);
       continue;
@@ -1090,8 +1096,8 @@ function addSign(m: MeshBuilder, bldg: Building): void {
   const sign = bldg.sign!;
   const P = framer(bldg);
   const whole = sign.kind === 'shop' || sign.kind === 'pub';
-  const half = whole ? bldg.length / 2 - 0.15 : Math.min(bldg.length / 2 - 0.5, sign.kind === 'cinema' ? 9 : 6);
-  const height = sign.kind === 'cinema' ? 5 : 3.6;
+  const half = whole ? bldg.length / 2 - 0.15 : Math.min(bldg.length / 2 - 0.5, sign.kind === 'cinema' ? 9 : sign.kind === 'theatre' ? 10 : 6);
+  const height = sign.kind === 'cinema' || sign.kind === 'theatre' ? 5 : 3.6;
   const z = sign.front * (bldg.depth / 2 + 0.04);
   const [u0, v0, u1, v1] = signUV(sign.kind, sign.variant);
   // Facing out: seen from the street, left to right.
@@ -1105,7 +1111,7 @@ function addSign(m: MeshBuilder, bldg: Building): void {
 }
 
 /** A point in an allotment or park's frame: x along `angle`, z across, from its centre. */
-function blockFramer(corners: [Vec2, Vec2, Vec2, Vec2], angle: number) {
+export function blockFramer(corners: [Vec2, Vec2, Vec2, Vec2], angle: number) {
   const cx = (corners[0].x + corners[2].x) / 2;
   const cz = (corners[0].z + corners[2].z) / 2;
   const c = Math.cos(angle);
@@ -1164,6 +1170,10 @@ function fence(m: MeshBuilder, ring: V3[], height: number, spacing: number): voi
 function addPark(b: (k: Key) => MeshBuilder, park: Park): void {
   if (park.paved) {
     addSquare(b, park);
+    return;
+  }
+  if (park.pitch) {
+    addPitch(b, park);
     return;
   }
   if (park.cemetery) {
@@ -1297,7 +1307,7 @@ function allotmentTexture(): THREE.CanvasTexture {
 }
 
 /** A box in a building's frame: centred at (x, z), standing on y. */
-function box(m: MeshBuilder, P: (x: number, y: number, z: number) => V3, x: number, y: number, z: number, w: number, h: number, d: number, tint: number): void {
+export function box(m: MeshBuilder, P: (x: number, y: number, z: number) => V3, x: number, y: number, z: number, w: number, h: number, d: number, tint: number): void {
   const a = w / 2;
   const c = d / 2;
   const ring: Array<[number, number]> = [

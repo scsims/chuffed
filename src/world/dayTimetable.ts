@@ -41,6 +41,8 @@ import {
   type WorksPilotSpec,
 } from '../sim';
 import { planDiagrams, type Diagram } from './diagrams';
+import { specialOn, specialTrain } from './specials';
+import { specialTo } from './venues';
 import { mulberry32 } from './random';
 import { cropOn, excursionOn, serviceOn, type GameDate } from './calendar';
 import { isCoast } from './regions';
@@ -291,6 +293,8 @@ const READY_BEFORE = 4 * 60;
 /** A summer Saturday's relief expresses: an hour's, if there's a path in it; and so far from any other train starting or ending at the terminus, s. */
 const RELIEF_HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
 const RELIEF_APART = 8 * 60;
+/** And a special, s: long enough for the platform to be cleared. */
+const SPECIAL_APART = 6 * 60;
 /**
  * An excursion comes on from the east in the first path in these hours, and goes home from the terminus in these, at
  * least so long after, s. Its coaches are clear of the Up platform by so long after it's in, and wanted in the Down one
@@ -350,7 +354,8 @@ export function trainsFrom(day: TimetabledTrain[], from: GameTime): TimetabledTr
             return moved;
           }),
         };
-  return [-DAY, 0, DAY].flatMap((d) => day.filter((t) => t.enters.time + d >= from && t.enters.time + d < from + DAY).map((t) => later(t, d)));
+  const comes = (t: TimetabledTrain) => t.enters.time + (t.late ?? 0);
+  return [-DAY, 0, DAY].flatMap((d) => day.filter((t) => comes(t) + d >= from && comes(t) + d < from + DAY).map((t) => later(t, d)));
 }
 
 export function workingDay(network: Network, options: DayOptions = {}): WorkingDay {
@@ -704,6 +709,42 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       }
       // Not brought to the sea, nobody to take home.
       if (!arrived) break;
+    }
+  }
+  // A special, if there's one today, after the day's passenger trains and before the goods, which fit in round it.
+  const special = options.date ? specialOn(options.date, network.seed, coast) : null;
+  if (special) {
+    const chainage = new Map(network.places.filter((p) => !p.branch).map((p) => [p.id, p.chainage]));
+    const junctions = network.places.filter((p) => p.kind === 'junction' && !p.branch);
+    const formation = specialTrain(special, network.seed, new Set(trains.flatMap((t) => t.formation.filter((c) => c.spec.traction).map((c) => c.label))));
+    // To where the ground, the course or the theatre is, and on empty to be stabled; and back there for them after.
+    const to = special.to && network.places.find((p) => p.id === specialTo(network, special.to!));
+    let gone = false;
+    for (const [line, hours] of [['Down', special.out], ['Up', special.home]] as const) {
+      // Nobody taken there, nobody to bring home.
+      if (!hours || (line === 'Up' && special.out && !gone)) continue;
+      const timed = trains.map((t) => ({ t, same: (t.id[0] === 'D') === (line === 'Down'), way: withRunBy(passing(t), t, network) }));
+      const terminusTime = (t: TimetabledTrain) => (line === 'Down' ? (t.enters.place === terminus.id ? t.calls[0]!.depart : undefined) : t.calls.at(-1)!.place === terminus.id ? t.calls.at(-1)!.arrive : undefined);
+      const inTheWay = (base: TimetabledTrain) => {
+        const mine = withRunBy(passing(base), base, network);
+        const at = terminusTime(base)!;
+        return timed.filter(({ t, same, way }) => {
+          if (same) return Math.abs((terminusTime(t) ?? Infinity) - at) < SPECIAL_APART || !clear(mine, way);
+          // The branch's trains cross the other line at the junction.
+          return t.route === 'branch' && t.calls.some((c) => c.pass !== undefined && junctions.some((j) => j.id === c.place) && Math.abs((timeAt(base, chainage, chainage.get(c.place)!) ?? Infinity) - c.pass) < HEADWAY);
+        }).map(({ t }) => t);
+      };
+      const ways: Array<{ base: TimetabledTrain; off: TimetabledTrain[] }> = [];
+      for (let time = hours[0]; time <= hours[1] && !ways.some((w) => !w.off.length); time += 60) {
+        const base = add('express', line, time, [], to ? (p) => p.id === to.id : none, false);
+        ways.push({ base, off: inTheWay(base) });
+      }
+      // On a full line, a stopping train's taken off to make way for it.
+      const way = ways.find((w) => !w.off.length) ?? ways.find((w) => w.off.length === 1 && /^[DU]S/.test(w.off[0]!.id));
+      if (!way) continue;
+      for (const t of way.off) trains.splice(trains.indexOf(t), 1);
+      trains.push({ ...way.base, id: way.base.id.replace(/^(.)E/, '$1Z'), name: way.base.name.replace(/ express$/, ` ${special.name}`).replace('the east', to?.name ?? 'the east'), formation, about: special.about });
+      gone = true;
     }
   }
   // On a summer Saturday the expresses run in two parts, where there's a path for the second.

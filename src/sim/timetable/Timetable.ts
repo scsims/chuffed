@@ -58,7 +58,9 @@ export type TimetableEvent =
   | { type: 'appeared'; train: RunningTrain }
   | { type: 'gone'; train: RunningTrain }
   | { type: 'arrived' | 'departed'; train: RunningTrain; call: Call; time: GameTime; /** Seconds late against the booked time; negative when early. */ late: number }
-  | { type: 'cancelled'; train: TimetabledTrain };
+  | { type: 'cancelled'; train: TimetabledTrain }
+  /** Due on now, and not coming yet: it's running so long late, s. */
+  | { type: 'running-late'; due: TimetabledTrain; by: number };
 
 export interface TimetableOptions {
   boxes: SignalBox[];
@@ -75,6 +77,8 @@ export interface TimetableOptions {
   internal?: Array<{ update(dt: number): void }>;
   /** The player's own train, if it's a timetabled one: the pilots keep the yards it calls at clear for it. */
   player?: TimetabledTrain;
+  /** How much of their usual speed the drivers run at, 0 to 1: less in fog. */
+  caution?: () => number;
   /** The terminus's man, where coaches are put away there for the day. */
   station?: StationMan;
   /** The wagons out of sight: what trains have taken away, and others are made up from. */
@@ -98,6 +102,9 @@ const UP_FROM_QUAYS = 3 * 60;
 /** Its engine stands this far in from the engine siding's points, or short of what's at its buffers, m. */
 const SIDING_IN = 5;
 
+/** When a train comes on, late if it's running late. */
+const dueOn = (t: TimetabledTrain): GameTime => t.enters.time + (t.late ?? 0);
+
 type RefugeWork = Extract<Work, { type: 'refuge' }>;
 type CollectWork = Extract<Work, { type: 'collect' }>;
 
@@ -110,6 +117,8 @@ export class Timetable {
   readonly running: RunningTrain[] = [];
   /** Trains not yet on, in order of their time. */
   private waiting: TimetabledTrain[];
+  /** Late ones nobody's been told of yet. */
+  private toTell: TimetabledTrain[];
   private events: TimetableEvent[] = [];
   private readonly giveUpAfter: number;
   /** Game time at the last update, for the drivers' booked departures. */
@@ -122,7 +131,8 @@ export class Timetable {
     readonly railway: Railway,
     readonly options: TimetableOptions,
   ) {
-    this.waiting = options.trains.filter((t) => t.crew !== 'player').sort((a, b) => a.enters.time - b.enters.time);
+    this.waiting = options.trains.filter((t) => t.crew !== 'player').sort((a, b) => dueOn(a) - dueOn(b));
+    this.toTell = this.waiting.filter((t) => t.late);
     this.giveUpAfter = options.giveUpAfter ?? 20 * 60;
     for (const [headshunt, p] of options.pilots ?? []) p.freeFor = (seconds) => this.yardFree(headshunt, seconds);
     const { stock } = options;
@@ -172,11 +182,13 @@ export class Timetable {
     const unseen = (p: { x: number; z: number }) => !observer || Math.hypot(p.x - observer.x, p.z - observer.z) > Math.max(OUT_OF_SIGHT, observer.sight ?? 0);
 
     this.options.station?.update(dt);
+    for (const t of this.toTell) if (t.enters.time <= now) this.events.push({ type: 'running-late', due: t, by: t.late! });
+    this.toTell = this.toTell.filter((t) => t.enters.time > now);
     // Bring on whatever's due, if it can come on unseen and on a clear line.
     for (const t of [...this.waiting]) {
-      if (t.enters.time > now) break;
+      if (dueOn(t) > now) break;
       // One the pilot couldn't make up is put inside made up instead, if it can be by its time.
-      if (this.notMadeUp.has(t) ? now > t.calls[0]!.depart! : now - t.enters.time > this.giveUpAfter) {
+      if (this.notMadeUp.has(t) ? now > t.calls[0]!.depart! : now - dueOn(t) > this.giveUpAfter) {
         this.waiting.splice(this.waiting.indexOf(t), 1);
         this.events.push({ type: 'cancelled', train: t });
         continue;
@@ -190,7 +202,7 @@ export class Timetable {
 
     // A goods coming on just short of its refuge: the pilot's told to get out of the way before it's even on.
     if (this.options.pilots) for (const t of this.waiting) {
-      if (t.enters.time > now + PILOT_OUT_AHEAD) break;
+      if (dueOn(t) > now + PILOT_OUT_AHEAD) break;
       const call = t.calls.find((c) => c.arrive !== undefined || c.depart !== undefined);
       const refuge = call?.work.find((w) => w.type === 'refuge');
       if (refuge?.type === 'refuge' && call!.arrive !== undefined && now >= call!.arrive - PILOT_OUT_AHEAD) this.options.pilots.get(refuge.headshunt)?.sendOut();
@@ -324,7 +336,8 @@ export class Timetable {
    * the way; one at work in a yard is still at it.
    */
   pass(to: GameTime): void {
-    this.waiting = this.waiting.filter((t) => t.enters.time >= to);
+    this.waiting = this.waiting.filter((t) => dueOn(t) >= to);
+    this.toTell = this.toTell.filter((t) => t.enters.time >= to);
     for (const r of [...this.running]) {
       if (r.putOff || r.collecting || r.exchange || r.reception || r.departure || r.refuge) continue;
       this.intoStock(r, to);
@@ -507,7 +520,7 @@ export class Timetable {
     const over = (r: RunningTrain, e: RunningTrain['record'][number]) => e.departed !== undefined || (e.arrived !== undefined && e.call.depart === undefined && !r.putOff && !r.refuge);
     if (this.running.some((r) => !r.ended && r.train.id !== but && r.record.some((e) => !over(r, e) && uses(e.call) && soon(e.call)))) return false;
     for (const t of this.waiting) {
-      if (t.enters.time > this.now + seconds) break;
+      if (dueOn(t) > this.now + seconds) break;
       if (t.id === but) continue;
       if (t.calls.some((c) => uses(c) && soon(c))) return false;
     }
@@ -617,7 +630,7 @@ export class Timetable {
       train: t,
       name: t.name,
       vehicles,
-      driver: new Driver(this.railway, vehicles, { lineSpeed: t.lineSpeed, boxes: this.options.boxes, stops, clock: () => this.now, whistleAtSignals: t.kind === 'goods' }),
+      driver: new Driver(this.railway, vehicles, { lineSpeed: t.lineSpeed, boxes: this.options.boxes, stops, clock: () => this.now, whistleAtSignals: t.kind === 'goods', caution: this.options.caution }),
       guard: t.kind === 'goods' ? new Guard(this.railway, vehicles.at(-1)!) : undefined,
       record: calls.map((call, i) => ({ call: { ...call, at: stops[i]!.at } })),
     };

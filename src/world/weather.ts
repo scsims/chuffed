@@ -25,7 +25,8 @@ export interface Weather {
 }
 
 /** What sort of day it is. */
-export type DayKind = 'settled' | 'showers' | 'wet' | 'dull' | 'fog' | 'snow';
+export const DAY_KINDS = ['settled', 'showers', 'wet', 'dull', 'fog', 'snow'] as const;
+export type DayKind = (typeof DAY_KINDS)[number];
 
 /** The middle of the day's warmth and the night's cold through the year, °C: inland, in the north; the sea keeps its towns milder. */
 const WARMEST = [6, 6, 9, 12, 15, 18, 20, 19, 17, 13, 9, 7];
@@ -70,7 +71,7 @@ export class DayWeather {
     const winter = 0.5 + 0.5 * Math.cos(((date.month - 1 + date.day / 31) / 12) * TURN);
     const weights = Object.entries(chances(region, winter, date.month)) as Array<[DayKind, number]>;
     let at = rng() * weights.reduce((s, [, w]) => s + w, 0);
-    this.kind = weights.find(([, w]) => (at -= w) < 0)?.[0] ?? 'dull';
+    this.kind = date.sky ?? weights.find(([, w]) => (at -= w) < 0)?.[0] ?? 'dull';
     const { kind } = this;
     const coast = isCoast(region);
     // Clear nights are the coldest, and cloud keeps the day cool.
@@ -104,8 +105,9 @@ export class DayWeather {
         case 'dull':
           return { cloud: 0.88 + 0.12 * r, rain: r > 0.72 ? 0.15 + 0.15 * rng() : 0, fog: 0.12 * r, wind };
         case 'fog': {
-          // Thickest at dawn, and thinning towards the middle of the day.
-          const thick = clamp(1 - Math.abs(hour - (hour > 19 ? 28 : 5)) / 9);
+          // Thickest at dawn, and thinning towards the middle of the day; but inland in the depth of winter, with every
+          // chimney smoking, it hangs about all day.
+          const thick = Math.max(coast || winter < 0.85 ? 0 : 0.7, clamp(1 - Math.abs(hour - (hour > 19 ? 28 : 5)) / 9));
           return { cloud: 0.35 + 0.5 * thick, rain: 0, fog: (0.35 + 0.65 * r) * thick, wind };
         }
         case 'snow':

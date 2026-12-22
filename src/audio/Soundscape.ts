@@ -565,6 +565,16 @@ export class Soundscape {
     for (const f of [173, 389, 611, 1047]) this.ring(out.input, when, f * (0.95 + Math.random() * 0.1), 0.18 * s, 0.25 + Math.random() * 0.3);
   }
 
+  /** A detonator going off under a wheel, `late` s from now: a flat crack, and the thud of it. */
+  detonator(at: Vec3, late = 0): void {
+    const out = this.output(at, 0.4, 0, 45);
+    if (!out) return;
+    const when = out.when + late;
+    this.noiseBurst(out.input, when, [['highpass', 500, 0.6], ['lowpass', 5200, 0.6]], 1.1, 0.002, 0.07);
+    this.noiseBurst(out.input, when, [['lowpass', 420, 0.7]], 1.3, 0.003, 0.24);
+    this.ring(out.input, when, 88, 0.5, 0.22, 'sine');
+  }
+
   /** A coupling's chain, its ends parting or closing at `speed`, m/s: its links rattled out and pulled up tight, or falling slack. */
   chain(at: Vec3, speed: number, how: 'tight' | 'loose'): void {
     const out = this.output(at, 0.05);

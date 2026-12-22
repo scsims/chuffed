@@ -151,12 +151,17 @@ another, type a seed on the booking-on sheet or step through them: each
 shows a rough map of its country, its lines and works, with the turn you
 pick drawn on it (`ui/booking.ts`, `ui/surveyMap.ts`). `?seed=N` in the URL
 starts there, and `&region=mill`, `coast` or `wakes` (a resort at one end of the line and a mill
-town at the other) picks the country (`world/regions.ts`). The date's picked there too, or left to the seed (`&date=1934-08-04`): on the
+town at the other) picks the country (`world/regions.ts`). The season and its weather are picked there
+too, or left to the seed: a day like it is found in the seed's year (`world/conditions.ts`; `&date=1934-08-04` in the URL asks for one day). On the
 coast it sets how busy the line is, whether there's an excursion from the mill towns
 to be taken to the sea and home (June to September), and what the farms are sending away
 (`world/calendar.ts`). Each date has its own weather, by the month and the country, changing
 through the hours (`world/weather.ts`): the wind, the fog and the snow, and the frost and the
-autumn leaves on the rails, are all to be driven through. The trees, the hedges and the fields go by the date too
+autumn leaves on the rails, are all to be driven through. In thick fog there are fogmen at the
+distants, with detonators down while they're at caution. Some trains come on late
+(`world/happenings.ts`), some dates have a special (`world/specials.ts`), to the town with
+the football ground, the racecourse or the theatre for it (`world/venues.ts`, `world/racecourse.ts`), and there's a turn taking
+an engine out to a train that's failed on the road (`world/breakdown.ts`). The trees, the hedges and the fields go by the date too
 (`world/seasons.ts`), and frost and snow lie on the ground and the roofs (`render/mantle.ts`).
 
 In a dev build, `window.chuffed` exposes the railway, track and engine for poking at

@@ -179,6 +179,7 @@ export function aboutNetwork(network: Network): string[] {
   const marshalling = network.yards.find((y) => y.kind === 'marshalling');
   if (marshalling) out.push(`a marshalling yard at ${marshalling.name}`);
   if (network.docks) out.push(`${network.docks.name} docks`);
+  if (network.racecourse) out.push(`a racecourse by ${network.places.find((p) => p.id === network.racecourse!.station)!.name}`);
   if (network.river) out.push(network.river.great ? 'a great swing bridge over an estuary' : 'a river bridge');
   return out;
 }

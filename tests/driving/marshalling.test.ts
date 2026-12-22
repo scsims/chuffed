@@ -247,7 +247,7 @@ it.each(['DM', 'UM'])('the computer %s goods is made up in the marshalling yard 
     }
     rail.push(...railway.drainEvents());
     for (const e of timetable.drainEvents()) {
-      if (e.type === 'cancelled' || e.train.train.id !== goods.id) continue;
+      if (e.type === 'cancelled' || e.type === 'running-late' || e.train.train.id !== goods.id) continue;
       if (e.type === 'departed' && e.call.place === goods.calls[0]!.place) [away, made] = [now, e.train.vehicles];
       if (e.type === 'arrived' && e.call.place !== goods.calls[0]!.place) next = now;
     }

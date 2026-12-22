@@ -148,7 +148,7 @@ export class Countryside {
 
   /** Whether a point is farmland: in the country, off the railway's land, out of the river. */
   farmland(x: number, z: number): boolean {
-    if (!this.within(x, z)) return false;
+    if (!this.within(x, z) || this.terrain.isKept(x, z)) return false;
     // Not out on the sea, nor right down on the shore.
     if (this.terrain.fromWater(x, z) < 25) return false;
     const f = this.terrain.line.locate(x, z);
@@ -173,7 +173,7 @@ export class Countryside {
   prospect(x: number, z: number): boolean {
     if (this.farmland(x, z)) return true;
     const { terrain } = this;
-    if (!terrain.valleys.length || terrain.fromWater(x, z) < 25 || Math.abs(terrain.line.locate(x, z)?.t ?? Infinity) < TOWN_OUT) return false;
+    if (!terrain.valleys.length || terrain.isKept(x, z) || terrain.fromWater(x, z) < 25 || Math.abs(terrain.line.locate(x, z)?.t ?? Infinity) < TOWN_OUT) return false;
     for (const v of terrain.valleys) {
       if (v.towns.some((t) => x > t.minX - TOWN_EDGE && x < t.maxX + TOWN_EDGE && z > t.minZ - TOWN_EDGE && z < t.maxZ + TOWN_EDGE)) return false;
       if (v.villages.some((g) => Math.hypot(g.x - x, g.z - z) <= g.r)) return false;

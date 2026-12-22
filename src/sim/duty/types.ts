@@ -1,5 +1,5 @@
 import type { VehicleSpec } from '../rolling/Vehicle';
-import type { SegmentId } from '../track/Track';
+import type { SegmentId, TrackPosition } from '../track/Track';
 import type { GameTime, TimetabledTrain } from '../timetable/types';
 
 /**
@@ -12,6 +12,8 @@ import type { GameTime, TimetabledTrain } from '../timetable/types';
 export type TaskCheck =
   /** These vehicles all stand on these segments; `detached`: and not coupled to the engine; `empty`: with nothing in them; `on`: and coupled to this one. */
   | { type: 'stand'; labels: string[]; segments: SegmentId[]; detached: boolean; empty?: boolean; on?: string }
+  /** This one stands with its front within so far of a place, m, along the line or short of it. */
+  | { type: 'at'; label: string; at: TrackPosition; within: number }
   /** The engine stands on one of these segments. */
   | { type: 'engine'; segments: SegmentId[] }
   /** These vehicles all coupled on behind the engine. */
@@ -82,6 +84,8 @@ export interface Duty {
   sorting?: { yard: string; train: string; road: SegmentId };
   /** A turn on the engine of a large works's own railway: the works, and which of its lines (from 0). */
   works?: { name: string; line: number };
+  /** Out to a train that's failed on the road: where its rear stands, and what it's made up of. */
+  failed?: { rear: TrackPosition; train: TimetabledTrain };
   /** A shift at the docks, on the dock company's own engine. */
   docks?: boolean;
   /** A ship that's booked to sail while it's on, waiting for the first job: her berth, by its place in `Docks.ships`, and when. */

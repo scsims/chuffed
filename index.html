@@ -223,9 +223,6 @@
         background: #fffaf0;
         color: inherit;
       }
-      #splash-seed input[type='date'] {
-        width: auto;
-      }
       #splash-seed input {
         width: 4.6em;
         font: inherit;
@@ -307,6 +304,9 @@
         display: block;
         margin-top: 0.5em;
         font-size: clamp(10px, 1.6vh, 13px);
+      }
+      #splash .duties .prep[hidden] {
+        display: none;
       }
       #splash .duties button {
         visibility: visible;
@@ -572,8 +572,7 @@
               <button type="submit">SHOW</button>
               <button id="splash-seed-on" type="button" aria-label="The next seed" title="The next seed">&#9654;</button>
               <button id="splash-seed-any" type="button" title="A seed at random">ANY</button>
-              <label>Date <input id="splash-date" type="date" min="1934-01-01" max="1934-12-31" /></label>
-              <button id="splash-date-seed" type="button" title="Go back to the day the seed chooses">SEED'S DAY</button>
+              <label>Season <select id="splash-day"></select></label>
             </form>
           </div>
           <canvas id="splash-map" role="img" aria-label="A rough map of the country, the railway, and the turn picked"></canvas>

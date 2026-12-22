@@ -36,6 +36,8 @@ import {
   serviceEngine,
   StationMan,
   workSignal,
+  DETONATORS_APART,
+  FogWorking,
   JINTY,
   standingAtHome,
   LMS_BRAKE_THIRD,
@@ -101,7 +103,7 @@ import { fullscreenButton } from './ui/fullscreen';
 import { Markers, type Marker } from './ui/markers';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { isCoast, lyingOn, DayWeather, exposure, LeafFall, leavesDown, ORDINARY, railOf, SKIES, tellWeather, windVector, Air, allYards, dateFrom, dateText, serviceOn, tellDate, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, townsInPieces, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, pilotShift, standYardWagons, withEngine, withPreparation, parkInStreets, hutCorners, worksGroundInPieces, planBoundaries, planPlatelayersHuts, vegetationInPieces, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
+import { isCoast, lyingOn, DayWeather, DAY_KINDS, exposure, LeafFall, leavesDown, ORDINARY, railOf, SKIES, tellWeather, windVector, Air, allYards, dateFrom, dateText, serviceOn, tellDate, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, townsInPieces, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, asItTurnsOut, pilotShift, standYardWagons, withEngine, withPreparation, parkInStreets, hutCorners, worksGroundInPieces, planBoundaries, planPlatelayersHuts, vegetationInPieces, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -112,6 +114,7 @@ import { createOcclusion } from './render/postprocess';
 import { freeze, moved } from './render/freeze';
 import { createRoadVehicles } from './render/roadVehicleMesh';
 import { SignalViews } from './render/signalMesh';
+import { Fogmen } from './render/fogmen';
 import { pointsHitBoxes, WorldPicker } from './render/worldPick';
 import { createRailwayMesh } from './render/railwayMesh';
 import { createBoundaries } from './render/boundaryMesh';
@@ -123,6 +126,7 @@ import { RAIL_TOP } from './render/trackMesh';
 import { createDocksMesh } from './render/dockMesh';
 import { shoreInPieces } from './render/shoreMesh';
 import { seasideInPieces } from './render/seasideMesh';
+import { createRacecourse, RACECOURSE_GROUND } from './render/racecourseMesh';
 import { Sailing } from './render/craftMesh';
 import { createWater } from './render/waterMesh';
 import { createBecks } from './render/beckMesh';
@@ -156,11 +160,13 @@ const asked = Number(params.get('seed') ?? 1930);
 // With nothing asked for, the seed decides.
 const country = regionNamed(params.get('region')) ?? (params.get('region') === 'any' || !params.has('seed') ? 'any' : 'mill');
 const askedDate = dateFrom(params.get('date'));
+const askedKind = DAY_KINDS.find((k) => k === params.get('sky'));
+if (askedDate && askedKind) askedDate.sky = askedKind;
 const choice = params.has('duty') ? { ...offerOf(asked, regionFor(country, asked), askedDate), id: params.get('duty')!, engine: params.get('engine'), prepare: params.get('prepare') === '1', picked: country, pickedDate: askedDate } : await bookOn(asked, country, askedDate);
 const { seed, network, day, offered, date } = choice;
 setSeason(date);
 // So that loading the page again comes back to the same country.
-if (!params.has('duty')) history.replaceState(null, '', `?${new URLSearchParams([...[...params].filter(([k]) => k !== 'seed' && k !== 'region' && k !== 'date'), ['region', choice.picked], ['seed', String(seed)], ...(choice.pickedDate ? [['date', dateText(choice.pickedDate)]] : [])])}`);
+if (!params.has('duty')) history.replaceState(null, '', `?${new URLSearchParams([...[...params].filter(([k]) => k !== 'seed' && k !== 'region' && k !== 'date' && k !== 'sky'), ['region', choice.picked], ['seed', String(seed)], ...(choice.pickedDate ? [['date', dateText(choice.pickedDate)]] : []), ...(choice.pickedDate?.sky ? [['sky', choice.pickedDate.sky]] : [])])}`);
 const { track } = network;
 const railway = new Railway(track);
 /** Each yard with its signal box and signalman, west to east; the branch's last. */
@@ -251,8 +257,10 @@ if (stationMan) stationMan.user = loco;
 // The assist starts on so the work can be got on with straight away; Y hands the shovel over.
 // Preparing the engine yourself, she's found cold, and the shovel's yours.
 const autoFireman = new AutoFireman();
-loco.autoFireman = choice.prepare ? null : autoFireman;
-if (choice.prepare) {
+// (Not when there's a train failed on the road: whatever's in steam goes.)
+const preparing = choice.prepare && !duty.failed;
+loco.autoFireman = preparing ? null : autoFireman;
+if (preparing) {
   duty = withPreparation(duty, { workingPressure: engine.spec.workingPressure, grateScale: engine.grateScale });
   engine.standCold(40 * PSI, 30 * engine.grateScale, 0.35, 0.4);
 } else if (!duty.train || duty.train.enters.place) {
@@ -271,6 +279,35 @@ const loaded = (v: Vehicle) => ((v.load = 12 * LONG_TON), v);
 pilotShift(network, duty.id === 'pilot-night' ? 'night' : 'day').roads.forEach((wagons, i) => {
   standYardWagons(railway, road(home, i + 1), wagons);
 });
+
+/** The train that's failed, if the turn's out to one: its engine dead and its brakes on, till there's help coupled on behind. */
+const failedTrain = duty.failed ? railway.placeRake(duty.failed.rear, duty.failed.train.formation.map((c) => [c.spec, c.label])) : [];
+failedTrain.forEach((v, i) => {
+  v.load = v.spec.capacity * duty.failed!.train.formation[i]!.load;
+  v.handBrakeOn = true;
+  v.engine?.standCold(20 * PSI, 5 * v.engine.grateScale, 0.2, 0.6);
+});
+if (failedTrain.length) for (const { signalman } of signalling) signalman.assist = { engine: loco, failed: new Set(failedTrain) };
+/** Its brakes off once she's on; and once it's been left in the platform with nobody by, a fresh engine's taken it on. */
+function mindFailed() {
+  if (!failedTrain.length) return;
+  const ours = railway.coupledSet(loco).includes(failedTrain[0]!);
+  if (ours && failedTrain[0]!.handBrakeOn) {
+    for (const v of failedTrain) v.handBrakeOn = false;
+    note("The guard's taken the brakes off: gently now, push her on into the platform");
+  }
+  if (!ours && dutyRun.finished && failedTrain.every((v) => Math.hypot(centreOf(v).x - world.camera.position.x, centreOf(v).z - world.camera.position.z) > Math.max(500, fog.far + 30))) {
+    railway.removeVehicles(failedTrain);
+    for (const v of failedTrain) {
+      serviceVehicles.delete(v);
+      const view = views.get(v);
+      if (view) disposeVehicleView(view);
+      views.delete(v);
+    }
+    failedTrain.length = 0;
+    if (!railway.vehicles.includes(selected)) selected = loco;
+  }
+}
 
 /**
  * Engines standing in steam, the fireman looking after them: a goods
@@ -692,6 +729,7 @@ world.scene.add(freeze(becks.group), fogCull.add(freeze(createHillWorks(network.
 // Dark inside the tunnels: the lining and the track through them.
 shadeTunnels([terrainMesh.lining, ...trackMesh.materials]);
 city.buildings.push(...network.buildings);
+city.parks.push(...network.pitches);
 // The mineral branches' works, drawn with the town's own industry.
 city.structures.push(...network.industry.structures);
 city.chimneys.push(...network.industry.chimneys);
@@ -719,6 +757,10 @@ const roofs: Roofed[] = [];
 }
 /** Snow and frost, on whatever's given it. */
 const mantle = createMantle(network.terrain, roofs);
+if (network.racecourse) {
+  mantle(RACECOURSE_GROUND);
+  world.scene.add(fogCull.add(freeze(createRacecourse(network.racecourse, network.terrain))));
+}
 await breathe();
 const cityMesh = new CityStreamer(city, (m) => mantle([m]));
 await breathe();
@@ -960,7 +1002,9 @@ const dockside = withDocks && (() => {
 for (const v of railway.vehicles) if (!views.has(v)) addView(v);
 
 await breathe();
-/** The day's working timetable, from the time play starts: the stopping trains, expresses and parcels. */
+/** The day's own weather; or, an address with no date, none but the ordinary. */
+const dayWeather = date ? new DayWeather(date, network.region, seed) : null;
+/** The day's working timetable, from the time play starts, with whatever's running late today. */
 const traffic = new Timetable(railway, {
   boxes,
   pilots,
@@ -971,7 +1015,9 @@ const traffic = new Timetable(railway, {
   stock: new WagonStock(stockPlaces(network)),
   ...(duty.train ? { player: duty.train } : {}),
   // The player's engine's other trains in its diagram are left out: she's the player's for the day.
-  trains: trainsFrom(day, gameClock.time - 5 * 60).filter((t) => t.id !== duty.train?.id && !duty.replaces?.includes(t.id) && !t.formation.some((c) => c.label === duty.engine)),
+  // Slower in fog.
+  caution: () => 1 - 0.3 * weather.fog,
+  trains: trainsFrom(date && dayWeather ? asItTurnsOut(day, date, seed, dayWeather) : day, gameClock.time - 5 * 60).filter((t) => t.id !== duty.train?.id && !duty.replaces?.includes(t.id) && !t.formation.some((c) => c.label === duty.engine)),
 });
 
 // ---- The map of the line ------------------------------------------------------
@@ -998,6 +1044,7 @@ const overlay = new Overlay((open) => {
 /** Every vehicle of a passenger train: their knocks and engine news aren't the player's business. */
 const serviceVehicles = new Set<Vehicle>();
 const serviceEngines = new Map<Vehicle, { effects: LocoEffects; beats: ExhaustBeats }>();
+for (const v of failedTrain) serviceVehicles.add(v);
 // The engines standing in steam are looked after the same way.
 for (const v of standing) {
   serviceEngines.set(v, { effects: new LocoEffects(particles, railway, v), beats: new ExhaustBeats() });
@@ -1006,7 +1053,8 @@ for (const v of standing) {
 }
 function trafficArrivals() {
   for (const e of traffic.drainEvents()) {
-    if (e.type === 'appeared') {
+    if (e.type === 'running-late') note(`Control: the ${e.due.name} is running ${Math.round(e.by / 60)} minutes late`);
+    else if (e.type === 'appeared') {
       for (const v of e.train.vehicles) {
         serviceVehicles.add(v);
         addView(v);
@@ -1033,8 +1081,6 @@ world.scene.add(rain.lines);
 const snow = new Snow();
 await breathe();
 world.scene.add(snow.mesh);
-/** The day's own weather; or, an address with no date, none but the ordinary. */
-const dayWeather = date ? new DayWeather(date, network.region, seed) : null;
 /** Which of `SKIES` the player's asked for in its place, if any. */
 let askedSky: number | null = null;
 let weather = ORDINARY;
@@ -1074,6 +1120,24 @@ const leavesFalling = shedding() ? new FallingLeaves(particles, greenery.trees, 
       if (skipped.has(m) || m.roughness < 0.3 || m.metalness > 0.6) continue;
       mantle([m], m.alphaTest > 0 ? 0.5 : 1);
     }
+  }
+}
+/** The fogmen, one to each distant signal when it's too thick to see. */
+const fogWorking = new FogWorking(railway, boxes);
+const fogmen = new Fogmen(fogWorking.distants.map((d) => d.signal), track, groundAt);
+world.scene.add(fogmen.group);
+let fogmenOut = false;
+function workFog() {
+  fogWorking.update(weather.fog);
+  if (fogWorking.out !== fogmenOut) {
+    fogmenOut = fogWorking.out;
+    note(fogmenOut ? "Fog: the fogmen are out at the distant signals. Two bangs under the wheels: the distant's at caution, be ready to stop at the home" : "The fog's lifting: the fogmen are stood down");
+  }
+  for (const { signal, engine: over } of fogWorking.drainEvents()) {
+    const at = track.poseAt(signal.at);
+    sound.detonator(at);
+    sound.detonator(at, DETONATORS_APART / Math.max(1, Math.abs(over.velocity)));
+    if (railway.coupledSet(loco).includes(over)) note(`<b>Detonators:</b> ${signal.name} at caution`);
   }
 }
 /** Make everything as the weather is at this hour. */
@@ -1602,7 +1666,7 @@ function drawTrain() {
     <div>${tellDate(date)}</div>` : ''}
     <div>Weather: ${tellWeather(weather)}</div>
     <div><b>${loco.label}</b>${staffFor ? ` · carrying the staff for ${staffFor}` : ''}</div>
-    <div>Next trains: ${traffic.upcoming(2).map((t) => t.name).join(' · ') || 'none till morning'}</div>
+    <div>Next trains: ${traffic.upcoming(2).map((t) => `${t.name}${t.late ? ` (${Math.round(t.late / 60)} min late)` : ''}`).join(' · ') || 'none till morning'}</div>
     <div class="points">${points}</div>
     <div><b>${s.label}</b>${duty.destinations[s.label] ? ` · for ${duty.destinations[s.label]}` : ''}${s.load > 0 ? ' (loaded)' : ''}${s.handBrakeOn ? ' · <span class="reverse">hand brake on</span>' : ''}</div>
     <div>front: ${endState(s, 'front')}</div>
@@ -1792,6 +1856,7 @@ world.renderer.setAnimationLoop(() => {
     trafficArrivals();
 
     railway.step(h);
+    workFog();
     updateWatering(h);
     for (const e of railway.drainEvents()) {
       if (e.type === 'buffer-impact') dutyRun.impact(e.a, e.b, e.speed);
@@ -1835,6 +1900,7 @@ world.renderer.setAnimationLoop(() => {
     guard = new Guard(railway, otherVan);
   }
   guard?.update();
+  mindFailed();
   offerRest();
   for (const x of crossoverHands) x.update();
   if (dutyRun.finished && !ticketShown) showTicket();
@@ -1846,6 +1912,7 @@ world.renderer.setAnimationLoop(() => {
     gameClock.setRate(1);
     note(`Normal time: ${sighted.map((x) => x.text).join('; ')}`);
   }
+  fogmen.update(fogWorking.out, world.camera.position, fog.far);
   for (const v of signalViews) v.update(gameDt, world.camera.position, fog.far);
   crossingKeepers.update(gameDt, railway.vehicles.map((v) => ({ key: v, ...railway.bodyPose(v) })));
   crossingGates.forEach((g, i) => g.swing(crossingKeepers.open[i]!));

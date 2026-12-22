@@ -132,6 +132,10 @@ export interface TimetabledTrain {
   kind: TrainKind;
   /** Where the rear of the train comes on to the railway, facing the way it runs, and when. */
   enters: { at: TrackPosition; time: GameTime; /** The place it starts from, if it starts at a call rather than off the edge of the world. */ place?: string };
+  /** A special's: who or what's on it, for its driver. */
+  about?: string;
+  /** Running late: it comes on this long after it's booked, s. */
+  late?: number;
   /** Rear first, as `Railway.placeRake` takes them. */
   formation: ConsistItem[];
   /** In order, including where it starts and ends. */

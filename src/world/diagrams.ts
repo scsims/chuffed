@@ -40,7 +40,7 @@ export function planDiagrams(trains: TimetabledTrain[], network: Network): Diagr
   // (A yard's fish vans are its own too, and the engine that brings them back takes them out again.)
   const fromYard = (t: TimetabledTrain) => t.kind === 'parcels' && yards.has((t.id[0] === 'D' ? t.enters.place : t.calls.at(-1)!.place) ?? '');
   const yards = new Set(network.places.filter((p) => p.kind === 'yard').map((p) => p.id));
-  const group = (t: TimetabledTrain) => (/^[DU]W/.test(t.id) ? 'excursion' : fromYard(t) ? 'perishables' : network.crossCountry && t.route === network.crossCountry.description ? 'cross-country' : t.kind);
+  const group = (t: TimetabledTrain) => (/^[DU]W/.test(t.id) ? 'excursion' : /^[DU]Z/.test(t.id) ? 'special' : fromYard(t) ? 'perishables' : network.crossCountry && t.route === network.crossCountry.description ? 'cross-country' : t.kind);
   const termini = new Set(network.places.filter((p) => p.kind === 'terminus').map((p) => p.id));
   /** Where a train starts and ends: a terminus, the yard a branch's goods goes into, or the east end. */
   const startOf = (t: TimetabledTrain) => t.enters.place ?? 'east';

@@ -1493,7 +1493,7 @@ and the seed shuffles what's within it.
 ## Step 24 (T): The coast's traffic
 
 - *24a done:* the date, and the traffic it brings (`src/world/calendar.ts`).
-  - The day's date, in 1934, is picked on the start screen or left to the
+  - The day's date, in 1934, is picked on the start screen (since 26b, by its season and weather) or left to the
     seed, which chooses any day but a Sunday, and one time in five a summer
     Saturday. An address with a turn and no date has the ordinary day it
     always had. The mill towns' trains are the same all the year.
@@ -1555,7 +1555,22 @@ Mill workers and their families to the seaside in wakes week.
   yard's wagons, and three or four jobs of sorting them, by day and by night, in
   place of the fixed ones; each worked out move by move, so it can be done. A
   yard pilot's turn has a choice of engine.
-- **26b.** Special trains, fog, trains running late, an engine failed on the road.
+- **26b. What the day brings** (done): trains coming on late, and Control
+  telling of it (`src/world/happenings.ts`); fogmen at the distants with
+  detonators, and drivers going slower (`src/sim/signalling/FogWorking.ts`);
+  football, race, pigeon, scouts' and theatrical specials, by the date
+  (`src/world/specials.ts`); and a stopping train failed on the road, for the
+  player to take an engine out to, let in to the occupied section behind it
+  (`src/world/breakdown.ts`).
+- *Added to 26b:* somewhere for the specials to go (`src/world/venues.ts`).
+  Every town has a football ground, a big club's or a small one's, or in a
+  fishing port a pitch; all but the ports have a theatre, and a city two.
+  There's a racecourse on level ground by the main line where there's room
+  (`src/world/racecourse.ts`), and some villages have a pitch on the green and
+  a hall. The specials call at the station for it, run on empty, and come
+  back for the crowd.
+- *Added to 26b:* the season and its weather are picked from a menu on the
+  start screen, in place of a date (`src/world/conditions.ts`).
 - **26c.** The computer drives a sample of every region's turns over many seeds.
 
 ## Step 27 (T): On a phone

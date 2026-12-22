@@ -19,7 +19,7 @@ describe('turns of duty', () => {
     const n = generateNetwork(seed);
     const duties = playerDuties(n, dayTimetable(n));
     // A Down and an Up stopper, the Down express, and the branch train, from the early afternoon.
-    expect(duties.filter((d) => !d.night).map((d) => d.id.replace(/\d+$/, ''))).toEqual(['pilot', 'DS', 'US', 'DE', 'DB', 'DX', 'DG', 'DM', 'DL', 'marshalling-pilot', 'MT', 'MT', seed === 1930 ? 'works-pit' : 'works-ash', ...(seed === 1930 ? [] : ['UQ']), 'docks', 'LB', 'LB', 'RX']);
+    expect(duties.filter((d) => !d.night).map((d) => d.id.replace(/\d+$/, ''))).toEqual(['pilot', 'DS', 'US', 'DE', 'DB', 'DX', 'DG', 'DM', 'DL', 'marshalling-pilot', 'MT', 'MT', seed === 1930 ? 'works-pit' : 'works-ash', ...(seed === 1930 ? [] : ['UQ']), 'docks', 'LB', 'LB', 'RX', 'breakdown']);
     // Each the first of its kind from its time: within the hour, as every pattern runs stoppers and branch trains at least
     // hourly; the express within two, as some run every other hour between the peaks.
     for (const [d, after, within] of [[duties[1]!, 1315, 100], [duties[2]!, 1315, 100], [duties[3]!, 1315, 200], [duties[4]!, 1400, 100]] as const) {

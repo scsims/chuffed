@@ -4,7 +4,7 @@ import { SIGN_VARIANTS, type SignKind } from '../world';
 /**
  * Painted ground-floor fronts, all in one atlas: shops with their fascias
  * and windows, pubs in glazed tiles under the brewer's name, picture
- * houses, working men's clubs, and the public baths. A second atlas, the
+ * houses, theatres, working men's clubs, village halls, and the public baths. A second atlas, the
  * same layout, marks the glass that's lit after dark.
  */
 
@@ -28,7 +28,10 @@ const CINEMAS = ['PICTURE HOUSE', 'PALACE', 'EMPIRE', 'ELECTRIC THEATRE'] as con
 const CLUBS = ["WORKING MEN'S CLUB", 'CONSERVATIVE CLUB', 'LABOUR CLUB', 'BRITISH LEGION'] as const;
 const BATHS = ['PUBLIC BATHS', 'BATHS & WASH HOUSE', 'SLIPPER BATHS', 'MUNICIPAL BATHS'] as const;
 
-const ORDER: SignKind[] = ['shop', 'pub', 'cinema', 'club', 'baths'];
+const THEATRES = ['THEATRE ROYAL', 'HIPPODROME', 'GRAND THEATRE', 'PALACE OF VARIETIES'] as const;
+const HALLS = ['VILLAGE HALL', 'PARISH HALL', 'INSTITUTE', 'READING ROOM'] as const;
+
+const ORDER: SignKind[] = ['shop', 'pub', 'cinema', 'club', 'baths', 'theatre', 'hall'];
 const COLUMNS = 4;
 const CELL = { w: 512, h: 256 };
 
@@ -205,6 +208,37 @@ export function signAtlas(): { map: THREE.CanvasTexture; lit: THREE.CanvasTextur
     });
   boarded(CLUBS, '#7a3a2a', '#e2c178');
   boarded(BATHS, '#b8ac90', '#efe6d0');
+  THEATRES.forEach((name, i) => {
+    cell((w, h) => {
+      ctx.fillStyle = '#b9a988';
+      ctx.fillRect(0, 0, w, h);
+      // The iron and glass canopy over the pavement, lit underneath, its name along the front.
+      ctx.fillStyle = i % 2 ? '#4a1418' : '#16301f';
+      ctx.fillRect(0, h * 0.05, w, h * 0.17);
+      text(ctx, name, w / 2, h * 0.135, h * 0.12, w - 40, '#f0d68c');
+      lit.fillStyle = 'rgb(210,180,120)';
+      lit.fillRect(0, h * 0.05, w, h * 0.17);
+      for (let x = 10; x < w; x += 18) {
+        ctx.fillStyle = '#ffe9b8';
+        ctx.fillRect(x, h * 0.235, 7, 7);
+        lit.fillStyle = 'rgb(255,235,190)';
+        lit.fillRect(x, h * 0.235, 7, 7);
+      }
+      // Columns, five pairs of doors between them, and the bills either side.
+      for (let k = 0; k < 5; k++) door(ctx, lit, w * (0.2 + k * 0.124), h * 0.34, w * 0.1, h * 0.66, '#4a2418');
+      for (const x of [0.03, 0.85]) {
+        ctx.fillStyle = '#e4dbc0';
+        ctx.fillRect(w * x, h * 0.36, w * 0.12, h * 0.46);
+        text(ctx, 'TWICE', w * (x + 0.06), h * 0.42, h * 0.05, w * 0.1, '#8c1f1a', 'Arial, sans-serif');
+        text(ctx, 'NIGHTLY', w * (x + 0.06), h * 0.49, h * 0.05, w * 0.1, '#8c1f1a', 'Arial, sans-serif');
+        ctx.fillStyle = '#4a4234';
+        for (let y = 0.56; y < 0.79; y += 0.045) ctx.fillRect(w * (x + 0.02), h * y, w * 0.08, 3);
+      }
+      ctx.fillStyle = '#cfc2a2';
+      for (let k = 0; k <= 5; k++) ctx.fillRect(w * (0.18 + k * 0.124), h * 0.28, w * 0.018, h * 0.72);
+    });
+  });
+  boarded(HALLS, '#6a3a2c', '#efe6d0');
 
   const finish = (c: HTMLCanvasElement, srgb: boolean) => {
     const t = new THREE.CanvasTexture(c);

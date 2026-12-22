@@ -169,6 +169,17 @@ export class SurveyMap {
       trace(ctx, between(line, t.c0 + inset, t.c1 - inset).map(at));
       ctx.stroke();
     }
+    // The racecourse, an oval of rails.
+    if (network.racecourse) {
+      const { angle, length, depth } = network.racecourse;
+      const [x, y] = at(network.racecourse);
+      const [ex, ey] = at({ x: network.racecourse.x + Math.cos(angle), z: network.racecourse.z + Math.sin(angle) });
+      ctx.strokeStyle = INK.works;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(x, y, Math.max(7, (length / 2) * scale), Math.max(3.5, (depth / 2) * scale), Math.atan2(ey - y, ex - x), 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.fillStyle = INK.village;
     for (const v of [...network.branches.flatMap((b) => b.villages), ...(network.crossCountry?.villages ?? [])]) {
       const [x, y] = at(v);

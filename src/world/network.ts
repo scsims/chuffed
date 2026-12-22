@@ -39,7 +39,8 @@ import {
   type WaterColumn,
   type TerminusCrossovers,
 } from '../sim';
-import type { Building, City, Vec2 } from './city';
+import type { Building, City, Park, Vec2 } from './city';
+import { planRacecourse, type Racecourse } from './racecourse';
 import { branchTownBounds, townBounds } from './townBounds';
 import { DOCK, dockToWorld, planDocks, type Docks } from './docks';
 import { planCoast, Shore } from './coast';
@@ -201,9 +202,15 @@ export interface NetworkBranch {
   upland: [number, number];
   /** Where its gradient changes, and what it is before and after there: the metres it climbs one in, going out (negative: falls), 0 on the level. */
   grades: Array<{ c: number; before: number; after: number }>;
-  villages: Array<Vec2 & { r: number }>;
+  villages: VillageGround[];
   /** Where a train leaving the terminus stands: its rear in Platform 2, facing the way it runs. */
   start: TrackPosition;
+}
+
+/** A village's green, and the pitch on it if it has a team. */
+export interface VillageGround extends Vec2 {
+  r: number;
+  pitch?: Park;
 }
 
 /**
@@ -225,7 +232,7 @@ export interface CrossCountryLine {
   /** The stations on its way, a village round each (from and to are metres along it). */
   stations: Station[];
   country: [number, number];
-  villages: Array<Vec2 & { r: number }>;
+  villages: VillageGround[];
   /** Where its rails lie by the junctions, every few metres: the ground there belongs to the lines it joins. */
   leads: Vec2[];
 }
@@ -361,6 +368,10 @@ export interface Network {
   waterTower: { x: number; y: number; z: number; heading: number; length: number; width: number; height: number };
   /** Ground to keep the city off besides the track itself: the terminus and its headhouse, the docks, the river. */
   reserved: Array<{ x: number; z: number }>;
+  /** The racecourse, if there's level ground for one. */
+  racecourse?: Racecourse;
+  /** The villages' football pitches, on their greens. */
+  pitches: Park[];
   /** Where trains start their run on each line: the rear of the train, facing the way it runs. */
   starts: { down: TrackPosition; up: TrackPosition };
   /** Poses along the centre line between the running lines every 5 m, at formation height, with chainage. */
@@ -1432,6 +1443,9 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
     ...mineralPlaces,
   ].sort((a, b) => a.chainage - b.chainage);
 
+  const racecourse = planRacecourse(terrain, places, plan.length);
+  if (racecourse) terrain.kept.push(racecourse);
+
   return {
     seed,
     region: region.kind,
@@ -1447,6 +1461,8 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
     ...(shore ? { shore } : {}),
     ...(crossingRiver ? { river: crossingRiver } : {}),
     reserved,
+    ...(racecourse ? { racecourse } : {}),
+    pitches: [...branches, ...(crossCountry ? [crossCountry] : [])].flatMap((b) => b.villages.flatMap((v) => (v.pitch ? [v.pitch] : []))),
     yards: networkYards,
     junctions,
     branches,
@@ -2896,7 +2912,7 @@ const BEFORE_YARD = 60;
  * and a chapel, a shop or a few, and two pubs at least. `at` is the middle
  * of the platforms.
  */
-function planVillage(rng: Rng, at: Pose): { buildings: Building[]; reserved: Vec2[]; ground: Vec2 & { r: number } } {
+function planVillage(rng: Rng, at: Pose): { buildings: Building[]; reserved: Vec2[]; ground: VillageGround } {
   const r = rightOf(at.heading);
   const f = { x: Math.cos(at.heading), z: Math.sin(at.heading) };
   /** x along the line, out: away from it on the Down side. */
@@ -2951,7 +2967,15 @@ function planVillage(rng: Rng, at: Pose): { buildings: Building[]; reserved: Vec
   add(other * 38, 78, 17, 10, true, { kind: 'chapel', height: 7, storeys: 1, roof: 'pitched' });
   const reserved: Vec2[] = [];
   for (let x = -50; x <= 50; x += 10) for (let out = 10; out <= 200; out += 10) reserved.push(spot(x, out));
-  return { buildings, reserved, ground: { ...spot(0, 110), r: 135 } };
+  // Some have a hall, for the plays, the whist drives and the dances, and a team, with a pitch on the green: from a stream of
+  // their own, so the rest is as it was.
+  const own = mulberry32((Math.round(at.x * 10) ^ Math.imul(Math.round(at.z * 10), 0x9e3779b1) ^ 0xb0b) >>> 0);
+  const hall = own() < 0.7;
+  if (hall) buildings.push({ ...spot(churchSide * 38, 66), length: 18, depth: 9, angle: at.heading, material: 'redBrick', tint: own(), kind: 'club', height: 4.6, storeys: 1, roof: 'pitched', sign: { kind: 'hall', front: 1, variant: Math.floor(own() * 4) } });
+  const angle = at.heading + Math.PI / 2;
+  const corner = (x: number, out: number) => spot(other * x, out);
+  const pitch: Park | null = own() < 0.7 ? { corners: [corner(24, 94), corner(24, 184), corner(78, 184), corner(78, 94)], angle, bandstand: spot(other * 51, 139), pitch: 'field', y: 0.3 } : null;
+  return { buildings, reserved, ground: { ...spot(0, 110), r: 135, ...(pitch ? { pitch } : {}) } };
 }
 
 // ---- Laying a branch -----------------------------------------------------------

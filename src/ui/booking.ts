@@ -1,5 +1,5 @@
 import { railwayTime, type Duty, type TimetabledTrain } from '../sim';
-import { DayWeather, tellDay, aboutDay, aboutNetwork, dateFrom, dateOfSeed, dateText, dayTimetable, generateNetwork, linesOf, playerDuties, REGION_KINDS, regionNamed, regionOf, REGIONS, tellDate, type GameDate, type Network, type RegionKind } from '../world';
+import { CONDITIONS, dayLike, SEASON_NAMES, DayWeather, isCoast, specialOn, tellDay, aboutDay, aboutNetwork, dateOfSeed, dayTimetable, generateNetwork, linesOf, playerDuties, REGION_KINDS, regionNamed, regionOf, REGIONS, tellDate, type GameDate, type Network, type RegionKind } from '../world';
 import { drawn, stage } from './splash';
 import { SurveyMap, surveyShape } from './surveyMap';
 
@@ -58,9 +58,21 @@ export async function bookOn(first: number, region: RegionChoice, date: GameDate
   );
   let picked = region;
   country.value = picked;
-  const day = byId<HTMLInputElement>('splash-date');
-  const seedsDay = byId<HTMLButtonElement>('splash-date-seed');
+  // The season and its weather: a day like it's found in each seed's year. (A date in the address is kept to till another's picked.)
+  const season = byId<HTMLSelectElement>('splash-day');
+  const option = (value: string, textContent: string) => Object.assign(document.createElement('option'), { value, textContent });
+  season.replaceChildren(
+    option('any', 'Let the seed decide'),
+    ...(date ? [option('date', tellDate(date))] : []),
+    ...(Object.keys(SEASON_NAMES) as Array<keyof typeof SEASON_NAMES>).map((s) => {
+      const group = Object.assign(document.createElement('optgroup'), { label: SEASON_NAMES[s] });
+      group.append(...CONDITIONS.filter((c) => c.season === s).map((c) => option(c.id, c.name)));
+      return group;
+    }),
+  );
+  season.value = date ? 'date' : 'any';
   let pickedDate = date;
+  const asked = date;
   const canvas = byId<HTMLCanvasElement>('splash-map');
 
   let offer: Offer | null = null;
@@ -81,6 +93,8 @@ export async function bookOn(first: number, region: RegionChoice, date: GameDate
     engines.hidden = choices.length < 2;
     engine.replaceChildren(...choices.map((c) => Object.assign(document.createElement('option'), { value: c.id, textContent: `${c.name}, ${c.label}` })));
     if (choices.some((c) => c.id === was)) engine.value = was;
+    // Nobody waits for steam to be raised with a train failed on the road.
+    byId('splash-prepare').parentElement!.hidden = !!offer?.offered.find((d) => d.id === id)?.failed;
   };
   const redraw = () => map?.draw(canvas, offer?.offered.find((d) => d.id === id) ?? null);
   const heading = (text: string) => Object.assign(document.createElement('li'), { className: 'shift', textContent: text });
@@ -116,9 +130,9 @@ export async function bookOn(first: number, region: RegionChoice, date: GameDate
     const mine = ++latest;
     seed = inRange(next);
     entry.value = String(seed);
+    const like = CONDITIONS.find((c) => c.id === season.value);
+    pickedDate = like ? dayLike(like, regionFor(picked, seed), seed) : season.value === 'date' ? asked : null;
     const date = pickedDate ?? dateOfSeed(seed);
-    day.value = dateText(date);
-    seedsDay.disabled = !pickedDate;
     offer = null;
     book.disabled = true;
     about.textContent = `Surveying ${seed}…`;
@@ -131,7 +145,7 @@ export async function bookOn(first: number, region: RegionChoice, date: GameDate
       map = new SurveyMap(network, lines);
       canvas.style.aspectRatio = String(1 / surveyShape(lines));
       const words = aboutNetwork(network).join('; ');
-      const today = aboutDay(date, region);
+      const today = [aboutDay(date, region), specialOn(date, seed, isCoast(region)) ? `a ${specialOn(date, seed, isCoast(region))!.name}` : ''].filter(Boolean).join('; ');
       about.textContent = `${REGIONS[region].name}: ${words}. ${tellDate(date)}: ${[tellDay(new DayWeather(date, region, seed)), today].filter(Boolean).join('; ')}.`;
       list.replaceChildren(heading('Making out the day’s trains…'));
       redraw();
@@ -169,15 +183,7 @@ export async function bookOn(first: number, region: RegionChoice, date: GameDate
     picked = country.value === 'any' ? 'any' : (regionNamed(country.value) ?? picked);
     void survey(seed);
   });
-  // (Cleared, it's the seed's own day again.)
-  day.addEventListener('change', () => {
-    pickedDate = dateFrom(day.value);
-    void survey(seed);
-  });
-  seedsDay.addEventListener('click', () => {
-    pickedDate = null;
-    void survey(seed);
-  });
+  season.addEventListener('change', () => void survey(seed));
   byId('splash-seed-back').addEventListener('click', () => void survey(seed - 1));
   byId('splash-seed-on').addEventListener('click', () => void survey(seed + 1));
   byId('splash-seed-any').addEventListener('click', () => void survey(Math.random() * 10_000));

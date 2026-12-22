@@ -133,6 +133,13 @@ export class Signalman {
   /** A route he's said he can't set yet, for a lock that's out, so he doesn't keep on. */
   private toldLocked: RouteSpec | null = null;
 
+  /**
+   * A train failed on the road, and the engine coming to help it: he'll let
+   * her in to the section behind it, and nothing else.
+   */
+  assist: { engine: Vehicle; failed: ReadonlySet<Vehicle> } | null = null;
+  private toldAssist = false;
+
   constructor(
     readonly box: SignalBox,
     readonly routes: RouteSpec[],
@@ -192,7 +199,7 @@ export class Signalman {
     // would fool a driver stood at it.
     const pointsLie = route.levers.every((l) => this.box.lever(l.lever).kind !== 'points' || this.box.lever(l.lever).state === l.state);
     if (route.clearAhead > 0 && pointsLie) {
-      const ahead = this.pathVehicles(route.entrance, route.clearAhead);
+      const ahead = this.inTheWay(route);
       if (ahead.length > 0) {
         this.say(`Line's occupied ahead of ${route.entrance} by ${ahead[0]!.label}; I can't clear it.`);
         return false;
@@ -406,7 +413,7 @@ export class Signalman {
 
       const route = t.route;
       if (route && t.state === 'reverse' && t.lever === route.spec.entrance && route.spec.clearAhead > 0) {
-        const ahead = this.pathVehicles(route.spec.entrance, route.spec.clearAhead);
+        const ahead = this.inTheWay(route.spec);
         if (ahead.length > 0) {
           this.say(`Line's occupied ahead of ${t.lever} by ${ahead[0]!.label}; I can't clear it.`);
           this.restore(route);
@@ -524,6 +531,20 @@ export class Signalman {
       }
     });
     return best;
+  }
+
+  /** What's ahead that he can't clear a route's signal for: not the failed train, for the engine come to help it, if she's the first in rear. */
+  private inTheWay(route: RouteSpec): Vehicle[] {
+    const ahead = this.pathVehicles(route.entrance, route.clearAhead);
+    const { assist } = this;
+    if (!assist || !ahead.length || !ahead.every((v) => assist.failed.has(v))) return ahead;
+    const reach = route.call === 'whistle' ? STANDING_REACH : Math.max(STANDING_REACH, route.call.approach);
+    const hers = this.nearestInRear(route.entrance, reach, (v) => v === assist.engine, false);
+    const first = this.nearestInRear(route.entrance, reach, (v) => v !== assist.engine && v.spec.kind !== 'tender', false);
+    if (hers === null || (first !== null && first < hers)) return ahead;
+    if (!this.toldAssist) this.say(`The failed train's just ahead in the section. Go forward to it at caution, ready to stop, and couple on behind.`);
+    this.toldAssist = true;
+    return [];
   }
 
   /** Vehicles standing anywhere on the line ahead of a signal, within `length`. */

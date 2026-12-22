@@ -1,5 +1,6 @@
 import { mulberry32 } from './random';
 import { isCoast, type RegionKind } from './regions';
+import type { DayKind } from './weather';
 
 /**
  * The day's date, in the year the game's set in: chosen, or left to the
@@ -14,6 +15,8 @@ export interface GameDate {
   day: number;
   /** 0 on Sunday to 6 on Saturday. */
   weekday: number;
+  /** The weather asked for, where the day's own is something else. */
+  sky?: DayKind;
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
