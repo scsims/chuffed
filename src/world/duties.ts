@@ -69,6 +69,11 @@ const REGION_AFTER_OTHER = 14 * 60;
 const NIGHT = { from: 20 * 3600, to: 5 * 3600 };
 const atNight = (t: GameTime) => t >= NIGHT.from || t < NIGHT.to;
 
+/** Whether a train's made up in a yard and goes out over the crossover, van first, to go away on the Up. */
+const outOverCrossover = (t: TimetabledTrain) => t.calls[0]!.work.some((w) => w.type === 'refuge' && w.start === true && w.over !== undefined);
+const OUT_OVER =
+  "the engine at the far end and the van just inside the exit signal. Whistle for the road out, and set back out of the yard on to the Down line till she's stood clear beyond the disc at the crossover; whistle again there, and go forward over it on to the Up at your time";
+
 export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   const home = network.yards[0]!;
   const yardName = `${home.name} Sidings`;
@@ -157,7 +162,10 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     }
     const fromDepot = t.enters.place && t.calls[0]!.work.some((w) => w.type === 'refuge');
     const fromMarshalling = t.calls[0]!.work.some((w) => w.type === 'refuge' && w.makeUp);
-    const starts = fromMarshalling
+    const over = outOverCrossover(t);
+    const starts = over
+      ? `made up at ${t.calls[0]!.name}${fromMarshalling ? ', the marshalling yard' : ''}, ${OUT_OVER}`
+      : fromMarshalling
       ? `made up at ${t.calls[0]!.name}, the marshalling yard, the engine just inside the exit signal: whistle there for the road out`
       : fromDepot
       ? `made up in the headshunt at ${t.calls[0]!.name}, the goods depot, the engine at the exit signal: whistle there for the road out`
@@ -199,10 +207,10 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
       title: t.name,
       summary: `${engine.label} (${engine.spec.name}), ${starts}. ${t.about ? `${t.about} ` : ''}${what}${via}`,
       // In time to look round the engine before the right away.
-      bookOn: t.enters.place && first?.depart !== undefined ? first.depart - 5 * 60 : t.enters.time - 60,
+      bookOn: t.enters.place && first?.depart !== undefined ? first.depart - (over ? 10 : 5) * 60 : t.enters.time - 60,
       engine: engine.label,
       // Made up in the marshalling yard, it's ready when the player books on.
-      train: { ...t, crew: 'player', ...(fromMarshalling && first?.depart !== undefined ? { enters: { ...t.enters, time: first.depart - 5 * 60 } } : {}) },
+      train: { ...t, crew: 'player', ...(fromMarshalling && first?.depart !== undefined ? { enters: { ...t.enters, time: first.depart - (over ? 10 : 5) * 60 } } : {}) },
       tasks,
       destinations,
     };
@@ -421,7 +429,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
       ...base,
       ...(atNight(t.enters.time) ? { night: true } : {}),
       summary:
-        `${engine.label} (${engine.spec.name}), made up at ${t.calls[0]!.name}, the marshalling yard, with ${brought.length - 1} wagons for the ships and a van, the engine just inside the exit signal: whistle there for the road out. ` +
+        `${engine.label} (${engine.spec.name}), made up at ${t.calls[0]!.name}, the marshalling yard, with ${brought.length - 1} wagons for the ships and a van, ${OUT_OVER}. ` +
         `It's a short run on the Up main to ${docks.name} Docks, due ${railwayTime(call.arrive!)}. Draw on past the dock connection till your van's beyond the disc, and whistle there. Set ${p2} normal (key 1) and ${p3} reversed (key 2), and set the train back down to the South quay, well along under the cranes. ` +
         `Uncouple behind the engine and come forward clear of ${p2}, but not past the dock exit signal. Reverse ${p2} (key 1), with ${p4} normal (key 3), and set back on to the ${waiting.length - 1} wagons and van waiting on the North quay. ` +
         `Couple up, draw up to the exit signal and whistle there: you're booked out on to the main at ${railwayTime(call.depart!)}. Take them on to ${depot}, the goods depot, and stand on the Up main there short of the crossover, due ${railwayTime(back.arrive!)}: the yard's pilot takes them in.`,
@@ -451,8 +459,11 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     });
     // A tank engine's, which runs as well either way, if there's one not long after.
     const first = ways.slice(0, 4).find((w) => tank(w.out)) ?? ways[0];
-    return first ? [outAndHome(first.out, first.back)] : [];
-  });
+    return first ? [first] : [];
+  })
+    // (With few trains running, the day's and the evening's may be the same.)
+    .filter((w, i, all) => all.findIndex((x) => x.out === w.out) === i)
+    .map((w) => outAndHome(w.out, w.back));
   const regionWays = day.flatMap((on) => {
     if (!network.crossCountry || on.route !== network.crossCountry.description || !on.enters.place || on.calls[0]!.depart! < REGION_AFTER) return [];
     const [here, away] = [on.calls[0]!.place, on.calls[0]!.depart!];
@@ -474,7 +485,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   const trips = day.filter((t) => t.kind === 'mineral');
   const morning = trips.find((t) => t.calls[0]!.depart! >= 6 * 3600);
   const afternoon = trips.filter((t) => t.calls[0]!.depart! >= 13 * 3600).sort((a, b) => Number(a.route === morning?.route) - Number(b.route === morning?.route))[0];
-  const tripTurns = [morning, afternoon].flatMap((t) => (t ? [trip(t)] : []));
+  const tripTurns = [...new Set([morning, afternoon])].flatMap((t) => (t ? [trip(t)] : []));
   const trains = TRAIN_TURNS.flatMap(([kind, after]) => day.find((x) => x.id.startsWith(kind) && (x.calls[0]?.depart ?? x.enters.time) >= after) ?? []).map((t) => turn(t));
   // The night's goods, from the evening round past midnight. An Up goods that waits in a yard on the way goes in over
   // the crossover and engine first, which the signalman only works for the timetable's own drivers: not offered.

@@ -151,6 +151,8 @@ export function setCrossover(railway: Railway, x: Crossover, to: 'normal' | 'rev
 /** The station's men see the crossovers are right for a train this near, or once the player's engine's this far off, m. */
 const TRAIN_NEAR = 900;
 const USER_GONE = 400;
+/** A yard's own track, shut in behind its exit signal. */
+const IN_YARD = /^(Road \d|Ladder|Headshunt|Yard exit|Trap siding|Shed road|Shunting neck|Works siding|\w+ P0 )/;
 
 /**
  * A terminus's crossovers in the player's hands while running round: thrown
@@ -186,10 +188,10 @@ export class CrossoverHands {
     for (const x of [throat, release]) setCrossover(this.railway, x, 'normal');
   }
 
-  /** Another train at the station or coming in. */
+  /** Another train at the station or coming in. (Not an engine in the goods yard near by, which may stand there all day.) */
   private other(): boolean {
     const mine = this.railway.coupledSet(this.user);
-    return this.railway.vehicles.some((v) => v.engine && !mine.includes(v) && this.distance(v) < TRAIN_NEAR);
+    return this.railway.vehicles.some((v) => v.engine && !mine.includes(v) && !IN_YARD.test(this.railway.track.segment(v.position.seg).name ?? '') && this.distance(v) < TRAIN_NEAR);
   }
 
   private distance(v: Vehicle): number {

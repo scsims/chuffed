@@ -266,6 +266,12 @@ export class Departure {
       return;
     }
     const train = [...this.lightFrontFirst(), ...made.vehicles];
+    // The road set through the points it'll be standing over, whichever way they lay for what it was at.
+    const { ladder, engineSiding } = this.pilot.yard;
+    const over: Array<[string, 'normal' | 'reverse']> = [[ladder[0]!, 'reverse'], ...(engineSiding ? [[engineSiding.points, 'normal'] as [string, 'normal']] : [])];
+    const wrong = over.filter(([id, s]) => r.track.points(id).setting !== s);
+    const legs = new Set(wrong.flatMap(([id]) => [r.track.points(id).normal.seg, r.track.points(id).reverse.seg]));
+    if (!r.vehicles.some((v) => !train.includes(v) && r.occupiedSegments(v).some((g) => legs.has(g)))) for (const [id, s] of wrong) r.track.setPoints(id, s);
     const exit = this.exit;
     const inward = { ...exit, dir: (-exit.dir) as 1 | -1 };
     const length = r.layLength(train);
@@ -280,8 +286,9 @@ export class Departure {
     const linked = r.coupledSet(this.engine).includes(made.vehicles[0]!);
     r.teleport([...train].reverse(), rearOf);
     if (!linked) {
-      const tender = this.light.at(-1)!;
-      for (const end of ['front', 'rear'] as const) if (!r.couplingAt(tender, end) && r.couple(tender, end).ok) break;
+      // By whichever of its own is next to it: the tender, if it has one.
+      const next = this.lightFrontFirst().at(-1)!;
+      for (const end of ['front', 'rear'] as const) if (!r.couplingAt(next, end) && r.couple(next, end).ok) break;
     }
     for (const w of made.vehicles) w.handBrakeOn = false;
     this.train = train;

@@ -1,50 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { CLEAR_OF_TOES, columnInReach, DutyRun, InternalShift, internalPoints, LineShunter, LONG_MOVES, OPEN_WAGON_12T, Railway, type InternalRailwaySpec, type InternalRoad, type VehicleSpec } from '../../src/sim';
+import { columnInReach, DutyRun, InternalShift, internalPoints, OPEN_WAGON_12T, Railway } from '../../src/sim';
 import { generateNetwork, internalEngine, internalRailwaySpecs, playerDuties, workingDay } from '../../src/world';
+import { WorksHand } from './hands';
 
 const DT = 1 / 30;
-
-/** Works the turn as the card tells the player to: only the engine, the hand points, the couplings and the hand brakes are his. */
-class Hand extends LineShunter {
-  private at: InternalRoad;
-  constructor(
-    railway: Railway,
-    readonly spec: InternalRailwaySpec,
-    engine: VehicleSpec,
-    label: string,
-  ) {
-    const home = spec.roads.find((r) => r.name === spec.engineRoad)!;
-    super(railway, { from: spec.roads[0]!.group, to: spec.roads.at(-1)!.stand, home: home.stand, engine, label });
-    this.at = home;
-  }
-  update(dt: number): void {
-    this.work(dt);
-  }
-  private go(name: string): void {
-    const [from, road] = [this.at, this.spec.roads.find((r) => r.name === name)!];
-    this.at = road;
-    const toe = Math.min(...[from, road].map((r) => this.x(this.outOf(r.group))));
-    this.steps.push({ kind: 'run', left: () => this.east(this.set) - toe + CLEAR_OF_TOES, top: LONG_MOVES }, { kind: 'set', points: road.points });
-  }
-  private into(name: string): void {
-    const road = this.spec.roads.find((r) => r.name === name)!;
-    this.steps.push({ kind: 'run', left: () => this.east(this.set) - this.x(road.stand), top: LONG_MOVES });
-  }
-  plan(run: DutyRun): void {
-    this.spec.rakes.slice(0, 2).forEach((r, i) => {
-      if (i > 0 || r.home !== this.at.name) this.go(r.home);
-      this.steps.push({ kind: 'couple' });
-      this.go(r.to);
-      this.into(r.to);
-      this.steps.push({ kind: 'until', done: () => run.done[2 * i]! });
-      this.go(r.home);
-      this.into(r.home);
-      this.steps.push({ kind: 'do', act: () => void this.railway.uncouple(this.engine, 'rear') });
-    });
-    this.go(this.spec.engineRoad);
-    this.into(this.spec.engineRoad);
-  }
-}
 
 describe("a turn on a works's own engine", () => {
   it.each([
@@ -60,7 +19,7 @@ describe("a turn on a works's own engine", () => {
     const railway = new Railway(n.track);
     const own = internalEngine(n, m, duty.works!.line);
     expect(own.label).toBe(duty.engine);
-    const hand = new Hand(railway, spec, own.spec, own.label);
+    const hand = new WorksHand(railway, spec, own.spec, own.label);
     const shift = new InternalShift(railway, spec, OPEN_WAGON_12T, hand.engine);
     const run = new DutyRun(railway, duty, hand.engine);
     // Nothing's done to begin with, though the engine's on its road and the wagons on theirs.

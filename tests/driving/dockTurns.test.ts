@@ -1,65 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { buildDockBox, buildYardBox, CLEAR_OF_TOES, columnInReach, DutyRun, LineShunter, LONG_MOVES, Railway, railwayTime, Timetable, yardPilots, type PointsId, type SegmentId, type SignallingEvent, type TimetabledTrain, type TrackPosition, type Vehicle } from '../../src/sim';
-import { allYards, DockShipping, dockEngine, dockPoints, dockWaiting, DockWork, generateNetwork, mulberry32, playerDuties, standWarehouse, warehouseStock, workingDay, type WithDocks } from '../../src/world';
+import { buildDockBox, buildYardBox, columnInReach, DutyRun, Railway, railwayTime, Timetable, yardPilots, type SignallingEvent, type TimetabledTrain, type Vehicle } from '../../src/sim';
+import { allYards, DockShipping, dockEngine, dockPoints, dockWaiting, DockWork, generateNetwork, mulberry32, playerDuties, standWarehouse, warehouseStock, workingDay } from '../../src/world';
+import { DocksHand } from './hands';
 
 const DT = 1 / 30;
-
-/** Works the shift as the card tells the player to, with only the engine, the hand points, the couplings and the hand brakes. */
-class Hand extends LineShunter {
-  constructor(
-    railway: Railway,
-    readonly n: WithDocks,
-  ) {
-    const { spec, label, home } = dockEngine(n);
-    super(railway, { from: n.docks.working.fan, to: n.docks.working.roads[1]!.stand, home, engine: spec, label });
-  }
-  update(dt: number): void {
-    this.work(dt);
-  }
-  /** Out clear of the first points, and the road set. */
-  private out(...points: Array<[PointsId, 'normal' | 'reverse']>): void {
-    const toe = this.x(this.outOf(this.n.docks.working.fan));
-    this.steps.push({ kind: 'run', left: () => this.east(this.set) - toe + CLEAR_OF_TOES, top: LONG_MOVES }, { kind: 'set', points });
-  }
-  private back(to: TrackPosition): void {
-    this.steps.push({ kind: 'run', left: () => this.east(this.set) - this.x(to), top: LONG_MOVES });
-  }
-  private leave(): void {
-    this.steps.push({ kind: 'do', act: () => void this.railway.uncouple(this.engine, 'rear') });
-  }
-  plan(run: DutyRun): void {
-    const { n } = this;
-    const [p2, p3, p4] = dockPoints(n);
-    const { quays, working } = n.docks;
-    const warehouse: Array<[PointsId, 'normal' | 'reverse']> = [[p2, 'reverse'], [p4, 'reverse']];
-    const south: Array<[PointsId, 'normal' | 'reverse']> = [[p2, 'normal'], [p3, 'reverse']];
-    this.out(...warehouse);
-    this.steps.push({ kind: 'couple' });
-    this.out(...south);
-    this.back(working.roads[1]!.stand);
-    this.leave();
-    this.out(...warehouse);
-    this.steps.push({ kind: 'couple' });
-    this.out([p2, 'reverse'], [p4, 'normal']);
-    this.steps.push({ kind: 'couple' });
-    this.leave();
-    this.out(...south);
-    this.steps.push({ kind: 'until', done: () => run.done[0]! }, { kind: 'couple' });
-    this.out(...warehouse);
-    this.back({ seg: quays.warehouse as SegmentId, s: 90, dir: 1 });
-    this.leave();
-    this.out([p2, 'normal'], [p3, 'normal']);
-    const home = dockEngine(n).home;
-    this.steps.push({ kind: 'run', left: () => this.east([this.engine]) + 1 - this.x(home), top: LONG_MOVES });
-  }
-}
 
 describe('a shift on the docks engine', () => {
   it.each([42, 3])('can be worked through as the card says, in time for the goods, with the cranes emptying the coal (seed %i)', (seed) => {
     const n = generateNetwork(seed);
     const duty = playerDuties(n, workingDay(n).trains).find((d) => d.id === 'docks')!;
     const railway = new Railway(n.track);
-    const hand = new Hand(railway, n);
+    const hand = new DocksHand(railway, n);
     expect(hand.engine.label).toBe(duty.engine);
     const { coal, fish } = standWarehouse(railway, n.docks);
     const work = new DockWork(railway, n.docks, mulberry32(seed), dockWaiting(n));

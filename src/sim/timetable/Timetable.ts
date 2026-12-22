@@ -576,6 +576,8 @@ export class Timetable {
     }
     const yard = this.madeUpIn(t);
     if (!yard) return this.clear(t.enters.at);
+    // Not while the yard's pilot's about: he'd run through the points on his way home.
+    if (this.options.pilots?.get(yard.headshunt)?.stood === false) return false;
     const r = this.railway;
     if (r.pointsOccupied(yard.points)) return false;
     const length = t.formation.reduce((s, c) => s + c.spec.lengthOverBuffers + c.spec.couplingSlack / 2, 0);

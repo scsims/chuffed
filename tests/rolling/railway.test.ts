@@ -263,3 +263,19 @@ describe('in the yard', () => {
     expect(railway.drainEvents().filter((e) => e.type === 'points-run-through')).toEqual([]);
   });
 });
+
+describe('vehicles put straight by hand', () => {
+  it('stay coupled when wagons that stood the other way round are laid with the rest', () => {
+    const { railway } = line();
+    const seg = 0;
+    const rake = railway.placeRake({ seg, s: 100, dir: -1 }, [[OPEN_WAGON_12T, 'A'], [OPEN_WAGON_12T, 'B'], [OPEN_WAGON_12T, 'C']]);
+    expect(railway.coupledSet(rake[0]!)).toHaveLength(3);
+    // Laid the other end first: each is turned about.
+    railway.teleport([...rake].reverse(), { seg, s: 200, dir: 1 });
+    for (let i = 0; i < 30; i++) railway.step(1 / 30);
+    expect(railway.drainEvents().filter((e) => e.type === 'coupling-broken')).toEqual([]);
+    expect(railway.coupledSet(rake[0]!)).toHaveLength(3);
+    expect(railway.uncouple(rake[0]!, 'rear')).toBe(true);
+    expect(railway.coupledSet(rake[0]!)).toHaveLength(1);
+  });
+});

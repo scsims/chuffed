@@ -886,7 +886,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
     const mine = yards.filter((p) => sortRoads.place.has(p.id) && (line === 'Down' ? p.chainage > place.chainage : p.chainage < place.chainage));
     // Down: the farthest yard's fetched first, the nearest last, next to the engine; anything else first of all, at the back.
     const roads = line === 'Down' ? [{ road: sortRoads.other - 1 }, ...[...mine].reverse().map((p) => ({ road: sortRoads.place.get(p.id)! - 1, place: p.id }))] : mine.map((p) => ({ road: sortRoads.place.get(p.id)! - 1, place: p.id }));
-    const makeUp = { roads, vans: sortRoads.vans - 1, van: line === 'Down' ? ('first' as const) : ('last' as const), ...(line === 'Up' ? { stow: RECEPTION_ROADS - 1 } : {}), length: MADE_UP_LENGTH };
+    const makeUp = { roads, vans: sortRoads.vans - 1, van: line === 'Down' ? ('first' as const) : ('last' as const), ...(line === 'Up' ? { stow: RECEPTION_ROADS - 1 } : {}), length: line === 'Up' ? MADE_UP_FOR_UP : MADE_UP_LENGTH };
     const from = yardStart(network, place, line === 'Up', MAKE_UP_BEFORE, makeUp);
     const drops = mine.map((p, k) => ({ place: p.id, count: 4 + ((n * 3 + k * 5) % 3), traffic: trafficOf(p.id), works: line === 'Down' ? worksAt(p.id) : undefined }));
     const formation = goodsTrain(n, line === 'Down' ? drops : drops.reverse(), line === 'Up');
@@ -1006,6 +1006,8 @@ const MAKE_UP_BEFORE = 60 * 60;
 const MARSHALLING_APART = 3 * 3600;
 /** The longest train made up there, m: what its neck takes, with the pilot and an engine on it. */
 const MADE_UP_LENGTH = 360;
+/** And one for the Up, without its engine, m: it sets back over the crossover, and its van's not to pass the Down starter 200 m on. */
+const MADE_UP_FOR_UP = 165;
 
 /**
  * The goods that collect from the yards: so many, by when they'd like to run,

@@ -121,6 +121,7 @@ function nearest(points: Vec2[]): (x: number, z: number) => number {
 }
 
 type Lines = Pick<Network, 'terrain' | 'branches' | 'crossCountry'>;
+
 export const createBranchGround = (n: Lines): THREE.Group => atOnce(branchGroundInPieces(n));
 
 export function* branchGroundInPieces({ terrain, branches, crossCountry }: Lines): Pieces<THREE.Group> {
@@ -133,7 +134,7 @@ export function* branchGroundInPieces({ terrain, branches, crossCountry }: Lines
 
   const throughBore = boreCheck(terrain);
 
-  const toLead = nearest(crossCountry?.leads ?? []);
+  const toLead = nearest([...(crossCountry?.leads ?? []), ...terrain.curves]);
   // The valleys are in the same order: the branches', then the line across the country's.
   for (const [i, b] of [...branches, ...(crossCountry ? [crossCountry] : [])].entries()) {
     const { line, towns, dale } = terrain.valleys[i]!;

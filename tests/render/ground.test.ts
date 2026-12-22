@@ -9,8 +9,8 @@ import { Countryside, COUNTRY_TILE, generateNetwork, type RegionKind } from '../
 const OVER = 0.12;
 const CELL = 10;
 
-// (Seed 1930's hill at the end of the coast line had the country's distant ground over the rails.)
-it.each<[RegionKind, number]>([['coast', 1930], ['coast', 1934], ['mill', 1930], ['mill', 42]])('no ground is drawn over the track, near or far off (%s %i)', (region, seed) => {
+// (Seed 1930's hill at the end of the coast line had the country's distant ground over the rails, and seed 7's wakes branch its verge over a curve parting from it.)
+it.each<[RegionKind, number]>([['coast', 1930], ['coast', 1934], ['mill', 1930], ['mill', 42], ['wakes', 7]])('no ground is drawn over the track, near or far off (%s %i)', (region, seed) => {
   const n = generateNetwork(seed, region);
   const { terrain } = n;
   const fields = new Countryside(terrain, seed ^ 0xf1e1d);

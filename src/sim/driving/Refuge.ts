@@ -66,6 +66,8 @@ export class Refuge {
   /** How long she's stood with steam on, s: he opens up more till she moves. */
   private stalled = 0;
   private time = 0;
+  /** When it was first here, to go by. */
+  private since: GameTime | null = null;
   private pointsSet = false;
   /** 1 if the engine faces the way the train runs, -1 if she's tender first. */
   private facing: 1 | -1;
@@ -148,6 +150,7 @@ export class Refuge {
 
   update(dt: number, now: GameTime): void {
     this.time += dt;
+    this.since ??= now;
     this.engine.controls!.whistle = false;
     const up = this.work.over !== undefined;
     const goingIn = this.phase === 'over' || this.phase === 'crossing' || this.phase === 'in' || this.phase === 'back';
@@ -155,7 +158,11 @@ export class Refuge {
       this.snapIn();
       return;
     }
-    if (this.phase !== 'done' && !goingIn && !this.final && now > this.depart + REFUGE_LIMIT) {
+    // One made up inside, late, has as long from when it's ready. And it never stood on the main to be put back
+    // there: one that's to go out over the crossover goes on asking, for from inside there's no other way out.
+    const ready = this.work.start ? Math.max(this.depart, this.since) : this.depart;
+    const canPutBack = !(this.work.start && up);
+    if (canPutBack && this.phase !== 'done' && !goingIn && !this.final && now > ready + REFUGE_LIMIT) {
       this.snapOut();
       return;
     }

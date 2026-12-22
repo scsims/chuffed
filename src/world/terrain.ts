@@ -329,6 +329,16 @@ export class Terrain {
 
   /** The branches' strips of country. */
   readonly valleys: Valley[] = [];
+  /** Points along the rails of the curves that part from the branches' own lines, where one ends in a triangle. */
+  readonly curves: Array<{ x: number; z: number }> = [];
+
+  /** How far it is to the nearest of those curves, m; Infinity with none. */
+  fromCurves(x: number, z: number): number {
+    let d = Infinity;
+    for (const p of this.curves) d = Math.min(d, Math.hypot(p.x - x, p.z - z));
+    return d;
+  }
+
   /** The hills each branch goes over, with its box on the ground. */
   readonly dales: Array<{ dale: Dale; minX: number; maxX: number; minZ: number; maxZ: number }> = [];
   addValley(v: Valley): void {

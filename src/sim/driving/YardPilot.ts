@@ -108,6 +108,8 @@ const CLEAR_OF_LADDER = 4;
 const CLEAR_IN = 10;
 /** His top speed sorting, over a marshalling yard's long roads and neck, m/s (about 9 mph). */
 const SORTING_SPEED = 4;
+/** What his brake does for the engine by itself, taken gently, m/s²: shared with the wagons, which have none. */
+const BRAKING = 0.6;
 /** The yard must be his for this long, s, before he starts on a works's siding: in and out twice, with time in hand. */
 const WORKS_TRIP = 15 * 60;
 /** The most he draws out for it, m: what a small yard's headshunt takes with him on it. */
@@ -333,6 +335,11 @@ export class YardPilot {
   /** How many trains are waiting to be sorted, and whether he's at one now. */
   get toSort(): number {
     return this.arrivals.length + (this.sorting ? 1 : 0);
+  }
+
+  /** Out of everybody's way, at home or on a road, and not moving: the points at the neck aren't his. */
+  get stood(): boolean {
+    return (this.phase === 'home' || this.phase === 'parked') && this.hands.stopped;
   }
 
   /** A train to make up (see `MakeUp`), once he's sorted what's waiting: `by` asks after it (`madeUp`). */
@@ -590,7 +597,7 @@ export class YardPilot {
           this.cut = this.cut.filter((v) => !left.has(v));
           this.block = [];
           this.phase = this.cut.length ? 'draw' : 'sort';
-        } else this.hands.drive(easing(gap, top), dt);
+        } else this.hands.drive(Math.min(easing(gap, top), this.canStopIn(gap)), dt);
         return;
       }
       case 'gather': {
@@ -609,6 +616,12 @@ export class YardPilot {
           m.road = next;
           m.roads.shift();
           this.phase = 'pick';
+          return;
+        }
+        // Nothing on any of them for it: there's no train to put anywhere.
+        if (!this.cut.length) {
+          this.finishMaking([]);
+          this.phase = 'returning';
           return;
         }
         if (m.order.stow !== undefined) {
@@ -979,6 +992,12 @@ export class YardPilot {
     const lead = this.farthest();
     const outer = r.couplingAt(lead, 'front') ? 'rear' : 'front';
     return r.neighbourAt(lead, outer, 400)?.gap ?? Infinity;
+  }
+
+  /** The speed he can stop from in so far, m/s, on his own brake with all that's coupled on: less, the heavier the cut. */
+  private canStopIn(distance: number): number {
+    const all = this.railway.coupledSet(this.engine).reduce((s, v) => s + v.mass, 0);
+    return Math.max(0.3, Math.sqrt(2 * BRAKING * (this.engine.mass / all) * Math.max(0, distance)));
   }
 
   private farthest(): Vehicle {

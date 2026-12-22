@@ -1577,7 +1577,26 @@ Mill workers and their families to the seaside in wakes week.
   great resort an open-air pool and a funfair. Some Mondays the circus comes
   by special train, and its big top's up inside the racecourse three hours
   after (`src/render/circusMesh.ts`).
-- **26c.** The computer drives a sample of every region's turns over many seeds.
+- **26c. A sample driven** (done; `tests/driving/turns.ts`): the computer can
+  work any turn the start screen offers, as its card says to, in the day's full
+  traffic with what's standing about (`src/world/standingStock.ts`). About a
+  hundred were driven, on railways of every region, and a few are kept
+  as a test (`tests/driving/sample.test.ts`). It found, and these are mended:
+  - An engine on shed with the number of one at work that day, whose trains
+    were then cancelled one after another.
+  - The goods that go out over a yard's crossover (the branch's, by night, and
+    the docks'): the card had the engine at the wrong end, the signalmen
+    weren't told what the train was doing, and its start was never counted.
+  - Goods made up for the Up too long to stand behind the crossover, so that
+    they passed the Down starter at danger setting back.
+  - The marshalling yard's pilot running a heavy cut down an empty road into
+    the stops, and the points thrown in front of it coming back.
+  - An engine standing in the goods yard by a branch's terminus, for which the
+    station's men kept the crossovers straight all day: nobody could run round.
+  - A goods not made up in time and put straight at the exit signal, with
+    wagons that had stood the other way round: every coupling parted.
+  - The same long turn, or mineral trip, offered twice on a day of few trains.
+  - Grass and field drawn over a curve parting from a branch.
 
 ## Step 27 (T): On a phone
 

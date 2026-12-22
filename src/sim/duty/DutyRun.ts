@@ -14,7 +14,7 @@ export interface CallRecord {
   call: Call;
   arrived?: GameTime;
   departed?: GameTime;
-  /** At a refuge: when the whole train was first in off the main. */
+  /** At a refuge: when the whole train was first in off the main. Made up in a yard and away over the crossover: when it first stood back beyond the crossover's disc. */
   inside?: GameTime;
   /** For a call passed without stopping. */
   passed?: GameTime;
@@ -44,6 +44,8 @@ export interface WagonJob {
 
 /** Near enough a call's mark to count as being there, m, either way along the line. */
 const AT_CALL = 60;
+/** Set back beyond a crossover's disc by less than this, m, a train's there to go over it. */
+const BACK_OF_DISC = 150;
 /** Buffing up harder than this, m/s (4 mph), is a rough shunt. */
 const ROUGH = 1.8;
 
@@ -53,6 +55,8 @@ export class DutyRun {
   spads = 0;
   roughShunts = 0;
   private finishedAt: GameTime | null = null;
+  /** Where the engine's to stand to go over the crossover, if the train's made up in a yard and goes out that way. */
+  private readonly beyondDisc: Array<{ seg: number; lo: number; hi: number }> | null;
   private readonly spans: Array<Array<{ seg: number; lo: number; hi: number }>>;
 
   constructor(
@@ -60,6 +64,8 @@ export class DutyRun {
     readonly duty: Duty,
     readonly engine: Vehicle,
   ) {
+    const over = duty.train?.calls[0]?.work.flatMap((w) => (w.type === 'refuge' && w.start && w.over ? [w.over.back] : []))[0];
+    this.beyondDisc = over ? around(railway.track, over, BACK_OF_DISC, [-1]) : null;
     this.done = duty.tasks.map(() => false);
     this.calls = (duty.train?.calls ?? []).map((call) => ({ call }));
     this.spans = this.calls.map((c) => (c.call.at ? around(railway.track, c.call.at, AT_CALL) : []));
@@ -81,6 +87,8 @@ export class DutyRun {
 
   /** The train's description for the signalmen: its own, or once it's away from where it ran round to go on another way, that one's. */
   get route(): string | undefined {
+    // Out of a yard to cross over: shunting, till it's stood at the crossover.
+    if (this.beyondDisc && this.calls[0]!.inside === undefined) return 'main:cross';
     let route = this.duty.train?.route;
     for (const c of this.calls) for (const w of c.call.work) if (w.type === 'run-round' && w.route !== undefined && c.departed !== undefined) route = w.route;
     return route;
@@ -137,7 +145,9 @@ export class DutyRun {
       const stops = c.call.pass === undefined;
       // A refuge's train is in once it stands with the engine, going in last, on the exit road or the headshunt.
       const refuge = c.call.work.find((w) => w.type === 'refuge');
-      if (refuge?.type === 'refuge' && c.arrived !== undefined && c.inside === undefined && speed < 0.1 && [refuge.exit.seg, refuge.headshunt].includes(this.engine.position.seg)) c.inside = now;
+      const { seg, s } = this.engine.position;
+      const in_ = i === 0 && this.beyondDisc ? this.beyondDisc.some((x) => x.seg === seg && s >= x.lo && s <= x.hi) : refuge?.type === 'refuge' && [refuge.exit.seg, refuge.headshunt].includes(seg);
+      if (refuge && c.arrived !== undefined && c.inside === undefined && speed < 0.1 && in_) c.inside = now;
       if (stops) {
         // Where the train's made up it's there to begin with, however far a short one stands from the mark.
         const startsHere = i === 0 && this.duty.train!.enters.place === c.call.place;
@@ -266,10 +276,10 @@ function standsAs(k: Extract<TaskCheck, { type: 'stand' }>, v: Vehicle, ours: Re
   return k.segments.includes(v.position.seg) && (!k.detached || !ours.has(v)) && (!k.empty || (v.load === 0 && v.tilt === 0));
 }
 
-/** The stretch of line within `d` metres of a position, both ways. */
-function around(track: Track, at: TrackPosition, d: number): Array<{ seg: number; lo: number; hi: number }> {
+/** The stretch of line within `d` metres of a position, both ways (or one: 1 the way it faces). */
+function around(track: Track, at: TrackPosition, d: number, ways: Array<1 | -1> = [1, -1]): Array<{ seg: number; lo: number; hi: number }> {
   const out: Array<{ seg: number; lo: number; hi: number }> = [];
-  for (const dir of [1, -1] as const) {
+  for (const dir of ways) {
     track.walk(at.seg, at.s, (at.dir * dir) as 1 | -1, d, (s) => void out.push({ seg: s.seg, lo: Math.min(s.from, s.to), hi: Math.max(s.from, s.to) }));
   }
   return out;

@@ -212,9 +212,17 @@ it.each([false, true])('the pilot makes up a train from the fan, and its engine 
  * comes off shed into the engine siding and gets on to it, and it's away
  * at its time, east (`DM…`) or over the crossover towards the city
  * (`UM…`), on to its next call. Nothing's run through, no signal's passed
- * at danger, and nothing's given up.
+ * at danger, and nothing's given up. Or it's given up as the engine sets off
+ * for its train, and put straight at the exit signal: it's still away as well.
+ * Or the clock's put on an hour meanwhile, and it's away as soon as it's ready.
  */
-it.each(['DM', 'UM'])('the computer %s goods is made up in the marshalling yard and leaves at its time (seed 1930)', (kind) => {
+it.each([
+  ['DM', ''],
+  ['UM', ''],
+  ['DM', ', though put straight,'],
+  ['UM', ', though put straight,'],
+  ['UM', ', though an hour late,'],
+])('the computer %s goods is made up in the marshalling yard%s and leaves at its time (seed 1930)', (kind, givenUp) => {
   const n = generateNetwork(1930);
   const { trains } = workingDay(n);
   const goods = trains.find((t) => t.id.startsWith(kind))!;
@@ -238,8 +246,17 @@ it.each(['DM', 'UM'])('the computer %s goods is made up in the marshalling yard 
   let away: number | undefined;
   let next: number | undefined;
   let made: Vehicle[] = [];
-  for (let now = start; now < until && next === undefined; now += DT) {
+  let snapped = false;
+  let whole = false;
+  const late = givenUp.includes('late') ? 3600 : 0;
+  for (let now = start; now < until + late && next === undefined; now += DT) {
     timetable.update(DT, now, null);
+    const departure = timetable.running.find((x) => x.train.id === goods.id)?.departure;
+    if (givenUp && !snapped && departure?.phase === 'off') {
+      if (late) timetable.pass((now = goods.calls[0]!.depart! + late));
+      departure.giveUp();
+      snapped = departure.snapped;
+    }
     railway.step(DT);
     for (const b of boxes) {
       b.signalman.update(DT);
@@ -248,16 +265,21 @@ it.each(['DM', 'UM'])('the computer %s goods is made up in the marshalling yard 
     rail.push(...railway.drainEvents());
     for (const e of timetable.drainEvents()) {
       if (e.type === 'cancelled' || e.type === 'running-late' || e.train.train.id !== goods.id) continue;
-      if (e.type === 'departed' && e.call.place === goods.calls[0]!.place) [away, made] = [now, e.train.vehicles];
+      if (e.type === 'departed' && e.call.place === goods.calls[0]!.place) {
+        [away, made] = [now, e.train.vehicles];
+        whole = railway.coupledSet(made[0]!).includes(made.at(-1)!);
+      }
       if (e.type === 'arrived' && e.call.place !== goods.calls[0]!.place) next = now;
     }
   }
+  expect(snapped).toBe(givenUp !== '');
   expect(away).toBeDefined();
-  expect(Math.abs(away! - goods.calls[0]!.depart!)).toBeLessThan(3 * 60);
+  expect(Math.abs(away! - goods.calls[0]!.depart! - late)).toBeLessThan((late ? 10 : 3) * 60);
   expect(next).toBeDefined();
   // A train of what was on the fan, the van at the back.
   expect(made.length).toBeGreaterThan(8);
   expect(made.at(-1)!.spec).toBe(BRAKE_VAN_20T);
+  expect(whole).toBe(true);
   expect(pilot.snaps).toBe(0);
   expect(signalling.filter((e) => e.type === 'spad')).toEqual([]);
   expect(rail.filter((e) => e.type === 'points-run-through' || e.type === 'coupling-broken')).toEqual([]);

@@ -20,6 +20,7 @@ export * from './duties';
 export * from './pilotJobs';
 export * from './happenings';
 export * from './specials';
+export * from './standingStock';
 export * from './breakdown';
 export * from './conditions';
 export * from './racecourse';

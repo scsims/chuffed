@@ -313,6 +313,8 @@ function drawnFinely(terrain: Terrain): (x: number, z: number) => boolean {
   const boxes = [...terrain.country.map((k) => terrain.countryBox(k)), ...terrain.hills.map((h) => terrain.box(h)), ...terrain.details];
   return (x, z) => boxes.some((b) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) || Math.abs(terrain.line.locate(x, z)?.t ?? Infinity) < MAIN_STRIP;
 }
+/** So near a curve parting from a branch none of a tile's is drawn, m, by its cells' size: more than one's width, corner to corner. */
+const CURVE_STRIP = 1.5;
 /** So near the main line no tile's ground is drawn, m: more than one of their widest cells across, corner to corner. */
 const MAIN_STRIP = 34;
 export const FIELD_GROUND = groundMaterial(true);
@@ -334,6 +336,7 @@ export function createFieldTile(fields: Countryside, tx: number, tz: number): TH
     // Nor by the becks, likewise: `createBeckGround`.
     if (terrain.dales.some(({ dale }) => ((f) => f && dale.byWater(f.c, f.t))(dale.line.locate(p.x, p.z)))) return true;
     if (terrain.valleys.some((v) => Math.abs(v.line.locate(p.x, p.z)?.t ?? Infinity) < BRANCH_STRIP)) return true;
+    if (terrain.fromCurves(p.x, p.z) < CURVE_STRIP * COUNTRY_STEP) return true;
     return drawn(p.x, p.z);
   };
   const g = groundMesh(terrain, n, n, at, already, fields);
@@ -444,7 +447,7 @@ export function distantGround(fields: Countryside, tx: number, tz: number): THRE
   const already = (k: number) => {
     const p = at(k % n, Math.floor(k / n));
     const near = by(p.x, p.z);
-    return near.off < BRANCH_STRIP || near.water || drawn(p.x, p.z);
+    return near.off < BRANCH_STRIP || near.water || terrain.fromCurves(p.x, p.z) < CURVE_STRIP * DISTANT_STEP || drawn(p.x, p.z);
   };
   const sink = (x: number, z: number) => {
     const near = by(x, z);

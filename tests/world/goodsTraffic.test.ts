@@ -82,3 +82,15 @@ describe('the goods traffic', () => {
     }
   });
 });
+
+it.each([1930, 42, 77])('makes up no goods for the Up too long to stand between the crossover and the Down starter (seed %i)', (seed) => {
+  const { trains } = workingDay(generateNetwork(seed));
+  const lengths = trains.flatMap((t) => {
+    const w = t.calls[0]!.work.find((x) => x.type === 'refuge');
+    if (w?.type !== 'refuge' || !w.makeUp || !w.over) return [];
+    const engine = t.formation.filter((c) => c.spec.traction || c.spec.kind === 'tender').reduce((l, c) => l + c.spec.lengthOverBuffers, 0);
+    return [w.makeUp.length + engine];
+  });
+  expect(lengths.length).toBeGreaterThan(0);
+  expect(Math.max(...lengths)).toBeLessThan(200);
+});

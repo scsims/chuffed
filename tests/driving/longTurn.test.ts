@@ -105,9 +105,11 @@ describe('the long turns', () => {
 
 describe("a terminus's crossovers", () => {
   it('move both ends at once, never under a train, and are put back for another train or once the player has gone', () => {
-    const n = generateNetwork(1930);
+    const n = generateNetwork(1930, 'coast');
     const { crossovers, terminus } = n.branches[0]!;
     const { track } = n;
+    const at = track.poseAt(terminus.stops.down);
+    const away = (y: { frame: { x: number; z: number } }) => Math.hypot(y.frame.x - at.x, y.frame.z - at.z);
     const railway = new Railway(track);
     const set = (x: { arrival: string; departure: string }) => [track.points(x.arrival).setting, track.points(x.departure).setting];
     const engine = railway.addVehicle(FOWLER_4P_TANK, terminus.stops.down, 'LMS 2300');
@@ -128,6 +130,15 @@ describe("a terminus's crossovers", () => {
     expect(setCrossover(railway, crossovers.throat, 'reverse')).toBe(false);
     expect(set(crossovers.throat)).toEqual(['normal', 'normal']);
     railway.removeVehicles([on]);
+    // An engine standing in the goods yard near by is no matter.
+    const yard = allYards(n).map((y) => y.layout).sort((a, b) => away(a) - away(b))[0]!;
+    expect(away(yard)).toBeLessThan(1200);
+    railway.addVehicle(FOWLER_4P_TANK, { seg: yard.roadSegments[1]!, s: 30, dir: 1 }, 'LMS 2303');
+    railway.addVehicle(FOWLER_4P_TANK, { seg: yard.roadSegments[1]!, s: track.segment(yard.roadSegments[1]!).length - 30, dir: 1 }, 'LMS 2304');
+    expect(hands.work(crossovers.throat.arrival).ok).toBe(true);
+    hands.update();
+    expect(set(crossovers.throat)).toEqual(['reverse', 'reverse']);
+    hands.work(crossovers.throat.arrival);
     // The player gone home: put back behind.
     hands.work(crossovers.throat.arrival);
     railway.teleport([engine], n.starts.down);

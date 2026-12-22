@@ -1376,6 +1376,14 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
   terrain.addCuts(cuts);
   for (const k of knolls) terrain.addKnoll(k);
   for (const c of worksCuts) terrain.addDetail(c);
+  for (const seg of track.segments) {
+    if (!seg.name?.startsWith('Branch ')) continue;
+    for (let s = 0; s <= seg.length; s += 4) {
+      const p = poseAlong(seg.geometry, s);
+      const off = Math.min(...terrain.valleys.map((v) => Math.abs(v.line.locate(p.x, p.z)?.t ?? Infinity)));
+      if (off > 5 && off < Infinity) terrain.curves.push({ x: p.x, z: p.z });
+    }
+  }
 
   // West to east: the Down line was laid from the east, so reverse.
   const networkYards: NetworkYard[] = laid.reverse().map((l) => {

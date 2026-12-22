@@ -222,11 +222,21 @@ export class Railway {
       v.position = { ...centre.position };
       v.velocity = 0;
       v.teleports++;
+      if (prev) this.joinFacing(prev, v);
       prev = v;
       cursor = this.track.move(centre.position, v.halfLength).position;
     }
     this.forgetGaps(rearFirst);
     this.index();
+  }
+
+  /** Two coupled and now laid facing the same way, the first behind: still coupled, by the ends that have come together. */
+  private joinFacing(behind: Vehicle, ahead: Vehicle): void {
+    const i = this.couplings.findIndex((c) => (c.a === behind && c.b === ahead) || (c.a === ahead && c.b === behind));
+    const c = this.couplings[i];
+    if (!c || (c.aEnd === (c.a === behind ? 'front' : 'rear') && c.bEnd === (c.b === behind ? 'front' : 'rear'))) return;
+    this.couplings[i] = { a: behind, aEnd: 'front', b: ahead, bEnd: 'rear', slack: c.slack };
+    this.couplingChanges++;
   }
 
   /** The length vehicles take laid end to end by `teleport`, m. */
