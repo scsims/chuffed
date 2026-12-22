@@ -1,3 +1,4 @@
+import type { Pieces } from '../world/pieces';
 import * as THREE from 'three/webgpu';
 import { besideWall, mulberry32, PORT, PROMENADE, range, SEA_LEVEL, wallAt, type PortHarbour, type Rng, type SeaFront, type ShorePoint } from '../world';
 import { MeshBuilder, streetSurface, worldQuad, type V3 } from './cityMesh';
@@ -46,7 +47,7 @@ const pyramid = (width: number, depth: number, rise: number) => new THREE.ConeGe
 /** Furniture in lengths of this much of the front, so that what's out of sight is skipped, m. */
 const LENGTH = 320;
 
-export function createSeaside(fronts: SeaFront[], seed: number): THREE.Group {
+export function* seasideInPieces(fronts: SeaFront[], seed: number): Pieces<THREE.Group> {
   const group = new THREE.Group();
   group.name = 'seaside';
   const rng = mulberry32((seed ^ 0x5ea51de) >>> 0);
@@ -67,20 +68,28 @@ export function createSeaside(fronts: SeaFront[], seed: number): THREE.Group {
       return kit;
     };
     for (let i = 0; i < front.wall.length - 1; i += 32) {
+      yield;
       for (const mesh of surfaces(front.wall, i, flags, setts)) group.add(mesh);
     }
+    yield;
     furniture(front, kitFor);
-    for (const kit of kits.values()) build(kit, `seaside:${front.town}`);
+    for (const kit of kits.values()) {
+      yield;
+      build(kit, `seaside:${front.town}`);
+    }
+    yield;
     if (front.pier) {
       const kit = new Kit();
       pier(kit, front.pier);
       build(kit, 'seaside:pier');
     }
+    yield;
     if (front.moored.length > 0) {
       const kit = new Kit();
       for (const c of front.moored) moorCraft(kit, c, SEA_LEVEL);
       build(kit, 'seaside:moorings');
     }
+    yield;
     if (front.harbour) {
       const kit = new Kit();
       harbour(kit, front.harbour, rng);

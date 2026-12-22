@@ -1,3 +1,4 @@
+import { atOnce, type Pieces } from '../world/pieces';
 import * as THREE from 'three/webgpu';
 import { fieldColour, grassColour, moorColour } from './season';
 import { BANK, BED, COUNTRY_TILE, CUTTING_HALF_WIDTH, CUTTING_SLOPE, FIELD_LIFT, type Country, type Countryside, type Dale, type FieldKind, type LineFrame, type Terrain } from '../world';
@@ -83,7 +84,9 @@ function throughBore(portals: Portals, v: ReadonlyArray<readonly [number, number
  * the ground's height at each, coloured by its slope. Cells all on the
  * valley floor are left out, and so are any `skip` says to.
  */
-function groundMesh(
+const groundMesh = (...of: Parameters<typeof groundInPieces>): THREE.BufferGeometry => atOnce(groundInPieces(...of));
+
+function* groundInPieces(
   terrain: Terrain,
   nx: number,
   nz: number,
@@ -91,13 +94,14 @@ function groundMesh(
   skip: (k: number) => boolean = () => false,
   fields?: Pick<Countryside, 'fieldAt'>,
   sink: (x: number, z: number) => number = () => 0,
-): THREE.BufferGeometry {
+): Pieces<THREE.BufferGeometry> {
   const corner = (k: number) => [pos[k * 3]!, pos[k * 3 + 1]!, pos[k * 3 + 2]!] as const;
   const pos = new Float32Array(nx * nz * 3);
   const heights = new Float32Array(nx * nz);
   const farmed: Array<ReturnType<Countryside['fieldAt']>> = new Array(nx * nz).fill(null);
   const offshore = new Uint8Array(nx * nz);
   for (let j = 0; j < nz; j++) {
+    yield;
     for (let i = 0; i < nx; i++) {
       const { x, z } = at(i, j);
       const ground = terrain.heightAt(x, z);
@@ -129,6 +133,7 @@ function groundMesh(
   const portals = portalsOf(terrain).filter((p) => p.x > minX - MOUTH_REACH && p.x < maxX + MOUTH_REACH && p.z > minZ - MOUTH_REACH && p.z < maxZ + MOUTH_REACH);
   const index: number[] = [];
   for (let j = 0; j < nz - 1; j++) {
+    yield;
     for (let i = 0; i < nx - 1; i++) {
       const a = j * nx + i;
       const b = a + 1;
@@ -148,11 +153,14 @@ function groundMesh(
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setIndex(index);
+  yield;
   g.computeVertexNormals();
+  yield;
   const n = g.getAttribute('normal');
   const colours = new Float32Array(nx * nz * 3);
   const c = new THREE.Color();
   for (let k = 0; k < nx * nz; k++) {
+    if (k % 5000 === 0) yield;
     const x = pos[k * 3]!;
     const z = pos[k * 3 + 2]!;
     const patch = Math.abs(Math.sin(x * 0.031 + Math.sin(z * 0.017) * 3) * Math.cos(z * 0.027 + Math.sin(x * 0.013) * 2));
@@ -198,10 +206,10 @@ function hillMesh(terrain: Terrain, box: { minX: number; maxX: number; minZ: num
 }
 
 /** The ground about a works, drawn as finely as a hill's, its fields with it. */
-function detailMesh(terrain: Terrain, box: { minX: number; maxX: number; minZ: number; maxZ: number }, fields?: Countryside): THREE.Mesh {
+function* detailMesh(terrain: Terrain, box: { minX: number; maxX: number; minZ: number; maxZ: number }, fields?: Countryside): Pieces<THREE.Mesh> {
   const nx = Math.ceil((box.maxX - box.minX) / STEP) + 1;
   const nz = Math.ceil((box.maxZ - box.minZ) / STEP) + 1;
-  const mesh = new THREE.Mesh(groundMesh(terrain, nx, nz, (i, j) => ({ x: box.minX + i * STEP, z: box.minZ + j * STEP }), undefined, fields), groundMaterial());
+  const mesh = new THREE.Mesh(yield* groundInPieces(terrain, nx, nz, (i, j) => ({ x: box.minX + i * STEP, z: box.minZ + j * STEP }), undefined, fields), groundMaterial());
   mesh.name = 'terrain:works';
   mesh.receiveShadow = true;
   return mesh;
@@ -218,7 +226,7 @@ const STRIP = { reach: 85, along: 5, across: 2.5, inside: 70 };
  * the line laid in the line's own frame. The grid leaves out what lies
  * wholly within the strip, and is drawn a little behind it where they meet.
  */
-function countryMeshes(terrain: Terrain, k: Country, fields?: Countryside): THREE.Mesh[] {
+function* countryMeshes(terrain: Terrain, k: Country, fields?: Countryside): Pieces<THREE.Mesh[]> {
   const box = terrain.countryBox(k);
   const nx = Math.ceil((box.maxX - box.minX) / COUNTRY_STEP) + 1;
   const nz = Math.ceil((box.maxZ - box.minZ) / COUNTRY_STEP) + 1;
@@ -231,13 +239,13 @@ function countryMeshes(terrain: Terrain, k: Country, fields?: Countryside): THRE
   };
   // Beside a cutting on a works's line the sides start low, or a step this long would carry them out over its rails.
   const sink = (x: number, z: number) => (terrain.clearOfCuts(x, z) < BY_CUT ? 0.65 * terrain.heightAt(x, z) : 0);
-  const far = new THREE.Mesh(groundMesh(terrain, nx, nz, at, inside, fields, sink), groundMaterial(true));
+  const far = new THREE.Mesh(yield* groundInPieces(terrain, nx, nz, at, inside, fields, sink), groundMaterial(true));
   far.name = 'terrain:country';
   const [c0, c1] = [k.c0 + 300, k.c1 - 300];
   const na = Math.ceil((c1 - c0) / STRIP.along) + 1;
   const nt = Math.round((2 * STRIP.reach) / STRIP.across) + 1;
   const strip = new THREE.Mesh(
-    groundMesh(terrain, nt, na, (i, j) => {
+    yield* groundInPieces(terrain, nt, na, (i, j) => {
       const p = terrain.at(Math.min(c1, c0 + j * STRIP.along));
       const t = -STRIP.reach + i * STRIP.across;
       return { x: p.x + Math.sin(p.heading) * t, z: p.z - Math.cos(p.heading) * t };
@@ -365,12 +373,14 @@ const VERGE_REACH = 42;
  * beds, with the fields on it: from the branch's own strip out to beyond
  * the beck, and up the side valley's stream.
  */
-export function createBeckGround(terrain: Terrain, fields: Countryside): THREE.Group {
+export const createBeckGround = (terrain: Terrain, fields: Countryside): THREE.Group => atOnce(beckGroundInPieces(terrain, fields));
+
+export function* beckGroundInPieces(terrain: Terrain, fields: Countryside): Pieces<THREE.Group> {
   const group = new THREE.Group();
   group.name = 'beck ground';
   const material = groundMaterial();
-  const add = (nx: number, nz: number, at: (i: number, j: number) => { x: number; z: number }) => {
-    const m = new THREE.Mesh(groundMesh(terrain, nx, nz, at, undefined, fields), material);
+  const add = function* (nx: number, nz: number, at: (i: number, j: number) => { x: number; z: number }): Pieces<void> {
+    const m = new THREE.Mesh(yield* groundInPieces(terrain, nx, nz, at, undefined, fields), material);
     m.name = 'terrain:beck';
     m.receiveShadow = true;
     group.add(m);
@@ -396,12 +406,12 @@ export function createBeckGround(terrain: Terrain, fields: Countryside): THREE.G
           return beck > 0 ? out : out.map((t) => -t).reverse();
         };
         const ts = run.map(columns);
-        add(ts[0]!.length, run.length, (i, j) => place(dale.withStream(run[j]!, -ts[j]![i]! * beck), ts[j]![i]!));
+        yield* add(ts[0]!.length, run.length, (i, j) => place(dale.withStream(run[j]!, -ts[j]![i]! * beck), ts[j]![i]!));
       }
     }
     // The stream, down from the fell to the strip: along it to the strip's edge, across it along the line.
     const down = Math.ceil((dale.streamHead - VERGE_REACH) / STEP) + 1;
-    add(down, ACROSS_BECK.length, (i, j) => {
+    yield* add(down, ACROSS_BECK.length, (i, j) => {
       const r = beck > 0 ? dale.streamHead - i * STEP : VERGE_REACH + i * STEP;
       const t = -beck * r;
       return place(dale.streamAt(r) + ACROSS_BECK[j]!, t);
@@ -538,13 +548,17 @@ function portal(terrain: Terrain, line: LineFrame, c: number, inward: number): T
 }
 
 /** The hills and tunnels; `lining` is the tunnels' material, for shading their insides dark. */
-export function createTerrain(terrain: Terrain, fields?: Countryside): { group: THREE.Group; lining: THREE.Material } {
+type TerrainMesh = { group: THREE.Group; lining: THREE.Material };
+export const createTerrain = (terrain: Terrain, fields?: Countryside): TerrainMesh => atOnce(terrainInPieces(terrain, fields));
+
+export function* terrainInPieces(terrain: Terrain, fields?: Countryside): Pieces<TerrainMesh> {
   const group = new THREE.Group();
   group.name = 'terrain';
   for (const hill of terrain.hills) group.add(hillMesh(terrain, terrain.box(hill)));
-  for (const k of terrain.country) group.add(...countryMeshes(terrain, k, fields));
-  for (const d of terrain.details) group.add(detailMesh(terrain, d, fields));
+  for (const k of terrain.country) group.add(...(yield* countryMeshes(terrain, k, fields)));
+  for (const d of terrain.details) group.add(yield* detailMesh(terrain, d, fields));
   for (const e of terrain.embankments) {
+    yield;
     const m = embankmentMesh(terrain, e, fields);
     if (m) group.add(m);
   }

@@ -1,3 +1,4 @@
+import type { Pieces } from '../world/pieces';
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { color, float, mix, normalWorld, positionWorld, smoothstep } from 'three/tsl';
@@ -312,11 +313,11 @@ function divide(path: Pose[], span: MovingSpan): { still: Pose[][]; moving: Pose
   return out;
 }
 
-export function createTrackMesh(
+export function* trackInPieces(
   track: Track,
   yards: Array<SmallYard['frame']> = [],
   moves: MovingSpan | null = null,
-): { group: THREE.Group; /** The track on a moving span, about its pivot. */ span: THREE.Group; update(camera: THREE.Vector3): void; /** Every material the track is drawn with. */ materials: THREE.Material[] } {
+): Pieces<{ group: THREE.Group; /** The track on a moving span, about its pivot. */ span: THREE.Group; update(camera: THREE.Vector3): void; /** Every material the track is drawn with. */ materials: THREE.Material[] }> {
   const group = new THREE.Group();
   group.name = 'track';
   const paths = track.segments.map((s) => samplePath(track, s.id));
@@ -324,6 +325,7 @@ export function createTrackMesh(
     const mid = path[Math.floor(path.length / 2)]!;
     return yards.findIndex((f) => onYardGround(f, mid));
   };
+  yield;
   const inYard = paths.map(yardOf);
 
   // The track on a moving span, drawn apart: in the world's terms, within a group about its pivot.
@@ -363,14 +365,16 @@ export function createTrackMesh(
 
   const ballastMaterial = createBallastMaterial();
   for (const block of grouped(stillPaths.filter((_, i) => inYard[i] === -1).flat().flatMap(cut))) {
+    yield;
     const mesh = new THREE.Mesh(ballastGeometry(block), ballastMaterial);
     mesh.name = 'ballast';
     group.add(mesh);
   }
   if (moving.length > 0) spanParts.add(new THREE.Mesh(ballastGeometry(moving), ballastMaterial));
-  yards.forEach((frame, y) => {
+  for (const [y, frame] of yards.entries()) {
+    yield;
     group.add(createYardGround(frame, paths.filter((_, i) => inYard[i] === y), 0x9e3779b9 ^ (y * 7919)));
-  });
+  }
 
   // Rails: bullhead rail in its true section, the crown bright where the
   // wheels run, the rest brown with rust.
@@ -379,6 +383,7 @@ export function createTrackMesh(
   const halfGauge = STANDARD_GAUGE / 2 + RAIL_HEAD_WIDTH / 2;
   const railMaterials = railFinish();
   for (const [into, block] of [...grouped(pieces).map((b) => [group, b] as const), ...(moving.length > 0 ? [[spanParts, moving] as const] : [])]) {
+    yield;
     for (const part of ['head', 'sides'] as const) {
       const g = buildGeometry((out) => {
         for (const path of block) for (const side of [-1, 1]) addRail(out, path, side * halfGauge, part);
@@ -394,6 +399,7 @@ export function createTrackMesh(
   const placements: Pose[] = [];
   const onSpan: Pose[] = [];
   for (const seg of track.segments) {
+    yield;
     const count = Math.floor(seg.length / SLEEPER.spacing);
     for (let i = 0; i < count; i++) {
       const p = poseAlong(seg.geometry, (i + 0.5) * SLEEPER.spacing);

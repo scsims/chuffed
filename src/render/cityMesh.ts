@@ -640,8 +640,12 @@ export class CityStreamer {
   }
 
   /** Build every tile within reach of a point now: for the start, before the first frame. */
-  prime(x: number, z: number): void {
-    this.update(new THREE.Vector3(x, 0, z), Infinity, Infinity);
+  async prime(x: number, z: number, breathe: () => Promise<void>): Promise<void> {
+    const at = new THREE.Vector3(x, 0, z);
+    do {
+      this.update(at, Infinity, 25);
+      await breathe();
+    } while (this.waiting > 0);
   }
 
   /** How many tiles are in the scene, and how many are waiting to be built. */

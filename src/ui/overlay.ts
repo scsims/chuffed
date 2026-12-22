@@ -137,19 +137,6 @@ export class Overlay {
       this.drawSettings();
     });
     this.drawSettings();
-    // Filling the screen takes the browser's address bar off it, and the phone's own.
-    const full = document.getElementById('fullscreen')!;
-    full.hidden = !document.fullscreenEnabled;
-    full.addEventListener('click', () => {
-      full.blur();
-      if (document.fullscreenElement) return void document.exitFullscreen();
-      void document.documentElement
-        .requestFullscreen({ navigationUI: 'hide' })
-        // On its side, where it'll go.
-        .then(() => (touch ? (screen.orientation as unknown as { lock?(way: string): Promise<void> }).lock?.('landscape') : undefined))
-        .catch(() => undefined);
-    });
-    document.addEventListener('fullscreenchange', () => full.classList.toggle('on', document.fullscreenElement !== null));
   }
 
   toggle(id: PanelId): void {

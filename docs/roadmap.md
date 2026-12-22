@@ -1559,8 +1559,9 @@ and the seed shuffles what's within it.
 - **27d. Looking about by touch** (done; `src/ui/markers.ts`): drag to look,
   pinch to zoom, tap a window to go to it. A button to fill the screen. Icons at the joints between wagons to couple and uncouple, and
   on hand points.
-- **27e. Finishing**: a start screen that fits, loading that doesn't freeze the
-  page, a pause when the player goes to something else, and the home screen.
+- **27e. Finishing** (done): a start screen that fits, loading that doesn't
+  freeze the page (`src/world/pieces.ts`), a pause when the player goes to
+  something else, and the home screen (`public/manifest.webmanifest`).
 
 ## Later: the Big Four
 

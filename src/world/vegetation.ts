@@ -1,3 +1,4 @@
+import { atOnce, type Pieces } from './pieces';
 import { ENGINE_SIDING, SMALL_YARD, yardGround, yardToWorld, YARD_ROAD_SPACING, type SmallYard } from '../sim';
 import type { City, Vec2 } from './city';
 import { PointField } from './PointField';
@@ -87,7 +88,9 @@ export interface VegetationOptions {
 /** Nothing grows nearer the water than this, m. */
 const FROM_WATER = 3;
 
-export function planVegetation({ city, rail, reserved, yards, rng, ground, fromWater }: VegetationOptions): Vegetation {
+export const planVegetation = (o: VegetationOptions): Vegetation => atOnce(vegetationInPieces(o));
+
+export function* vegetationInPieces({ city, rail, reserved, yards, rng, ground, fromWater }: VegetationOptions): Pieces<Vegetation> {
   const out: Vegetation = { grass: [], bushes: [], trees: [] };
   const railField = new PointField(20);
   for (const p of rail) railField.add(p.x, p.z);
@@ -117,6 +120,7 @@ export function planVegetation({ city, rail, reserved, yards, rng, ground, fromW
 
   const STEP = 10;
   for (let x = b.minX; x <= b.maxX; x += STEP) {
+    yield;
     for (let z = b.minZ; z <= b.maxZ; z += STEP) {
       const p = jitter(rng, { x, z }, STEP / 2);
       const toRail = railField.distance(p.x, p.z, 20);
@@ -165,6 +169,7 @@ export function planVegetation({ city, rail, reserved, yards, rng, ground, fromW
   // and a hedge along the front of each garden.
   for (const block of city.blocks) {
     if (city.districts[block.district]?.kind !== 'villas') continue;
+    yield;
     const [a, q, , d] = block.corners;
     const lu = Math.hypot(q.x - a.x, q.z - a.z);
     const lv = Math.hypot(d.x - a.x, d.z - a.z);
@@ -222,7 +227,8 @@ export function planVegetation({ city, rail, reserved, yards, rng, ground, fromW
   }
   if (ground) {
     for (const list of [out.grass, out.bushes, out.trees]) {
-      for (const p of list) {
+      for (const [i, p] of list.entries()) {
+        if (i % 2000 === 0) yield;
         const y = ground(p.x, p.z);
         if (y > 0) p.y = y;
       }

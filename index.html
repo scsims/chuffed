@@ -4,6 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Chuffed</title>
+    <meta name="theme-color" content="#140f0c" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
     <link rel="stylesheet" href="/src/ui/style.css" />
     <style>
       /* The splash: a 1930s railway poster with a boiler pressure gauge
@@ -310,6 +314,132 @@
       #splash.ready .quiver {
         animation-duration: 0.08s;
       }
+      /* On a phone on its side: the poster beside the gauge, and the map beside the turns. */
+      @media (max-height: 540px) and (orientation: landscape) {
+        #splash .card {
+          display: flex;
+          align-items: center;
+          gap: 16px;
+          width: auto;
+          max-width: 94vw;
+          padding: 10px;
+        }
+        #splash svg.poster {
+          flex: none;
+          width: auto;
+          height: min(88vh, 88dvh);
+        }
+        #splash .panel {
+          flex: 0 1 300px;
+          margin: 0;
+          padding: 0 8px;
+          border: 0;
+        }
+        #splash .puff {
+          display: none;
+        }
+        #splash .caption {
+          font-size: 16px;
+        }
+        #splash button {
+          font-size: 14px;
+          padding: 12px 18px;
+          letter-spacing: 0.2em;
+        }
+        #splash .duties {
+          display: grid;
+          grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 5fr) minmax(0, 6fr);
+          gap: 4px 14px;
+          width: 100vw;
+          height: 100vh;
+          height: 100dvh;
+          padding: 8px calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));
+        }
+        #splash .duties .top {
+          grid-column: 1 / -1;
+          justify-content: flex-start;
+          margin: 0;
+          /* Clear of the button that fills the screen. */
+          padding-right: 54px;
+        }
+        #splash .duties .top .label,
+        #splash .hint {
+          display: none;
+        }
+        #splash-map {
+          width: 100%;
+          height: auto;
+          max-height: 42vh;
+          object-fit: contain;
+        }
+        #splash-about {
+          grid-column: 1;
+          align-self: stretch;
+          min-height: 0;
+          margin: 0;
+          font-size: 12px;
+          overflow-y: auto;
+        }
+        #splash .duties ul {
+          grid-column: 2;
+          grid-row: 2 / 4;
+          margin: 0;
+        }
+        #splash .duties .prep {
+          grid-column: 1;
+          margin: 0;
+          align-self: center;
+        }
+        #splash .duties #splash-book {
+          grid-column: 2;
+          margin: 0;
+        }
+      }
+      /* On a phone upright: the map shallower, for the turns to have the room. */
+      @media (max-width: 700px) and (orientation: portrait) {
+        #splash .duties {
+          width: 100vw;
+          height: 100vh;
+          height: 100dvh;
+          padding: 10px 12px;
+        }
+        #splash .duties .top {
+          padding-right: 54px;
+        }
+        #splash .duties .top .label {
+          display: none;
+        }
+        #splash-map {
+          width: 100%;
+          height: auto;
+          max-height: 30vh;
+        }
+        #splash .duties #splash-book {
+          align-self: stretch;
+          padding: 14px;
+        }
+      }
+      /* For a finger. */
+      @media (pointer: coarse) {
+        #splash .duties li label {
+          padding: 0.7em 0.2em;
+          font-size: 14px;
+        }
+        #splash .duties #splash-seed button {
+          min-width: 40px;
+          min-height: 38px;
+        }
+        #splash-seed input,
+        #splash-seed select {
+          min-height: 36px;
+          box-sizing: border-box;
+        }
+        #splash .duties input[type='radio'],
+        #splash .duties input[type='checkbox'] {
+          width: 20px;
+          height: 20px;
+        }
+      }
       @media (prefers-reduced-motion: reduce) {
         #splash .quiver,
         #splash .puff {
@@ -334,6 +464,7 @@
     <div id="views"></div>
     <div id="levers"></div>
     <div id="cabtip"></div>
+    <button id="paused" type="button" hidden><b>Paused</b><span>Tap to carry on</span></button>
 
     <div id="splash" role="dialog" aria-label="Chuffed is loading">
       <div class="card">

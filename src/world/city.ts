@@ -1,3 +1,4 @@
+import { atOnce, type Pieces } from './pieces';
 import { chance, intRange, mulberry32, pick, range, weighted, type Rng } from './random';
 import { PointField } from './PointField';
 import { bridgeClearance, type Bridge } from './bridges';
@@ -478,7 +479,9 @@ function streamFor(seed: number, name: string): Rng {
   return mulberry32(h >>> 0);
 }
 
-export function planTown(options: CityOptions): TownPlan {
+export const planTown = (options: CityOptions): TownPlan => atOnce(planInPieces(options));
+
+function* planInPieces(options: CityOptions): Pieces<TownPlan> {
   const rng = mulberry32(options.seed);
   const bounds = options.bounds ?? DEFAULT_BOUNDS;
 
@@ -571,7 +574,8 @@ export function planTown(options: CityOptions): TownPlan {
   // Lay out each district's blocks on its own grid, keeping those that lie
   // wholly within the district and clear of the railway and canal.
   const frames: Frame[] = [];
-  districts.forEach((d, di) => {
+  for (const [di, d] of districts.entries()) {
+    yield;
     const style = STYLES[d.kind];
     const pitchL = style.blockLength + style.street;
     const pitchD = style.blockDepth + style.street;
@@ -588,15 +592,16 @@ export function planTown(options: CityOptions): TownPlan {
           return 'ok';
         }).forEach((f) => frames.push(f));
       }
+      yield;
     }
-  });
+  }
 
   // Infill: where districts meet, their grids leave ragged gaps. Fill them
   // with blocks (halved and quartered to fit) from whichever district's grid
   // is nearest, a street's width from any block already there.
   const placed = new FrameIndex();
   for (const f of frames) placed.add(f);
-  districts.forEach((d, di) => {
+  for (const [di, d] of districts.entries()) {
     const style = STYLES[d.kind];
     const pitchL = style.blockLength + style.street;
     const pitchD = style.blockDepth + style.street;
@@ -618,8 +623,9 @@ export function planTown(options: CityOptions): TownPlan {
           placed.add(f);
         });
       }
+      yield;
     }
-  });
+  }
 
   // Landmarks: one church per residential district, a town hall in the
   // centre. Each district chooses from its own stream.
@@ -869,7 +875,12 @@ const townCanals = (plan: TownPlan): Canal[] => (plan.canal.path.length > 1 ? [p
 
 /** The whole town: its plan, and every tile of it. */
 export function generateCity(options: CityOptions): City {
-  const plan = planTown(options);
+  return atOnce(cityInPieces(options));
+}
+
+/** The same, a piece at a time: whoever's making it can do something else between them. */
+export function* cityInPieces(options: CityOptions): Pieces<City> {
+  const plan = yield* planInPieces(options);
   const city: City = {
     seed: plan.seed,
     bounds: plan.bounds,
@@ -891,6 +902,7 @@ export function generateCity(options: CityOptions): City {
   for (const [tx, tz] of cityTiles(plan.bounds)) {
     const t = generateCityTile(plan, tx, tz);
     for (const k of Object.keys(t) as Array<keyof CityTile>) (city[k] as unknown[]).push(...(t[k] as unknown[]));
+    yield;
   }
   if (plan.powerLine) city.powerLines.push(plan.powerLine);
   return city;

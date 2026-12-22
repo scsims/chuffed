@@ -349,8 +349,12 @@ export class CountryStreamer {
     return Math.hypot(Math.max(x0 - x, 0, x - (x0 + COUNTRY_TILE)), Math.max(z0 - z, 0, z - (z0 + COUNTRY_TILE)));
   }
 
-  prime(x: number, z: number): void {
-    this.update(new THREE.Vector3(x, 0, z), Infinity, Infinity);
+  async prime(x: number, z: number, breathe: () => Promise<void>): Promise<void> {
+    const at = new THREE.Vector3(x, 0, z);
+    do {
+      this.update(at, Infinity, 25);
+      await breathe();
+    } while (this.waiting > 0);
   }
 
   update(camera: THREE.Vector3, fogFar: number, budgetMs = 4): void {

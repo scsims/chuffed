@@ -1,3 +1,4 @@
+import { atOnce, type Pieces } from '../world/pieces';
 import * as THREE from 'three/webgpu';
 import { PLATFORM_EDGE, PLATFORM_WIDTH, TRACK_SPACING, type Network, type Terrain, type Vec2 } from '../world';
 import { grassColour } from './season';
@@ -119,7 +120,10 @@ function nearest(points: Vec2[]): (x: number, z: number) => number {
   };
 }
 
-export function createBranchGround({ terrain, branches, crossCountry }: Pick<Network, 'terrain' | 'branches' | 'crossCountry'>): THREE.Group {
+type Lines = Pick<Network, 'terrain' | 'branches' | 'crossCountry'>;
+export const createBranchGround = (n: Lines): THREE.Group => atOnce(branchGroundInPieces(n));
+
+export function* branchGroundInPieces({ terrain, branches, crossCountry }: Lines): Pieces<THREE.Group> {
   const group = new THREE.Group();
   group.name = 'branch ground';
   const grass = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
@@ -131,7 +135,7 @@ export function createBranchGround({ terrain, branches, crossCountry }: Pick<Net
 
   const toLead = nearest(crossCountry?.leads ?? []);
   // The valleys are in the same order: the branches', then the line across the country's.
-  [...branches, ...(crossCountry ? [crossCountry] : [])].forEach((b, i) => {
+  for (const [i, b] of [...branches, ...(crossCountry ? [crossCountry] : [])].entries()) {
     const { line, towns, dale } = terrain.valleys[i]!;
     const across = b === crossCountry;
     const [c0, c1] = b.country;
@@ -170,6 +174,7 @@ export function createBranchGround({ terrain, branches, crossCountry }: Pick<Net
       for (const side of [1, -1]) {
         let prev = row(rows[n]!, side);
         for (const c of rows.slice(n + 1, n + LENGTH + 1)) {
+          yield;
           const next = row(c, side);
           for (let k = 0; k < prev.length - 1; k++) {
             const q = [prev[k]!, prev[k + 1]!, next[k + 1]!, next[k]!] as const;
@@ -181,7 +186,8 @@ export function createBranchGround({ terrain, branches, crossCountry }: Pick<Net
       add(verge.mesh(grass, 'branch:verge'));
     }
     // The villages: the green, short of the line, where the verge takes over; and the lane.
-    b.villages.forEach((v, n) => {
+    for (const [n, v] of b.villages.entries()) {
+      yield;
       const ground = new Ground();
       const rings = 16;
       const spokes = 72;
@@ -203,7 +209,7 @@ export function createBranchGround({ terrain, branches, crossCountry }: Pick<Net
       // The station's forecourt, at its head.
       lane.quad(spot(-13, LANE.from), spot(13, LANE.from), spot(13, LANE.from + 12), spot(-13, LANE.from + 12));
       add(lane.mesh(dirt, 'branch:lane'));
-    });
-  });
+    }
+  }
   return group;
 }

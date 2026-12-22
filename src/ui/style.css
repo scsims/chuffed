@@ -284,6 +284,38 @@ body {
   stroke-linecap: round;
 }
 
+/* On the splash there's nothing to be under: the corner. */
+body:has(#splash) #fullscreen {
+  top: calc(8px + env(safe-area-inset-top));
+  left: auto;
+  right: calc(10px + env(safe-area-inset-right));
+}
+
+/* ---- Stopped, while the player's been elsewhere ---- */
+#paused {
+  position: absolute;
+  inset: 0;
+  z-index: 970;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(20, 15, 12, 0.6);
+  color: #efe6cf;
+  border: 0;
+  font: 16px Georgia, 'Times New Roman', serif;
+  cursor: pointer;
+}
+
+#paused[hidden] {
+  display: none;
+}
+
+#paused b {
+  font-size: 30px;
+}
+
 /* ---- Icons on what can be worked, out on the railway ---- */
 #markers {
   position: absolute;

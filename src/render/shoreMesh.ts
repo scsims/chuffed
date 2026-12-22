@@ -1,3 +1,4 @@
+import type { Pieces } from '../world/pieces';
 import * as THREE from 'three/webgpu';
 import { attribute, cameraPosition, cameraViewMatrix, float, fract, max, mix, normalWorld, positionWorld, sin, smoothstep, texture, uniform, vec2, vec3, vec4, vertexColor } from 'three/tsl';
 import { SEA_LEVEL, type Shore, type ShorePoint, type Terrain } from '../world';
@@ -166,7 +167,7 @@ function seaStrip(rows: Section[], level: number): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
-  g.setAttribute('out', new THREE.Float32BufferAttribute(out, 1));
+  g.setAttribute('seaward', new THREE.Float32BufferAttribute(out, 1));
   g.setIndex(grid(rows.length, SEA.length));
   return g;
 }
@@ -179,7 +180,8 @@ function seaMaterial(state: { time: number; rough: number }): THREE.Material {
   const normals = ripples();
   normals.repeat.set(1, 1);
   const at = positionWorld.xz;
-  const out = attribute<'float'>('out', 'float');
+  // (Not `out`: the word's taken in WebGL's own language, which a phone's browser may be drawing with.)
+  const out = attribute<'float'>('seaward', 'float');
   const far = positionWorld.sub(cameraPosition).length();
   // Two sets of wavelets across each other, and a longer swell; lost in the distance, where they'd only glitter.
   const a = texture(normals, at.div(9).add(vec2(t.mul(0.021), t.mul(-0.05)))).xy.sub(0.5);
@@ -322,7 +324,7 @@ export interface ShoreView {
   edge(x: number, z: number): { x: number; z: number; d: number };
 }
 
-export function createShore(shore: Shore, terrain: Terrain, seed: number, particles: ParticleSystem): ShoreView {
+export function* shoreInPieces(shore: Shore, terrain: Terrain, seed: number, particles: ParticleSystem): Pieces<ShoreView> {
   const group = new THREE.Group();
   group.name = 'shore';
   const all = sections(shore, terrain);
@@ -341,6 +343,7 @@ export function createShore(shore: Shore, terrain: Terrain, seed: number, partic
   const masonry = new THREE.MeshStandardMaterial({ map: facadeTexture(FACADES.stone, false), roughness: 0.95, color: new THREE.Color(3.1, 3, 2.85) });
   const rock = ROCKS[Math.abs(seed) % ROCKS.length]!;
   for (let i = 0; i < all.length - 1; i += LENGTH) {
+    yield;
     const rows = all.slice(i, i + LENGTH + 1);
     const beach = new THREE.Mesh(strand(rows, shore.level, rock), land);
     beach.name = 'shore:strand';

@@ -53,6 +53,8 @@ const WHISTLE_IDLE = 3;
 const IN_THE_CAB = 4;
 /** The cab's ironwork and the couplings' chains against the rest: heard, but under the engine's own noise. */
 const IRONWORK = 0.5;
+/** The wheels at the rail joints: a beat under everything else, not over it. */
+const JOINTS = 0.42;
 const REFERENCE_DISTANCE = 15; // m at which a sound is at full level
 
 /** A place where work goes on and makes itself heard: where, over how wide an area, and how busy. */
@@ -134,14 +136,28 @@ export class Soundscape {
     return this._muted;
   }
 
+  /** `latency`: how much sound's kept in hand, s: more for a phone, whose processor's hard pressed. */
+  constructor(private readonly latency = 0.04) {}
+
+  /** Everything stopped where it is, and on again. */
+  private stopped = false;
+  pause(): void {
+    this.stopped = true;
+    void this.ctx?.suspend();
+  }
+  resume(): void {
+    this.stopped = false;
+    void this.ctx?.resume();
+  }
+
   /** Create the audio graph; call from a user gesture. */
   start(): void {
     if (this.ctx) {
-      void this.ctx.resume();
+      if (!this.stopped) void this.ctx.resume();
       return;
     }
     // A little more in hand than the least it can do: nobody plays this by ear.
-    const ctx = new AudioContext({ latencyHint: 0.04 });
+    const ctx = new AudioContext({ latencyHint: this.latency });
     this.ctx = ctx;
 
     const compressor = ctx.createDynamicsCompressor();
@@ -149,7 +165,14 @@ export class Soundscape {
     compressor.ratio.value = 4;
     this.out = ctx.createGain();
     this.out.gain.value = this._muted ? 0 : 1;
-    compressor.connect(this.out).connect(ctx.destination);
+    // Last of all, a stop on what's too much for the loudspeaker, which would crackle.
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -4;
+    limiter.knee.value = 3;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.001;
+    limiter.release.value = 0.12;
+    compressor.connect(this.out).connect(limiter).connect(ctx.destination);
     this.master = ctx.createGain();
     this.master.gain.value = 0.8;
     this.background = ctx.createGain();
@@ -507,11 +530,11 @@ export class Soundscape {
   }
 
   /** A wheel crossing a rail joint: `heft` is how heavily, about 0.5–1.2; on an iron bridge, the girders boom under it. */
-  railJoint(at: Vec3, speed: number, heft = 1, iron = false): void {
+  railJoint(at: Vec3, speed: number, heft = 1, iron = false, ago = 0): void {
     if (Math.abs(speed) < 0.3) return;
-    const out = this.output(at);
+    const out = this.output(at, 0, ago);
     if (!out) return;
-    out.input.gain.value *= heft * Math.min(1, 0.25 + Math.abs(speed) / 14);
+    out.input.gain.value *= JOINTS * heft * Math.min(1, 0.25 + Math.abs(speed) / 14);
     const play = (clips: AudioBuffer[]) => {
       const src = this.ctx!.createBufferSource();
       src.buffer = clips[Math.floor(Math.random() * clips.length)]!;

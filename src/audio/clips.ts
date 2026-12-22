@@ -6,13 +6,13 @@
  */
 
 /** Add a burst of noise through a band-pass filter (two poles), dying away over `decay` s. */
-function tick(out: Float32Array[], at: number, rate: number, freq: number, q: number, peak: number, decay: number, pans: number[]): void {
+function tick(out: Float32Array[], at: number, rate: number, freq: number, q: number, peak: number, decay: number, pans: number[], rise = 0.001): void {
   const w = (2 * Math.PI * Math.min(freq, rate * 0.45)) / rate;
   const alpha = Math.sin(w) / (2 * q);
   const a0 = 1 + alpha;
   const [b0, a1, a2] = [alpha / a0, (-2 * Math.cos(w)) / a0, (1 - alpha) / a0];
   let [x1, x2, y1, y2] = [0, 0, 0, 0];
-  const attack = 0.001 * rate;
+  const attack = rise * rate;
   // Down to nothing (−80 dB) by the end.
   const fall = Math.exp(-9.2 / (decay * rate));
   let level = peak;
@@ -70,8 +70,8 @@ export function railJointClip(ctx: BaseAudioContext): AudioBuffer {
   const out = [buffer.getChannelData(0)];
   const pitch = 0.94 + Math.random() * 0.12;
   const second = Math.floor(0.011 * rate);
-  tick(out, 0, rate, 1250 * pitch, 1.1, 0.5, 0.035, [1]);
-  tick(out, second, rate, 780 * pitch, 1.1, 1, 0.06, [1]);
+  tick(out, 0, rate, 1250 * pitch, 1.1, 0.35, 0.035, [1], 0.003);
+  tick(out, second, rate, 780 * pitch, 1.1, 1, 0.06, [1], 0.003);
   ring(out, second, rate, 112 * pitch, 0.3, 0.11, [1]);
   ring(out, second, rate, 1730 * pitch, 0.035, 0.1, [1]);
   ring(out, second, rate, 2610 * pitch, 0.02, 0.07, [1]);

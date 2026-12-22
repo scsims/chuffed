@@ -124,6 +124,35 @@ describe('sounds of the cab and the line', () => {
     expect(struck.some((h) => h.iron)).toBe(true);
   });
 
+  it('sounds each wheel when it was at the joint, however few the frames, whichever way it runs', () => {
+    const rail = 60 * FOOT;
+    for (const way of [1, -1]) for (const dir of [1, -1] as const) {
+      const railway = line();
+      const v = railway.addVehicle(OPEN_WAGON_12T, { seg: 0, s: 800, dir });
+      const { sounds, take } = listening();
+      const joints = new RailJoints();
+      const speed = 25;
+      const frame = 0.09;
+      const at: number[] = [];
+      for (let t = 0; t < 6; t += frame) {
+        v.position = { seg: 0, s: 800 + way * speed * t, dir };
+        v.velocity = way * dir * speed;
+        joints.update(railway, sounds, { x: v.position.s, y: 0, z: 2 });
+        for (const h of take()) {
+          if (h.what !== 'railJoint') continue;
+          const ago = h.args[4] as number;
+          expect(ago).toBeGreaterThanOrEqual(0);
+          expect(ago).toBeLessThanOrEqual(frame + 1e-6);
+          at.push(t - ago);
+        }
+      }
+      // Each of the two axles over every joint, a wheelbase apart and never together.
+      at.sort((a, b) => a - b);
+      expect(at.length).toBeGreaterThanOrEqual(2 * Math.floor((speed * 5.5) / rail));
+      for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!).toBeGreaterThan(0.05);
+    }
+  });
+
   it('knows the iron bridges: over the canals, and over the river where there is one', () => {
     for (const seed of [42, 1930]) {
       const n = generateNetwork(seed);

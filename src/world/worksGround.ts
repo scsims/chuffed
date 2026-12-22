@@ -1,3 +1,4 @@
+import { atOnce, type Pieces } from './pieces';
 import type { Building, Structure, Vec2 } from './city';
 import { WORKS_LENGTH, type Network, type NetworkMineral } from './network';
 import { PointField } from './PointField';
@@ -292,8 +293,15 @@ function strew(kind: WorksKind, rng: Rng, points: GroundPoint[], rail: PointFiel
 }
 
 /** Every works's ground. `rail` is points along every track, a few metres apart at most. */
-export function planAllWorksGround(network: Network, rail: Vec2[]): WorksGround[] {
+export const planAllWorksGround = (network: Network, rail: Vec2[]): WorksGround[] => atOnce(worksGroundInPieces(network, rail));
+
+export function* worksGroundInPieces(network: Network, rail: Vec2[]): Pieces<WorksGround[]> {
   const field = new PointField(10);
   for (const p of rail) field.add(p.x, p.z);
-  return network.minerals.map((m) => planWorksGround(network, m, field));
+  const out: WorksGround[] = [];
+  for (const m of network.minerals) {
+    yield;
+    out.push(planWorksGround(network, m, field));
+  }
+  return out;
 }

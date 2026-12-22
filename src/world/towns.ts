@@ -1,4 +1,5 @@
-import { generateCity, mergeCities, type City, type CityOptions, type Vec2 } from './city';
+import { cityInPieces, mergeCities, type City, type CityOptions, type Vec2 } from './city';
+import { atOnce, type Pieces } from './pieces';
 import type { Network } from './network';
 import { branchTownBounds, branchTownCentre, townBounds } from './townBounds';
 
@@ -123,5 +124,14 @@ function seaWithin(network: Network, town: { minX: number; maxX: number; minZ: n
 
 /** Every town along the line, as one city. */
 export function generateTowns(network: Network, seed: number, rail: Vec2[]): City {
-  return mergeCities(townOptions(network, seed, rail).map((o) => generateCity(o)));
+  return atOnce(townsInPieces(network, seed, rail));
+}
+
+/** The same towns, a piece at a time. */
+export function* townsInPieces(network: Network, seed: number, rail: Vec2[]): Pieces<City> {
+  const cities: City[] = [];
+  for (const o of townOptions(network, seed, rail)) {
+    cities.push(yield* cityInPieces(o));
+  }
+  return mergeCities(cities);
 }
