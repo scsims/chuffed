@@ -101,7 +101,7 @@ import { fullscreenButton } from './ui/fullscreen';
 import { Markers, type Marker } from './ui/markers';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { isCoast, lyingOn, DayWeather, exposure, LeafFall, leavesDown, ORDINARY, railOf, SKIES, tellWeather, windVector, Air, allYards, dateFrom, dateText, serviceOn, tellDate, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, townsInPieces, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, worksGroundInPieces, planBoundaries, planPlatelayersHuts, vegetationInPieces, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
+import { isCoast, lyingOn, DayWeather, exposure, LeafFall, leavesDown, ORDINARY, railOf, SKIES, tellWeather, windVector, Air, allYards, dateFrom, dateText, serviceOn, tellDate, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, townsInPieces, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, pilotShift, standYardWagons, withEngine, withPreparation, parkInStreets, hutCorners, worksGroundInPieces, planBoundaries, planPlatelayersHuts, vegetationInPieces, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -156,7 +156,7 @@ const asked = Number(params.get('seed') ?? 1930);
 // With nothing asked for, the seed decides.
 const country = regionNamed(params.get('region')) ?? (params.get('region') === 'any' || !params.has('seed') ? 'any' : 'mill');
 const askedDate = dateFrom(params.get('date'));
-const choice = params.has('duty') ? { ...offerOf(asked, regionFor(country, asked), askedDate), id: params.get('duty')!, prepare: params.get('prepare') === '1', picked: country, pickedDate: askedDate } : await bookOn(asked, country, askedDate);
+const choice = params.has('duty') ? { ...offerOf(asked, regionFor(country, asked), askedDate), id: params.get('duty')!, engine: params.get('engine'), prepare: params.get('prepare') === '1', picked: country, pickedDate: askedDate } : await bookOn(asked, country, askedDate);
 const { seed, network, day, offered, date } = choice;
 setSeason(date);
 // So that loading the page again comes back to the same country.
@@ -201,7 +201,7 @@ type Yard = (typeof yards)[number];
 
 // ---- The turn of duty ----------------------------------------------------------
 
-let duty = offered.find((d) => d.id === choice.id) ?? offered[0]!;
+let duty = withEngine(offered.find((d) => d.id === choice.id) ?? offered[0]!, choice.engine);
 
 // ---- Stock ------------------------------------------------------------------
 
@@ -211,12 +211,20 @@ const worksLine = (() => {
   const mineral = network.minerals.find((m) => m.name === duty.works?.name);
   return mineral ? { mineral, spec: internalRailwaySpecs(mineral)[duty.works!.line]! } : null;
 })();
+/** A yard pilot, the engine chosen for the turn, with its rear (or its tender's) here and facing the yard. */
+function pilotEngine(rear: { seg: number; s: number; dir: 1 | -1 }): Vehicle {
+  const { spec, label } = duty.engines![0]!;
+  const items = engineAtFront(spec, label);
+  const placed = railway.placeRake(rear, items.map((c) => [c.spec, c.label]));
+  placed.forEach((v, i) => (v.load = v.spec.capacity * items[i]!.load));
+  return placed.at(-1)!;
+}
 /** The player's engine: the yard pilot on the headshunt, a works's engine on her own road, or at the head of the train of the turn. */
 const loco = (() => {
   const t = duty.train;
   // The marshalling yard's pilot, at the buffer end of its neck facing the fan.
   const sorting = duty.sorting && yards.find((y) => `${y.name} Sidings` === duty.sorting!.yard);
-  if (sorting) return railway.addVehicle(JINTY, { seg: sorting.layout.headshunt, s: 2 + JINTY.lengthOverBuffers / 2, dir: 1 }, duty.engine);
+  if (sorting) return pilotEngine({ seg: sorting.layout.headshunt, s: 2, dir: 1 });
   // A large works's own engine, brought out of her shed and stood by the water column, ready to go.
   if (worksLine) {
     const { spec } = internalEngine(network, worksLine.mineral, duty.works!.line);
@@ -227,7 +235,7 @@ const loco = (() => {
   }
   // The docks' own engine, in their headshunt.
   if (duty.docks && withDocks) return railway.addVehicle(dockEngine(withDocks).spec, dockEngine(withDocks).at, duty.engine);
-  if (!t) return railway.addVehicle(JINTY, { seg: home.layout.headshunt, s: 40, dir: 1 }, 'LMS 7456');
+  if (!t) return pilotEngine({ seg: home.layout.headshunt, s: 20, dir: 1 });
   // Made up in the depot's headshunt: its hand points set for the way out, under the train.
   const made = t.calls[0]?.work.find((w) => w.type === 'refuge' && w.start);
   if (made?.type === 'refuge') railway.track.setPoints(made.points, 'reverse');
@@ -259,39 +267,10 @@ let guard: Guard | null = null;
 let staffFor: string | null = null;
 
 const loaded = (v: Vehicle) => ((v.load = 12 * LONG_TON), v);
-railway
-  .placeRake({ seg: road(home, 2), s: 60, dir: 1 }, [
-    [OPEN_WAGON_12T, 'Ashworth Coal Co. 112'],
-    [OPEN_WAGON_12T, 'Ardwick Colliery 61'],
-    [OPEN_WAGON_12T, 'Bradshaw & Sons 27'],
-    [OPEN_WAGON_12T, 'LMS 304512'],
-    [BRAKE_VAN_20T, 'LMS brake van 284110'],
-  ])
-  .slice(0, 4)
-  .forEach(loaded);
-
-['Hulme Gas Works 9', 'Irwell Chemical 33', 'Pendlebury Coal 270'].forEach((label, i) => {
-  const w = railway.addVehicle(OPEN_WAGON_12T, { seg: road(home, 3), s: 70 + i * 7, dir: 1 }, label);
-  if (i === 2) w.handBrakeOn = true;
+// The home yard's wagons, as the seed has them: for the night's turn, the night's. Up towards the buffers, clear of the ladder.
+pilotShift(network, duty.id === 'pilot-night' ? 'night' : 'day').roads.forEach((wagons, i) => {
+  standYardWagons(railway, road(home, i + 1), wagons);
 });
-
-railway.placeRake({ seg: road(home, 4), s: 55, dir: 1 }, [
-  [OPEN_WAGON_12T, 'Salford Brick 14'],
-  [OPEN_WAGON_12T, 'Ancoats Mill 5'],
-]);
-// Vans at the goods shed, and on Road 1 a rake of vans, cattle wagons and a container to be made up.
-railway.placeRake({ seg: road(home, 4), s: 25, dir: 1 }, [
-  [COVERED_VAN, 'LMS 511204'],
-  [COVERED_VAN, 'LMS 508876'],
-]);
-railway.placeRake({ seg: road(home, 1), s: 50, dir: 1 }, [
-  [COVERED_VAN, 'LMS 513390'],
-  [COVERED_VAN, 'LMS 509141'],
-  [CATTLE_WAGON, 'LMS 14402'],
-  [CATTLE_WAGON, 'LMS 14517'],
-  [CONFLAT, 'LMS 300581'],
-  [COVERED_VAN, 'LMS 512067'],
-]);
 
 /**
  * Engines standing in steam, the fireman looking after them: a goods

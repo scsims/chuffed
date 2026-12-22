@@ -17,6 +17,7 @@ export * from './places';
 export * from './dayTimetable';
 export * from './diagrams';
 export * from './duties';
+export * from './pilotJobs';
 export * from './docks';
 export * from './dockShipping';
 export * from './dockTug';

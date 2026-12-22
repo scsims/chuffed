@@ -3,11 +3,12 @@ import { dockWaiting, internalEngine, internalRailwaySpecs, marshallingRoads, mi
 import { shipName } from './dockShipping';
 import { dockEngine, warehouseStock } from './dockWork';
 import { hasDocks, type Network, type NetworkMineral, type WithDocks } from './network';
+import { pilotEngines, pilotShift, pilotTasks, type Shift } from './pilotJobs';
 import { roadOf } from './places';
 
 /**
- * The turns of duty on offer: the yard pilot at the first yard, and five
- * trains out of the day's timetable: a stopper each way, the Down express
+ * The turns of duty on offer: the yard pilot at the first yard, with jobs
+ * made up for the seed (`pilotJobs.ts`), and five trains out of the day's timetable: a stopper each way, the Down express
  * the length of the line, a branch train, and the pick-up goods, putting off
  * wagons at every yard on the way; a goods made up in the marshalling yard,
  * and its pilot, sorting a through goods; and two mineral trips, out to a works
@@ -68,9 +69,6 @@ const atNight = (t: GameTime) => t >= NIGHT.from || t < NIGHT.to;
 export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   const home = network.yards[0]!;
   const yardName = `${home.name} Sidings`;
-  const road = (n: number) => home.layout.roadSegments[n - 1]!;
-  const road3 = ['Hulme Gas Works 9', 'Irwell Chemical 33', 'Pendlebury Coal 270'];
-  const cattle = ['LMS 14402', 'LMS 14517'];
   /** The depot's own trains during a pilot turn, which use its headshunt: the pilot keeps out of their way. */
   const depotTrains = (from: GameTime, to: GameTime) => {
     const here = (c: (typeof day)[number]['calls'][number] | undefined) => c?.name.replace(/ \(into the yard\)$/, '') === yardName;
@@ -89,27 +87,26 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
       ? ` The yard's the city's goods depot: its goods are made up in the headshunt and leave by the exit signal, and come back in over the crossover into it. Keep the headshunt clear for ${due.slice(0, -1).join(', ')}${due.length > 1 ? ' and ' : ''}${due.at(-1)}.`
       : '';
   };
-  const pilot: Duty = {
-    id: 'pilot',
-    title: `${yardName} pilot`,
-    summary: `Jinty LMS 7456, on the headshunt. Put Road 3's three wagons with the coal on Road 2 (one has its brake pinned down), then get the two cattle wagons out of Road 1 and stand them on Road 3.${keepClear(13 * 3600)}`,
-    bookOn: 13 * 3600,
-    engine: 'LMS 7456',
-    tasks: [
-      { text: `Road 3's wagons on to Road 2`, check: { type: 'stand', labels: road3, segments: [road(2)], detached: true } },
-      { text: 'The cattle wagons from Road 1 on to Road 3', check: { type: 'stand', labels: cattle, segments: [road(3)], detached: true } },
-    ],
-    destinations: Object.fromEntries([...road3.map((l) => [l, `${yardName}, Road 2`]), ...cattle.map((l) => [l, `${yardName}, Road 3`])]),
+  const yardPilot = (shift: Shift, bookOn: GameTime): Duty => {
+    const work = pilotShift(network, shift);
+    const pinned = work.roads.flat().filter((w) => w.pinned).length;
+    const engines = pilotEngines('LMS 7456', network.seed);
+    return {
+      id: shift === 'night' ? 'pilot-night' : 'pilot',
+      title: `${yardName} ${shift === 'night' ? 'night ' : ''}pilot`,
+      summary:
+        `${shift === 'night' ? "The yard pilot's work in the dark, by the yard lamps" : 'The yard pilot, on the headshunt'}. ${work.jobs.map((j) => `${j.text}.`).join(' ')}` +
+        `${pinned ? ` ${pinned === 1 ? 'One wagon has its' : 'Some have their'} brake${pinned === 1 ? '' : 's'} pinned down.` : ''}${keepClear(bookOn)}`,
+      bookOn,
+      ...(shift === 'night' ? { night: true } : {}),
+      engine: engines[0]!.label,
+      engines,
+      tasks: pilotTasks(work, home.layout.roadSegments),
+      destinations: Object.fromEntries(work.jobs.flatMap((j) => j.labels.map((l) => [l, `${yardName}, Road ${j.road + 1}`]))),
+    };
   };
-
-  const nightPilot: Duty = {
-    ...pilot,
-    id: 'pilot-night',
-    title: `${yardName} night pilot`,
-    summary: `The yard pilot's work in the dark, by the yard lamps. ${pilot.summary.replace(keepClear(13 * 3600), '')}${keepClear(22 * 3600)}`,
-    bookOn: 22 * 3600,
-    night: true,
-  };
+  const pilot = yardPilot('day', 13 * 3600);
+  const nightPilot = yardPilot('night', 22 * 3600);
 
   /** A train as a turn; `brief` leaves out how the yards are worked, told once for the day's goods. */
   const turn = (t: TimetabledTrain, brief = false): Duty => {
@@ -646,11 +643,12 @@ function marshallingPilot(network: Network, day: TimetabledTrain[]): Duty[] {
       id: 'marshalling-pilot',
       title: `${yardName} pilot`,
       summary:
-        `Jinty ${pilotLabel(i - 1)}, at the buffer end of the shunting neck. The ${t.name.split(' ')[0]} through goods is in on Road 1 with ${wagons} wagons and its van, its engine gone: sort it into the fan. ` +
+        `At the buffer end of the shunting neck. The ${t.name.split(' ')[0]} through goods is in on Road 1 with ${wagons} wagons and its van, its engine gone: sort it into the fan. ` +
         `Run out on to it (hand points 0, then the ladder's L1–L9 on keys 1–9), draw it back over the neck clear of the ladder, and push it back in, leaving the cut at the far end on the road it's labelled for each time and drawing the rest back again. ` +
         `Roads 1 and ${RECEPTION_ROADS} are the reception roads: keep them clear.`,
       bookOn: inAt(t) + SORTING_AFTER,
       engine: pilotLabel(i - 1),
+      engines: pilotEngines(pilotLabel(i - 1), network.seed + 31),
       tasks,
       destinations,
       sorting: { yard: yardName, train: t.id, road: yard.layout.roadSegments[0]! },
@@ -667,4 +665,10 @@ export function withPreparation(duty: Duty, engine: { workingPressure: number; g
     { text: 'Fill the tanks at a water column', check: { type: 'tanks', fraction: 0.95 }, preparation: true },
   ];
   return { ...duty, bookOn: duty.bookOn - PREPARATION_TIME, tasks: [...prep, ...duty.tasks], summary: `${duty.summary} Book on at ${railwayTime(duty.bookOn - PREPARATION_TIME)} to prepare her.` };
+}
+
+/** The turn taken with one of the engines it's offered with: the usual one if there's none by that id. */
+export function withEngine(duty: Duty, id: string | null): Duty {
+  const engine = duty.engines?.find((e) => e.id === id) ?? duty.engines?.[0];
+  return engine ? { ...duty, engine: engine.label, engines: [engine] } : duty;
 }

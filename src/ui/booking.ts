@@ -44,7 +44,7 @@ export const regionFor = (choice: RegionChoice, seed: number): RegionKind => (ch
  * `region` and `date` are what's picked at first (no date: each seed's own day); what is picked is kept to from one
  * seed to the next.
  */
-export async function bookOn(first: number, region: RegionChoice, date: GameDate | null): Promise<Offer & { id: string; prepare: boolean; region: RegionKind; picked: RegionChoice; pickedDate: GameDate | null }> {
+export async function bookOn(first: number, region: RegionChoice, date: GameDate | null): Promise<Offer & { id: string; engine: string | null; prepare: boolean; region: RegionKind; picked: RegionChoice; pickedDate: GameDate | null }> {
   const sheet = byId('splash-duties');
   const list = byId('splash-duty-list');
   const book = byId<HTMLButtonElement>('splash-book');
@@ -72,6 +72,16 @@ export async function bookOn(first: number, region: RegionChoice, date: GameDate
   /** Which survey's the latest: one overtaken by another is given up. */
   let latest = 0;
 
+  const engines = byId<HTMLElement>('splash-engines');
+  const engine = byId<HTMLSelectElement>('splash-engine');
+  /** The engines there are to choose from for the turn picked, if there's a choice: the kind last chosen kept to. */
+  const showEngines = () => {
+    const choices = offer?.offered.find((d) => d.id === id)?.engines ?? [];
+    const was = engine.value;
+    engines.hidden = choices.length < 2;
+    engine.replaceChildren(...choices.map((c) => Object.assign(document.createElement('option'), { value: c.id, textContent: `${c.name}, ${c.label}` })));
+    if (choices.some((c) => c.id === was)) engine.value = was;
+  };
   const redraw = () => map?.draw(canvas, offer?.offered.find((d) => d.id === id) ?? null);
   const heading = (text: string) => Object.assign(document.createElement('li'), { className: 'shift', textContent: text });
   const showTurns = (turns: Duty[]) => {
@@ -83,6 +93,7 @@ export async function bookOn(first: number, region: RegionChoice, date: GameDate
         radio.addEventListener('change', () => {
           id = d.id;
           wanted = kindOf(id);
+          showEngines();
           redraw();
         });
         label.append(
@@ -131,6 +142,7 @@ export async function bookOn(first: number, region: RegionChoice, date: GameDate
       offer = { seed, region, date, network, day: trains, offered };
       id = (offered.find((d) => d.id === id && kindOf(id) === wanted) ?? offered.find((d) => kindOf(d.id) === wanted) ?? offered[0]!).id;
       showTurns(offered);
+      showEngines();
       redraw();
       book.disabled = false;
     } catch (e) {
@@ -179,7 +191,7 @@ export async function bookOn(first: number, region: RegionChoice, date: GameDate
       resized.disconnect();
       latest++;
       sheet.hidden = true;
-      resolve({ ...offer, id, picked, pickedDate, prepare: byId<HTMLInputElement>('splash-prepare').checked });
+      resolve({ ...offer, id, engine: engines.hidden ? null : engine.value, picked, pickedDate, prepare: byId<HTMLInputElement>('splash-prepare').checked });
     };
     const onKey = (e: KeyboardEvent) => {
       // Enter books on, but among the seed's own controls it's theirs.

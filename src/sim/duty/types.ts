@@ -1,3 +1,4 @@
+import type { VehicleSpec } from '../rolling/Vehicle';
 import type { SegmentId } from '../track/Track';
 import type { GameTime, TimetabledTrain } from '../timetable/types';
 
@@ -39,6 +40,14 @@ export interface DutyTask {
   last?: boolean;
 }
 
+/** An engine a turn can be taken with. */
+export interface EngineChoice {
+  id: string;
+  name: string;
+  spec: VehicleSpec;
+  label: string;
+}
+
 export interface Duty {
   id: string;
   title: string;
@@ -49,6 +58,8 @@ export interface Duty {
   night?: boolean;
   /** The engine's label, and for a pilot turn its class. */
   engine: string;
+  /** A pilot's: the engines there are to choose from, the usual one first; once chosen, just that one. */
+  engines?: EngineChoice[];
   /** The train worked, with its calls; none for a yard pilot. */
   train?: TimetabledTrain;
   /** Other trains of the day this turn takes the place of, by id. */

@@ -214,7 +214,8 @@
         gap: 6px;
         font-size: 14px;
       }
-      #splash-seed select {
+      #splash-seed select,
+      #splash-engine {
         font: inherit;
         font-size: 15px;
         padding: 4px 6px;
@@ -578,6 +579,7 @@
           <canvas id="splash-map" role="img" aria-label="A rough map of the country, the railway, and the turn picked"></canvas>
           <p id="splash-about" aria-live="polite"></p>
           <ul id="splash-duty-list"></ul>
+          <label class="prep" id="splash-engines" hidden>Engine <select id="splash-engine"></select></label>
           <label class="prep"><input type="checkbox" id="splash-prepare" /> Prepare the engine yourself: find her cold, build the fire, raise steam and take water</label>
           <button id="splash-book" type="button">BOOK ON</button>
         </div>

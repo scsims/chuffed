@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildYardBox, CATTLE_WAGON, DutyRun, JINTY, OPEN_WAGON_12T, Railway, Timetable, type TimetabledTrain } from '../../src/sim';
+import { buildYardBox, CATTLE_WAGON, DutyRun, JINTY, OPEN_WAGON_12T, Railway, Timetable, type Duty, type TimetabledTrain } from '../../src/sim';
 import { allYards, dayTimetable, generateNetwork, playerDuties, withPreparation } from '../../src/world';
 
 
@@ -86,8 +86,15 @@ describe('turns of duty', () => {
   it('ticks off the pilot jobs by where the wagons stand, and finishes when both are done', () => {
     const n = generateNetwork(1930);
     const railway = new Railway(n.track);
-    const pilot = playerDuties(n, dayTimetable(n))[0]!;
     const road = (k: number) => n.yards[0]!.layout.roadSegments[k - 1]!;
+    // (Jobs of its own: the real turn's are made up for the seed.)
+    const pilot: Duty = {
+      ...playerDuties(n, dayTimetable(n))[0]!,
+      tasks: [
+        { text: "Road 3's wagons on to Road 2", check: { type: 'stand', labels: ['Hulme Gas Works 9', 'Irwell Chemical 33', 'Pendlebury Coal 270'], segments: [road(2)], detached: true } },
+        { text: 'The cattle wagons from Road 1 on to Road 3', check: { type: 'stand', labels: ['LMS 14402', 'LMS 14517'], segments: [road(3)], detached: true } },
+      ],
+    };
     const engine = railway.addVehicle(JINTY, { seg: n.yards[0]!.layout.headshunt, s: 40, dir: 1 }, 'LMS 7456');
     const run = new DutyRun(railway, pilot, engine);
     ['Hulme Gas Works 9', 'Irwell Chemical 33', 'Pendlebury Coal 270'].forEach((l, i) => railway.addVehicle(OPEN_WAGON_12T, { seg: road(3), s: 70 + i * 7, dir: 1 }, l));

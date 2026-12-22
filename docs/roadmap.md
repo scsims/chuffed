@@ -1551,10 +1551,12 @@ Mill workers and their families to the seaside in wakes week.
 
 ## Step 26 (T): Turns that vary
 
-- Shunting jobs made up for each seed from the wagons and roads there are, in
-  place of the fixed ones, with a choice of engine.
-- Special trains, fog, trains running late, an engine failed on the road.
-- The computer drives a sample of every region's turns over many seeds.
+- **26a. Jobs made up for each seed** (done; `src/world/pilotJobs.ts`): the home
+  yard's wagons, and three or four jobs of sorting them, by day and by night, in
+  place of the fixed ones; each worked out move by move, so it can be done. A
+  yard pilot's turn has a choice of engine.
+- **26b.** Special trains, fog, trains running late, an engine failed on the road.
+- **26c.** The computer drives a sample of every region's turns over many seeds.
 
 ## Step 27 (T): On a phone
 
