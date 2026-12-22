@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { float, max, mix, pass, reference, smoothstep, uniform, vec4 } from 'three/tsl';
+import { QUALITY } from './quality';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 
 /**
@@ -72,7 +73,7 @@ export function createOcclusion(renderer: THREE.WebGPURenderer, scene: THREE.Sce
   plain.outputNode = vec4(colour.rgb, float(1));
 
   const self: Occlusion = {
-    enabled: true,
+    enabled: QUALITY.occlusion,
     node: occlusion,
     close: (on) => tune(on ? FOOTPLATE : OUTSIDE),
     render() {

@@ -12,6 +12,18 @@ function bar(fraction: number, cls: string, marks = ''): string {
   return `<span class="bar ${cls}"><span style="width:${(f * 100).toFixed(1)}%"></span>${marks}</span>`;
 }
 
+/** What a driver must see to at once, whatever he's looking at. */
+export function urgentOn(loco: Vehicle): string[] {
+  const e = loco.engine!;
+  return [
+    loco.slipping && 'Slipping: shut the regulator',
+    e.plugMelted && 'Fusible plug melted',
+    e.waterlogged && 'Water in the cylinders: open the cocks',
+    e.priming && 'Priming',
+    e.glassLevel < 0.15 && !e.plugMelted && 'Water low',
+  ].filter((w) => w !== false);
+}
+
 export function renderFootplate(loco: Vehicle, rail: RailCondition, auto: boolean): string {
   const e = loco.engine!;
   const c = loco.controls!;

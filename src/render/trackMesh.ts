@@ -6,6 +6,7 @@ import { poseAlong, STANDARD_GAUGE, type Pose, type SmallYard, type Track } from
 import { createBallastMaterial, createSleeperMaterial, createYardGround, onYardGround } from './ground';
 import { mulberry32, range } from '../world/random';
 import { Chunked } from './chunks';
+import { QUALITY } from './quality';
 
 /** Heights above the formation (track pose y = 0), metres. */
 export const BALLAST_TOP = 0.15;
@@ -14,7 +15,7 @@ export const RAIL_TOP = 0.32;
 
 const RAIL_HEAD_WIDTH = 0.07;
 const SLEEPER = { length: 2.6, width: 0.25, depth: 0.13, spacing: 0.8 };
-const SAMPLE_STEP = 0.5; // m between samples along curves
+const SAMPLE_STEP = QUALITY.railStep; // m between samples along curves
 
 /**
  * The ballast's cross-section, from right to left: a level top a little
@@ -143,6 +144,8 @@ function addStrip(out: Out, path: Pose[], a: number, b: number, h0: number, h1: 
  */
 const BULLHEAD: Array<[number, number]> = (() => {
   const h = RAIL_TOP - SLEEPER_TOP;
+  // Plain, just its top and sides.
+  if (!QUALITY.trueRails) return [[0.032, 0], [0.032, h], [-0.032, h], [-0.032, 0]];
   const right: Array<[number, number]> = [
     [0.034, 0.0],
     [0.034, 0.022],

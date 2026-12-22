@@ -31,6 +31,22 @@ export interface LookoutOptions {
   decel?: number;
 }
 
+/** The leading end of whatever the engine is coupled to, going its way or the other; `front`, that end's place on the track, facing on. */
+export function leadingEnd(railway: Railway, engine: Vehicle, forward: boolean): { lead: Vehicle; end: VehicleEnd; front: TrackPosition } {
+  let lead = engine;
+  let end: VehicleEnd = forward ? 'front' : 'rear';
+  for (let i = 0; i < 200; i++) {
+    const c = railway.couplingAt(lead, end);
+    if (!c) break;
+    const [next, nextEnd] = c.a === lead && c.aEnd === end ? [c.b, c.bEnd] : [c.a, c.aEnd];
+    lead = next;
+    end = nextEnd === 'front' ? 'rear' : 'front';
+  }
+  const p = lead.position;
+  const facing = end === 'front' ? p : { ...p, dir: (-p.dir) as 1 | -1 };
+  return { lead, end, front: railway.track.move(facing, lead.halfLength).position };
+}
+
 export class Lookout {
   private seen = new Set<string>();
   private readonly signals: SignalIndex;
@@ -73,19 +89,7 @@ export class Lookout {
     const forward = Math.abs(engine.velocity) > 0.05 ? engine.velocity > 0 : (engine.controls?.reverser ?? 1) >= 0;
     const range = this.range(Math.abs(engine.velocity));
 
-    // The leading end of whatever the engine is coupled to.
-    let lead = engine;
-    let end: VehicleEnd = forward ? 'front' : 'rear';
-    for (let i = 0; i < 200; i++) {
-      const c = railway.couplingAt(lead, end);
-      if (!c) break;
-      const [next, nextEnd] = c.a === lead && c.aEnd === end ? [c.b, c.bEnd] : [c.a, c.aEnd];
-      lead = next;
-      end = nextEnd === 'front' ? 'rear' : 'front';
-    }
-    const p = lead.position;
-    const facing = end === 'front' ? p : { ...p, dir: (-p.dir) as 1 | -1 };
-    const front = track.move(facing, lead.halfLength).position;
+    const { lead, end, front } = leadingEnd(railway, engine, forward);
 
     for (const a of signalsAhead(track, this.signals, front, range)) {
       if (a.sig.kind === 'shunt') continue;

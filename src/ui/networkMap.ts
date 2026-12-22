@@ -156,8 +156,10 @@ export class NetworkMap {
 
   private targetAt(e: MouseEvent): Target | null {
     const r = this.element.getBoundingClientRect();
-    const x = e.clientX - r.left;
-    const y = e.clientY - r.top;
+    // (Drawn smaller, on a phone.)
+    const k = this.element.clientWidth / r.width;
+    const x = (e.clientX - r.left) * k;
+    const y = (e.clientY - r.top) * k;
     let best: Target | null = null;
     let bestD = Infinity;
     for (const t of this.targets) {
@@ -222,6 +224,10 @@ export class NetworkMap {
     const hovered = this.hovered;
     this.targets = [];
     const canvas = this.element;
+    // Where there isn't the height for it, all of it smaller.
+    const fit = Math.min(1, (window.innerHeight - 20) / canvas.offsetHeight);
+    canvas.style.transform = fit < 1 ? `scale(${fit})` : '';
+    canvas.style.width = `calc((100% - 76px) / ${fit})`;
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;

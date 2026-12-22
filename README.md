@@ -107,7 +107,10 @@ the sea, away to the west, have swing spans too.
 You can also climb aboard. The buttons at the bottom of the screen (or V)
 put you on the footplate at the driver's side (left, as on the LMS) or the
 fireman's side; Z or "Lean out" puts your head out over the cab side for
-the view along the engine, and U hides the panels. J turns off the
+the view along the engine, and U opens or shuts the panel (Shift+U
+clears the screen). The strip along the top has the next signal, the next stop and the gradient;
+the icons open the panels one at a time, and the last has the settings and the keys. Phones get
+a lighter picture (`light=1` or `light=0` in the address says either way). J turns off the
 ambient occlusion (the soft shading where things meet), for a slow machine. On the footplate the
 engine can be worked with the mouse alone: drag the regulator, the steam
 brake handle and the damper lever; drag the reverser and blower wheels up

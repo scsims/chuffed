@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { QUALITY } from './quality';
 
 /**
  * Liveries and lettering, painted on canvases:
@@ -134,9 +135,13 @@ function texture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
 
 function canvasOf(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  return [c, c.getContext('2d')!];
+  // Painted in the same terms whatever its size.
+  const k = QUALITY.lettering;
+  c.width = Math.round(w * k);
+  c.height = Math.round(h * k);
+  const ctx = c.getContext('2d')!;
+  ctx.scale(k, k);
+  return [c, ctx];
 }
 
 /**

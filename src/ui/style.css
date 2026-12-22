@@ -20,18 +20,396 @@ body {
   height: 100%;
 }
 
-#hud {
+/* ---- The panels: one at a time, beside the icons ---- */
+#hud,
+#footplate,
+#signalbox,
+#duty,
+#settings {
+  display: none;
   position: absolute;
-  top: 12px;
-  left: 12px;
-  min-width: 260px;
+  top: calc(78px + env(safe-area-inset-top));
+  left: calc(64px + env(safe-area-inset-left));
+  z-index: 4;
+  box-sizing: border-box;
+  width: min(360px, calc(100vw - 76px));
+  max-height: calc(100vh - 90px);
+  max-height: calc(100dvh - 90px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #6b5a3c transparent;
   padding: 10px 14px;
-  background: rgba(28, 24, 20, 0.78);
+  background: rgba(28, 24, 20, 0.86);
   color: #efe6cf;
   font-size: 13px;
   line-height: 1.45;
   border: 1px solid #6b5a3c;
+}
+
+#hud.open,
+#footplate.open,
+#signalbox.open,
+#duty.open,
+#settings.open {
+  display: block;
+}
+
+/* ---- The road ahead, along the top; a tap on it opens the map ---- */
+#strip {
+  position: absolute;
+  top: calc(10px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: stretch;
+  max-width: calc(100vw - 148px);
+  padding: 0;
+  background: rgba(28, 24, 20, 0.82);
+  color: #efe6cf;
+  border: 1px solid #6b5a3c;
+  font: 12px/1.3 Georgia, 'Times New Roman', serif;
+  text-align: left;
+  cursor: pointer;
+}
+
+#strip:empty {
+  display: none;
+}
+
+#strip:hover {
+  border-color: #c9a54a;
+}
+
+/* Drawn again as it changes, so a tap is the strip's own. */
+#strip * {
   pointer-events: none;
+}
+
+#strip > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-left: 1px solid rgba(107, 90, 60, 0.6);
+}
+
+#strip > div:first-child {
+  border-left: 0;
+}
+
+#strip .now {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0;
+  min-width: 58px;
+}
+
+#strip b {
+  display: block;
+  font-size: 19px;
+  line-height: 1.15;
+  white-space: nowrap;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+#strip small {
+  font-size: 11px;
+  font-weight: normal;
+}
+
+#strip span {
+  color: #c9bd9f;
+}
+
+#strip .now span,
+#strip .grade span {
+  white-space: nowrap;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+#strip .ahead {
+  min-width: 190px;
+}
+
+#strip .stop {
+  min-width: 130px;
+}
+
+#strip .stop i {
+  flex: none;
+  width: 10px;
+  height: 26px;
+  background: #efe6cf;
+  border: 2px solid #1a1714;
+  outline: 1px solid #efe6cf;
+}
+
+#strip .late {
+  color: #ff8a65;
+}
+
+#strip .early {
+  color: #a9cf9c;
+}
+
+#strip .urgent {
+  position: absolute;
+  top: 100%;
+  left: -1px;
+  margin-top: 4px;
+  padding: 4px 12px;
+  background: #8a2a1e;
+  border: 0;
+  color: #fff3e0;
+  font-weight: bold;
+  white-space: nowrap;
+}
+
+.semaphore {
+  flex: none;
+  width: 36px;
+  height: 36px;
+}
+
+.semaphore .post {
+  stroke: #efe6cf;
+  stroke-width: 2.5;
+}
+
+.semaphore .arm {
+  fill: #d5352a;
+}
+
+.semaphore.distant .arm {
+  fill: #f0b429;
+}
+
+.semaphore .stripe {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.5;
+}
+
+.semaphore.distant .stripe {
+  stroke: #1a1714;
+}
+
+.semaphore.unseen .arm {
+  fill: none;
+  stroke: #9a8d72;
+  stroke-dasharray: 2.5 2;
+}
+
+.semaphore.unseen .stripe {
+  stroke: none;
+}
+
+/* ---- The icons that open the panels ---- */
+#icons {
+  position: absolute;
+  top: calc(10px + env(safe-area-inset-top));
+  left: calc(10px + env(safe-area-inset-left));
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#icons button {
+  width: 44px;
+  height: 44px;
+  padding: 9px;
+  background: rgba(28, 24, 20, 0.82);
+  color: #efe6cf;
+  border: 1px solid #6b5a3c;
+  cursor: pointer;
+}
+
+#icons button:hover {
+  border-color: #c9a54a;
+}
+
+#icons button.on {
+  background: #6b5a3c;
+  color: #fff8e6;
+}
+
+#icons button.urgent {
+  border-color: #ff5a3c;
+  color: #ff8a65;
+}
+
+#icons svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+/* ---- Messages, that come and go ---- */
+#messages {
+  position: absolute;
+  top: calc(78px + env(safe-area-inset-top));
+  right: calc(12px + env(safe-area-inset-right));
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: min(340px, 45vw);
+  pointer-events: none;
+}
+
+#messages > div {
+  padding: 6px 12px;
+  background: rgba(28, 24, 20, 0.82);
+  color: #efe6cf;
+  border: 1px solid #6b5a3c;
+  font-size: 13px;
+  line-height: 1.4;
+  transition: opacity 0.5s;
+}
+
+#messages > .going {
+  opacity: 0;
+}
+
+#messages .warn {
+  color: #ff8a65;
+}
+
+#messages .signalman {
+  color: #f2c35b;
+}
+
+/* ---- Settings ---- */
+#settings h2 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+#settings h2.second {
+  margin-top: 14px;
+}
+
+#settings .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 6px 0;
+}
+
+#settings button {
+  flex: none;
+  min-width: 90px;
+  min-height: 36px;
+  padding: 4px 10px;
+  background: #3a322a;
+  color: #efe6cf;
+  border: 1px solid #6b5a3c;
+  font: 13px Georgia, 'Times New Roman', serif;
+  cursor: pointer;
+}
+
+#settings .keys {
+  font-variant-numeric: lining-nums;
+  color: #c9bd9f;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+#settings .keys b {
+  color: #efe6cf;
+}
+
+/* Everything off the picture. */
+body.overlay-off #strip,
+body.overlay-off #icons,
+body.overlay-off #messages,
+body.overlay-off #views,
+body.overlay-off #hud,
+body.overlay-off #footplate,
+body.overlay-off #signalbox,
+body.overlay-off #duty,
+body.overlay-off #settings,
+body.overlay-off #map {
+  visibility: hidden;
+}
+
+#strip .ahead span,
+#strip .stop span {
+  white-space: nowrap;
+}
+
+/* A phone on its side: the strip as slim as it'll go, clear of the gauges. */
+@media (max-height: 520px) {
+  #strip > div {
+    padding: 3px 10px;
+  }
+
+  #strip b {
+    font-size: 17px;
+  }
+
+  .semaphore {
+    width: 30px;
+    height: 30px;
+  }
+
+  #hud,
+  #footplate,
+  #signalbox,
+  #duty,
+  #settings,
+  #messages {
+    top: calc(62px + env(safe-area-inset-top));
+  }
+
+  #hud,
+  #footplate,
+  #signalbox,
+  #duty,
+  #settings {
+    max-height: calc(100vh - 72px);
+    max-height: calc(100dvh - 72px);
+  }
+}
+
+/* A phone held upright: the strip goes on to another row rather than off the edge. */
+@media (max-width: 700px) {
+  #strip {
+    left: calc(64px + env(safe-area-inset-left));
+    transform: none;
+    flex-wrap: wrap;
+    max-width: calc(100vw - 74px);
+  }
+
+  #hud,
+  #footplate,
+  #signalbox,
+  #duty,
+  #settings,
+  #messages {
+    top: calc(150px + env(safe-area-inset-top));
+  }
+
+  #hud,
+  #footplate,
+  #signalbox,
+  #duty,
+  #settings {
+    max-height: calc(100vh - 220px);
+    max-height: calc(100dvh - 220px);
+  }
 }
 
 #hud h1 {
@@ -61,20 +439,6 @@ body {
 #hud .warn,
 #footplate .warn {
   color: #ff8a65;
-}
-
-#footplate {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  width: 330px;
-  padding: 10px 14px;
-  background: rgba(28, 24, 20, 0.82);
-  color: #efe6cf;
-  font-size: 13px;
-  line-height: 1.5;
-  border: 1px solid #6b5a3c;
-  pointer-events: none;
 }
 
 #footplate h2 {
@@ -138,17 +502,7 @@ body {
 /* ---- Signal box panel ---- */
 
 #signalbox {
-  position: absolute;
-  bottom: 12px;
-  left: 12px;
-  width: 300px;
-  padding: 10px 14px;
-  background: rgba(28, 24, 20, 0.82);
-  color: #efe6cf;
   font-size: 12px;
-  line-height: 1.45;
-  border: 1px solid #6b5a3c;
-  pointer-events: none;
 }
 
 #signalbox h2 {
@@ -285,6 +639,7 @@ body {
 #cabtip {
   display: none;
   position: absolute;
+  z-index: 9;
   max-width: 320px;
   padding: 5px 9px;
   background: rgba(28, 24, 20, 0.88);
@@ -294,42 +649,23 @@ body {
   pointer-events: none;
 }
 
-body.panels-hidden #hud,
-body.panels-hidden #footplate,
-body.panels-hidden #signalbox,
-body.panels-hidden #duty {
-  display: none;
-}
-
 #map {
   position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
+  left: 64px;
+  bottom: 10px;
   height: 414px;
-  width: calc(100% - 24px);
-  z-index: 5;
+  width: calc(100% - 76px);
+  transform-origin: left bottom;
+  z-index: 7;
   border: 1px solid #6b5a3c;
 }
 
 /* The duty card: the turn, the next call and its time, and the jobs to do. */
 #duty {
-  position: absolute;
-  bottom: 70px;
-  right: 12px;
-  width: 300px;
-  padding: 10px 14px;
-  background: rgba(244, 234, 210, 0.92);
+  width: min(326px, calc(100vw - 76px));
+  background: rgba(244, 234, 210, 0.94);
   color: #2a1d16;
-  font-family: Georgia, 'Times New Roman', serif;
   font-size: 12px;
-  line-height: 1.45;
-  border: 1px solid #6b5a3c;
-  pointer-events: none;
-}
-
-#duty:empty {
-  display: none;
 }
 
 #duty h2 {

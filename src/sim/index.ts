@@ -42,6 +42,7 @@ export * from './driving/YardGoods';
 export * from './driving/shunting';
 export * from './driving/lookahead';
 export * from './driving/Lookout';
+export * from './driving/roadAhead';
 export * from './clock';
 export * from './timetable/types';
 export * from './timetable/Timetable';

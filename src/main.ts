@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { bookOn, offerOf, regionFor } from './ui/booking';
 import { ready, stage } from './ui/splash';
-import { renderDuty, renderTicket } from './ui/duty';
+import { callStatus, renderDuty, renderTicket } from './ui/duty';
 import {
   SMALL_YARD,
   yardGround,
@@ -60,9 +60,8 @@ import {
   COLUMN_RATE,
   GameClock,
   Lookout,
+  RoadScout,
   DutyRun,
-  lineAhead,
-  travelOf,
   PSI,
   railwayTime,
   yardPilots,
@@ -74,7 +73,7 @@ import { DockShipViews, ShipViews } from './render/shipMesh';
 import { CraneViews } from './render/craneMesh';
 import { CouplingViews, createVehicleView, engineFittings, disposeVehicleView, setStockEnvironment, setStockReflection, updateVehicleView, type VehicleView } from './render/vehicleMesh';
 import { clockText, wrapHours } from './render/daylight';
-import { describeSteamEvent, renderFootplate } from './ui/footplate';
+import { describeSteamEvent, renderFootplate, urgentOn } from './ui/footplate';
 import { ParticleSystem } from './render/particles';
 import { ExhaustBeats } from './render/exhaustBeats';
 import { LocoEffects } from './render/locoEffects';
@@ -92,6 +91,8 @@ import { CityStreamer, createStreetLamps } from './render/cityMesh';
 import { CountryStreamer } from './render/countryMesh';
 import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
+import { TOUCH } from './render/quality';
+import { Overlay, put } from './ui/overlay';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
 import { lyingOn, DayWeather, exposure, LeafFall, leavesDown, ORDINARY, railOf, SKIES, tellWeather, windVector, Air, allYards, dateFrom, dateText, serviceOn, tellDate, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
@@ -621,16 +622,12 @@ function drawViewButtons() {
     b("Driver's side", cabCamera.mode === 'driver', 'driver'),
     b("Fireman's side", cabCamera.mode === 'fireman', 'fireman'),
     b('Lean out', cabCamera.leaning, 'lean', !cabCamera.inCab),
-    b(document.body.classList.contains('panels-hidden') ? 'Show panels' : 'Hide panels', false, 'panels'),
   ].join('');
 }
 viewBar.addEventListener('click', (e) => {
   const action = (e.target as HTMLElement).closest('button')?.dataset.action;
   if (action === 'lean') toggleLean();
-  else if (action === 'panels') {
-    document.body.classList.toggle('panels-hidden');
-    drawViewButtons();
-  } else if (action) setView(action as ViewMode);
+  else if (action) setView(action as ViewMode);
 });
 drawViewButtons();
 const couplingViews = new CouplingViews();
@@ -916,6 +913,11 @@ const networkMap = new NetworkMap(
 );
 document.body.appendChild(networkMap.element);
 let mapRedraw = 0;
+/** The strip, the icons and the messages; the map's one of its panels. */
+const overlay = new Overlay((open) => {
+  if (networkMap.shown !== (open === 'map')) networkMap.toggle();
+  mapRedraw = hudTimer = 0;
+}, TOUCH);
 /** Every vehicle of a passenger train: their knocks and engine news aren't the player's business. */
 const serviceVehicles = new Set<Vehicle>();
 const serviceEngines = new Map<Vehicle, { effects: LocoEffects; beats: ExhaustBeats }>();
@@ -1030,6 +1032,8 @@ function showTime() {
 showTime();
 /** Watches ahead of the engine, to drop back to normal time when something needs the driver. */
 const lookout = new Lookout(railway, boxes);
+const scout = new RoadScout(railway, boxes);
+let hudTimer = 0;
 
 /** Where work goes on around the railway, to be heard: worked out once the scene is built. */
 let places: AmbientPlace[] | null = null;
@@ -1183,6 +1187,7 @@ function updateWatering(dt: number) {
 }
 
 const note = (text: string) => {
+  overlay.tell(text);
   if (log[0] === text) return;
   log.unshift(text);
   log.length = Math.min(log.length, 6);
@@ -1329,8 +1334,8 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'KeyU':
       if (!e.repeat) {
-        document.body.classList.toggle('panels-hidden');
-        drawViewButtons();
+        if (e.shiftKey) overlay.clear();
+        else overlay.flip();
       }
       break;
     case 'KeyN':
@@ -1347,7 +1352,7 @@ window.addEventListener('keydown', (e) => {
       }
       break;
     case 'KeyP':
-      if (!e.repeat) networkMap.toggle();
+      if (!e.repeat) overlay.toggle('map');
       break;
     case 'KeyY':
       if (!e.repeat) {
@@ -1412,11 +1417,32 @@ function endState(v: Vehicle, end: VehicleEnd): string {
   return `${n.b ? n.b.label : 'buffer stop'} ${n.gap.toFixed(2)} m away`;
 }
 
+/** The strip along the top, and whichever panel's open. */
 function drawHud() {
-  const c = loco.controls!;
-  const gear =
-    c.reverser === 0 ? 'mid gear' : `${c.reverser > 0 ? 'fore' : 'back'} gear ${Math.abs(c.reverser * 100).toFixed(0)}%`;
+  const { open, settings } = overlay;
+  // The road ahead, for the signals, the gradients and the distance to the next call.
+  const next = dutyRun.nextCall;
+  const due = callStatus(dutyRun, gameClock.time);
+  const road = scout.look(loco, settings.early ? Infinity : Math.min(SIGHTING, fog.far), next?.call.at);
+  overlay.drawStrip({
+    clock: clockText(clock),
+    rate: gameClock.rate,
+    speed: loco.velocity,
+    road,
+    stop: next && due ? { name: due.what === 'Arrive' ? next.call.name : `${due.what} ${next.call.name}`, status: due.status } : null,
+    warnings: urgentOn(loco),
+  });
+  if (open === 'footplate') put(footplate, renderFootplate(loco, railway.railUnder(loco), loco.autoFireman !== null));
+  if (open === 'duty') put(dutyPanel, renderDuty(dutyRun, gameClock.time, road.line, settings.units));
+  if (open === 'hud') drawTrain();
+  if (open !== 'signalbox') return;
   const here = railway.bodyPose(loco);
+  const nearestBox = signalling.reduce((a, b) => (Math.hypot(b.at.x - here.x, b.at.z - here.z) < Math.hypot(a.at.x - here.x, a.at.z - here.z) ? b : a));
+  put(signalboxPanel, renderSignalBox(nearestBox.box, nearestBox.signalman));
+}
+/** How far off a driver can tell how a signal stands, m. */
+const SIGHTING = 400;
+function drawTrain() {
   const points = handPoints()
     .map((id, i) => {
       if (!id) return '';
@@ -1426,34 +1452,17 @@ function drawHud() {
     })
     .join('');
   const s = selected;
-  hud.innerHTML = `
-    <h1>Chuffed · ${clockText(clock)}${gameClock.rate > 1 ? ` <span class="reverse">×${gameClock.rate}</span>` : ''} · ${duty.title}</h1>${date ? `
+  put(hud, `
+    <h1>${duty.title}</h1>${date ? `
     <div>${tellDate(date)}</div>` : ''}
     <div>Weather: ${tellWeather(weather)}</div>
-    <div><b>${loco.label}</b> ${(Math.abs(loco.velocity) / MPH).toFixed(1)} mph${staffFor ? ` · carrying the staff for ${staffFor}` : ''}</div>
+    <div><b>${loco.label}</b>${staffFor ? ` · carrying the staff for ${staffFor}` : ''}</div>
     <div>Next trains: ${traffic.upcoming(2).map((t) => t.name).join(' · ') || 'none till morning'}</div>
-    <div>Regulator ${(c.regulator * 100).toFixed(0)}% · ${gear} · brake ${(c.brake * 100).toFixed(0)}%</div>
     <div class="points">${points}</div>
     <div><b>${s.label}</b>${duty.destinations[s.label] ? ` · for ${duty.destinations[s.label]}` : ''}${s.load > 0 ? ' (loaded)' : ''}${s.handBrakeOn ? ' · <span class="reverse">hand brake on</span>' : ''}</div>
     <div>front: ${endState(s, 'front')}</div>
     <div>rear: ${endState(s, 'rear')}</div>
-    <div class="keys">
-      W/S regulator · A/D reverser · Space steam brake · . (full stop) cylinder cocks<br>
-      0–4 throw hand points · ↑/↓ next vehicle ahead or behind · Tab next engine<br>
-      C/X couple (either end) or uncouple front/rear · H hand brake · L load<br>
-      [ / ] run time slower or faster · T / Shift+T time of day ±1 hour · K weather, round to the day's own<br>
-      N take water at a column · Q whistle (at a signal: ask for the road) · M sound ${sound.muted ? 'off' : sound.started ? 'on' : '(press any key)'}<br>
-      V outside / driver / fireman · Z lean out · U hide panels · P map of the line · J shading on/off<br>
-      On the footplate: drag handles, click valves and coal, drag to look
-    </div>
-    <div class="log">${log.join('<br>')}</div>`;
-  footplate.innerHTML = renderFootplate(loco, railway.railUnder(loco), loco.autoFireman !== null);
-  const nearestBox = signalling.reduce((a, b) => (Math.hypot(b.at.x - here.x, b.at.z - here.z) < Math.hypot(a.at.x - here.x, a.at.z - here.z) ? b : a));
-  signalboxPanel.innerHTML = renderSignalBox(nearestBox.box, nearestBox.signalman);
-  // The road ahead, for the gradients and the distance to the next call.
-  const next = dutyRun.nextCall?.call.at;
-  const ahead = lineAhead(track, loco.position, travelOf(loco), 20_000, next);
-  dutyPanel.innerHTML = renderDuty(dutyRun, gameClock.time, ahead);
+    <div class="log">${log.join('<br>')}</div>`);
 }
 const dutyPanel = document.getElementById('duty')!;
 const ticketPanel = document.getElementById('ticket')!;
@@ -1527,10 +1536,13 @@ if (worksLine || duty.docks) {
 }
 // The clock stands still until the player gives the right away.
 let started = false;
-void ready().then(() => (started = true));
+void ready().then(() => {
+  started = true;
+  // What there is to do, before anything else.
+  overlay.show('duty');
+});
 
 let last = performance.now();
-let hudTimer = 0;
 world.renderer.setAnimationLoop(() => {
   const now = performance.now();
   const dt = started ? Math.min((now - last) / 1000, 0.1) : 0;

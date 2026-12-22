@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { QUALITY } from './quality';
 import { SIGHT, type Clarity, type Extent } from '../world';
 import { daylightAt, sunDirection, type Daylight } from './daylight';
 import { float, mix, normalWorldGeometry, smoothstep, uniform, vec2 } from 'three/tsl';
@@ -89,7 +90,7 @@ const FAIR = {
 export async function createWorld(container: HTMLElement, fairSky = false): Promise<World> {
   // The faster graphics card, where there are two (Chrome on Windows takes no notice: there it's for Windows's own settings).
   const renderer = new THREE.WebGPURenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, QUALITY.dots));
   renderer.setSize(container.clientWidth, container.clientHeight);
   container.appendChild(renderer.domElement);
   await renderer.init();
@@ -169,7 +170,7 @@ export async function createWorld(container: HTMLElement, fairSky = false): Prom
     horizon.value.copy(sky);
     fairness.value = fair;
     fog.color.copy(sky);
-    const nightFog = (0.75 + 0.25 * d) * (air.sight / SIGHT.town);
+    const nightFog = (0.75 + 0.25 * d) * (air.sight / SIGHT.town) * QUALITY.sight;
     fog.near = (dry.near + (wet.near - dry.near) * w) * nightFog;
     fog.far = (dry.far + (wet.far - dry.far) * w) * nightFog;
     // Snow and fog close it in, however clear the air is behind them.
