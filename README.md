@@ -145,7 +145,8 @@ starts there. The date's picked there too, or left to the seed (`&date=1934-08-0
 coast it sets how busy the line is and what the farms are sending away
 (`world/calendar.ts`). Each date has its own weather, by the month and the country, changing
 through the hours (`world/weather.ts`): the wind, the fog and the snow, and the frost and the
-autumn leaves on the rails, are all to be driven through.
+autumn leaves on the rails, are all to be driven through. The trees, the hedges and the fields go by the date too
+(`world/seasons.ts`), and frost and snow lie on the ground and the roofs (`render/mantle.ts`).
 
 In a dev build, `window.chuffed` exposes the railway, track and engine for poking at
 from the browser console.

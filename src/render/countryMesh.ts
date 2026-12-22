@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { COUNTRY_TILE, type CountryTile, type Countryside, type Farm, type Plant } from '../world';
 import { createFieldTile, distantGround, FIELD_GROUND } from './terrainMesh';
+import { hedgeColour, inSeason, isBare, twigColour } from './season';
 import { instances, treeKit } from './vegetationMesh';
 
 /**
@@ -88,7 +89,7 @@ function hedges(tile: CountryTile, side: Countryside, kit: Kit): THREE.Instanced
     kit.leaves,
     clumps,
     (p) => new THREE.Vector3(1.9 * p.scale, 1.5 * p.scale, 1.9 * p.scale),
-    (p, c) => c.setHSL(0.23 + p.shade * 0.06, 0.3, 0.14 + p.shade * 0.06),
+    (p, c) => inSeason(p, c.setHSL(0.23 + p.shade * 0.06, 0.3, 0.14 + p.shade * 0.06), true),
     'country:hedges',
   );
   return full ? [full, plainer(full, kit.plainBush)] : [];
@@ -118,12 +119,13 @@ function showDetail(tile: THREE.Group, d: number): void {
 }
 
 const treeSize = (p: Plant) => new THREE.Vector3(p.scale * 1.5, p.scale * 1.9, p.scale * 1.5);
-const leafColour = (p: Plant, c: THREE.Color) => c.setHSL(0.2 + p.shade * 0.1, 0.3, 0.15 + p.shade * 0.08);
+const leafColour = (p: Plant, c: THREE.Color) => inSeason(p, c.setHSL(0.2 + p.shade * 0.1, 0.3, 0.15 + p.shade * 0.08));
 
 function trees(tile: CountryTile, kit: Kit): THREE.Object3D[] {
   const out = [
     instances(kit.trunk, kit.bark, tile.trees, treeSize, (_, c) => c.setRGB(1, 1, 1), 'country:trunks'),
-    instances(kit.crown, kit.leaves, tile.trees, treeSize, leafColour, 'country:crowns'),
+    instances(kit.bare, kit.twigs, tile.trees.filter(isBare), treeSize, twigColour, 'country:bare'),
+    instances(kit.crown, kit.leaves, tile.trees.filter((p) => !isBare(p)), treeSize, leafColour, 'country:crowns'),
   ].filter((m): m is THREE.InstancedMesh => !!m);
   for (const m of out) m.castShadow = true;
   const crowns = out.find((m) => m.geometry === kit.crown);
@@ -239,6 +241,7 @@ function ridges(tile: CountryTile, side: Countryside): THREE.BufferGeometry | nu
   const nor: number[] = [];
   const col: number[] = [];
   const { boundaries } = tile;
+  const green = hedgeColour(HEDGE_GREEN.clone());
   for (let i = 0; i < boundaries.length; ) {
     const first = boundaries[i]!;
     let last = first;
@@ -251,7 +254,7 @@ function ridges(tile: CountryTile, side: Countryside): THREE.BufferGeometry | nu
     const [half, height] = hedge ? [0.95, 1.9] : [0.4, 1.35];
     const u = { x: ((b.z - a.z) / len) * half, z: (-(b.x - a.x) / len) * half };
     const [ya, yb] = [side.groundY(a.x, a.z) - 0.3, side.groundY(b.x, b.z) - 0.3];
-    const c = hedge ? HEDGE_GREEN : WALL_GREY;
+    const c = hedge ? green : WALL_GREY;
     for (const s of [1, -1]) {
       const quad = [[a.x + u.x * s, ya, a.z + u.z * s], [b.x + u.x * s, yb, b.z + u.z * s], [b.x, yb + height, b.z], [a.x, ya + height, a.z]];
       for (const v of s > 0 ? [0, 1, 2, 0, 2, 3] : [1, 0, 3, 1, 3, 2]) {
@@ -281,8 +284,10 @@ function buildDistant(tx: number, tz: number, side: Countryside, kit: Kit): THRE
     mesh.name = 'distant:ground';
     group.add(mesh);
   }
-  const crowns = instances(kit.far, kit.leaves, tile.trees, treeSize, leafColour, 'distant:trees');
+  const crowns = instances(kit.far, kit.leaves, tile.trees.filter((p) => !isBare(p)), treeSize, leafColour, 'distant:trees');
   if (crowns) group.add(crowns);
+  const bare = instances(kit.bare, kit.twigs, tile.trees.filter(isBare), treeSize, twigColour, 'distant:bare');
+  if (bare) group.add(bare);
   const parts = farms(tile, side, kit);
   if (parts.length) group.add(...parts);
   return freeze(group);
@@ -298,7 +303,7 @@ function buildDistant(tx: number, tz: number, side: Countryside, kit: Kit): THRE
 export class CountryStreamer {
   readonly group = new THREE.Group();
   private readonly tiles: Array<{ key: string; tx: number; tz: number }>;
-  private readonly kit: Kit;
+  readonly kit: Kit;
   private readonly shown = new Map<string, THREE.Group>();
   private readonly cache = new Map<string, THREE.Group>();
   /** The tiles in their distant form, by the same keys. */

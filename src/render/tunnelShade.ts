@@ -28,8 +28,13 @@ const PAD = 4;
 
 type FloatNode = THREE.Node<'float'>;
 
+/** Worked out once: everything that asks reads the same maps. */
+const depths = new WeakMap<Terrain, FloatNode>();
+
 /** Depth inside the nearest tunnel of the fragment, m: 0 outside every bore. */
-function tunnelDepth(terrain: Terrain): FloatNode {
+export function tunnelDepth(terrain: Terrain): FloatNode {
+  const known = depths.get(terrain);
+  if (known) return known;
   let depth: FloatNode = float(0);
   for (const t of terrain.bores) {
     // The bore's footprint, sampled along the line and across it.
@@ -61,6 +66,7 @@ function tunnelDepth(terrain: Terrain): FloatNode {
     const inside = at.a.greaterThan(0.5).and(positionWorld.y.sub(at.g).lessThan(BORE_HEIGHT));
     depth = max(depth, select(inside, at.r, float(0)));
   }
+  depths.set(terrain, depth);
   return depth;
 }
 

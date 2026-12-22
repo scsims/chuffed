@@ -1521,7 +1521,8 @@ and the seed shuffles what's within it.
   - The rails: frost early on cold mornings, wet snow, and the greasy film of
     fallen leaves in autumn, worst in wooded cuttings.
   - An address with no date in it has the ordinary weather of before.
-- **24c. The look of the seasons**:
+- **24c. The look of the seasons** (done; `src/world/seasons.ts`,
+  `src/render/season.ts` and `mantle.ts`):
   - Trees in fresh green, then gold and brown with the leaves coming down,
     then bare; evergreens as they are.
   - Fields ploughed, in young corn, ripe, and in stubble; hedges and verges

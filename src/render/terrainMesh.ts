@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { fieldColour, grassColour, moorColour } from './season';
 import { BANK, BED, COUNTRY_TILE, CUTTING_HALF_WIDTH, CUTTING_SLOPE, FIELD_LIFT, type Country, type Countryside, type Dale, type FieldKind, type LineFrame, type Terrain } from '../world';
 
 /**
@@ -26,6 +27,7 @@ const QUARRY_FLOOR = new THREE.Color(0x6f6b63);
 export const EARTH = new THREE.Color(0x544b3c);
 /** Wet grass and rushes along a beck. */
 const BECKSIDE = new THREE.Color(0x4a5632);
+const BECK = new THREE.Color();
 /** The fields: grazed grass, hay meadow, plough, rough grazing, and the floor of a wood. */
 const FIELDS: Record<FieldKind, THREE.Color[]> = {
   pasture: [new THREE.Color(0x4f6236), new THREE.Color(0x56683a), new THREE.Color(0x4a5c33)],
@@ -160,8 +162,9 @@ function groundMesh(
       c.copy(shades[Math.floor(field.shade * shades.length)]!);
       if (field.kind === 'rough') c.copy(MOOR[Math.floor(patch * 3.99)]!);
       // Grass grazed unevenly, plough in furrows.
+      fieldColour(field.kind, field.shade, c);
       c.multiplyScalar(field.kind === 'ploughed' ? 0.92 + 0.16 * Math.abs(Math.sin((x * 0.7 + z * 0.3) * 1.3)) : 0.94 + patch * 0.12);
-    } else c.copy(MOOR[Math.floor(patch * 3.99)]!);
+    } else moorColour(c.copy(MOOR[Math.floor(patch * 3.99)]!));
     // Steep ground is bare: clay in the cutting's sides, rock in the steepest.
     const steep = 1 - n.getY(k);
     if (steep > 0.18) c.lerp(CLAY, Math.min(1, (steep - 0.18) * 4));
@@ -169,7 +172,7 @@ function groundMesh(
     c.multiplyScalar(0.9 + ((k * 2654435761) % 997) / 997 * 0.2);
     // Where it leaves the valley floor, the same earth.
     const h = heights[k]!;
-    if (!field && terrain.beckNear(x, z)) c.lerp(BECKSIDE, 0.6);
+    if (!field && terrain.beckNear(x, z)) c.lerp(grassColour(BECK.copy(BECKSIDE)), 0.6);
     else if (!field) c.lerp(EARTH, 1 - Math.min(1, Math.max(0, (h - 0.3) / 5.7)));
     if (!field && terrain.quarried(x, z)) {
       if (h < 0) c.lerp(QUARRY_FLOOR, 0.75);

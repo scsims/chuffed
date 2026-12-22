@@ -17,6 +17,8 @@ export interface Look {
   cloud: number;
   fog: number;
   snow: number;
+  /** The ground's white with it. */
+  white?: number;
 }
 
 /** A sky with this much cloud has its usual few; past `grey` it closes over, and by `shut` there's no blue left. */
@@ -24,6 +26,7 @@ const CLOUD = { few: 0.3, grey: 0.6, shut: 0.95 };
 /** What can be seen in the thickest fog and in heavy snow, m; and their colours. */
 const FOG = { sight: 85, colour: new THREE.Color(0xc3c5c2) };
 const SNOW = { sight: 230, colour: new THREE.Color(0xaeb3b8) };
+const SNOWLIGHT = new THREE.Color(0xdfe6ee);
 /** How blue the mill country's sky gets, out of the smoke. */
 const UPLAND = 0.6;
 
@@ -185,6 +188,14 @@ export async function createWorld(container: HTMLElement, fairSky = false): Prom
       hemi.color.lerp(FAIR.hemiSky, fair);
       hemi.groundColor.lerp(FAIR.hemiGround, fair);
       hemi.intensity += (FAIR.hemi - hemi.intensity) * fair;
+    }
+
+    // Snow lying throws the light back up.
+    const white = look.white ?? 0;
+    if (white > 0) {
+      hemi.color.lerp(SNOWLIGHT, 0.6 * white * d);
+      hemi.groundColor.lerp(SNOWLIGHT, 0.5 * white * d);
+      hemi.intensity *= 1 + 0.45 * white;
     }
 
     const sunUp = Math.max(0, Math.min(1, (light.elevation + 0.02) / 0.15));

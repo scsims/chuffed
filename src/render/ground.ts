@@ -428,6 +428,7 @@ export function createBallastMaterial(): THREE.Material {
   m.colorNode = stones.colour.mul(blotch()).mul(wetDarkening(0.35)).mul(float(1).sub(drips.mul(0.55)));
   m.normalNode = stones.normal;
   m.roughnessNode = mix(float(0.95), float(0.45), groundWetness).sub(drips.mul(0.35));
+  m.name = 'ballast';
   return m;
 }
 
@@ -480,6 +481,7 @@ export function createSleeperMaterial(): THREE.Material {
   });
   relief.wrapS = relief.wrapT = THREE.ClampToEdgeWrapping;
   const m = new THREE.MeshStandardNodeMaterial({ map: grain, normalMap: relief, normalScale: new THREE.Vector2(1, 1), roughness: 0.95 });
+  m.name = 'sleepers';
   return m;
 }
 
@@ -730,6 +732,7 @@ export function createYardGround(frame: SmallYard['frame'], paths: Pose[][], see
   m.normalNode = ash.normal;
   m.opacityNode = layout.a;
   m.roughnessNode = mix(texture(roughTex, uv()).r, float(0.2), groundWetness.mul(0.7));
+  m.name = 'yard';
   const mesh = new THREE.Mesh(geometry, m);
   mesh.name = 'yard ground';
   return mesh;

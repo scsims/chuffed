@@ -84,6 +84,9 @@ import { CabSounds } from './audio/CabSounds';
 import { CouplingSounds } from './audio/CouplingSounds';
 import { Rain } from './render/rain';
 import { Snow } from './render/snow';
+import { createMantle, lying as mantled, type Roofed } from './render/mantle';
+import { setSeason, shedding } from './render/season';
+import { FallingLeaves } from './render/fallingLeaves';
 import { wind } from './render/wind';
 import { CityStreamer, createStreetLamps } from './render/cityMesh';
 import { CountryStreamer } from './render/countryMesh';
@@ -91,12 +94,12 @@ import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { DayWeather, exposure, LeafFall, leavesDown, ORDINARY, railOf, SKIES, tellWeather, windVector, Air, allYards, dateFrom, dateText, serviceOn, tellDate, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
+import { lyingOn, DayWeather, exposure, LeafFall, leavesDown, ORDINARY, railOf, SKIES, tellWeather, windVector, Air, allYards, dateFrom, dateText, serviceOn, tellDate, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
 import { TipplerCage } from './render/tipplerMesh';
-import { createBeckGround, createTerrain } from './render/terrainMesh';
+import { createBeckGround, createTerrain, FIELD_GROUND } from './render/terrainMesh';
 import { litMaterials, tunnelShade } from './render/tunnelShade';
 import { createOcclusion } from './render/postprocess';
 import { freeze, moved } from './render/freeze';
@@ -107,7 +110,7 @@ import { createRailwayMesh } from './render/railwayMesh';
 import { createBoundaries } from './render/boundaryMesh';
 import { createLitter } from './render/litterMesh';
 import { createWorksGround } from './render/ground';
-import { createCrossingGates, createGoodsShedMesh, createLevelCrossing, createPlatelayersHuts, createSignalBoxBuilding, createStabling, createTerminusMesh, createWaterTower, createYardDressingMesh, createYardLamps, hutVent } from './render/railwayBuildings';
+import { createCrossingGates, createGoodsShedMesh, createLevelCrossing, createPlatelayersHuts, createSignalBoxBuilding, createStabling, createTerminusMesh, createWaterTower, createYardDressingMesh, GOODS_SHED, createYardLamps, hutVent } from './render/railwayBuildings';
 import { createWaterColumns } from './render/waterColumnMesh';
 import { RAIL_TOP } from './render/trackMesh';
 import { createDocksMesh } from './render/dockMesh';
@@ -146,6 +149,7 @@ const country = regionNamed(params.get('region')) ?? (params.get('region') === '
 const askedDate = dateFrom(params.get('date'));
 const choice = params.has('duty') ? { ...offerOf(asked, regionFor(country, asked), askedDate), id: params.get('duty')!, prepare: params.get('prepare') === '1', picked: country, pickedDate: askedDate } : await bookOn(asked, country, askedDate);
 const { seed, network, day, offered, date } = choice;
+setSeason(date);
 // So that loading the page again comes back to the same country.
 if (!params.has('duty')) history.replaceState(null, '', `?${new URLSearchParams([...[...params].filter(([k]) => k !== 'seed' && k !== 'region' && k !== 'date'), ['region', choice.picked], ['seed', String(seed)], ...(choice.pickedDate ? [['date', dateText(choice.pickedDate)]] : [])])}`);
 const { track } = network;
@@ -659,7 +663,26 @@ city.powerLines.push(...network.industry.powerLines);
 await stage(0.6, 'Building the mills…');
 // The town is drawn round the camera, a tile at a time as it moves; only
 // the tiles round the engine are built before the first frame.
-const cityMesh = new CityStreamer(city);
+/** Under a roof, where no snow lies: the terminus's train shed and engine shed, and the goods sheds. */
+const roofs: Roofed[] = [];
+{
+  const roofed = (o: THREE.Object3D | undefined, b: { x0: number; x1: number; z0: number; z1: number }) => {
+    if (!o) return;
+    o.updateWorldMatrix(true, false);
+    const box = new THREE.Box3(new THREE.Vector3(b.x0, 0, b.z0), new THREE.Vector3(b.x1, 6, b.z1)).applyMatrix4(o.matrixWorld);
+    roofs.push({ minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z, y: box.max.y });
+  };
+  const { shed, engineShed } = network.terminus;
+  const station = world.scene.getObjectByName('terminus');
+  roofed(station, shed);
+  roofed(station, { x0: engineShed.x0, x1: engineShed.x1, z0: Math.min(...engineShed.roads) - 3, z1: Math.max(...engineShed.roads) + 3 });
+  world.scene.traverse((o) => {
+    if (o.name === 'goods shed') roofed(o, { x0: GOODS_SHED.x0, x1: GOODS_SHED.x1, z0: -GOODS_SHED.z1, z1: -GOODS_SHED.z0 });
+  });
+}
+/** Snow and frost, on whatever's given it. */
+const mantle = createMantle(network.terrain, roofs);
+const cityMesh = new CityStreamer(city, (m) => mantle([m]));
 world.scene.add(cityMesh.group);
 // The fields, walls, hedges, woods and farms between the towns, likewise.
 const countryMesh = new CountryStreamer(countryside);
@@ -950,6 +973,28 @@ const feltWind = (x: number, y: number, z: number) => {
   return { x: w.x * k, z: w.z * k };
 };
 particles.still = (x, y, z) => network.terrain.underground(x, y, z);
+/** What the day's lying snow and frost come to. */
+const lyingNow = date ? lyingOn(date, network.region, seed) : null;
+const leavesFalling = shedding() ? new FallingLeaves(particles, greenery.trees, countryside) : null;
+{
+  // Over all that's out of doors and doesn't move: thinner on the track, and none on the rails, which the trains sweep.
+  const track = trackMesh.materials;
+  mantle(track.filter((m) => m.name === 'sleepers'), 0.85, true);
+  mantle(track.filter((m) => m.name === 'ballast' || m.name === 'yard'), 0.7, true);
+  const { trunk: _trunk, bark, twigs, ...rest } = countryMesh.kit;
+  mantle([twigs], 0.45);
+  mantle([FIELD_GROUND, ...Object.values(rest).filter((m): m is THREE.Material => m instanceof THREE.Material)]);
+  const bare = new Set<THREE.Object3D>([trackMesh.group, trackMesh.span, cab.group, cab.tenderGroup, ...[...views.values()].map((v) => v.root)]);
+  const skipped = new Set<THREE.Material>([terrainMesh.lining, bark, ...track]);
+  for (const o of world.scene.children) {
+    if (bare.has(o)) continue;
+    for (const m of litMaterials(o) as Set<THREE.MeshStandardMaterial>) {
+      // Not on water or glass, nor on what's polished.
+      if (skipped.has(m) || m.roughness < 0.3 || m.metalness > 0.6) continue;
+      mantle([m], m.alphaTest > 0 ? 0.5 : 1);
+    }
+  }
+}
 /** Make everything as the weather is at this hour. */
 function showWeather() {
   weather = askedSky !== null ? SKIES[askedSky]!.weather : (dayWeather?.at(clock) ?? ORDINARY);
@@ -957,10 +1002,15 @@ function showWeather() {
   railway.windAt = weather.wind.speed > 3 ? feltWind : null;
   rainfall = weather.rain;
   rough = Math.min(1, Math.max(0.7 * weather.rain, (weather.wind.speed - 3) / 13));
-  world.setWeather({ wet: Math.min(1, rainfall * 1.5), cloud: weather.cloud, fog: weather.fog, snow: weather.snow });
   rain.setIntensity(rainfall);
   snow.setIntensity(weather.snow);
   Object.assign(wind, windVector(weather.wind));
+  const asked = askedSky !== null ? SKIES[askedSky]!.name : '';
+  const down = asked === 'snow' ? { snow: 0.9, tops: 0.9, frost: 0 } : asked === 'frost' ? { snow: 0, tops: 0, frost: 1 } : (lyingNow?.(clock) ?? { snow: 0, tops: 0, frost: 0 });
+  world.setWeather({ wet: Math.min(1, rainfall * 1.5), cloud: weather.cloud, fog: weather.fog, snow: weather.snow, white: down.snow });
+  mantled.snow.value = down.snow;
+  mantled.tops.value = down.tops;
+  mantled.frost.value = down.frost;
 }
 /** The time of day, hours, as last shown. */
 let clock = gameClock.hours;
@@ -1613,6 +1663,7 @@ world.renderer.setAnimationLoop(() => {
   cityMesh.update(world.camera.position, fogFar);
   countryMesh.update(world.camera.position, fogFar, 3);
   updateNearLamps(world.camera.position);
+  leavesFalling?.update(dt, world.camera.position, weather.wind.speed);
   particles.update(dt);
   const right = new THREE.Vector3().setFromMatrixColumn(world.camera.matrixWorld, 0);
   sound.setListener(world.camera.position, right.x, right.z);

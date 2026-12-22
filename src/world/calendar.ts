@@ -43,11 +43,14 @@ export function dateFrom(text: string | null): GameDate | null {
 export const tellDate = ({ month, day, weekday }: GameDate) => `${WEEKDAYS[weekday]} ${day} ${MONTHS[month - 1]} ${YEAR}`;
 
 /** Days into the year, from 0. */
-const intoYear = ({ month, day }: GameDate) => Math.round((Date.UTC(YEAR, month - 1, day) - Date.UTC(YEAR, 0, 1)) / DAY);
+export const intoYear = ({ month, day }: GameDate) => Math.round((Date.UTC(YEAR, month - 1, day) - Date.UTC(YEAR, 0, 1)) / DAY);
 const within = (d: GameDate, from: [number, number], to: [number, number]) => {
   const at = (x: [number, number]) => intoYear({ month: x[0], day: x[1], weekday: 0 });
   return intoYear(d) >= at(from) && intoYear(d) <= at(to);
 };
+
+/** The day before. */
+export const dayBefore = (d: GameDate) => fromTime(Date.UTC(YEAR, d.month - 1, d.day) - DAY);
 
 /** How often a seed's own day is one of the summer's Saturdays, the busiest there are. */
 const SATURDAYS = 0.2;

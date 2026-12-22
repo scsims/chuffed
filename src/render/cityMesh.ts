@@ -509,10 +509,15 @@ function sortIntoTiles(city: City): Map<string, TileContents> {
 
 /** One mesh per material: the materials shared between every tile. */
 class CityMaterials {
+  /** `treat`: something more to be done to each as it's made. */
+  constructor(private readonly treat: (m: THREE.Material) => void = () => {}) {}
   private readonly materials = new Map<Key, THREE.Material>();
   get(key: Key): THREE.Material {
     let m = this.materials.get(key);
-    if (!m) this.materials.set(key, (m = cityMaterial(key)));
+    if (!m) {
+      this.materials.set(key, (m = cityMaterial(key)));
+      if (key !== 'water' && key !== 'glass' && key !== 'sign') this.treat(m);
+    }
     return m;
   }
 }
@@ -607,7 +612,7 @@ export function createCityMesh(city: City): THREE.Group {
 export class CityStreamer {
   readonly group = new THREE.Group();
   private readonly tiles: Map<string, TileContents>;
-  private readonly materials = new CityMaterials();
+  private readonly materials: CityMaterials;
   private readonly shown = new Map<string, THREE.Group>();
   /** Dropped tiles, oldest first. */
   private readonly cache = new Map<string, THREE.Group>();
@@ -616,11 +621,13 @@ export class CityStreamer {
 
   constructor(
     private readonly city: City,
+    treat?: (m: THREE.Material) => void,
     private readonly keep = 700,
     private readonly drop = 900,
     private readonly cacheSize = 12,
   ) {
     this.group.name = 'city';
+    this.materials = new CityMaterials(treat);
     this.tiles = sortIntoTiles(city);
     this.group.add(freeze(buildCanal(city, this.materials)));
   }

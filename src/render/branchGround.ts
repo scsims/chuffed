@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { PLATFORM_EDGE, PLATFORM_WIDTH, TRACK_SPACING, type Network, type Terrain, type Vec2 } from '../world';
+import { grassColour } from './season';
 import { boreCheck, dalesRows, EARTH } from './terrainMesh';
 
 /**
@@ -96,7 +97,7 @@ class Ground {
 /** Rough grass, in patches; browner up on the hills. */
 function grassAt(x: number, y: number, z: number): THREE.Color {
   const patch = Math.abs(Math.sin(x * 0.061 + Math.sin(z * 0.037) * 3) * Math.cos(z * 0.047 + Math.sin(x * 0.023) * 2));
-  return GRASS[Math.floor(patch * 2.99)]!.clone().lerp(MOOR, Math.min(0.7, Math.max(0, y - 6) / 30)).multiplyScalar(0.92 + patch * 0.14);
+  return grassColour(GRASS[Math.floor(patch * 2.99)]!.clone()).lerp(MOOR, Math.min(0.7, Math.max(0, y - 6) / 30)).multiplyScalar(0.92 + patch * 0.14);
 }
 
 /** Off another line's rails where it joins, the verge is down out of their way, out to `full`, m. */

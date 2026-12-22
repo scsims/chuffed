@@ -1,5 +1,5 @@
 import type { RailCondition } from '../sim';
-import type { GameDate } from './calendar';
+import { dayBefore, type GameDate } from './calendar';
 import { mulberry32, type Rng } from './random';
 import type { RegionKind } from './regions';
 
@@ -141,6 +141,29 @@ export class DayWeather {
   rail(hours: number): RailCondition {
     return railOf(this.at(hours), ((hours % 24) + 24) % 24, this.at(hours - 1));
   }
+}
+
+/** What's lying: snow on the low ground and on the tops, and frost, each 0 to 1. */
+export interface Lying {
+  snow: number;
+  tops: number;
+  frost: number;
+}
+
+/** What lies on the ground through a day: the day's own snow, what's left of yesterday's, the snow on the hills in a cold spell, and the frost till the sun's on it. */
+export function lyingOn(date: GameDate, region: RegionKind, seed: number): (hours: number) => Lying {
+  const day = new DayWeather(date, region, seed);
+  const left = new DayWeather(dayBefore(date), region, seed).kind === 'snow';
+  const hills = region === 'mill' && (date.month >= 12 || date.month <= 3) && day.at(15).temperature < 5;
+  return (hours) => {
+    const h = ((hours % 24) + 24) % 24;
+    const t = day.at(h).temperature;
+    // It thaws through a mild day.
+    const thaw = clamp((day.at(15).temperature - 1) / 5) * clamp((h - 7) / 9);
+    const snow = day.kind === 'snow' ? 0.85 : left ? 0.6 * (1 - thaw) : 0;
+    const sun = Math.max(1 - 0.75 * clamp((h - 8.5) / 2), clamp((h - 17) / 3));
+    return { snow, tops: Math.max(snow, hills ? 0.65 : 0), frost: clamp((0.8 - t) / 2.5) * sun };
+  };
 }
 
 /** Which way the wind carries things, and how fast: x east, z south, m/s. */
