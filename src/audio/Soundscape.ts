@@ -30,6 +30,13 @@ interface Loop {
   gain: GainNode;
   pan: StereoPannerNode;
   level: number; // target before distance
+  /** Its noise, what that goes into, and where the whole goes out to: unplugged at both ends while it's silent. */
+  source: AudioNode;
+  into: AudioNode;
+  to: AudioNode;
+  plugged: boolean;
+  /** When it was last to be heard, s. */
+  heard: number;
 }
 
 /** One sound in progress: the nodes it goes out through, and when it's over. */
@@ -47,6 +54,9 @@ const MAKE_UP = 1.07;
 /** Sounds are timed this far ahead of the picture, s: room to put each beat where it falls, not where the frame does. A phone's frames are longer, and need more. */
 const LEAD = 0.06;
 const LONG_LEAD = 0.14;
+/** A continuous sound is unplugged when it's been silent this long, s: time for the slowest to have died away. */
+const UNPLUG_AFTER = 6;
+const INAUDIBLE = 0.0002;
 /** A whistle's nodes are kept this long after it shuts, s. */
 const WHISTLE_IDLE = 3;
 
@@ -114,6 +124,8 @@ export class Soundscape {
   private master!: GainNode;
   private noise!: AudioBuffer;
   private loops = new Map<string, Loop>();
+  /** Which continuous sound a level belongs to. */
+  private readonly loopOf = new WeakMap<AudioParam, Loop>();
   private whistles = new Map<string, { sound: WhistleSound; lastOpen: number }>();
   private voices: Voice[] = [];
   private readonly voiceOf = new WeakMap<AudioNode, Voice>();
@@ -337,6 +349,15 @@ export class Soundscape {
       for (const n of v.nodes) n.disconnect();
       return false;
     });
+    // The continuous sounds: working out thirty silent ones was most of a phone's work, and it fell behind, and popped.
+    for (const loop of this.loops.values()) {
+      if ((this.targets.get(loop.gain.gain) ?? 0) > INAUDIBLE) loop.heard = now;
+      else if (loop.plugged && now - loop.heard > UNPLUG_AFTER) {
+        loop.source.disconnect();
+        loop.pan.disconnect();
+        loop.plugged = false;
+      }
+    }
     // A whistle long shut, or whose engine's gone.
     for (const [id, w] of this.whistles) {
       if (now - w.lastOpen < WHISTLE_IDLE) continue;
@@ -367,6 +388,14 @@ export class Soundscape {
     const last = this.targets.get(param);
     if (last !== undefined && Math.abs(last - target) < 0.002 * Math.max(0.05, Math.abs(last)) && (target !== 0 || last === 0)) return;
     this.targets.set(param, target);
+    // (As it starts to rise, not after: it would come in with a click.)
+    const loop = target > INAUDIBLE && this.loopOf.get(param);
+    if (loop && !loop.plugged) {
+      loop.source.connect(loop.into);
+      loop.pan.connect(loop.to);
+      loop.plugged = true;
+      loop.heard = this.ctx!.currentTime;
+    }
     param.setTargetAtTime(target, this.ctx!.currentTime, smoothing);
   }
 
@@ -463,19 +492,22 @@ export class Soundscape {
     src.buffer = buffer;
     src.loop = true;
     let node: AudioNode = src;
+    let into: AudioNode | null = null;
     for (const [type, freq, q, boost] of filters) {
       const f = ctx.createBiquadFilter();
       f.type = type;
       f.frequency.value = freq;
       f.Q.value = q;
       if (boost !== undefined) f.gain.value = boost;
-      node.connect(f);
+      if (into) node.connect(f);
+      into ??= f;
       node = f;
     }
     const gain = ctx.createGain();
     gain.gain.value = 0;
     const pan = ctx.createStereoPanner();
-    node.connect(gain);
+    if (into) node.connect(gain);
+    into ??= gain;
     if (toneHz) {
       // The thin singing note of an injector picking up.
       const osc = ctx.createOscillator();
@@ -485,9 +517,12 @@ export class Soundscape {
       osc.connect(tone).connect(gain);
       osc.start();
     }
-    gain.connect(pan).connect(to);
+    gain.connect(pan);
     src.start(0, Math.random() * 1.5);
-    this.loops.set(name, { gain, pan, level: 0 });
+    // (Left unplugged until it's wanted.)
+    const loop: Loop = { gain, pan, level: 0, source: src, into, to, plugged: false, heard: -Infinity };
+    this.loops.set(name, loop);
+    this.loopOf.set(gain.gain, loop);
   }
 
   // ---- Sounds ---------------------------------------------------------------------
