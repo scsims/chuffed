@@ -65,10 +65,13 @@ const IN_THE_CAB = 4;
 /** The cab's ironwork and the couplings' chains against the rest: heard, but under the engine's own noise. */
 const IRONWORK = 0.5;
 /** The wheels at the rail joints: a beat under everything else, not over it. */
-const JOINTS = 0.27;
+const JOINTS = 0.3;
 /** This many of them at once, at most, and none nearer to another than this, s: together they'd be one loud pop. */
 const KNOCKS = 12;
 const KNOCKS_APART = 0.012;
+/** What of them comes up through a cab's floor, and what's heard outside: up to so many Hz, so loud, and with so much echo. */
+const THROUGH_THE_FLOOR = { hz: 4500, loud: 1, echo: 0.22 };
+const IN_THE_OPEN = { hz: 12000, loud: 1, echo: 0.15 };
 const REFERENCE_DISTANCE = 15; // m at which a sound is at full level
 
 /** A place where work goes on and makes itself heard: where, over how wide an area, and how busy. */
@@ -134,6 +137,7 @@ export class Soundscape {
   private joints: AudioBuffer[] = [];
   private booms: AudioBuffer[] = [];
   /** The ways out for wheels at the joints, kept plugged in: they come too often to wire each up afresh. */
+  private knocksOut!: { air: BiquadFilterNode; loud: GainNode; echo: GainNode };
   private knocks: Array<{ gain: GainNode; pan: StereoPannerNode; at: number; until: number }> = [];
   /** Rain and voices: round the compressor, or every beat of the exhaust would push them down. */
   private background!: GainNode;
@@ -290,12 +294,18 @@ export class Soundscape {
     this.joints = [0, 1, 2, 3, 4, 5].map(() => railJointClip(ctx));
     this.booms = [0, 1, 2].map(() => girderClip(ctx));
     const echo = ctx.createGain();
-    echo.gain.value = 0.12;
-    echo.connect(this.reverb);
+    echo.gain.value = IN_THE_OPEN.echo;
+    const air = ctx.createBiquadFilter();
+    air.type = 'lowpass';
+    air.frequency.value = IN_THE_OPEN.hz;
+    air.Q.value = 0.5;
+    const loud = ctx.createGain();
+    air.connect(loud).connect(this.master);
+    loud.connect(echo).connect(this.reverb);
+    this.knocksOut = { air, loud, echo };
     this.knocks = Array.from({ length: KNOCKS }, () => {
       const [gain, pan] = [ctx.createGain(), ctx.createStereoPanner()];
-      gain.connect(pan).connect(this.master);
-      pan.connect(echo);
+      gain.connect(pan).connect(air);
       return { gain, pan, at: -1, until: -1 };
     });
     this.makeLoop('girders', [], { buffer: machineClip(ctx, 'girders') });
@@ -580,6 +590,15 @@ export class Soundscape {
     const tight = when + 0.09;
     this.noiseBurst(input, tight, [['bandpass', 640 * pitch, 1.1]], 0.8 * s, 0.002, 0.1);
     for (const [f, peak, decay] of [[236, 0.16, 0.32], [557, 0.14, 0.4], [1013, 0.09, 0.5], [1689, 0.05, 0.35]] as const) this.ring(input, tight, f * pitch, peak * s, decay);
+  }
+
+  /** Whether the wheels at the rail joints are heard from in a cab, up through its floor, or outside. */
+  hearJoints(inCab: boolean): void {
+    if (!this.ctx) return;
+    const { hz, loud, echo } = inCab ? THROUGH_THE_FLOOR : IN_THE_OPEN;
+    this.glide(this.knocksOut.air.frequency, hz, 0.1);
+    this.glide(this.knocksOut.loud.gain, loud, 0.1);
+    this.glide(this.knocksOut.echo.gain, echo, 0.1);
   }
 
   /** A wheel crossing a rail joint: `heft` is how heavily, about 0.5–1.2; on an iron bridge, the girders boom under it. */

@@ -63,18 +63,25 @@ export function raindrops(ctx: BaseAudioContext, seconds: number, perSecond: num
   return buffer;
 }
 
-/** A wheel knocking over a rail joint, at full strength: off the end of one rail and on to the next, the rail ringing and the sleepers thumping under it. */
+/**
+ * A wheel knocking over a rail joint, at full strength: off the end of one
+ * rail and on to the next, the rail's knock over the thud of the sleepers.
+ * Too much of the high of it is a hiss, and too little is lost in a cab; the
+ * middle notes are what a phone's loudspeaker can manage of the thud.
+ */
 export function railJointClip(ctx: BaseAudioContext): AudioBuffer {
   const rate = ctx.sampleRate;
   const buffer = ctx.createBuffer(1, Math.floor(0.2 * rate), rate);
-  const out = [buffer.getChannelData(0)];
+  const data = buffer.getChannelData(0);
+  const out = [data];
   const pitch = 0.94 + Math.random() * 0.12;
   const second = Math.floor(0.011 * rate);
-  tick(out, 0, rate, 1250 * pitch, 1.1, 0.25, 0.035, [1], 0.005);
-  tick(out, second, rate, 780 * pitch, 1.1, 1, 0.06, [1], 0.005);
-  ring(out, second, rate, 112 * pitch, 0.2, 0.11, [1], 0.005);
-  ring(out, second, rate, 1730 * pitch, 0.035, 0.1, [1], 0.005);
-  ring(out, second, rate, 2610 * pitch, 0.02, 0.07, [1], 0.005);
+  tick(out, 0, rate, 1100 * pitch, 1.4, 0.2, 0.035, [1], 0.004);
+  tick(out, second, rate, 720 * pitch, 1.6, 0.85, 0.06, [1], 0.004);
+  for (const [freq, peak, decay] of [[112, 0.16, 0.12], [205, 0.13, 0.11], [390, 0.12, 0.08], [730, 0.09, 0.07], [1730, 0.018, 0.08]] as const) ring(out, second, rate, freq * pitch, peak, decay, [1], 0.004);
+  // Each as loud as the next, whatever the noise in it came to.
+  const most = data.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  for (let i = 0; i < data.length; i++) data[i]! *= 0.36 / most;
   return buffer;
 }
 

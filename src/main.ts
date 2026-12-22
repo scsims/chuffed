@@ -1857,6 +1857,7 @@ world.renderer.setAnimationLoop(() => {
   sound.setListener(world.camera.position, right.x, right.z);
   const engineAt = centreOf(loco);
   for (const { steam, ago } of beats) sound.chuff(engineAt, Math.min(1.5, Math.sqrt(steam / 0.4)), loco.velocity, ago * dt);
+  sound.hearJoints(cabCamera.inCab && !cabCamera.leaning);
   railJoints.update(railway, sound, world.camera.position);
   couplingSounds.update(gameDt, railway, sound, world.camera.position);
   hearPoints(world.camera.position);
