@@ -10,7 +10,7 @@ import type { RouteSpec } from './network';
  * change: its seeds are to go on giving the railways they always have
  * (`tests/world/regions.test.ts`).
  */
-export type RegionKind = 'mill' | 'coast';
+export type RegionKind = 'mill' | 'coast' | 'wakes';
 
 export interface Region {
   kind: RegionKind;
@@ -64,7 +64,30 @@ export const REGIONS: Record<RegionKind, Region> = {
       ...along(rng),
     ],
   },
+  wakes: {
+    kind: 'wakes',
+    name: 'From the mills to the sea',
+    about: 'A resort and a fishing port by the sea, and at the other end of the line, over the hills, the mill town that comes there for its holidays',
+    coast: true,
+    features: (rng) => [
+      'yard',
+      'station',
+      'yard',
+      'junction',
+      'marshalling',
+      'station',
+      { country: range(rng, 7000, 8500), town: 'small' },
+      'station',
+      'yard',
+      // The last of the sea, and away inland through the hills.
+      { country: range(rng, 12500, 14000), town: 'large', mills: true },
+      ...pick(rng, [['yard', 'station', 'yard', 'station'], ['station', 'yard', 'station', 'yard', 'station']] as const),
+    ],
+  },
 };
+
+/** Whether a region's by the sea. */
+export const isCoast = (kind: RegionKind): boolean => REGIONS[kind].coast === true;
 
 /** The coast's towns beyond the first, in an order of the seed's own: one or two small ones, some no more than a station by the sands, and a larger one at the end. */
 function along(rng: Rng): RouteSpec['features'] {
@@ -85,10 +108,13 @@ function along(rng: Rng): RouteSpec['features'] {
 /** The regions there are to choose from, in the order they're offered. */
 export const REGION_KINDS = Object.keys(REGIONS) as RegionKind[];
 
+/** Those a seed chooses between. Never to be added to: each seed is to go on choosing the one it always has. */
+const CHOSEN: readonly RegionKind[] = ['mill', 'coast'];
+
 /** The region a seed chooses for itself, when none's asked for. */
 export function regionOf(seed: number): RegionKind {
   const rng = mulberry32((seed ^ 0x4e6107) >>> 0);
-  return REGION_KINDS[Math.floor(rng() * REGION_KINDS.length)]!;
+  return CHOSEN[Math.floor(rng() * CHOSEN.length)]!;
 }
 
 /** The region of this name, if there is one. */

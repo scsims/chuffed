@@ -1,5 +1,5 @@
 import { mulberry32 } from './random';
-import type { RegionKind } from './regions';
+import { isCoast, type RegionKind } from './regions';
 
 /**
  * The day's date, in the year the game's set in: chosen, or left to the
@@ -89,9 +89,9 @@ export const cropOn = (d: GameDate) => CROPS.find((c) => within(d, c.from, c.to)
 
 /** What the date means for the trains, in a few words: nothing in the mill towns, whose trains are the same all the year. */
 export function aboutDay(d: GameDate, region: RegionKind): string {
-  if (region !== 'coast') return '';
+  if (!isCoast(region)) return '';
   const service = { thin: d.weekday === 0 ? 'a Sunday service' : 'out of season, with fewer trains', ordinary: '', summerSaturday: 'a summer Saturday, with visitors by the trainload' }[serviceOn(d)];
   const crop = cropOn(d);
-  const wakes = excursionOn(d) ? 'the wakes weeks, with an excursion from the mill towns' : '';
+  const wakes = excursionOn(d) ? `the wakes weeks, with an excursion ${region === 'wakes' ? 'from the mills to the sea and home' : 'from the mill towns'}` : '';
   return [service, wakes, crop ? `${crop.name} in season` : ''].filter(Boolean).join('; ');
 }

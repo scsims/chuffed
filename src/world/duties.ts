@@ -363,16 +363,22 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     const [crossover, toe, fan, far, shed] = [throat.crossover.down, throat.carriages.toe, throat.carriages.fan, throat.carriages.far, throat.shed.toe];
     const shedRoads = track.segments.filter((s) => /^Shed road \d$/.test(s.name ?? '')).map((s) => s.id);
     const km = Math.round((2 * network.places.find((p) => p.id === from.place)!.chainage) / 1000);
+    // From the mill town's own stations, calling at each, or taken over from another crew on the way.
+    const fill = out.calls.slice(i + 1, -1).filter((c) => c.arrive !== undefined).map((c) => c.name);
+    const fromMills = network.towns.at(-1)!.kind === 'mill';
+    const start = fromMills
+      ? `She's stood in the platform at ${from.name}, the first of them getting in: away at ${railwayTime(from.depart!)}${fill.length ? `, calling at ${fill.join(' and ')} for the rest,` : ''} and then non-stop over the hills and along the sea to ${sea.name}, due ${railwayTime(sea.arrive!)}. `
+      : `You take her over from the mill towns' crew in the platform at ${from.name}, away at ${railwayTime(from.depart!)}, and run non-stop to ${sea.name}, due ${railwayTime(sea.arrive!)}. `;
     const name = `The ${railwayTime(from.depart!)} wakes week excursion, ${from.name} to ${sea.name} and back`;
     return {
       ...base,
       id: `EX${railwayTime(from.depart!).replace('.', '')}`,
       title: name,
       summary:
-        `${engine.label} (${engine.spec.name}) and ${coaches.length} coaches of mill workers and their families, off for the day to the sea: ${km} km there and back. You take her over from the mill towns' crew in the platform at ${from.name}, away at ${railwayTime(from.depart!)}, and run non-stop to ${sea.name}, due ${railwayTime(sea.arrive!)}. ` +
+        `${engine.label} (${engine.spec.name}) and ${coaches.length} coaches of mill workers and their families, off for the day to the sea: ${km} km there and back. ${start}` +
         `There, with the passengers off, set back out of the platform over the crossover (${crossover}, key 1) and by ${toe} (key 2) into Carriage road 1 (${fan} normal, key 3), all the coaches clear of ${fan}. Uncouple behind the engine, and draw forward over the crossover on to the Up line clear of it; put it straight, set ${shed} (key 5), and set back on to the shed. The station's man won't move the points in front of a train: wait for it. ` +
         `She'll be coaled, watered and turned there, and you can rest till she's wanted. Then come out clear of the crossover, over it again, and through Carriage road 2 (${fan} reversed, key 3) to the headshunt beyond. Reverse ${far} (key 4), set back on to your coaches, couple up, and push them back by Carriage road 1 into the Down platform, with the crossover put straight. ` +
-        `Put ${toe} straight behind you, and away home at ${railwayTime(away)}, to be handed over at ${home.name} at ${railwayTime(home.arrive!)}.`,
+        `Put ${toe} straight behind you, and away home at ${railwayTime(away)}, ${fromMills ? `setting down at each of the mill town's stations, the last of them at ${home.name}` : `to be handed over at ${home.name}`} at ${railwayTime(home.arrive!)}.`,
       bookOn: from.depart! - 5 * 60,
       train: {
         ...base.train!,

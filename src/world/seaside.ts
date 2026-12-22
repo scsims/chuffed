@@ -66,9 +66,10 @@ export interface SeaFront {
 /** Which of a coast's towns are fishing ports and which resorts, from a stream of its own: always one of each at least. The terminus is the great resort; a port has a goods yard, for the fish. */
 export function coastTownKinds(seed: number, towns: Town[], hasYard: (t: Town) => boolean): void {
   const rng = mulberry32((seed ^ 0x9a27e1) >>> 0);
-  const ports = towns.slice(1).filter(hasYard);
+  // (Not a town away from the sea, whose kind's known.)
+  const ports = towns.slice(1).filter((t) => !t.kind && hasYard(t));
   const port = pick(rng, ports);
-  for (const t of towns) t.kind = t === port || (towns.length > 3 && t.size === 'small' && ports.includes(t) && chance(rng, 0.3)) ? 'port' : 'resort';
+  for (const t of towns) t.kind ??= t === port || (towns.length > 3 && t.size === 'small' && ports.includes(t) && chance(rng, 0.3)) ? 'port' : 'resort';
 }
 
 /** A point `along` the wall from a place on it, and `inland` of it. */
@@ -103,7 +104,8 @@ export interface SeasidePlan {
 export function planSeaside(shore: Shore, towns: Town[], centres: number[], harbours: ReadonlyMap<Town, number>, rng: Rng): SeasidePlan {
   const buildings: Building[] = [];
   const reserved: Vec2[] = [];
-  const fronts = towns.map((t, k): SeaFront => {
+  const fronts = towns.flatMap((t, k): SeaFront[] => {
+    if (!bySea(t.kind)) return [];
     const from = k === 0 ? -600 : t.c0 - 140;
     const to = k === towns.length - 1 ? t.c1 : t.c1 + 140;
     const wall = shore.points.filter((p) => p.kind !== 'open' && p.c >= from && p.c <= to);
@@ -150,7 +152,7 @@ export function planSeaside(shore: Shore, towns: Town[], centres: number[], harb
       front.boats.push(newCraft(rng, chance(rng, quay === undefined ? 0.15 : 0.4) ? 'coble' : 'punt', besideWall(at, 0, -range(rng, 16, 30)), at.heading + Math.PI / 2 + range(rng, -0.5, 0.5), 'stowed', portLetters(t.name)));
     }
     offshore(front, shore, quay ?? front.pier!.c, t.size === 'large', rng);
-    return front;
+    return [front];
   });
   return { fronts, buildings, reserved };
 }

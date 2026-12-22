@@ -1,6 +1,7 @@
 import { cityInPieces, mergeCities, type City, type CityOptions, type Vec2 } from './city';
 import { atOnce, type Pieces } from './pieces';
 import type { Network } from './network';
+import { bySea } from './seaside';
 import { branchTownBounds, branchTownCentre, townBounds } from './townBounds';
 
 /** A station further than this from the main one serves a suburb, m. */
@@ -74,7 +75,7 @@ export function townOptions(network: Network, seed: number, rail: Vec2[]): CityO
       sea: seaWithin(network, bounds, 100),
       station: main,
       kind: t.kind,
-      ...byTheSea(network, bounds, t.name),
+      ...(bySea(t.kind) ? byTheSea(network, bounds, t.name) : {}),
       // The smaller stations well out from the main one, which the better-off settled round.
       suburbs: townStations(network, k)
         .map((p) => stationFront(network, p))

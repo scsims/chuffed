@@ -2,7 +2,7 @@ import type { Vec2 } from './city';
 import { range, type Rng } from './random';
 import { noise, smoothstep } from './relief';
 import { PORT, type SeaFront } from './seaside';
-import type { Country, Hill, LinePoint } from './terrain';
+import { planCountry, type Country, type Hill, type LinePoint } from './terrain';
 
 /**
  * A coast along the south of the main line, in place of a river: the open
@@ -29,6 +29,8 @@ const FRONT = { from: 300, to: 360 };
 /** The brink's drawn to this far past either end of the line, m, and out to sea this far. */
 const BEYOND = 20000;
 const OFFING = 20000;
+/** As far off as it's measured square to the line, m. */
+const SQUARE = 600;
 /** How fast the shore can come in or go out, across per along. */
 const SLANT = 0.85;
 /** A point every so far along the line, m. */
@@ -59,10 +61,20 @@ export interface CoastPlan {
   reaches: Reach[];
   /** The country between the towns, its headlands and bluffs as spurs. */
   country: Country[];
+  /** Where the line turns away from the sea for good, if it does, chainage. */
+  inland?: number;
 }
 
-/** The shore's reaches through each stretch of country, and the lie of the land behind them. */
-export function planCoast(stretches: Array<[number, number]>, rng: Rng): CoastPlan {
+/** A line that turns inland does so this far into its last stretch of country, m; and the hills there begin this far on. */
+const INLAND = { after: 4300, hills: 1300, /** The sea's this far off, this far beyond. */ off: 4500, by: 6000 };
+
+/** The shore's reaches through each stretch of country, and the lie of the land behind them. `toMills`: the last leaves the sea, for a town among the hills. */
+export function planCoast(stretches: Array<[number, number]>, rng: Rng, toMills = false): CoastPlan {
+  const inland = toMills ? stretches.at(-1)![0] + INLAND.after : undefined;
+  if (inland !== undefined) {
+    const by = planCoast([...stretches.slice(0, -1), [stretches.at(-1)![0], inland + 900]], rng);
+    return { reaches: by.reaches, country: [...by.country, ...planCountry([[inland + INLAND.hills, stretches.at(-1)![1]]], rng)], inland };
+  }
   const reaches: Reach[] = [];
   const country = stretches.map(([c0, c1]): Country => {
     const spurs: Hill[] = [];
@@ -119,12 +131,17 @@ export class Shore {
     keepOff: number[],
     seed: number,
     harbours: number[] = [],
+    /** Where the line turns away from the sea, if it does. */
+    inland = Infinity,
   ) {
+    const last = inland === Infinity ? towns.length - 1 : -1;
+    towns = towns.filter((t) => t.c0 < inland);
     const length = line.at(-1)!.chainage;
     const front = (k: number) => FRONT.from + (FRONT.to - FRONT.from) * (0.5 + 0.5 * noise(k * 7.3, seed * 0.001));
     // Where the shore is so far off, and between those it goes from one to the next.
     const knots: Array<[number, number]> = [];
-    towns.forEach((t, k) => knots.push([t.c0, front(k)], [k === towns.length - 1 ? length : t.c1, front(k)]));
+    towns.forEach((t, k) => knots.push([t.c0, front(k)], [k === last ? length : t.c1, front(k)]));
+    if (inland !== Infinity) knots.push([inland, FRONT.to], [inland + INLAND.by, INLAND.off]);
     for (const r of reaches) {
       if (r.kind === 'wall') knots.push([r.c0, r.off], [r.c1, r.off]);
       else knots.push([(r.c0 + r.c1) / 2, r.off]);
@@ -142,7 +159,7 @@ export class Shore {
       const c = i * EVERY;
       const off = between(c);
       // Uneven, but where it's been built up.
-      const rough = smoothstep(40, 160, off) * (this.inTown(towns, c) ? 0.25 : 1);
+      const rough = smoothstep(40, 160, off) * (this.inTown(towns, c, last) ? 0.25 : 1);
       return off + rough * (14 * noise(c / 190, seed * 0.01) + 6 * noise(c / 47, seed * 0.01 + 9));
     });
     // Room at the junctions; then no steeper anywhere than it can be, the sea giving way to the land.
@@ -152,12 +169,13 @@ export class Shore {
 
     const step = line[1]!.chainage - line[0]!.chainage;
     const at = (c: number) => line[Math.min(line.length - 1, Math.round(c / step))]!;
+    // (Square to the line; but far off, straight out south from there, not swinging about with its curves.)
     const place = (p: LinePoint, c: number, off: number): ShorePoint => ({
-      x: p.x - Math.sin(p.heading) * off,
-      z: p.z + Math.cos(p.heading) * off,
+      x: p.x - Math.sin(p.heading) * Math.min(off, SQUARE),
+      z: p.z + Math.cos(p.heading) * Math.min(off, SQUARE) + Math.max(0, off - SQUARE),
       c,
       off,
-      kind: off < SEA_WALL_OFF + 6 ? 'wall' : this.inTown(towns, c) ? 'front' : 'open',
+      kind: off < SEA_WALL_OFF + 6 ? 'wall' : this.inTown(towns, c, last) ? 'front' : 'open',
     });
     const along = offs.map((off, i) => place(at(i * EVERY), i * EVERY, off));
     // A harbour's quay is straight, the deep water coming right up to it.
@@ -186,8 +204,9 @@ export class Shore {
     }
   }
 
-  private inTown(towns: ReadonlyArray<{ c0: number; c1: number }>, c: number): boolean {
-    return towns.some((t, k) => c >= t.c0 - 150 && (c <= t.c1 + 150 || k === towns.length - 1));
+  /** `last`: which of them goes on to the end of the line. */
+  private inTown(towns: ReadonlyArray<{ c0: number; c1: number }>, c: number, last: number): boolean {
+    return towns.some((t, k) => c >= t.c0 - 150 && (c <= t.c1 + 150 || k === last));
   }
 
   /** The last point of the brink at or before an x. */

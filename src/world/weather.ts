@@ -1,7 +1,7 @@
 import type { RailCondition } from '../sim';
 import { dayBefore, type GameDate } from './calendar';
 import { mulberry32, type Rng } from './random';
-import type { RegionKind } from './regions';
+import { isCoast, type RegionKind } from './regions';
 
 /**
  * The day's weather, from its date, its region and the seed: what sort of
@@ -35,7 +35,7 @@ const MILDER = { day: 1, night: 3.5 };
 /** How likely each sort of day is, by how wintry the month is, 0 in July to 1 in January. */
 function chances(region: RegionKind, winter: number, month: number): Record<DayKind, number> {
   const cold = month === 12 || month <= 2 ? 1 : month === 3 || month === 11 ? 0.4 : 0;
-  const coast = region === 'coast';
+  const coast = isCoast(region);
   return {
     settled: 0.42 - 0.2 * winter,
     showers: 0.24,
@@ -72,7 +72,7 @@ export class DayWeather {
     let at = rng() * weights.reduce((s, [, w]) => s + w, 0);
     this.kind = weights.find(([, w]) => (at -= w) < 0)?.[0] ?? 'dull';
     const { kind } = this;
-    const coast = region === 'coast';
+    const coast = isCoast(region);
     // Clear nights are the coldest, and cloud keeps the day cool.
     const swing = rangeOf(rng, -3, 3);
     this.high = WARMEST[date.month - 1]! + (coast ? MILDER.day : 0) + swing + (kind === 'settled' ? 1.5 : kind === 'fog' ? -3 : -1);

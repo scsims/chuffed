@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { buildJunctionBox, buildYardBox, Railway, Timetable, type RailwayEvent } from '../../src/sim';
-import { allYards, dateFrom, dayTimetable, generateNetwork, playerDuties } from '../../src/world';
+import { allYards, dateFrom, dayTimetable, generateNetwork, playerDuties, type RegionKind } from '../../src/world';
 
 const DT = 1 / 30;
 
 /** The coast's railway worked by the computer from one time to another: what went wrong, and how late each train was at each call. */
-function work(seed: number, date: string, from: (day: ReturnType<typeof dayTimetable>) => [number, number], needed: (id: string) => boolean = () => true) {
-  const n = generateNetwork(seed, 'coast');
+function work(seed: number, date: string, from: (day: ReturnType<typeof dayTimetable>) => [number, number], needed: (id: string) => boolean = () => true, region: RegionKind = 'coast') {
+  const n = generateNetwork(seed, region);
   const day = dayTimetable(n, { date: dateFrom(date)! });
   const [start, end] = from(day);
   const railway = new Railway(n.track);
@@ -64,6 +64,13 @@ describe("the coast's traffic", () => {
     const { trouble, late } = work(1934, '1934-08-04', () => [10.6 * 3600, 11.8 * 3600]);
     expect(trouble).toEqual([]);
     expect(late.some((x) => /^.R/.test(x.id))).toBe(true);
+    for (const x of late) expect(x.by, `${x.id} ${x.at}`).toBeLessThan(6 * 60);
+  }, 900_000);
+
+  it('works a line from the mills to the sea', () => {
+    const { trouble, late } = work(7, '1934-08-07', () => [11 * 3600, 12.2 * 3600], undefined, 'wakes');
+    expect(trouble).toEqual([]);
+    expect(late.length).toBeGreaterThan(40);
     for (const x of late) expect(x.by, `${x.id} ${x.at}`).toBeLessThan(6 * 60);
   }, 900_000);
 

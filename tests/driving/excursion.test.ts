@@ -1,13 +1,13 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildJunctionBox, buildYardBox, CarriageWork, DutyRun, Railway, StationMan, Timetable, type Vehicle } from '../../src/sim';
-import { allYards, dateFrom, dayTimetable, generateNetwork, playerDuties, type Network } from '../../src/world';
+import { allYards, dateFrom, dayTimetable, generateNetwork, playerDuties, type Network, type RegionKind } from '../../src/world';
 
 const DT = 1 / 30;
 const DATE = dateFrom('1934-08-04')!;
 
 /** The excursion worked by the computer among the other trains, the hours by the sea let go by as the player's are. */
-function drive(seed: number) {
-  const n = generateNetwork(seed, 'coast');
+function drive(seed: number, region: RegionKind) {
+  const n = generateNetwork(seed, region);
   const day = dayTimetable(n, { date: DATE });
   const duty = playerDuties(n, day).find((d) => d.id.startsWith('EX'))!;
   const train = { ...duty.train!, crew: 'ai' as const };
@@ -66,8 +66,13 @@ function drive(seed: number) {
 }
 
 describe('the wakes week excursion', () => {
-  it.each([3, 42])('is worked out and home by the computer, seed %i', (seed) => {
-    const { trouble, snapped, late, ticket, finished } = drive(seed);
+  it.each([
+    [3, 'coast'],
+    [42, 'coast'],
+    [1934, 'wakes'],
+    [7, 'wakes'],
+  ] as const)('is worked out and home by the computer, seed %i, %s', (seed, region) => {
+    const { trouble, snapped, late, ticket, finished } = drive(seed, region);
     expect(trouble).toEqual([]);
     expect(snapped).toBe(false);
     expect(finished).toBe(true);

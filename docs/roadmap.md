@@ -1545,7 +1545,8 @@ Mill workers and their families to the seaside in wakes week.
     they're over, and won't have them moved in front of a train.
   - The computer can work the whole day too, and does if the player has
     another turn.
-- **25b. Both on one map**: a mill town at one end and a resort at the other,
+- **25b. Both on one map** (done; the `wakes` region in
+  `src/world/regions.ts`): a mill town at one end and a resort at the other,
   the whole day's run in one turn. It's a recipe of its own, the longest.
 
 ## Step 26 (T): Turns that vary

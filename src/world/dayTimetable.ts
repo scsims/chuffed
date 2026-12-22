@@ -43,6 +43,7 @@ import {
 import { planDiagrams, type Diagram } from './diagrams';
 import { mulberry32 } from './random';
 import { cropOn, excursionOn, serviceOn, type GameDate } from './calendar';
+import { isCoast } from './regions';
 import { allYards, type Network, type NetworkBranch, type NetworkMineral } from './network';
 import { DOCK } from './docks';
 import { COAL_REACH, type Stabling } from './stabling';
@@ -295,7 +296,7 @@ const RELIEF_APART = 8 * 60;
  * least so long after, s. Its coaches are clear of the Up platform by so long after it's in, and wanted in the Down one
  * by so long before it leaves; and it's this far from the train on its other side.
  */
-const EXCURSION = { out: [9 * 3600, 12 * 3600], home: [17 * 3600, 20 * 3600], byTheSea: 5 * 3600, setBack: 11 * 60, bringIn: 17 * 60, before: 5 * 60 } as const;
+const EXCURSION = { out: [9 * 3600, 12 * 3600], /** From a mill town on the line itself, sooner. */ outEarly: 7.25 * 3600, home: [17 * 3600, 20 * 3600], byTheSea: 5 * 3600, setBack: 11 * 60, bringIn: 17 * 60, before: 5 * 60 } as const;
 /** From the coast's yards, from when they run, h, and within how long: a port's empty fish vans in, and the catch away; the day's picking; and the milk. */
 interface SpecialHours {
   hour: number;
@@ -355,7 +356,7 @@ export function trainsFrom(day: TimetabledTrain[], from: GameTime): TimetabledTr
 export function workingDay(network: Network, options: DayOptions = {}): WorkingDay {
   const from = options.from ?? 5;
   const to = options.to ?? 23;
-  const coast = network.region === 'coast';
+  const coast = isCoast(network.region);
   const service = coast && options.date ? serviceOn(options.date) : 'ordinary';
   const busy = service === 'summerSaturday';
   const thin = service === 'thin';
@@ -664,14 +665,16 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
   // In the wakes weeks, an excursion from the mill towns, for the day: in from the east of a morning, by the last large
   // town, where the crew that knows the line takes over, and home again after tea.
   if (coast && options.date && excursionOn(options.date)) {
-    const takenOver = stations.find((p) => p.chainage >= network.towns.at(-1)!.c0)!;
+    // (From a mill town on this line, it calls at each of the town's stations to fill up, the furthest first.)
+    const inLast = stations.filter((p) => p.chainage >= network.towns.at(-1)!.c0);
+    const calledAt = network.towns.at(-1)!.kind === 'mill' ? inLast : inLast.slice(0, 1);
     const chainage = new Map(network.places.filter((p) => !p.branch).map((p) => [p.id, p.chainage]));
     const junctions = network.places.filter((p) => p.kind === 'junction' && !p.branch);
     const formation = excursionTrain(network.seed, new Set(trains.flatMap((t) => t.formation.filter((c) => c.spec.traction).map((c) => c.label))));
     let arrived = 0;
     for (const line of ['Up', 'Down'] as const) {
       const timed = trains.map((t) => ({ t, same: (t.id[0] === 'D') === (line === 'Down'), way: withRunBy(passing(t), t, network) }));
-      const [from, until] = line === 'Up' ? EXCURSION.out : [Math.max(EXCURSION.home[0], arrived + EXCURSION.byTheSea), EXCURSION.home[1]];
+      const [from, until] = line === 'Up' ? [calledAt.length > 1 ? EXCURSION.outEarly : EXCURSION.out[0], EXCURSION.out[1]] : [Math.max(EXCURSION.home[0], arrived + EXCURSION.byTheSea), EXCURSION.home[1]];
       /** The trains in the way of it at a time. */
       const inTheWay = (base: TimetabledTrain): TimetabledTrain[] => {
         const mine = withRunBy(passing(base), base, network);
@@ -688,7 +691,7 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       };
       const ways: Array<{ base: TimetabledTrain; off: TimetabledTrain[] }> = [];
       for (let time = from; time <= until && !ways.some((w) => !w.off.length); time += 60) {
-        const base = add('express', line, time, [], (p) => p === takenOver, false);
+        const base = add('express', line, time, [], (p) => calledAt.includes(p), false);
         ways.push({ base, off: inTheWay(base) });
       }
       // On a full line, a stopping train's taken off to make way for it.

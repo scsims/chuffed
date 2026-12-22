@@ -71,7 +71,7 @@ it('lays different coasts for different seeds', () => {
 }, 60_000);
 
 it('offers the coast, and has seeds choose it as often as the mill towns, near enough', () => {
-  expect(REGION_KINDS).toEqual(['mill', 'coast']);
+  expect(REGION_KINDS).toEqual(['mill', 'coast', 'wakes']);
   expect(regionNamed('coast')).toBe('coast');
   const coasts = Array.from({ length: 400 }, (_, seed) => regionOf(seed)).filter((r) => r === 'coast').length;
   expect(coasts).toBeGreaterThan(140);

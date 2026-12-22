@@ -1,6 +1,7 @@
-import type { Vec2 } from './city';
+import type { Bounds, Vec2 } from './city';
 import type { Network } from './network';
 import { smoothstep } from './relief';
+import { bySea } from './seaside';
 import { branchTownBounds, townBounds } from './townBounds';
 
 /**
@@ -26,7 +27,9 @@ const MIST = { sight: 1050, within: 500 };
 const HILLS = { before: 900, within: 900 };
 
 export class Air {
-  private readonly towns: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
+  private readonly towns: Bounds[];
+  /** On a coast, the towns away from the sea, among their mills. */
+  private readonly mills: Bounds[];
 
   /** The middle of the great bridge, if there is one. */
   private readonly estuary: Vec2 | null;
@@ -34,12 +37,18 @@ export class Air {
   constructor(private readonly network: Network) {
     const swing = network.river?.great?.swing;
     this.estuary = swing ? network.terrain.at((swing.c0 + swing.c1) / 2) : null;
-    this.towns = [...townBounds(network), ...network.branches.map(branchTownBounds)];
+    const onMain = townBounds(network);
+    this.towns = [...onMain, ...network.branches.map(branchTownBounds)];
+    this.mills = network.shore ? onMain.filter((_, k) => !bySea(network.towns[k]!.kind)) : [];
   }
 
   /** How far a place is outside the nearest town, m: 0 in one. */
-  fromTown({ x, z }: Vec2): number {
-    return Math.min(...this.towns.map((t) => Math.hypot(Math.max(t.minX - x, 0, x - t.maxX), Math.max(t.minZ - z, 0, z - t.maxZ))));
+  fromTown(p: Vec2): number {
+    return this.from(this.towns, p);
+  }
+
+  private from(towns: Bounds[], { x, z }: Vec2): number {
+    return Math.min(...towns.map((t) => Math.hypot(Math.max(t.minX - x, 0, x - t.maxX), Math.max(t.minZ - z, 0, z - t.maxZ))));
   }
 
   /** 1 up in the hills a branch goes over, 0 away from them. */
@@ -57,7 +66,8 @@ export class Air {
   at(p: Vec2): Clarity {
     // Off the sea the air's clear, and the towns by it have only their hearths to smoke.
     if (this.network.shore) {
-      const sight = Math.min(SIGHT.coast, SIGHT.resort + THINS * 2 * this.fromTown(p));
+      // (But a mill town at the other end of the line smokes like any.)
+      const sight = Math.min(SIGHT.coast, SIGHT.resort + THINS * 2 * this.fromTown(p), SIGHT.town + THINS * this.from(this.mills, p));
       return { sight, clear: Math.min(1, (sight - SIGHT.town) / (SIGHT.hills - SIGHT.town)) };
     }
     const out = SIGHT.country + (SIGHT.hills - SIGHT.country) * this.inHills(p);
