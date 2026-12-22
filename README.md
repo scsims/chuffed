@@ -151,7 +151,8 @@ another, type a seed on the booking-on sheet or step through them: each
 shows a rough map of its country, its lines and works, with the turn you
 pick drawn on it (`ui/booking.ts`, `ui/surveyMap.ts`). `?seed=N` in the URL
 starts there. The date's picked there too, or left to the seed (`&date=1934-08-04`): on the
-coast it sets how busy the line is and what the farms are sending away
+coast it sets how busy the line is, whether there's an excursion from the mill towns
+to be taken to the sea and home (June to September), and what the farms are sending away
 (`world/calendar.ts`). Each date has its own weather, by the month and the country, changing
 through the hours (`world/weather.ts`): the wind, the fog and the snow, and the frost and the
 autumn leaves on the rails, are all to be driven through. The trees, the hedges and the fields go by the date too

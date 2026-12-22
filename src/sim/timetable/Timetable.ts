@@ -11,6 +11,8 @@ import { PutOff } from '../driving/PutOff';
 import { Exchange, type MineralSidings } from '../driving/Exchange';
 import { QuayWork } from '../driving/QuayWork';
 import { RunRound } from '../driving/RunRound';
+import { CarriageWork } from '../driving/CarriageWork';
+import type { StationMan } from '../driving/StationThroat';
 import type { YardPilot } from '../driving/YardPilot';
 import type { WorksPilot } from '../driving/WorksPilot';
 import { Guard } from '../driving/Guard';
@@ -43,7 +45,7 @@ export interface RunningTrain {
   /** In the van at the back, if it's a goods. */
   guard?: Guard;
   /** A mineral trip swapping its wagons at a works: the driver waits meanwhile. */
-  exchange?: Exchange | RunRound | QuayWork;
+  exchange?: Exchange | RunRound | QuayWork | CarriageWork;
   /** In to a marshalling yard at the end of its run: its train left on a reception road, its engine off to the engine siding. */
   reception?: Reception;
   /** Made up in a marshalling yard by its pilot, its engine getting on to it: only the engine's on the railway till then. */
@@ -73,6 +75,8 @@ export interface TimetableOptions {
   internal?: Array<{ update(dt: number): void }>;
   /** The player's own train, if it's a timetabled one: the pilots keep the yards it calls at clear for it. */
   player?: TimetabledTrain;
+  /** The terminus's man, where coaches are put away there for the day. */
+  station?: StationMan;
   /** The wagons out of sight: what trains have taken away, and others are made up from. */
   stock?: WagonStock;
 }
@@ -167,6 +171,7 @@ export class Timetable {
     this.now = now;
     const unseen = (p: { x: number; z: number }) => !observer || Math.hypot(p.x - observer.x, p.z - observer.z) > Math.max(OUT_OF_SIGHT, observer.sight ?? 0);
 
+    this.options.station?.update(dt);
     // Bring on whatever's due, if it can come on unseen and on a clear line.
     for (const t of [...this.waiting]) {
       if (t.enters.time > now) break;
@@ -236,7 +241,8 @@ export class Timetable {
           if (!r.putOff) this.standAsLong(r);
         }
       } else if (r.exchange) {
-        r.exchange.update(dt);
+        if (r.exchange instanceof CarriageWork) r.exchange.update(dt, now);
+        else r.exchange.update(dt);
         r.driver.passTime(dt);
         if (r.exchange.done) this.awayFromExchange(r, now);
       } else if (r.reception) {
@@ -287,6 +293,9 @@ export class Timetable {
         // At a terminus, round to the other end of its coaches to take them back.
         const round = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'run-round') : undefined;
         if (round?.type === 'run-round') r.exchange = new RunRound(this.railway, r.vehicles, round);
+        // By the sea for the day, the coaches put away till it's time for home.
+        const day = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'carriages') : undefined;
+        if (day?.type === 'carriages' && this.options.station) r.exchange = new CarriageWork(this.railway, r.vehicles, day, this.options.station, entry.call.depart!);
         // Wagons off for the yard, if he's to put them off himself.
         const detach = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'detach') : undefined;
         if (detach?.type === 'detach' && detach.yard && detach.count > 0) {
@@ -307,6 +316,23 @@ export class Timetable {
         this.events.push({ type: 'gone', train: r });
       }
     }
+  }
+
+  /**
+   * Let the time go by to `to` without anyone to see it: what was to run
+   * meanwhile has been and gone. Trains out on the line have run on out of
+   * the way; one at work in a yard is still at it.
+   */
+  pass(to: GameTime): void {
+    this.waiting = this.waiting.filter((t) => t.enters.time >= to);
+    for (const r of [...this.running]) {
+      if (r.putOff || r.collecting || r.exchange || r.reception || r.departure || r.refuge) continue;
+      this.intoStock(r, to);
+      this.railway.removeVehicles(r.vehicles);
+      this.running.splice(this.running.indexOf(r), 1);
+      this.events.push({ type: 'gone', train: r });
+    }
+    this.now = to;
   }
 
   /** A goods or a trip done with: its wagons are where it's taken them. */
@@ -448,7 +474,7 @@ export class Timetable {
       van.handBrakeOn = false;
       r.guard = new Guard(this.railway, van);
     }
-    r.driver = new Driver(this.railway, r.vehicles, { ...old.options, stops: old.options.stops.slice(i + 1), backwards: x instanceof QuayWork ? old.backwards : !old.backwards });
+    r.driver = new Driver(this.railway, r.vehicles, { ...old.options, stops: old.options.stops.slice(i + 1), backwards: x instanceof QuayWork || x instanceof CarriageWork ? old.backwards : !old.backwards });
     r.exchange = undefined;
     entry.departed = now;
     this.events.push({ type: 'departed', train: r, call: entry.call, time: now, late: entry.call.depart === undefined ? 0 : now - entry.call.depart });

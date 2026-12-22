@@ -1,5 +1,6 @@
 import type { ConsistItem } from '../rolling/consists';
 import type { PointsId, SegmentId, TrackPosition } from '../track/Track';
+import type { StationThroat } from '../driving/StationThroat';
 
 /**
  * The working timetable: every train of the day, with its times at each
@@ -46,6 +47,12 @@ export type Work =
    * came, `route` is its description for the signalmen from then on.
    */
   | { type: 'run-round'; crossovers: Record<'throat' | 'release', { arrival: PointsId; departure: PointsId }>; route?: string }
+  /**
+   * At the seaside for the day: the coaches put away in the carriage roads,
+   * the engine on shed and turned, and brought round to their other end to
+   * push them into the platform for home (`CarriageWork`).
+   */
+  | { type: 'carriages'; throat: StationThroat }
   /**
    * At a mineral works's exchange sidings, a trip swaps its wagons: stood on
    * the loop's Road 1, the engine comes off, runs forward on to the works

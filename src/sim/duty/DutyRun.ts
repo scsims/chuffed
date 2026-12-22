@@ -208,8 +208,9 @@ export class DutyRun {
       }
       case 'run-round': {
         const ours = this.train;
-        // Her front to them, as she came in: a tender's the other side of her.
-        const on = (['front', 'rear'] as const).map((end) => this.railway.couplingAt(this.engine, end)).flatMap((c) => (c ? [c.a, c.b] : []));
+        // Her front to them, as she came in; or if she's been turned, her tender.
+        const tender = (['front', 'rear'] as const).map((end) => this.railway.couplingAt(this.engine, end)).flatMap((c) => (c ? [c.a, c.b] : [])).find((v) => v.spec.kind === 'tender');
+        const on = [this.engine, ...(tender ? [tender] : [])].flatMap((v) => (['front', 'rear'] as const).map((end) => this.railway.couplingAt(v, end))).flatMap((c) => (c ? [c.a, c.b] : []));
         return k.labels.every((label) => ours.some((v) => v.label === label)) && on.some((v) => v.label === k.next);
       }
       case 'steam':

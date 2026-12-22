@@ -1532,10 +1532,20 @@ and the seed shuffles what's within it.
 
 ## Step 25 (T): Excursions
 
-- Mill workers and their families to the seaside in wakes week. First on the
-  coast region: the excursion taken over at the junction, run to the sea, its
-  coaches put away and serviced, and home again in the evening.
-- Then **both on one map**: a mill town at one end and a resort at the other,
+Mill workers and their families to the seaside in wakes week.
+
+- **25a. On the coast** (done; `src/sim/driving/CarriageWork.ts`,
+  `StationThroat.ts`): from June to September, but not on Sundays, an
+  excursion taken over at the last large town and run to the sea.
+  - Its coaches are put away in new carriage roads outside the terminus and
+    the engine goes on shed. The player can let the hours go by there till
+    she's wanted for home, turned and filled.
+  - The points are worked by hand (number keys, icons or the map, which shows
+    the station's roads). The station's man keeps the signals at danger while
+    they're over, and won't have them moved in front of a train.
+  - The computer can work the whole day too, and does if the player has
+    another turn.
+- **25b. Both on one map**: a mill town at one end and a resort at the other,
   the whole day's run in one turn. It's a recipe of its own, the longest.
 
 ## Step 26 (T): Turns that vary

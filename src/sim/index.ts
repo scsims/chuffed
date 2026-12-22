@@ -32,6 +32,8 @@ export * from './driving/PutOff';
 export * from './driving/Exchange';
 export * from './driving/QuayWork';
 export * from './driving/RunRound';
+export * from './driving/StationThroat';
+export * from './driving/CarriageWork';
 export * from './driving/LineShunter';
 export * from './driving/WorksPilot';
 export * from './driving/InternalPilot';

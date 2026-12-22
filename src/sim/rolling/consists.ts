@@ -141,6 +141,26 @@ export function expressTrain(n: number, busy = false): ConsistItem[] {
   return [...coaches, { spec: BOGIE_VAN, label: `LMS ${31000 + n}`, load: 0.5 }, ...engineAtFront(engine, engineLabel(engine, n + 3))];
 }
 
+/** What the shed finds for an excursion: a mixed-traffic engine, or a Jubilee if it can spare one. */
+const EXCURSION_TURNS: VehicleSpec[] = [CRAB, BLACK_FIVE, JUBILEE, CRAB, BLACK_FIVE];
+
+/**
+ * An excursion, rear first: eight coaches got together for the day and full
+ * to the doors, behind whatever engine the shed can find. `taken`: the
+ * engines already at work that day.
+ */
+export function excursionTrain(n: number, taken: ReadonlySet<string>): ConsistItem[] {
+  const engine = EXCURSION_TURNS[n % EXCURSION_TURNS.length]!;
+  let k = n;
+  while (k < n + 40 && taken.has(engineLabel(engine, k))) k++;
+  return [
+    { spec: LMS_BRAKE_THIRD, label: 'LMS 25610', load: 1 },
+    ...[1, 2, 3, 4, 5, 6].map((i) => ({ spec: LMS_THIRD, label: `LMS ${11840 + i}`, load: 1 })),
+    { spec: LMS_BRAKE_THIRD, label: 'LMS 25611', load: 1 },
+    ...engineAtFront(engine, engineLabel(engine, k)),
+  ];
+}
+
 /** The `n`th parcels train, rear first: vans of every kind, behind a mixed-traffic engine. */
 export function parcelsTrain(n: number): ConsistItem[] {
   const engine = n % 2 === 0 ? BLACK_FIVE : CRAB;

@@ -33,6 +33,8 @@ import {
   type VehicleSpec,
   leverFor,
   workPoints,
+  serviceEngine,
+  StationMan,
   workSignal,
   JINTY,
   standingAtHome,
@@ -181,12 +183,15 @@ const dockJunction = withDocks && { at: withDocks.docks.junction.box, ...buildDo
 /** The swing bridge over an estuary, if there is one, and its bridgeman. */
 const great = network.river?.great;
 const swingBridge = great ? new SwingBridge(railway, great.signals, 'Swing Bridge', { describe: (v) => describeTrain(v) }) : null;
+/** The terminus's own man, where coaches are put away for the day by the sea. */
+const stationMan = network.terminus.throat ? new StationMan(railway, network.terminus.throat, network.terminus.name) : null;
 /** Every box on the line, its signalman, and where it stands. */
 const signalling = [
   ...yards.map((y) => ({ box: y.box, signalman: y.signalman, at: y.layout.box })),
   ...junctions.map((j) => ({ box: j.box, signalman: j.signalman, at: j.layout.box })),
   ...mineralJunctions.map((j) => ({ box: j.box, signalman: j.signalman, at: j.layout.box })),
   ...(dockJunction ? [dockJunction] : []),
+  ...(stationMan ? [{ box: stationMan.box, signalman: stationMan.signalman, at: network.terminus.throat!.box }] : []),
   ...(swingBridge ? [{ box: swingBridge.box, signalman: swingBridge.signalman, at: great!.signals.box }] : []),
 ];
 /** Every box on the line, for working points by their levers. */
@@ -234,6 +239,7 @@ const loco = (() => {
   return placed.find((v) => v.engine)!;
 })();
 const engine = loco.engine!;
+if (stationMan) stationMan.user = loco;
 // The assist starts on so the work can be got on with straight away; Y hands the shovel over.
 // Preparing the engine yourself, she's found cold, and the shovel's yours.
 const autoFireman = new AutoFireman();
@@ -831,7 +837,7 @@ const worldPicker = new WorldPicker(
         const how = by ? `${by.box.name} lever ${by.lever.number}` : 'hand points';
         return `${id} (${how}): lying ${track.points(id).setting}. Click to move over`;
       },
-      act: () => note(workPoints(railway, boxes, id).text),
+      act: () => note(worked(id).text),
     })),
     ...signalling.flatMap((y, i) =>
       signalViews[i]!.hits.map(({ spec, object }) => ({
@@ -980,6 +986,7 @@ const traffic = new Timetable(railway, {
   boxes,
   pilots,
   sidings,
+  ...(stationMan ? { station: stationMan } : {}),
   works: worksEngines,
   internal: internalPilots,
   stock: new WagonStock(stockPlaces(network)),
@@ -996,9 +1003,11 @@ const networkMap = new NetworkMap(
   [
     ...yards.map((y) => ({ name: y.name, frame: y.layout.frame, box: y.box })),
     ...(withDocks ? [{ name: withDocks.docks.name, frame: { ...dockToWorld(withDocks.docks, 300, 0), y: 0, heading: withDocks.docks.origin.heading }, box: dockJunction!.box, docks: true }] : []),
+    ...(stationMan ? [{ name: network.terminus.name, frame: { ...network.terminus.throat!.origin, y: 0 }, box: stationMan.box, station: true, keys: stationMan.points, roads: [{ name: '1', seg: stationMan.throat.roads.one }, { name: '2', seg: stationMan.throat.roads.two }] }] : []),
   ],
   (text) => note(text),
   (v) => (selected = v),
+  (id) => worked(id),
 );
 document.body.appendChild(networkMap.element);
 let mapRedraw = 0;
@@ -1223,11 +1232,12 @@ function atDocks(): boolean {
  * The hand points on the number keys: the nearest yard's ladder (and 4, a town yard's works siding's), or at a
  * works the exchange sidings' (1 the near end's, 2 Road 3's, 3 the far end's, 0 the works line's), or at a
  * branch's terminus its crossovers (1 the throat's, 2 the release). On a works's own railway, its points from 1;
- * and at the docks theirs.
+ * at the docks theirs; and at a terminus by the sea the crossover's, the carriage roads' and the shed's, from 1.
  */
 function handPoints(): string[] {
   if (worksLine) return ['', ...internalPoints(worksLine.spec)];
   if (withDocks && atDocks()) return ['', ...dockPoints(withDocks)];
+  if (stationMan?.inReach) return ['', ...stationMan.points];
   const crossovers = crossoverHands.find((x) => x.inReach)?.crossovers;
   if (crossovers) return ['', crossovers.throat.arrival, crossovers.release.arrival];
   const p = railway.bodyPose(loco);
@@ -1301,10 +1311,13 @@ function toggleCoupling(end: VehicleEnd) {
   }
 }
 
-function throwByHand(id: string) {
-  const hands = crossoverHands.find((x) => x.inReach);
-  note((hands ? hands.work(id) : workPoints(railway, boxes, id)).text);
+/** Throw some points: by the men who see to them at a terminus, by their box, or by hand. */
+function worked(id: string): { ok: boolean; text: string } {
+  if (stationMan?.has(id)) return stationMan.inReach ? stationMan.work(id) : stationMan.notHere();
+  const hands = crossoverHands.find((x) => x.inReach && [x.crossovers.throat, x.crossovers.release].some((c) => c.arrival === id || c.departure === id));
+  return hands ? hands.work(id) : workPoints(railway, boxes, id);
 }
+const throwByHand = (id: string) => note(worked(id).text);
 
 // ---- Icons on what can be worked from outside ---------------------------------
 const markers = new Markers(document.getElementById('markers')!);
@@ -1717,6 +1730,57 @@ document.addEventListener('visibilitychange', () => {
   else carryOn();
 });
 
+/**
+ * A day by the sea: with the coaches put away and the engine on shed, the
+ * hours can be let go by till she's wanted for home, the shed's men having
+ * seen to her and turned her.
+ */
+const sea = duty.train?.calls.find((x) => x.work.some((w) => w.type === 'carriages'));
+/** Called this long before the train's time, s. */
+const CALLED = 45 * 60;
+const restCard = document.getElementById('rest') as HTMLButtonElement;
+const hoursCard = document.getElementById('hours')!;
+let resting = false;
+/** When she'd be called, if the player may rest now. */
+function restTill(): number | null {
+  if (!sea || resting || !dutyRun.nextCall || dutyRun.nextCall.call !== sea) return null;
+  const till = sea.depart! - CALLED;
+  const away = duty.tasks.every((t, i) => dutyRun.done[i] || (t.check.type !== 'engine' && (t.check.type !== 'stand' || !t.check.detached)));
+  const onShed = duty.tasks.some((t) => t.check.type === 'engine' && t.check.segments.includes(loco.position.seg));
+  return away && onShed && Math.abs(loco.velocity) < 0.05 && gameClock.time < till - 5 * 60 ? till : null;
+}
+function offerRest() {
+  const till = restTill();
+  // (Not over the map.)
+  restCard.hidden = till === null || overlay.open === 'map';
+  if (till !== null) put(restCard, `<b>Rest till ${railwayTime(till)}</b><span>The shed's men will coal, water and turn her</span>`);
+}
+restCard.addEventListener('click', () => {
+  const till = restTill();
+  if (till === null) return;
+  resting = true;
+  restCard.hidden = true;
+  gameClock.setRate(1);
+  hoursCard.innerHTML = `The fire's cleaned, the tender's filled, and she's turned for home.<br>You take your dinner down to the sands with everybody else.`;
+  hoursCard.hidden = false;
+  requestAnimationFrame(() => hoursCard.classList.add('dark'));
+  setTimeout(() => {
+    traffic.pass(till);
+    trafficArrivals();
+    serviceEngine(railway, tenderVehicle ? [loco, tenderVehicle] : [loco], true);
+    gameClock.time = till;
+    showTime();
+    // Not all at once: long enough to be read.
+    setTimeout(() => {
+      hoursCard.classList.remove('dark');
+      setTimeout(() => (hoursCard.hidden = true), 700);
+      resting = false;
+      last = performance.now();
+      note(`${railwayTime(till)}: she's ready for you, turned for home. Away at ${railwayTime(sea!.depart!)}`);
+    }, 2600);
+  }, 800);
+});
+
 let last = performance.now();
 world.renderer.setAnimationLoop(() => {
   const now = performance.now();
@@ -1734,7 +1798,7 @@ world.renderer.setAnimationLoop(() => {
   levers.update();
 
   // The railway, in small steps: more of them when time runs faster.
-  const steps = started && !paused ? gameClock.advance(dt) : [];
+  const steps = started && !paused && !resting ? gameClock.advance(dt) : [];
   const gameDt = steps.reduce((a, b) => a + b, 0);
   mapRedraw -= dt;
   if (networkMap.shown && mapRedraw <= 0) {
@@ -1765,6 +1829,7 @@ world.renderer.setAnimationLoop(() => {
     dockside?.shipping.update(h, stepTime, observer());
     swingBridge?.update(h);
     shipping?.update(h, stepTime, observer());
+    for (const text of stationMan?.drainNews() ?? []) note(text);
     for (const y of signalling) {
       y.signalman.update(h);
       for (const e of y.signalman.drainEvents()) {
@@ -1780,7 +1845,7 @@ world.renderer.setAnimationLoop(() => {
   }
   // The turn: jobs done, calls made, and at the end the ticket.
   for (const text of dutyRun.update(gameClock.time)) note(text);
-  if (!guard && (duty.train?.kind === 'goods' || duty.train?.kind === 'mineral' || duty.train?.calls.some((c) => c.work.some((w) => w.type === 'run-round')))) {
+  if (!guard && (duty.train?.kind === 'goods' || duty.train?.kind === 'mineral' || duty.train?.calls.some((c) => c.work.some((w) => w.type === 'run-round' || w.type === 'carriages')))) {
     const van = railway.vehicles.find((v) => v.label === duty.train!.formation[0]!.label);
     if (van) guard = new Guard(railway, van);
   }
@@ -1791,6 +1856,7 @@ world.renderer.setAnimationLoop(() => {
     guard = new Guard(railway, otherVan);
   }
   guard?.update();
+  offerRest();
   for (const x of crossoverHands) x.update();
   if (dutyRun.finished && !ticketShown) showTicket();
   // Back to normal time when something comes into view that needs the driver: the next call among them.

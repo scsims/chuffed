@@ -55,6 +55,12 @@ export interface MapYard {
   box: SignalBox;
   /** The docks, drawn with the water between their roads squeezed up (`DOCK_ROWS`): the frame's on the main abreast of them. */
   docks?: boolean;
+  /** A terminus with carriage roads: the frame's at its buffer stops, heading out. */
+  station?: boolean;
+  /** Its points in the order the number keys throw them, from 1, where that isn't by their names. */
+  keys?: PointsId[];
+  /** Roads to be named on it. */
+  roads?: Array<{ name: string; seg: SegmentId }>;
 }
 
 /** How much of a yard's frame the yard diagram shows, m: along the line, and across it (left of it, positive). */
@@ -67,6 +73,8 @@ interface View {
 const YARD_VIEW: View = { x0: -115, x1: 345, z0: -24, z1: 21 };
 /** And of a works's: its loop and sidings, and a large one's own railway beyond. */
 const WORKS_VIEW: View = { x0: -60, x1: 590, z0: -12, z1: 12 };
+/** A terminus's: from its buffer stops to the end of the carriage roads' headshunt, with the shed's roads. */
+const STATION_VIEW: View = { x0: -10, x1: 835, z0: -24, z1: 17 };
 const LARGE_WORKS_VIEW: View = { x0: -60, x1: 1010, z0: -35, z1: 12 };
 const ASH_WORKS_VIEW: View = { x0: -60, x1: 840, z0: -35, z1: 12 };
 const STEELWORKS_VIEW: View = { x0: -60, x1: 1250, z0: -50, z1: 35 };
@@ -134,6 +142,8 @@ export class NetworkMap {
     private readonly say: (text: string) => void,
     /** A vehicle's been clicked. */
     private readonly select: (v: Vehicle) => void,
+    /** Throw some points as they're thrown there; if not said, by their box or by hand. */
+    private readonly throwPoints?: (id: PointsId) => { text: string },
   ) {
     this.element = document.createElement('canvas');
     this.element.id = 'map';
@@ -146,7 +156,7 @@ export class NetworkMap {
       this.signalling.set(line.id, { signals, sections: blockSections(signals, line.length) });
     }
     this.yards = planYards(railway, [
-      ...yards.map((yard) => ({ yard, view: yard.docks ? DOCKS_VIEW : YARD_VIEW })),
+      ...yards.map((yard) => ({ yard, view: yard.docks ? DOCKS_VIEW : yard.station ? STATION_VIEW : YARD_VIEW })),
       ...network.minerals.map((m) => ({ yard: { name: m.name, frame: m.works }, view: m.steelworks ? STEELWORKS_VIEW : !m.internal ? WORKS_VIEW : m.kind === 'powerStation' ? ASH_WORKS_VIEW : LARGE_WORKS_VIEW })),
     ]);
     this.element.addEventListener('pointermove', (e) => this.hover(e));
@@ -201,7 +211,7 @@ export class NetworkMap {
   }
 
   private workPoints(id: PointsId): void {
-    this.say(workPoints(this.railway, this.boxes, id).text);
+    this.say((this.throwPoints?.(id) ?? workPoints(this.railway, this.boxes, id)).text);
   }
 
   private workSignal(box: SignalBox, spec: SignalSpec): void {
@@ -518,8 +528,8 @@ export class NetworkMap {
     if (this.yards.length === 0) return;
     const { railway } = this;
     const at = railway.bodyPose(focus);
-    // (At the docks it's theirs, however near another yard's box.)
-    const plan = this.yards.find((p) => p.yard.docks && inView(frameOf(p.yard)(at.x, at.z), p.view)) ?? this.yards.reduce((a, b) =>
+    // (At the docks or a terminus it's theirs, however near another yard's box.)
+    const plan = this.yards.find((p) => (p.yard.docks || p.yard.station) && inView(frameOf(p.yard)(at.x, at.z), p.view)) ?? this.yards.reduce((a, b) =>
       Math.hypot(b.yard.frame.x - at.x, b.yard.frame.z - at.z) < Math.hypot(a.yard.frame.x - at.x, a.yard.frame.z - at.z) ? b : a,
     );
     const { yard, view } = plan;
@@ -530,7 +540,7 @@ export class NetworkMap {
     const right = w - 30;
     const X = (x: number) => left + ((x - view.x0) / (view.x1 - view.x0)) * (right - left);
     // (A works's roads, and the main by the docks, reach right up to the edge of the view: below the heading.)
-    const from = box && !yard.docks ? top : top + 24;
+    const from = box && !yard.docks && !yard.station ? top : top + 24;
     const Y = (z: number) => from + ((view.z1 - z) / (view.z1 - view.z0)) * (bottom - from);
 
     ctx.strokeStyle = '#4a4134';
@@ -541,7 +551,7 @@ export class NetworkMap {
     ctx.stroke();
     ctx.fillStyle = COLOURS.text;
     ctx.font = 'bold 12px system-ui, sans-serif';
-    ctx.fillText(yard.docks ? `${yard.name.toUpperCase()} DOCKS` : box ? `${yard.name.toUpperCase()} YARD — ${box.name}` : `${yard.name.toUpperCase()} — its exchange sidings`, 12, top);
+    ctx.fillText(yard.docks ? `${yard.name.toUpperCase()} DOCKS` : yard.station ? `${yard.name.toUpperCase()} — the station's roads` : box ? `${yard.name.toUpperCase()} YARD — ${box.name}` : `${yard.name.toUpperCase()} — its exchange sidings`, 12, top);
     ctx.font = '11px system-ui, sans-serif';
 
     // The legs points aren't lying for, dimmed.
@@ -611,6 +621,21 @@ export class NetworkMap {
       this.target(X((a[0] + b[0]) / 2), Y((a[1] + b[1]) / 2), 7, `${v.label}${v.handBrakeOn ? ', hand brake on' : ''}. Click to select`, () => this.select(v));
     }
 
+    // Its roads' numbers, on them.
+    ctx.textAlign = 'center';
+    for (const { name, seg } of yard.roads ?? []) {
+      const run = plan.paths.find((p) => p.seg === seg)?.runs.reduce((a, b) => (b.length > a.length ? b : a));
+      if (!run) continue;
+      const [x, z] = run[Math.floor(run.length / 2)]!;
+      ctx.fillStyle = COLOURS.ground;
+      ctx.beginPath();
+      ctx.arc(X(x), Y(z), 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = COLOURS.text;
+      ctx.fillText(name, X(x), Y(z));
+    }
+    ctx.textAlign = 'left';
+
     // Points: a knob at the toe, named, filled when lying reverse.
     for (const { id, at: [x, z] } of plan.points) {
       const p = railway.track.points(id);
@@ -626,7 +651,11 @@ export class NetworkMap {
       ctx.stroke();
       ctx.fillStyle = COLOURS.text;
       ctx.textAlign = 'center';
-      ctx.fillText(id.split(' ').pop()!, px, py - 11);
+      const key = yard.keys?.indexOf(id) ?? -1;
+      // (Two close together, their numbers apart.)
+      const close = key < 0 ? undefined : plan.points.find((o) => o.id !== id && yard.keys!.includes(o.id) && Math.abs(X(o.at[0]) - px) < 12 && Math.abs(Y(o.at[1]) - py) < 12);
+      const nudge = close ? Math.sign(px - X(close.at[0])) * 5 : 0;
+      ctx.fillText(key >= 0 ? String(key + 1) : yard.keys ? '' : id.split(' ').pop()!, px + nudge, py - 11);
       ctx.textAlign = 'left';
       const how = worked ? 'box lever' : 'hand points';
       this.target(px, py, 10, `${id} (${how}): lying ${p.setting}. Click to move over`, () => this.workPoints(id));

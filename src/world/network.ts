@@ -31,6 +31,8 @@ import {
   type Pose,
   type SegmentId,
   type LaidYard,
+  type PointsId,
+  type StationThroat,
   type SmallYard,
   type SwingBridgeLayout,
   type TrackPosition,
@@ -312,6 +314,8 @@ export interface Terminus {
   /** The bay road beside the island platform, and the carriage siding beyond it. */
   bay: SegmentId;
   siding: SegmentId;
+  /** Where coaches are put away for the day, by the sea. */
+  throat?: StationThroat;
   engineShed: {
     /** Offsets of the shed's three roads, m. */
     roads: number[];
@@ -500,6 +504,29 @@ const TERMINUS = {
   shedX: [690, 762] as const,
   coal: { x0: 588, x1: 614, z0: 6, z1: 10.6 },
 } as const;
+/**
+ * By the sea, where trains stand all day for their passengers to come back:
+ * a crossover from the Up main to the Down beyond the throat, and carriage
+ * roads off the Down to the north, joined again at their far end, with a
+ * headshunt beyond for an engine to run round. (Chainages of the points'
+ * toes, and the roads' offsets from the Down main.)
+ *
+ *     ═ bay ══P1═╗                    ╔═Q══ Carriage road 1 ══╗
+ *     ═ Down ════╩═══════X═══════C════╝  ╚═ Carriage road 2 ══╩R══ headshunt
+ *     ═ Up ══════════X══════P3═══════════════════════
+ *                            ╚══ shed roads
+ */
+const CARRIAGES = {
+  crossover: 361,
+  toe: 366,
+  roads: [5.2, 9.7],
+  far: 776,
+  end: 814,
+  /** The Up home and its distant, and the Down starter off the platform's end. */
+  signals: { upHome: 470, upDistant: 1150, downStarter: 262 },
+  /** The box, on the south side by the throat. */
+  box: { x: 338, z: 8 },
+} as const;
 const TERMINUS_SUFFIX = ['Central', 'Exchange', 'Low Level', 'Victoria'];
 
 const geometry = (start: Pose, length: number, curvature: number) => ({
@@ -637,6 +664,29 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
   };
   let bay = -1;
   let siding = -1;
+  /** The carriage roads' points: the crossover's two ends, the way in, the fan and the far end. */
+  const throatPoints = { down: `${prefix}P6`, up: `${prefix}P7`, toe: `${prefix}P8`, fan: `${prefix}P9`, far: `${prefix}P10` };
+  let carriageRoads = null as SegmentId[] | null;
+  const throatCrossover = coast ? crossoverHooks(throatPoints, CARRIAGES.crossover) : null;
+  if (throatCrossover) hooks.push(throatCrossover.down, {
+    c: CARRIAGES.toe + legLength,
+    consumed: legLength + FACING_STUB,
+    lay: (cursor) => {
+      const turnout = { hand: 'left' as const, ...YARD_TURNOUT };
+      const into = layFacingPoints(cursor, throatPoints.toe, turnout, 'Down main');
+      const [z1, z2] = CARRIAGES.roads;
+      const fan = crossOver(into.leg, z1, 'left', 'Carriage road').straight(4, { name: 'Carriage road' }).points(throatPoints.fan, turnout);
+      const two = crossOver(fan.reverse, z2 - z1, 'left', 'Carriage road 2');
+      const long = two.straight(CARRIAGES.far - legLength - along(two.pose), { name: 'Carriage road 2' });
+      const far = layFacingPoints(long, throatPoints.far, turnout, 'Carriage headshunt');
+      const shunt = far.line.straight(CARRIAGES.end - along(far.line.pose), { name: 'Carriage headshunt' });
+      const back = crossOver(far.leg, z2 - z1, 'left', 'Carriage road 1 far end');
+      const one = fan.normal.straight(along(back.pose) - along(fan.normal.pose), { name: 'Carriage road 1' });
+      track.connect(one.openEnd!, back.openEnd!);
+      carriageRoads = [one.openEnd!.seg, long.openEnd!.seg, shunt.openEnd!.seg];
+      return into.line;
+    },
+  });
   hooks.push({
     c: TERMINUS.throat,
     consumed: legLength,
@@ -653,6 +703,7 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
   });
   const shedHooks: Hook[] = [
     ...crossovers.map((x) => x.up),
+    ...(throatCrossover ? [throatCrossover.up] : []),
     {
       c: TERMINUS.shedToe,
       consumed: legLength,
@@ -1034,6 +1085,29 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
   }
 
   const t = TERMINUS;
+  const stationThroat = (roads: SegmentId[]): StationThroat => {
+    const { signals, box } = CARRIAGES;
+    const r = rightOf(origin.heading);
+    return {
+      origin: { x: origin.x, z: origin.z, heading: origin.heading },
+      crossover: { up: throatPoints.up, down: throatPoints.down },
+      carriages: { toe: throatPoints.toe, fan: throatPoints.fan, far: throatPoints.far },
+      bay: { toe: `${prefix}P1`, fan: `${prefix}P2` },
+      shed: { toe: `${prefix}P3`, roads: [`${prefix}P4`, `${prefix}P5`] },
+      roads: { one: roads[0]!, two: roads[1]!, headshunt: roads[2]! },
+      platform: { down: down(100, 1).seg, up: up(100, -1).seg },
+      x: {
+        crossoverUp: CARRIAGES.crossover - CROSSOVER.span,
+        carriages: CARRIAGES.toe,
+        fan: along(track.endPoseOutward(track.points(throatPoints.fan).toe)),
+        far: CARRIAGES.far,
+        column: t.shedX[0] - 12,
+        shedToe: t.shedToe,
+      },
+      signals: { upDistant: up(signals.upDistant, -1), upHome: up(signals.upHome, -1), downStarter: down(signals.downStarter, 1) },
+      box: { x: origin.x + Math.cos(origin.heading) * box.x + r.x * box.z, z: origin.z + Math.sin(origin.heading) * box.x + r.z * box.z, heading: origin.heading },
+    };
+  };
   const terminus: Terminus = {
     name: terminusName,
     origin,
@@ -1049,6 +1123,7 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
     stop: up(STOP_SHORT + 2, -1),
     bay,
     siding,
+    ...(carriageRoads ? { throat: stationThroat(carriageRoads) } : {}),
     engineShed: { roads: [...t.shedRoads], x0: t.shedX[0], x1: t.shedX[1], coal: { ...t.coal } },
   };
   if (crossingRiver?.great) {
@@ -1138,6 +1213,7 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
   for (let x = t.headhouse.x0 - 6; x <= t.shed.x1; x += 8) {
     for (let z = t.shed.z0 - 4; z <= t.shed.z1 + 4; z += 8) reserved.push({ x: origin.x + f.x * x + r.x * z, z: origin.z + f.z * x + r.z * z });
   }
+  if (terminus.throat) for (let x = 280; x <= CARRIAGES.end + 12; x += 8) for (let z = -20; z <= 12; z += 8) reserved.push({ x: origin.x + f.x * x + r.x * z, z: origin.z + f.z * x + r.z * z });
   // The station's front: the headhouse, its approach and cab yard.
   buildings.push({
     kind: 'station',
@@ -1326,6 +1402,10 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
       { name: 'Down platform', at: down(STOP_SHORT + 2, -1) },
       { name: 'Bay', at: toBuffers(track, terminus.bay) },
       { name: 'Carriage siding', at: toBuffers(track, terminus.siding) },
+      ...(terminus.throat ? [
+        { name: 'Carriage road 1', at: { seg: terminus.throat.roads.one, s: track.segment(terminus.throat.roads.one).length / 2, dir: 1 as const } },
+        { name: 'Carriage road 2', at: { seg: terminus.throat.roads.two, s: track.segment(terminus.throat.roads.two).length / 2, dir: 1 as const } },
+      ] : []),
     ]),
     place(`${terminusName.split(' ')[0]} Shed`, 'shed', TERMINUS.shedX[0], [1, 2, 3].map((n) => ({ name: `Shed road ${n}`, at: toBuffers(track, deadEnd(track, `Shed road ${n}`)) }))),
     ...stations.map((st) => place(st.name, 'station', st.from, [
@@ -2737,24 +2817,27 @@ interface LaidLine {
  * the Down line is, turning off towards the Up, its diagonal left open; and
  * the Up's, laid as the Up line is, after it, to meet the diagonal.
  */
-function yardCrossover({ name, toe }: { name: string; toe: number }): { down: Hook; up: Hook } {
+const yardCrossover = ({ name, toe }: { name: string; toe: number }) => crossoverHooks({ down: `${initials(name)} P7`, up: `${initials(name)} P8` }, toe + CROSSOVER.down);
+
+/** A crossover from the Up main (its toe to the west) to the Down (to the east, at `downToe`), by its points' names. */
+function crossoverHooks(points: { down: PointsId; up: PointsId }, downToe: number): { down: Hook; up: Hook } {
   let diagonal: EndRef | null = null;
   const consumed = YARD_TURNOUT.length;
   return {
     down: {
-      c: toe + CROSSOVER.down,
+      c: downToe,
       consumed,
       lay: (cursor) => {
-        const p = cursor.points(`${initials(name)} P7`, { hand: 'left', ...YARD_TURNOUT });
+        const p = cursor.points(points.down, { hand: 'left', ...YARD_TURNOUT });
         diagonal = p.reverse.straight(CROSSOVER.diagonal, { name: 'Crossover' }).openEnd!;
         return p.normal;
       },
     },
     up: {
-      c: toe + CROSSOVER.down - CROSSOVER.span,
+      c: downToe - CROSSOVER.span,
       consumed,
       lay: (cursor) => {
-        const p = cursor.points(`${initials(name)} P8`, { hand: 'left', ...YARD_TURNOUT });
+        const p = cursor.points(points.up, { hand: 'left', ...YARD_TURNOUT });
         p.reverse.joinTo(diagonal!);
         return p.normal;
       },

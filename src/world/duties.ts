@@ -342,6 +342,56 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     };
   };
   /**
+   * The wakes week excursion, there and back: taken over by the last large
+   * town, run to the sea, its coaches put away in the carriage roads and the
+   * engine on shed; and home of an evening, the engine turned.
+   */
+  const excursion = (out: TimetabledTrain, back: TimetabledTrain): Duty => {
+    const { track, terminus } = network;
+    const throat = terminus.throat!;
+    const base = turn(out);
+    const engine = out.formation.find((c) => c.spec.traction)!;
+    const coaches = out.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender')).map((c) => c.label);
+    const i = out.calls.findIndex((c) => c.arrive !== undefined);
+    const from = out.calls[i]!;
+    const sea = out.calls.at(-1)!;
+    const away = back.calls[0]!.depart!;
+    const j = back.calls.findIndex((c) => c.place === from.place);
+    const { depart: _, ...home } = back.calls[j]!;
+    const length = out.formation.reduce((s, c) => s + c.spec.lengthOverBuffers + c.spec.couplingSlack / 2, 0);
+    const rear = track.move({ ...from.at!, dir: (-from.at!.dir) as 1 | -1 }, length).position;
+    const [crossover, toe, fan, far, shed] = [throat.crossover.down, throat.carriages.toe, throat.carriages.fan, throat.carriages.far, throat.shed.toe];
+    const shedRoads = track.segments.filter((s) => /^Shed road \d$/.test(s.name ?? '')).map((s) => s.id);
+    const km = Math.round((2 * network.places.find((p) => p.id === from.place)!.chainage) / 1000);
+    const name = `The ${railwayTime(from.depart!)} wakes week excursion, ${from.name} to ${sea.name} and back`;
+    return {
+      ...base,
+      id: `EX${railwayTime(from.depart!).replace('.', '')}`,
+      title: name,
+      summary:
+        `${engine.label} (${engine.spec.name}) and ${coaches.length} coaches of mill workers and their families, off for the day to the sea: ${km} km there and back. You take her over from the mill towns' crew in the platform at ${from.name}, away at ${railwayTime(from.depart!)}, and run non-stop to ${sea.name}, due ${railwayTime(sea.arrive!)}. ` +
+        `There, with the passengers off, set back out of the platform over the crossover (${crossover}, key 1) and by ${toe} (key 2) into Carriage road 1 (${fan} normal, key 3), all the coaches clear of ${fan}. Uncouple behind the engine, and draw forward over the crossover on to the Up line clear of it; put it straight, set ${shed} (key 5), and set back on to the shed. The station's man won't move the points in front of a train: wait for it. ` +
+        `She'll be coaled, watered and turned there, and you can rest till she's wanted. Then come out clear of the crossover, over it again, and through Carriage road 2 (${fan} reversed, key 3) to the headshunt beyond. Reverse ${far} (key 4), set back on to your coaches, couple up, and push them back by Carriage road 1 into the Down platform, with the crossover put straight. ` +
+        `Put ${toe} straight behind you, and away home at ${railwayTime(away)}, to be handed over at ${home.name} at ${railwayTime(home.arrive!)}.`,
+      bookOn: from.depart! - 5 * 60,
+      train: {
+        ...base.train!,
+        name,
+        enters: { at: { ...rear, dir: from.at!.dir }, time: from.depart! - 5 * 60, place: from.place },
+        calls: [{ place: from.place, name: from.name, at: from.at!, depart: from.depart!, work: [] }, ...out.calls.slice(i + 1, -1), { ...sea, depart: away, work: [{ type: 'carriages', throat }] }, ...back.calls.slice(1, j), home],
+      },
+      replaces: [out.id, back.id],
+      tasks: [
+        { text: `Put your coaches away in Carriage road 1, and uncouple`, check: { type: 'stand', labels: coaches, segments: [throat.roads.one], detached: true }, call: sea.place },
+        { text: 'The engine on shed, to be coaled, watered and turned', check: { type: 'engine', segments: shedRoads }, call: sea.place },
+        { text: 'Run round by Carriage road 2, and couple on to the far end of your coaches', check: { type: 'run-round', labels: coaches, next: coaches[0]! }, call: sea.place },
+        { text: `Push them back into the Down platform, for ${railwayTime(away)}`, check: { type: 'stand', labels: coaches, segments: [throat.platform.down], detached: false }, call: sea.place },
+      ],
+      destinations: {},
+      rearFrom: { [sea.place]: coaches.at(-1)! },
+    };
+  };
+  /**
    * The docks's goods as a turn: set back off the main to the empty quay,
    * its wagons left for the cranes, and the loaded ones off the other quay
    * taken on to the depot. (The day begins with those on the north one.)
@@ -436,7 +486,9 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   const dockDay = day.filter((t) => t.id.startsWith('UQ'));
   const toDocks = dockDay.find((t) => !atNight(t.enters.time) && t.enters.time >= 6 * 3600) ?? dockDay[0];
   const docks = [...(toDocks ? [dockGoods(toDocks)] : []), ...(hasDocks(network) ? dockShifts(network, dockDay) : [])];
-  return [pilot, ...trains, ...fish.filter((d) => !d.night), ...marshallingPilot(network, day), ...tripTurns, ...works.filter((d) => !d.night), ...docks.filter((d) => !d.night), ...longTurns, nightPilot, ...works.filter((d) => d.night), ...docks.filter((d) => d.night), ...fish.filter((d) => d.night), ...goods];
+  const [toTheSea, backAgain] = ['UW', 'DW'].map((kind) => day.find((t) => t.id.startsWith(kind)));
+  const wakes = toTheSea && backAgain && network.terminus.throat ? [excursion(toTheSea, backAgain)] : [];
+  return [pilot, ...trains, ...wakes, ...fish.filter((d) => !d.night), ...marshallingPilot(network, day), ...tripTurns, ...works.filter((d) => !d.night), ...docks.filter((d) => !d.night), ...longTurns, nightPilot, ...works.filter((d) => d.night), ...docks.filter((d) => d.night), ...fish.filter((d) => d.night), ...goods];
 }
 
 /** What a works's own wagons are called, by what's in them; and what's done with it, where they're taken. */

@@ -20,6 +20,7 @@ import {
   perishablesTrain,
   type Perishable,
   railwayTime,
+  excursionTrain,
   RECEPTION_ROADS,
   SLAG_LADLE,
   stoppingTrain,
@@ -41,7 +42,7 @@ import {
 } from '../sim';
 import { planDiagrams, type Diagram } from './diagrams';
 import { mulberry32 } from './random';
-import { cropOn, serviceOn, type GameDate } from './calendar';
+import { cropOn, excursionOn, serviceOn, type GameDate } from './calendar';
 import { allYards, type Network, type NetworkBranch, type NetworkMineral } from './network';
 import { DOCK } from './docks';
 import { COAL_REACH, type Stabling } from './stabling';
@@ -289,6 +290,12 @@ const READY_BEFORE = 4 * 60;
 /** A summer Saturday's relief expresses: an hour's, if there's a path in it; and so far from any other train starting or ending at the terminus, s. */
 const RELIEF_HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
 const RELIEF_APART = 8 * 60;
+/**
+ * An excursion comes on from the east in the first path in these hours, and goes home from the terminus in these, at
+ * least so long after, s. Its coaches are clear of the Up platform by so long after it's in, and wanted in the Down one
+ * by so long before it leaves; and it's this far from the train on its other side.
+ */
+const EXCURSION = { out: [9 * 3600, 12 * 3600], home: [17 * 3600, 20 * 3600], byTheSea: 5 * 3600, setBack: 11 * 60, bringIn: 17 * 60, before: 5 * 60 } as const;
 /** From the coast's yards, from when they run, h, and within how long: a port's empty fish vans in, and the catch away; the day's picking; and the milk. */
 interface SpecialHours {
   hour: number;
@@ -654,6 +661,48 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       }
     }
   }
+  // In the wakes weeks, an excursion from the mill towns, for the day: in from the east of a morning, by the last large
+  // town, where the crew that knows the line takes over, and home again after tea.
+  if (coast && options.date && excursionOn(options.date)) {
+    const takenOver = stations.find((p) => p.chainage >= network.towns.at(-1)!.c0)!;
+    const chainage = new Map(network.places.filter((p) => !p.branch).map((p) => [p.id, p.chainage]));
+    const junctions = network.places.filter((p) => p.kind === 'junction' && !p.branch);
+    const formation = excursionTrain(network.seed, new Set(trains.flatMap((t) => t.formation.filter((c) => c.spec.traction).map((c) => c.label))));
+    let arrived = 0;
+    for (const line of ['Up', 'Down'] as const) {
+      const timed = trains.map((t) => ({ t, same: (t.id[0] === 'D') === (line === 'Down'), way: withRunBy(passing(t), t, network) }));
+      const [from, until] = line === 'Up' ? EXCURSION.out : [Math.max(EXCURSION.home[0], arrived + EXCURSION.byTheSea), EXCURSION.home[1]];
+      /** The trains in the way of it at a time. */
+      const inTheWay = (base: TimetabledTrain): TimetabledTrain[] => {
+        const mine = withRunBy(passing(base), base, network);
+        const at = line === 'Up' ? base.calls.at(-1)!.arrive! : base.calls[0]!.depart!;
+        // Room at the terminus to set the coaches back out of the way of the next train in, and to bring them in behind the last one out.
+        const [before, after] = line === 'Up' ? [EXCURSION.before, EXCURSION.setBack] : [EXCURSION.bringIn, EXCURSION.before];
+        return timed.filter(({ t, same, way }) => {
+          const there = line === 'Up' ? t.calls.at(-1)! : t.calls[0]!;
+          const time = line === 'Up' ? there.arrive : there.depart;
+          if (same && there.place === terminus.id && time !== undefined && time > at - before && time < at + after) return true;
+          if (same) return !clear(mine, way);
+          return t.route === 'branch' && t.calls.some((c) => c.pass !== undefined && junctions.some((j) => j.id === c.place) && Math.abs((timeAt(base, chainage, chainage.get(c.place)!) ?? Infinity) - c.pass) < HEADWAY);
+        }).map(({ t }) => t);
+      };
+      const ways: Array<{ base: TimetabledTrain; off: TimetabledTrain[] }> = [];
+      for (let time = from; time <= until && !ways.some((w) => !w.off.length); time += 60) {
+        const base = add('express', line, time, [], (p) => p === takenOver, false);
+        ways.push({ base, off: inTheWay(base) });
+      }
+      // On a full line, a stopping train's taken off to make way for it.
+      const way = ways.find((w) => !w.off.length) ?? ways.find((w) => w.off.length === 1 && /^[DU]S/.test(w.off[0]!.id));
+      if (way) {
+        const { base, off } = way;
+        for (const t of off) trains.splice(trains.indexOf(t), 1);
+        trains.push({ ...base, id: base.id.replace(/^(.)E/, '$1W'), name: base.name.replace(/ express$/, ' excursion'), formation });
+        if (line === 'Up') arrived = base.calls.at(-1)!.arrive!;
+      }
+      // Not brought to the sea, nobody to take home.
+      if (!arrived) break;
+    }
+  }
   // On a summer Saturday the expresses run in two parts, where there's a path for the second.
   if (busy) {
     const chainage = new Map(network.places.filter((p) => !p.branch).map((p) => [p.id, p.chainage]));
@@ -663,6 +712,9 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       const others = trains.filter(mineToo).map((t) => withRunBy(passing(t), t, network));
       const starts = trains.filter((t) => t.enters.place === terminus.id).map((t) => t.calls[0]!.depart!);
       const ends = trains.filter((t) => t.calls.at(-1)!.place === terminus.id).map((t) => t.calls.at(-1)!.arrive!);
+      // An excursion's coaches in the way: being put away once they're in, or brought in to go home.
+      const wakes = trains.find((t) => mineToo(t) && /^.W/.test(t.id));
+      const [from, to] = !wakes ? [0, 0] : line === 'Up' ? [wakes.calls.at(-1)!.arrive!, wakes.calls.at(-1)!.arrive! + EXCURSION.setBack] : [wakes.calls[0]!.depart! - EXCURSION.bringIn, wakes.calls[0]!.depart!];
       // The branch's trains cross the other line at the junction.
       const crossing = trains.filter((t) => t.route === 'branch' && !mineToo(t)).flatMap((t) => t.calls.filter((c) => c.pass !== undefined && junctions.some((j) => j.id === c.place)).map((c) => ({ place: c.place, at: c.pass! })));
       for (const h of RELIEF_HOURS) {
@@ -670,7 +722,8 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
           const base = add('express', line, time, [], expressStops, false);
           const mine = withRunBy(passing(base), base, network);
           const apart = (times: number[], at: number) => times.every((t) => Math.abs(t - at) >= RELIEF_APART);
-          if (line === 'Down' ? !apart(starts, time) : !apart(ends, base.calls.at(-1)!.arrive!)) continue;
+          const there = line === 'Down' ? time : base.calls.at(-1)!.arrive!;
+          if (!apart(line === 'Down' ? starts : ends, there) || (there > from && there < to)) continue;
           if (!others.every((o) => clear(mine, o))) continue;
           if (crossing.some((x) => Math.abs((timeAt(base, chainage, chainage.get(x.place)!) ?? Infinity) - x.at) < HEADWAY)) continue;
           trains.push({ ...base, id: base.id.replace(/^(.)E/, '$1R'), name: base.name.replace(/ express$/, ' relief express'), formation: expressTrain(nth('express'), true) });

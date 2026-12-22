@@ -70,6 +70,9 @@ export function serviceOn(d: GameDate): Service {
   return d.weekday === 0 || d.month <= 3 || d.month >= 11 ? 'thin' : 'ordinary';
 }
 
+/** Whether the mills are shut for the wakes somewhere, and an excursion's run to the sea: any day of the summer but a Sunday. */
+export const excursionOn = (d: GameDate): boolean => d.weekday !== 0 && within(d, [6, 9], [9, 15]);
+
 /** What the farms by the sea send away by the trainload, and when. */
 export type Crop = 'broccoli' | 'flowers' | 'potatoes' | 'fruit' | 'apples';
 const CROPS: Array<{ crop: Crop; name: string; from: [number, number]; to: [number, number] }> = [
@@ -89,5 +92,6 @@ export function aboutDay(d: GameDate, region: RegionKind): string {
   if (region !== 'coast') return '';
   const service = { thin: d.weekday === 0 ? 'a Sunday service' : 'out of season, with fewer trains', ordinary: '', summerSaturday: 'a summer Saturday, with visitors by the trainload' }[serviceOn(d)];
   const crop = cropOn(d);
-  return [service, crop ? `${crop.name} in season` : ''].filter(Boolean).join('; ');
+  const wakes = excursionOn(d) ? 'the wakes weeks, with an excursion from the mill towns' : '';
+  return [service, wakes, crop ? `${crop.name} in season` : ''].filter(Boolean).join('; ');
 }
