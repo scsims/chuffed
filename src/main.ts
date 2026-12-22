@@ -93,6 +93,7 @@ import { createBranchGround } from './render/branchGround';
 import { FogCull } from './render/fogCull';
 import { TOUCH } from './render/quality';
 import { Overlay, put } from './ui/overlay';
+import { Levers } from './ui/levers';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
 import { lyingOn, DayWeather, exposure, LeafFall, leavesDown, ORDINARY, railOf, SKIES, tellWeather, windVector, Air, allYards, dateFrom, dateText, serviceOn, tellDate, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, generateTowns, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, withPreparation, parkInStreets, hutCorners, planAllWorksGround, planBoundaries, planPlatelayersHuts, planVegetation, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
@@ -1033,6 +1034,8 @@ showTime();
 /** Watches ahead of the engine, to drop back to normal time when something needs the driver. */
 const lookout = new Lookout(railway, boxes);
 const scout = new RoadScout(railway, boxes);
+/** The driving controls on the screen. */
+const levers = new Levers(document.getElementById('levers')!, loco.controls!, cab.state);
 let hudTimer = 0;
 
 /** Where work goes on around the railway, to be heard: worked out once the scene is built. */
@@ -1556,6 +1559,7 @@ world.renderer.setAnimationLoop(() => {
     cab.state.brakeByHand = false;
   } else if (!cab.state.brakeByHand) c.brake = clamp(c.brake - dt, 0, 1);
   c.whistle = held.has('KeyQ') || cab.state.whistle;
+  levers.update();
 
   // The railway, in small steps: more of them when time runs faster.
   const steps = started ? gameClock.advance(dt) : [];

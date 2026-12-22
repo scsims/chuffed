@@ -1538,6 +1538,13 @@ and the seed shuffles what's within it.
 - Then **both on one map**: a mill town at one end and a resort at the other,
   the whole day's run in one turn. It's a recipe of its own, the longest.
 
+## Step 26 (T): Turns that vary
+
+- Shunting jobs made up for each seed from the wagons and roads there are, in
+  place of the fixed ones, with a choice of engine.
+- Special trains, fog, trains running late, an engine failed on the road.
+- The computer drives a sample of every region's turns over many seeds.
+
 ## Step 27 (T): On a phone
 
 - **27a. A lighter picture** (done; `src/render/quality.ts`): fewer dots, a
@@ -1546,7 +1553,7 @@ and the seed shuffles what's within it.
   strip with the road ahead, icons that open one panel at a time, messages
   that come and go, and settings. A signal's distance is always told, but how
   it stands only once it's in sight, unless the player asks.
-- **27c. Driving by touch**: the regulator and reverser as sliders that stay
+- **27c. Driving by touch** (done; `src/ui/levers.ts`): the regulator and reverser as sliders that stay
   put, the brake as one that springs back, with a latch, and the whistle, in
   a bottom corner clear of the phone's own gestures.
 - **27d. Looking about by touch**: drag to look, pinch to zoom, tap a window
@@ -1554,13 +1561,6 @@ and the seed shuffles what's within it.
   on hand points.
 - **27e. Finishing**: a start screen that fits, loading that doesn't freeze the
   page, a pause when the player goes to something else, and the home screen.
-
-## Step 26 (T): Turns that vary
-
-- Shunting jobs made up for each seed from the wagons and roads there are, in
-  place of the fixed ones, with a choice of engine.
-- Special trains, fog, trains running late, an engine failed on the road.
-- The computer drives a sample of every region's turns over many seeds.
 
 ## Later: the Big Four
 

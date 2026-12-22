@@ -38,7 +38,7 @@ export class WorldPicker {
   private readonly ndc = new THREE.Vector2();
   private readonly owner = new Map<THREE.Object3D, Pickable>();
   private readonly objects: THREE.Object3D[];
-  private pressed: { x: number; y: number } | null = null;
+  private pressed: { id: number; x: number; y: number } | null = null;
   private hovering = false;
 
   constructor(
@@ -53,7 +53,7 @@ export class WorldPicker {
     this.objects = items.map((i) => i.object);
     this.ray.far = REACH;
     dom.addEventListener('pointerdown', (e) => {
-      if (e.button === 0) this.pressed = { x: e.clientX, y: e.clientY };
+      if (e.button === 0) this.pressed = { id: e.pointerId, x: e.clientX, y: e.clientY };
     });
     window.addEventListener('pointerup', (e) => this.release(e));
     window.addEventListener('pointermove', (e) => this.move(e));
@@ -70,8 +70,9 @@ export class WorldPicker {
 
   private release(e: PointerEvent): void {
     const p = this.pressed;
+    if (p?.id !== e.pointerId) return;
     this.pressed = null;
-    if (!p || e.button !== 0 || Math.hypot(e.clientX - p.x, e.clientY - p.y) > CLICK_SLOP) return;
+    if ( e.button !== 0 || Math.hypot(e.clientX - p.x, e.clientY - p.y) > CLICK_SLOP) return;
     const item = this.pick(e);
     if (!item) return;
     item.act();

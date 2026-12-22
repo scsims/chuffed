@@ -113,8 +113,9 @@ export class CabCamera {
 export class CabInput {
   private readonly ray = new THREE.Raycaster();
   private readonly ndc = new THREE.Vector2();
-  private active: { control: CabControl; x: number; y: number } | null = null;
-  private looking: { x: number; y: number } | null = null;
+  // Each by its own finger: one can look about while another works a handle.
+  private active: { id: number; control: CabControl; x: number; y: number } | null = null;
+  private looking: { id: number; x: number; y: number } | null = null;
   private hovered: CabControl | null = null;
   private readonly hitOwner = new Map<THREE.Object3D, CabControl>();
   private readonly hitRoots: THREE.Object3D[] = [];
@@ -135,7 +136,7 @@ export class CabInput {
     }
     dom.addEventListener('pointerdown', (e) => this.down(e));
     window.addEventListener('pointermove', (e) => this.move(e));
-    window.addEventListener('pointerup', () => this.up());
+    for (const end of ['pointerup', 'pointercancel'] as const) window.addEventListener(end, (e) => this.up(e));
     dom.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
     dom.addEventListener('contextmenu', (e) => this.view.inCab && e.preventDefault());
   }
@@ -163,15 +164,17 @@ export class CabInput {
     if (!this.view.inCab || e.button !== 0) return;
     const hit = this.pick(e);
     if (!hit) {
-      this.tip.style.display = 'none';
-      this.looking = { x: e.clientX, y: e.clientY };
+      if (this.looking) return;
+      if (!this.active) this.tip.style.display = 'none';
+      this.looking = { id: e.pointerId, x: e.clientX, y: e.clientY };
       this.dom.style.cursor = 'grabbing';
       return;
     }
+    if (this.active) return;
     const { control } = hit;
     if (control.kind === 'click') control.click?.(hit.object);
     else if (control.kind === 'hold') control.hold?.(true);
-    this.active = { control, x: e.clientX, y: e.clientY };
+    this.active = { id: e.pointerId, control, x: e.clientX, y: e.clientY };
     this.dom.setPointerCapture?.(e.pointerId);
   }
 
@@ -180,13 +183,13 @@ export class CabInput {
       this.tip.style.display = 'none';
       return;
     }
-    if (this.looking) {
+    if (this.looking?.id === e.pointerId) {
       const k = (this.camera.fov * Math.PI) / 180 / this.dom.clientHeight;
       this.view.look((e.clientX - this.looking.x) * k, (e.clientY - this.looking.y) * k);
-      this.looking = { x: e.clientX, y: e.clientY };
+      this.looking = { id: e.pointerId, x: e.clientX, y: e.clientY };
       return;
     }
-    if (this.active) {
+    if (this.active?.id === e.pointerId) {
       const { control } = this.active;
       const dx = e.clientX - this.active.x;
       const dy = e.clientY - this.active.y;
@@ -197,6 +200,8 @@ export class CabInput {
       this.showTip(control, e);
       return;
     }
+    // Nothing's hovered over while there's a hand at work, nor from off the picture.
+    if (this.active || this.looking || e.target !== this.dom) return;
     const hit = this.pick(e);
     this.hovered = hit?.control ?? null;
     this.dom.style.cursor = hit ? (hit.control.kind === 'click' ? 'pointer' : 'grab') : '';
@@ -204,11 +209,17 @@ export class CabInput {
     else this.tip.style.display = 'none';
   }
 
-  private up(): void {
-    if (this.active?.control.kind === 'hold') this.active.control.hold?.(false);
-    this.active = null;
-    if (this.looking) this.dom.style.cursor = '';
-    this.looking = null;
+  private up(e: PointerEvent): void {
+    if (this.active?.id === e.pointerId) {
+      if (this.active.control.kind === 'hold') this.active.control.hold?.(false);
+      this.active = null;
+      // A finger lifted isn't resting on anything.
+      if (e.pointerType === 'touch') this.tip.style.display = 'none';
+    }
+    if (this.looking?.id === e.pointerId) {
+      this.dom.style.cursor = '';
+      this.looking = null;
+    }
   }
 
   private wheel(e: WheelEvent): void {

@@ -12,6 +12,8 @@ export interface Settings {
   units: Units;
   /** Signals told before they're in sight. */
   early: boolean;
+  /** The driving controls on the screen. */
+  levers: boolean;
 }
 
 const ICONS: Array<{ id: PanelId; title: string; draw: string }> = [
@@ -24,12 +26,12 @@ const ICONS: Array<{ id: PanelId; title: string; draw: string }> = [
 ];
 
 const STORE = 'chuffed.settings';
-const STANDARD: Settings = { units: 'miles', early: false };
-function stored(): Settings {
+function stored(touch: boolean): Settings {
+  const standard: Settings = { units: 'miles', early: false, levers: touch };
   try {
-    return { ...STANDARD, ...(JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Settings>) };
+    return { ...standard, ...(JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Settings>) };
   } catch {
-    return { ...STANDARD };
+    return standard;
   }
 }
 
@@ -82,7 +84,7 @@ export function renderStrip(s: StripState, units: Units): string {
 }
 
 export class Overlay {
-  readonly settings = stored();
+  readonly settings: Settings;
   /** The panel that's open, and the last that was. */
   open: PanelId | null = null;
   private last: PanelId = 'duty';
@@ -96,6 +98,7 @@ export class Overlay {
     /** The machine's told by touch, with no keys to list. */
     private readonly touch: boolean,
   ) {
+    this.settings = stored(touch);
     this.strip = document.getElementById('strip')!;
     this.messages = document.getElementById('messages')!;
     this.strip.addEventListener('click', () => {
@@ -122,6 +125,7 @@ export class Overlay {
       if (!b) return;
       if (b.dataset.set === 'units') this.settings.units = this.settings.units === 'miles' ? 'km' : 'miles';
       if (b.dataset.set === 'early') this.settings.early = !this.settings.early;
+      if (b.dataset.set === 'levers') this.settings.levers = !this.settings.levers;
       try {
         localStorage.setItem(STORE, JSON.stringify(this.settings));
       } catch {
@@ -174,11 +178,12 @@ export class Overlay {
   }
 
   private drawSettings(): void {
-    const { units, early } = this.settings;
+    const { units, early, levers } = this.settings;
+    document.body.classList.toggle('levers', levers);
     const row = (set: string, text: string, value: string) => `<div class="row"><span>${text}</span><button type="button" data-set="${set}">${value}</button></div>`;
     put(
       document.getElementById('settings')!,
-      `<h2>Settings</h2>${row('units', 'Distances in', units === 'miles' ? 'miles and yards' : 'kilometres')}${row('early', 'Show how signals stand before they’re in sight', early ? 'on' : 'off')}${this.touch ? '' : KEYS}`,
+      `<h2>Settings</h2>${row('units', 'Distances in', units === 'miles' ? 'miles and yards' : 'kilometres')}${row('early', 'Show how signals stand before they’re in sight', early ? 'on' : 'off')}${row('levers', 'Driving controls on the screen', levers ? 'on' : 'off')}${this.touch ? '' : KEYS}`,
     );
   }
 }

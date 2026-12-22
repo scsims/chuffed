@@ -9,6 +9,7 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
   background: #b9b3a2;
   font-family: Georgia, 'Times New Roman', serif;
 }
@@ -288,6 +289,144 @@ body {
   color: #f2c35b;
 }
 
+/* ---- The driving controls, for a thumb: in the corner, but clear of the edges the phone keeps for itself ---- */
+#levers {
+  --knob: 34px;
+  position: absolute;
+  right: calc(26px + env(safe-area-inset-right));
+  bottom: calc(26px + env(safe-area-inset-bottom));
+  z-index: 5;
+  display: none;
+  align-items: flex-end;
+  gap: 8px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  color: #efe6cf;
+  font-size: 11px;
+}
+
+body.levers #levers {
+  display: flex;
+}
+
+.lever-slide {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 60px;
+  padding: 5px 0;
+  background: rgba(28, 24, 20, 0.7);
+  border: 1px solid #6b5a3c;
+  touch-action: none;
+  cursor: grab;
+}
+
+.lever-slide.held {
+  border-color: #c9a54a;
+  cursor: grabbing;
+}
+
+.lever-slide > * {
+  pointer-events: none;
+}
+
+.lever-slide .slot {
+  position: relative;
+  width: 44px;
+  height: clamp(110px, 36vh, 190px);
+}
+
+/* The slot it runs in. */
+.lever-slide .slot::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 6px;
+  margin-left: -3px;
+  background: #110e0b;
+  border-radius: 3px;
+}
+
+.lever-slide .notch {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  right: 3px;
+  height: 2px;
+  margin-top: -1px;
+  background: #c9a54a;
+}
+
+.lever-slide .knob {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--knob);
+  background: linear-gradient(#e2c988, #a27a33);
+  border: 1px solid #2a1d16;
+  border-radius: 6px;
+  box-sizing: border-box;
+}
+
+.lever-slide.brake .knob {
+  background: linear-gradient(#d9695b, #93291d);
+}
+
+.lever-slide b {
+  font-size: 13px;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+#levers .side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#levers button {
+  width: 60px;
+  height: 52px;
+  padding: 2px;
+  background: rgba(28, 24, 20, 0.7);
+  color: #efe6cf;
+  border: 1px solid #6b5a3c;
+  font: 12px Georgia, 'Times New Roman', serif;
+  touch-action: none;
+  cursor: pointer;
+}
+
+#levers button.on {
+  background: #6b5a3c;
+  color: #fff8e6;
+}
+
+#levers .hold.on {
+  background: #93291d;
+}
+
+/* The views' buttons over to the left, where there isn't room for both. */
+@media (max-width: 1000px) {
+  body.levers #views {
+    left: calc(64px + env(safe-area-inset-left));
+    transform: none;
+  }
+}
+
+@media (max-width: 700px) {
+  body.levers #views {
+    left: 10px;
+  }
+
+  #levers {
+    bottom: calc(78px + env(safe-area-inset-bottom));
+  }
+}
+
 /* ---- Settings ---- */
 #settings h2 {
   margin: 0 0 6px;
@@ -336,6 +475,7 @@ body.overlay-off #strip,
 body.overlay-off #icons,
 body.overlay-off #messages,
 body.overlay-off #views,
+body.overlay-off #levers,
 body.overlay-off #hud,
 body.overlay-off #footplate,
 body.overlay-off #signalbox,
