@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aboutDay, cropOn, dateFrom, dateOfSeed, dateOn, dateText, dayTimetable, generateNetwork, serviceOn, tellDate } from '../../src/world';
+import { aboutDay, cropOn, dateFrom, dateOfSeed, dateOn, dateText, dayTimetable, generateNetwork, quayName, serviceOn, tellDate } from '../../src/world';
 
 describe('the date', () => {
   it('is read, written and told', () => {
@@ -45,7 +45,8 @@ describe('the date', () => {
 
   it.each([1930, 1934, 42, 9])('sends the fish away each evening, the milk, and what is in season (seed %i)', (seed) => {
     const n = generateNetwork(seed, 'coast');
-    const ports = n.places.filter((p) => p.kind === 'yard' && !p.branch && n.towns.some((t) => t.kind === 'port' && p.chainage >= t.c0 && p.chainage <= t.c1));
+    // From the quay, where there's a siding down to it; or else the port's yard.
+    const ports = n.towns.filter((t) => t.kind === 'port').map((t) => n.places.find((p) => p.name === quayName(t.name)) ?? n.places.find((p) => p.kind === 'yard' && !p.branch && p.chainage >= t.c0 && p.chainage <= t.c1)!);
     for (const date of ['1934-01-16', '1934-05-22', '1934-08-04']) {
       const day = dayTimetable(n, { date: dateFrom(date)! });
       expect(new Set(day.map((t) => t.id)).size).toBe(day.length);

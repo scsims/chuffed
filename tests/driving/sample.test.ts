@@ -14,8 +14,9 @@ const SAMPLE: Array<[string, RegionKind, number, string, string]> = [
   ['the same in the wakes weeks', 'wakes', 77, '1934-05-14', 'UL2026'],
   ['a goods out over the crossover to the docks', 'mill', 12, '1934-10-13', 'UQ0732'],
   ['a long goods made up for the Up', 'mill', 77, '1934-04-11', 'MT06520'],
-  ['the evening fish', 'coast', 2024, '1934-04-11', 'DF1830'],
+  ['the evening fish', 'coast', 2024, '1934-04-11', 'DF1824'],
   ['the empty fish vans', 'wakes', 1930, '1934-05-22', 'UF0642'],
+  ["the evening fish from a mill town's harbour", 'mill', 12, '1934-08-04', 'UF1949'],
   ['the marshalling yard pilot', 'mill', 7, '1934-04-11', 'marshalling-pilot'],
 ];
 

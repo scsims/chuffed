@@ -183,7 +183,7 @@ export function planBoundaries(network: Network, city: City, seed = network.seed
     for (let k = 0; k < 6; k++) cutting.add(a.x + ((b.x - a.x) * k) / 6, a.z + ((b.z - a.z) * k) / 6);
   });
   // The signal boxes, with the stairs up their backs.
-  for (const box of [...[...network.yards, ...network.junctions, ...network.minerals].map((x) => x.layout.box), ...(network.docks ? [network.docks.junction.box] : [])]) {
+  for (const box of [...[...network.yards, ...network.junctions, ...network.minerals].map((x) => x.layout.box), ...(network.docks ? [network.docks.junction.box] : []), ...(network.fishQuays ?? []).map((q) => q.junction.box)]) {
     for (let i = 0; i < 12; i++) claim({ x: box.x + Math.cos((i * Math.PI) / 6) * BOX_REACH, z: box.z + Math.sin((i * Math.PI) / 6) * BOX_REACH });
   }
   // The platelayers' huts.

@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import type { Track } from '../../src/sim';
 import { aboutNetwork, dayTimetable, generateNetwork, generateTowns, playerDuties, sampleTrack, SEA_WALL_OFF, signedDistance, type Network, type Shore } from '../../src/world';
 
 describe.each([1930, 42, 3, 7])('a line along the coast (seed %i)', (seed) => {
@@ -10,7 +11,11 @@ describe.each([1930, 42, 3, 7])('a line along the coast (seed %i)', (seed) => {
   }, 60_000);
 
   it('keeps the whole railway on dry land', () => {
-    for (const p of sampleTrack(n.track)) expect(shore.from(p.x, p.z)).toBeGreaterThan(7);
+    // A fish quay's siding goes as near the edge as a ship's side needs, and no nearer than a van's clear of; the rest keeps well back.
+    const quays = new Set((n.fishQuays ?? []).flatMap((q) => [...q.line, ...Object.values(q.roads), q.headshunt, ...(q.curves ?? [])]));
+    const nearest = (quay: boolean) => Math.min(...sampleTrack({ segments: n.track.segments.filter((s) => quays.has(s.id) === quay) } as unknown as Track).map((p) => shore.from(p.x, p.z)));
+    expect(nearest(false)).toBeGreaterThan(7);
+    if (quays.size) expect(nearest(true)).toBeGreaterThan(3.5);
     for (const p of n.reserved) {
       const from = shore.from(p.x, p.z);
       expect(from).toBeGreaterThan(0);

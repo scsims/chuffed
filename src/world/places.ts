@@ -2,12 +2,12 @@ import type { SegmentId, Track, TrackPosition } from '../sim';
 
 /**
  * Every place on the railway a train can be booked to: stations, the
- * terminus, the yards, the docks and the engine shed, each with its roads
+ * terminus, the yards, the docks, the fish quays and the engine shed, each with its roads
  * and where a train stands on them. Timetables name places and roads; the
  * track positions are worked out here, once, from what was laid.
  */
 
-export type PlaceKind = 'terminus' | 'station' | 'yard' | 'docks' | 'shed' | 'junction' | 'works';
+export type PlaceKind = 'terminus' | 'station' | 'yard' | 'docks' | 'shed' | 'junction' | 'works' | 'quay';
 
 export interface PlaceRoad {
   /** 'Down platform', 'Road 2', 'North quay'... */

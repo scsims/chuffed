@@ -51,6 +51,8 @@ export interface DriverOptions {
    * train is still listed front first, the way it runs.
    */
   backwards?: boolean;
+  /** Track to go slowly on, all of the train, and how fast, m/s. */
+  slow?: { segments: number[]; speed: number };
 }
 
 export type DriverEvent = { type: 'arrived'; stop: Stop } | { type: 'departed'; stop: Stop };
@@ -62,6 +64,8 @@ const GRAVITY = 9.81;
 const OVERRUN_SPEED = 4;
 /** How far ahead he looks for signals and trains, m. */
 const LOOKAHEAD = 1500;
+/** How far ahead he slows for track to be gone over slowly, m. */
+const SLOW_LOOKAHEAD = 800;
 /** How far ahead he looks for his next station, m. */
 const STOP_LOOKAHEAD = 8000;
 /** Where he stops short of a signal, a train or the buffers, m. */
@@ -225,7 +229,7 @@ export class Driver {
     const room = nearest ? Math.max(0, nearest.distance - 1) : Infinity;
     // Falling towards it, gravity's against the brakes (a loose-coupled goods down a 1 in 72 has little left); rising, with them.
     const fall = nearest && nearest.distance < LOOKAHEAD ? this.fallTo(nearest.distance) : 0;
-    const top = this.options.lineSpeed * (this.options.caution?.() ?? 1);
+    const top = Math.min(this.options.lineSpeed * (this.options.caution?.() ?? 1), this.slowed());
     const target = Math.min(top, Math.sqrt(Math.max(0, 2 * (this.planDecel * room - GRAVITY * fall))));
     if (nearest && nearest.distance < 2 && Math.abs(speed) < 0.2) {
       // Stood at a signal, behind a train or at the buffers: wait.
@@ -261,6 +265,21 @@ export class Driver {
     const e = this.engine;
     if (e.slipping) c.regulator = Math.max(0, c.regulator - dt * 3);
     e.sanding = e.slipping || (this.railway.railUnder(e) !== 'dry' && speed < 4 && c.regulator > 0.3);
+  }
+
+  /** As fast as he can go for the slow track ahead or under the train. */
+  private slowed(): number {
+    const { slow } = this.options;
+    if (!slow) return Infinity;
+    if (this.train.some((v) => slow.segments.includes(v.position.seg))) return slow.speed;
+    const head = this.head();
+    let ahead = Infinity;
+    this.railway.track.walk(head.seg, head.s, head.dir, SLOW_LOOKAHEAD, (span) => {
+      if (!slow.segments.includes(span.seg)) return false;
+      ahead = span.startDistance;
+      return true;
+    });
+    return Math.sqrt(slow.speed ** 2 + 2 * this.planDecel * ahead);
   }
 
   private limits(): Limit[] {

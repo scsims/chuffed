@@ -293,6 +293,8 @@ export class Timetable {
         const booked = e.type === 'arrived' ? entry.call.arrive ?? entry.call.depart : entry.call.depart ?? entry.call.arrive;
         if (e.type === 'arrived') entry.arrived = now;
         else entry.departed = now;
+        // In at the quay, the end of its run: there it stays.
+        if (e.type === 'arrived' && r.train.slow && entry.call.depart === undefined) r.ended = true;
         // Into the yard, if he's to wait there.
         const refuge = e.type === 'arrived' ? entry.call.work.find((w) => w.type === 'refuge') : undefined;
         if (refuge?.type === 'refuge') r.refuge = new Refuge(this.railway, r.vehicles, refuge, entry.call.depart ?? Infinity, this.options.boxes, this.options.pilots?.get(refuge.headshunt), entry.call.arrive);
@@ -632,7 +634,7 @@ export class Timetable {
       train: t,
       name: t.name,
       vehicles,
-      driver: new Driver(this.railway, vehicles, { lineSpeed: t.lineSpeed, boxes: this.options.boxes, stops, clock: () => this.now, whistleAtSignals: t.kind === 'goods', caution: this.options.caution }),
+      driver: new Driver(this.railway, vehicles, { lineSpeed: t.lineSpeed, boxes: this.options.boxes, stops, clock: () => this.now, whistleAtSignals: t.kind === 'goods' || t.slow !== undefined, caution: this.options.caution, ...(t.slow ? { slow: t.slow } : {}) }),
       guard: t.kind === 'goods' ? new Guard(this.railway, vehicles.at(-1)!) : undefined,
       record: calls.map((call, i) => ({ call: { ...call, at: stops[i]!.at } })),
     };

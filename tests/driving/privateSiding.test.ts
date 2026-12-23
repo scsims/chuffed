@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildJunctionBox, buildSmallYard, buildYardBox, COVERED_VAN, OPEN_WAGON_12T, PrivateSiding, Railway, Timetable, yardPilots, type RailwayEvent, type SignallingEvent, type Vehicle } from '../../src/sim';
-import { allYards, generateNetwork, workingDay } from '../../src/world';
+import { buildJunctionBox, buildQuayBox, buildSmallYard, buildYardBox, COVERED_VAN, OPEN_WAGON_12T, PrivateSiding, Railway, Timetable, yardPilots, type RailwayEvent, type SignallingEvent, type Vehicle } from '../../src/sim';
+import { allYards, generateNetwork, workingDay, quayName } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -102,7 +102,7 @@ it('through a morning the pilots serve the works between the goods', () => {
   const railway = new Railway(n.track);
   let timetable: Timetable | null = null;
   const describe = { describe: (v: Vehicle) => timetable?.routeOf(v) };
-  const boxes = [...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)), ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe))];
+  const boxes = [...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)), ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)), ...(n.fishQuays ?? []).map((q) => buildQuayBox(railway, q.junction, quayName(q.town), describe))];
   const pilots = yardPilots(railway, n.yards.slice(1).map((y) => y.layout));
   const towns = n.yards.slice(1).filter((y) => y.works && y.layout.works);
   for (const y of towns) pilots.get(y.layout.headshunt)!.siding = new PrivateSiding(railway, y.layout.works!.siding, y.works!.kind);

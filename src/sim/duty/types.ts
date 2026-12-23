@@ -64,6 +64,12 @@ export interface Duty {
   engines?: EngineChoice[];
   /** The train worked, with its calls; none for a yard pilot. */
   train?: TimetabledTrain;
+  /**
+   * Its train isn't made up yet: how it stands about, for the engine to
+   * collect. So many vehicles of its formation, from the rear, stand from
+   * each place on; the engine's the last of them.
+   */
+  stands?: Array<{ rearOf: TrackPosition; count: number }>;
   /** Other trains of the day this turn takes the place of, by id. */
   replaces?: string[];
   tasks: DutyTask[];

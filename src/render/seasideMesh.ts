@@ -47,7 +47,8 @@ const pyramid = (width: number, depth: number, rise: number) => new THREE.ConeGe
 /** Furniture in lengths of this much of the front, so that what's out of sight is skipped, m. */
 const LENGTH = 320;
 
-export function* seasideInPieces(fronts: SeaFront[], seed: number): Pieces<THREE.Group> {
+/** `rails`: along the ports' quay sidings, for what stands about to keep clear of. */
+export function* seasideInPieces(fronts: SeaFront[], seed: number, rails: Array<{ x: number; z: number }> = []): Pieces<THREE.Group> {
   const group = new THREE.Group();
   group.name = 'seaside';
   const rng = mulberry32((seed ^ 0x5ea51de) >>> 0);
@@ -72,7 +73,7 @@ export function* seasideInPieces(fronts: SeaFront[], seed: number): Pieces<THREE
       for (const mesh of surfaces(front.wall, i, flags, setts)) group.add(mesh);
     }
     yield;
-    furniture(front, kitFor);
+    furniture(front, kitFor, rails);
     for (const kit of kits.values()) {
       yield;
       build(kit, `seaside:${front.town}`);
@@ -92,7 +93,8 @@ export function* seasideInPieces(fronts: SeaFront[], seed: number): Pieces<THREE
     yield;
     if (front.harbour) {
       const kit = new Kit();
-      harbour(kit, front.harbour, rng);
+      const { origin } = front.harbour;
+      harbour(kit, front.harbour, rng, rails.some((p) => Math.hypot(p.x - origin.x, p.z - origin.z) < 40));
       build(kit, 'seaside:harbour');
     }
   }
@@ -130,10 +132,10 @@ function surfaces(wall: ShorePoint[], from: number, flags: THREE.Material, setts
 }
 
 /** Lamps, benches, shelters, the bandstand, the huts and the boats on the sand. */
-function furniture(front: SeaFront, kitFor: (p: { x: number }) => Kit): void {
+function furniture(front: SeaFront, kitFor: (p: { x: number }) => Kit, rails: Array<{ x: number; z: number }>): void {
   const { wall } = front;
   const taken = [...front.shelters.map((s) => ({ ...s, r: 6 })), ...(front.bandstand ? [{ ...front.bandstand, r: 9 }] : []), ...(front.pier ? [{ ...front.pier, r: 11 }] : [])];
-  const free = (p: { x: number; z: number }) => taken.every((t) => Math.hypot(t.x - p.x, t.z - p.z) > t.r);
+  const free = (p: { x: number; z: number }) => taken.every((t) => Math.hypot(t.x - p.x, t.z - p.z) > t.r) && rails.every((r) => Math.hypot(r.x - p.x, r.z - p.z) > 3.2);
   for (let i = 1; i < wall.length - 1; i++) {
     const p = wall[i]!;
     if (p.kind === 'quay') continue;
@@ -291,7 +293,7 @@ function pier(kit: Kit, at: Spot & { length: number }): void {
 }
 
 /** A fishing port's harbour: the piers with a light on the head of each, the quay, and the fleet. */
-function harbour(kit: Kit, h: PortHarbour, rng: Rng): void {
+function harbour(kit: Kit, h: PortHarbour, rng: Rng, siding: boolean): void {
   const [TOP, FOOT] = [1.1, SEA_LEVEL - 6];
   const wall = (a: { x: number; z: number }, b: { x: number; z: number }, width: number, top: number, bottom: number) => {
     const len = Math.hypot(b.x - a.x, b.z - a.z);
@@ -331,7 +333,8 @@ function harbour(kit: Kit, h: PortHarbour, rng: Rng): void {
   const Q = turned(o, o.heading);
   for (let x = -PORT.half + 8; x < PORT.half - 5; x += 9) kit.post(M.black, [x, 0.05, -0.9], 0.22, 0.6, 10, Q);
   for (let x = -PORT.half + 18; x < PORT.half; x += 38) {
-    const l = besideWall(o, x, 4);
+    // (By the edge, with a siding along the quay; and what's stacked there back against the buildings.)
+    const l = besideWall(o, x, siding ? 2.2 : 4);
     kit.lampPost(l.x, l.z);
     // Ladders down the quay's face.
     for (const z of [-0.22, 0.22]) kit.box(M.iron, [x + 6 + z, -3, 0.75], [0.06, 6.4, 0.06], Q);
@@ -340,10 +343,10 @@ function harbour(kit: Kit, h: PortHarbour, rng: Rng): void {
   // Boxes of the catch before the market; nets and floats in heaps by the lofts.
   for (let x = -58; x < 20; x += range(rng, 4, 9)) {
     const n = 2 + Math.floor(rng() * 5);
-    kit.box(P.boxes, [x, 0.05 + n * 0.15, -range(rng, 5, 9)], [0.9, n * 0.3, 0.6], Q);
+    kit.box(P.boxes, [x, 0.05 + n * 0.15, siding ? -11.6 + 0.05 * range(rng, 5, 9) : -range(rng, 5, 9)], [0.9, n * 0.3, 0.6], Q);
   }
   for (const [x0, x1] of [[-118, -68], [86, 124]] as const) {
-    for (let x = x0; x < x1; x += range(rng, 6, 12)) kit.add(P.net, new THREE.SphereGeometry(1, 9, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(range(rng, 0.9, 1.7), range(rng, 0.4, 0.8), range(rng, 0.7, 1.2)).translate(x, 0.05, -range(rng, 9, 15)), Q);
+    for (let x = x0; x < x1; x += range(rng, 6, 12)) kit.add(P.net, new THREE.SphereGeometry(1, 9, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(range(rng, 0.9, 1.7), range(rng, 0.4, 0.8), range(rng, 0.7, 1.2)).translate(x, 0.05, -(siding ? 12.4 + range(rng, 9, 15) / 5 : range(rng, 9, 15))), Q);
   }
   for (const b of h.boats) moorCraft(kit, b, SEA_LEVEL);
 }

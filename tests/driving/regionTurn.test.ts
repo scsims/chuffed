@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, CrossoverHands, DutyRun, Railway, RunRound, Timetable, type RailwayEvent, type SignalBox, type Signalman, type TimetableEvent, type Vehicle } from '../../src/sim';
-import { allYards, dayTimetable, generateNetwork, playerDuties } from '../../src/world';
+import { buildJunctionBox, buildQuayBox, buildYardBox, CrossoverHands, DutyRun, Railway, RunRound, Timetable, type RailwayEvent, type SignalBox, type Signalman, type TimetableEvent, type Vehicle } from '../../src/sim';
+import { allYards, dayTimetable, generateNetwork, playerDuties, quayName } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -53,6 +53,7 @@ describe('the turn the length of the region', () => {
     const boxes: Array<{ box: SignalBox; signalman: Signalman }> = [
       ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
       ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
+      ...(n.fishQuays ?? []).map((q) => buildQuayBox(railway, q.junction, quayName(q.town), describe)),
       ...n.minerals.map((m) => buildJunctionBox(railway, m.layout, m.junction, { ...describe, branch: m.description })),
     ];
     // Those on the branch and across the country from before it starts, and the main's from before it gets there.

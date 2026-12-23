@@ -1,5 +1,5 @@
-import { AutoFireman, beyond, buildJunctionBox, buildYardBox, Driver, DutyRun, easing, engineAtFront, MPH, Railway, ShuntingHands, Timetable, type Duty, type RailwayEvent, type TimetabledTrain, type Vehicle } from '../../src/sim';
-import { allYards, trainsFrom, type Network } from '../../src/world';
+import { AutoFireman, beyond, buildJunctionBox, buildQuayBox, buildYardBox, Driver, DutyRun, easing, engineAtFront, MPH, Railway, ShuntingHands, Timetable, type Duty, type RailwayEvent, type TimetabledTrain, type Vehicle } from '../../src/sim';
+import { allYards, trainsFrom, type Network, quayName } from '../../src/world';
 
 const DT = 1 / 30;
 /** Pushing the failed train, m/s. */
@@ -28,6 +28,7 @@ export function workBreakdown(network: Network, day: TimetabledTrain[], duty: Du
   const boxes = [
     ...allYards(network).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
     ...network.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
+    ...(network.fishQuays ?? []).map((q) => buildQuayBox(railway, q.junction, quayName(q.town), describe)),
     ...network.minerals.map((m) => buildJunctionBox(railway, m.layout, m.junction, { ...describe, branch: m.description })),
   ];
   for (const b of boxes) b.signalman.assist = { engine: loco, failed: new Set(failed) };

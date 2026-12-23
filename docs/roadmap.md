@@ -1619,6 +1619,28 @@ Mill workers and their families to the seaside in wakes week.
   bushes in three shapes, plainer the further off, as the country's are
   (`src/render/chunks.ts`), and nothing drawn past the fog.
 
+## Step 28 (W + T): Sidings to the fish quays
+
+- **The ports** (done; `src/world/fishQuay.ts`): a siding off the Up main,
+  down through the town and over the promenade to two roads between the fish
+  market and the boats, joined at the far end for an engine to run round.
+  Two of the twenty-one ports looked at have no room for one (the station or
+  a junction's in the way), and keep loading in their yards.
+- **The mill towns' fishing harbours** (done): a single road along the quay,
+  off the branch just short of its station. Its points are let into the line
+  already laid (`Track.cutOut`), so nothing else on those railways has moved.
+  Three of the twenty-eight harbours looked at have no straight long enough.
+- **Its box** (done; `src/sim/signalling/quayBox.ts`): a train for the quay is
+  turned off the main by a small arm, and one from there goes straight out
+  over a crossover on to the line for home.
+- **The trains and turns** (done): the morning's empties run down to the
+  quay, and the evening's catch goes up from it. The player's engine finds
+  the loaded vans standing there, and has to collect them.
+- **On the map** (done): the sidings are drawn on the line, and at the quay the
+  diagram below shows its roads, points and signals.
+- *Mended on the way:* a vehicle that stopped a hair short of some points could
+  count as standing on them, by a rounding in `Track.walk`.
+
 ## Later: the Big Four
 
 - The LMS comes first, on the coast as in the mill towns: something like its

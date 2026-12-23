@@ -21,8 +21,9 @@ describe('the regions', () => {
     [1930, '963ce88db5c2'],
     [42, 'b966472d43cd'],
     [3, '05fdb6e65d90'],
-    [1924, '8e29b554ac1b'],
-    [4, 'ad4c2652ebe5'],
+    // (The two with a fishing harbour have had a siding down to its quay put in since, and nothing of theirs moved.)
+    [1924, 'ee67dfa6fc6d'],
+    [4, '2ab04637c7fa'],
   ])('lays the mill region as it always has been (seed %i)', (seed, was) => {
     expect(layout(generateNetwork(seed))).toBe(was);
     expect(generateNetwork(seed, 'mill').region).toBe('mill');
@@ -44,7 +45,7 @@ describe('the regions', () => {
     expect(n.docks).toBeUndefined();
     expect(n.bridges).toEqual([]);
     expect(n.places.some((p) => p.kind === 'docks')).toBe(false);
-    expect(n.track.segments.some((s) => /quay|dock/i.test(s.name ?? ''))).toBe(false);
+    expect(n.track.segments.some((s) => /(north|south) quay|dock/i.test(s.name ?? ''))).toBe(false);
     const day = dayTimetable(n);
     expect(day.filter((t) => t.kind === 'goods').length).toBeGreaterThan(8);
     expect(day.filter((t) => t.kind !== 'goods' && t.kind !== 'mineral').length).toBeGreaterThan(20);

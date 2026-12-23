@@ -81,6 +81,10 @@ export function planPlatelayersHuts(network: Network, city: Pick<City, 'building
     boxes.add(network.docks.junction.box.x, network.docks.junction.box.z);
     standing(network.docks.junction.sites);
   }
+  for (const q of network.fishQuays ?? []) {
+    boxes.add(q.junction.box.x, q.junction.box.z);
+    standing(q.junction.sites);
+  }
   if (network.river?.great) standing(network.river.great.signals.sites);
   const out: PlatelayersHut[] = [];
   const styles = ['sleeper', 'sleeper', 'brick', 'concrete'] as const;

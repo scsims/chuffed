@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, Railway, REFUGE_LIMIT, Timetable, yardPilots, type Refuge, type RailwayEvent, type SignallingEvent } from '../../src/sim';
-import { allYards, generateNetwork, workingDay } from '../../src/world';
+import { buildJunctionBox, buildQuayBox, buildYardBox, Railway, REFUGE_LIMIT, Timetable, yardPilots, type Refuge, type RailwayEvent, type SignallingEvent } from '../../src/sim';
+import { allYards, generateNetwork, workingDay, quayName } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -30,6 +30,7 @@ describe('a refuge that gets stuck', () => {
     const boxes = [
       ...allYards(n).map((y) => ({ y, ...buildYardBox(railway, y.layout, `${y.name} Sidings`, describe) })),
       ...n.junctions.map((j) => ({ y: null, ...buildJunctionBox(railway, j.layout, j.name, describe) })),
+      ...(n.fishQuays ?? []).map((q) => ({ y: null, ...buildQuayBox(railway, q.junction, quayName(q.town), describe) })),
     ];
     const pilots = yardPilots(railway, n.yards.slice(1).map((y) => y.layout));
     const day = trains.filter((t) => (line === 'U' || t.id[0] === 'D') && t.enters.time >= goods.enters.time - 15 * 60 && t.enters.time <= call.depart! + 20 * 60);

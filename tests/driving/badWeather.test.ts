@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, Railway, Timetable, type RailCondition, type RailwayEvent } from '../../src/sim';
-import { allYards, dayTimetable, generateNetwork, type RegionKind } from '../../src/world';
+import { buildJunctionBox, buildQuayBox, buildYardBox, Railway, Timetable, type RailCondition, type RailwayEvent } from '../../src/sim';
+import { allYards, dayTimetable, generateNetwork, type RegionKind, quayName } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -18,6 +18,7 @@ function work(seed: number, region: RegionKind, rail: RailCondition, wind: { x: 
   const boxes = [
     ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
     ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
+    ...(n.fishQuays ?? []).map((q) => buildQuayBox(railway, q.junction, quayName(q.town), describe)),
     ...n.minerals.map((m) => buildJunctionBox(railway, m.layout, m.junction, { ...describe, branch: m.description })),
   ];
   timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: dayTimetable(n).filter((t) => t.enters.time >= start && t.enters.time < end) });

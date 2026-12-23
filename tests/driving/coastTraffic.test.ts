@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, Railway, Timetable, type RailwayEvent } from '../../src/sim';
-import { allYards, dateFrom, dayTimetable, generateNetwork, playerDuties, specialTo, type RegionKind } from '../../src/world';
+import { buildJunctionBox, buildQuayBox, buildYardBox, Railway, Timetable, type RailwayEvent } from '../../src/sim';
+import { allYards, dateFrom, dayTimetable, generateNetwork, playerDuties, quayName, specialTo, type RegionKind } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -16,6 +16,7 @@ function work(seed: number, date: string, from: (day: ReturnType<typeof dayTimet
     ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
     ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
     ...n.minerals.map((m) => buildJunctionBox(railway, m.layout, m.junction, { ...describe, branch: m.description })),
+    ...(n.fishQuays ?? []).map((q) => buildQuayBox(railway, q.junction, quayName(q.town), describe)),
   ];
   timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: day.filter((t) => t.enters.time >= start && t.enters.time < end) });
   const trouble: string[] = [];
@@ -111,6 +112,6 @@ describe("the coast's traffic", () => {
     for (const k of ['UF', 'DF', 'DV', 'DK', 'DR']) expect(kinds('1934-08-04')).toContain(k);
     expect(kinds('1934-01-16')).not.toContain('DR');
     expect(offered('1934-01-16').find((d) => d.id.startsWith('DV'))!.summary).toMatch(/broccoli.*cut this morning/);
-    expect(offered('1934-08-04').find((d) => d.id.startsWith('DF'))!.summary).toMatch(/fish vans, the day's catch in ice/);
+    expect(offered('1934-08-04').find((d) => d.id.startsWith('DF'))!.summary).toMatch(/catch is in ice and loaded: 5 fish vans on the Market road/);
   }, 60_000);
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, Railway, SwingBridge, Timetable, type RailwayEvent } from '../../src/sim';
-import { allYards, bookedPast, dayTimetable, generateNetwork, mulberry32, Shipping } from '../../src/world';
+import { buildJunctionBox, buildQuayBox, buildYardBox, Railway, SwingBridge, Timetable, type RailwayEvent } from '../../src/sim';
+import { allYards, bookedPast, dayTimetable, generateNetwork, mulberry32, Shipping, quayName } from '../../src/world';
 
 const DT = 1 / 30;
 // The hour from 07.40: DB0815 goes out along the branch, UB0745 and UB0845 come back from it.
@@ -48,6 +48,7 @@ describe('the day timetable', () => {
     const boxes: Array<Pick<SwingBridge, 'box' | 'signalman'>> = [
       ...allYards(n).map((y) => buildYardBox(railway, y.layout, y.name, { describe: (v) => timetable?.routeOf(v) })),
       ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, { describe: (v) => timetable?.routeOf(v) })),
+      ...(n.fishQuays ?? []).map((q) => buildQuayBox(railway, q.junction, quayName(q.town), { describe: (v) => timetable?.routeOf(v) })),
     ];
     // From just before the 07.35 branch train comes on.
     const start = 7 * 3600 + 30 * 60;

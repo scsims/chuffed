@@ -32,6 +32,7 @@ import {
   type SegmentId,
   type LaidYard,
   type PointsId,
+  type QuayJunction,
   type StationThroat,
   type SmallYard,
   type SwingBridgeLayout,
@@ -44,8 +45,9 @@ import { planRacecourse, type Racecourse } from './racecourse';
 import { branchTownBounds, townBounds } from './townBounds';
 import { DOCK, dockToWorld, planDocks, type Docks } from './docks';
 import { planCoast, Shore } from './coast';
-import { bySea, coastTownKinds, countrified, planSeaside } from './seaside';
-import { planHarbour, signedDistance, type Harbour } from './harbour';
+import { besideWall, bySea, coastTownKinds, countrified, planSeaside, wallAt, type SeaFront } from './seaside';
+import { FISH_QUAY, HARBOUR_SIDING, quayName, type FishQuay } from './fishQuay';
+import { harbourToWorld, planHarbour, signedDistance, type Harbour } from './harbour';
 import { deadEnd, place, placeId, roadOf, toBuffers, type Place } from './places';
 import { OPENING, bridgeClearance, type Bridge } from './bridges';
 import { CUTTING_HALF_WIDTH, LineFrame, planCountry, planHills, Terrain, type Cut, type Knoll } from './terrain';
@@ -356,6 +358,8 @@ export interface Network {
   harbour?: Harbour;
   /** The coast along the line, in a region by the sea. */
   shore?: Shore;
+  /** The fishing ports' sidings down to their quays. */
+  fishQuays?: FishQuay[];
   /** A river across the open country, and the bridge carrying the line over it. */
   river?: RiverCrossing;
   /** Road bridges over the river. */
@@ -863,6 +867,31 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
       },
     });
   }
+  // The towns' main stations, and the ports' quays, a little along from them.
+  const stationsAt = plan.features.flatMap((g) => (g.kind === 'station' ? [g.c0 + (STATION_STRAIGHT - PLATFORM_LENGTH) / 2] : []));
+  const centres = plan.towns.map((t, k) => (k === 0 ? 180 : (stationsAt.find((from) => from >= t.c0 && from <= t.c1) ?? t.c0) + 100));
+  const quayRng = mulberry32((seed ^ 0x40a7b0) >>> 0);
+  const harbours = new Map(plan.towns.flatMap((t, k): Array<[Town, number]> => (t.kind === 'port' ? [[t, clamp(centres[k]! + range(quayRng, -80, 160), k === 0 ? 200 : t.c0 + 60, t.c1 - 60)]] : [])));
+  // Each port's quay siding: its points facing on the Up main, and a crossover to the Down. (The rest's laid once the coast is.)
+  const quaySidings: Array<{ town: Town; toe: number; points: PointsId; crossover: { down: PointsId; up: PointsId }; leg?: TrackCursor }> = [];
+  for (const [town, quay] of harbours) {
+    const toe = quaySidingToe(plan, quay, [...mineralSites.map((m) => m.toe), ...(crossSite === null ? [] : [crossSite])]);
+    if (toe === null) continue;
+    const pre = `${initials(town.name)} Q`;
+    const siding: (typeof quaySidings)[number] = { town, toe, points: `${pre}1`, crossover: { down: `${pre}3`, up: `${pre}2` } };
+    quaySidings.push(siding);
+    const x = crossoverHooks(siding.crossover, toe + FISH_QUAY.crossover + CROSSOVER.span);
+    hooks.push(x.down);
+    shedHooks.push(x.up, {
+      c: toe - JUNCTION_TURNOUT.length,
+      consumed: FACING_POINTS_LENGTH,
+      lay: (cursor) => {
+        const p = layFacingPoints(cursor, siding.points, { hand: 'left', ...JUNCTION_TURNOUT }, 'Up main');
+        siding.leg = p.leg;
+        return p.line;
+      },
+    });
+  }
   const down = layLine(track, sections, -HALF, 'Down main', 'backward', hooks).at;
   const up = layLine(track, sections, HALF, 'Up main', 'forward', shedHooks).at;
 
@@ -1214,12 +1243,15 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
   buildings.push(...(dockPlan?.buildings ?? []), ...branchBuildings, ...mineralBuildings);
   // On some seeds the branch's terminus is a fishing port, if the coast can lie off its far side clear of everything.
   // (The branch of a coast line goes inland.)
+  const fishQuays: FishQuay[] = [];
   const fishing = coast ? null : fishingHarbour(seed, branches[0], centreline, minerals, docks, crossCountry);
   if (fishing) {
     // A small port, with nothing of the mills or the steelworks about it.
     branches[0]!.town.kind = 'market';
     reserved.push(...fishing.reserved);
     buildings.push(...fishing.buildings);
+    const siding = layHarbourSiding(track, branchLaid!, fishing.harbour, buildings, [branches, branchPlaces, junctions]);
+    if (siding) fishQuays.push(siding);
   }
   const f = { x: Math.cos(origin.heading), z: Math.sin(origin.heading) };
   const r = rightOf(origin.heading);
@@ -1346,10 +1378,6 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
   }
   const terrain = new Terrain(planHills(busy, plan.length, mulberry32(seed ^ 0x51ab)), frame, country);
   if (fishing) terrain.addWater(fishing.harbour.water);
-  // The towns' main stations, and the ports' quays, a little along from them.
-  const centres = plan.towns.map((t, k) => (k === 0 ? 180 : (stations.find((s) => s.from >= t.c0 && s.from <= t.c1)?.from ?? t.c0) + 100));
-  const quayRng = mulberry32((seed ^ 0x40a7b0) >>> 0);
-  const harbours = new Map(plan.towns.flatMap((t, k): Array<[Town, number]> => (t.kind === 'port' ? [[t, clamp(centres[k]! + range(quayRng, -80, 160), k === 0 ? 200 : t.c0 + 60, t.c1 - 60)]] : [])));
   const shore = coast ? new Shore(centreline, coast.reaches, plan.towns, [...junctions.map((j) => j.chainage), ...mineralSites.map((m) => m.toe)], seed, [...harbours.values()], coast.inland) : undefined;
   if (shore) {
     terrain.shore = shore;
@@ -1357,6 +1385,7 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
     shore.fronts.push(...plans.fronts);
     buildings.push(...plans.buildings);
     reserved.push(...plans.reserved);
+    for (const q of quaySidings) fishQuays.push(layFishQuay(track, q, plans.fronts.find((f) => f.town === q.town.name)!, frame, down, up));
     // The villages and the stations' own streets are built as the coast's towns are.
     const own = mulberry32((seed ^ 0xc0b17) >>> 0);
     // (But not where it's left the sea behind, for the mills.)
@@ -1447,6 +1476,14 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
       { name: 'South quay', at: toBuffers(track, docks.quays.south) },
       { name: 'Headshunt', at: toBuffers(track, quays.headshunt) },
     ])] : []),
+    ...fishQuays.map((q) => q.roads.edge === undefined ? place(quayName(q.town), 'quay', branchPlaces.find((p) => p.kind === 'terminus')!.chainage - (branches[0]!.terminus.from - q.toe), [
+      { name: 'Market road', at: toBuffers(track, q.roads.market) },
+    ], branches[0]!.name) : place(quayName(q.town), 'quay', q.toe, [
+      // Facing the headshunt, short of its points.
+      { name: 'Market road', at: { seg: q.roads.market, s: track.segment(q.roads.market).length - 8, dir: 1 } },
+      { name: 'Quay road', at: { seg: q.roads.edge, s: track.segment(q.roads.edge).length - 8, dir: 1 } },
+      { name: 'Headshunt', at: toBuffers(track, q.headshunt!) },
+    ])),
     ...branchPlaces,
     ...mineralPlaces,
   ].sort((a, b) => a.chainage - b.chainage);
@@ -1467,6 +1504,7 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
     ...(docks ? { docks } : {}),
     ...(fishing ? { harbour: fishing.harbour } : {}),
     ...(shore ? { shore } : {}),
+    ...(fishQuays.length ? { fishQuays } : {}),
     ...(crossingRiver ? { river: crossingRiver } : {}),
     reserved,
     ...(racecourse ? { racecourse } : {}),
@@ -1487,6 +1525,116 @@ function layNetwork(seed: number, region: Region, rng: Rng, plan: Plan, used: Se
     towns: plan.towns,
     country: plan.country,
   };
+}
+
+// ---- The ports' quay sidings -----------------------------------------------------
+
+/** Where a port's quay siding can leave the main: the first level straight east of the quay, clear of everything on it. */
+function quaySidingToe(plan: Plan, quay: number, others: number[]): number | null {
+  const heightAt = profileFunction(plan.profile);
+  const [before, after] = [60, FISH_QUAY.crossover + CROSSOVER.span + 50];
+  for (let toe = quay + FISH_QUAY.nearest; toe < Math.min(quay + 1500, plan.length - 300); toe += 10) {
+    const [a, b] = [toe - before, toe + after];
+    if (!plan.pieces.some((p, i) => p.curvature === 0 && p.c0 <= a && (plan.pieces[i + 1]?.c0 ?? plan.length) >= b)) continue;
+    if ([a, (a + b) / 2, b].some((c) => Math.abs(heightAt(c)) > 1e-6) || plan.profile.some((p) => p.c > a && p.c < b && p.h !== 0)) continue;
+    const inTheWay = plan.features.some((f) => {
+      if (f.kind === 'station') return b > f.c0 && a < f.c0 + STATION_STRAIGHT;
+      if (f.kind === 'yard') {
+        // Between a yard's level crossing and its Down home there's room; or else clear of all its signals.
+        const { from, to } = FISH_QUAY.beforeYard;
+        if (!f.marshalling && toe >= f.toe - from && toe <= f.toe - to) return false;
+        const distant = f.toe + UP_SIGNAL_OFFSETS.distant;
+        return (b > f.toe - 570 && a < f.toe + DOWN_STARTER_OUT + 20) || (b > distant - 10 && a < distant + 10);
+      }
+      return b > f.c0 - 150 && a < f.c0 + JUNCTION_STRAIGHT + 150;
+    });
+    if (inTheWay || others.some((c) => Math.abs(c - toe) < 400)) continue;
+    return toe;
+  }
+  return null;
+}
+
+/** The rest of a port's siding, from its points' open leg down to the quay, and its two roads there. */
+function layFishQuay(track: Track, q: { town: Town; toe: number; points: PointsId; crossover: { down: PointsId; up: PointsId }; leg?: TrackCursor }, front: SeaFront, line: LineFrame, down: LaidLine['at'], up: LaidLine['at']): FishQuay {
+  const { origin } = front.harbour!;
+  const leg = q.leg!;
+  const west = origin.heading + Math.PI;
+  const end: Pose = { ...besideWall(origin, FISH_QUAY.from, FISH_QUAY.market), y: 0, heading: west };
+  /** How far a way down keeps back from the sea wall, at its nearest. */
+  const keepsBack = (pieces: Array<{ length: number; curvature: number }>) => {
+    let least = Infinity;
+    let at: Pose = { ...leg.pose, y: 0 };
+    for (const p of pieces) {
+      const g = geometry(at, p.length, p.curvature);
+      for (let s = 0; s <= p.length; s += 5) {
+        const x = poseAlong(g, s);
+        const on = line.locate(x.x, x.z);
+        if (!on) continue;
+        const w = wallAt(front.wall, on.c);
+        least = Math.min(least, (x.x - w.x) * Math.sin(w.heading) - (x.z - w.z) * Math.cos(w.heading));
+      }
+      at = poseAlong(g, p.length);
+    }
+    return least;
+  };
+  const ways = FISH_QUAY.radii.map((r) => finish(leg.pose, end, r)).map((w) => ({ ...w, back: keepsBack(w.pieces) }));
+  const way = ways.find((w) => w.back >= FISH_QUAY.clear) ?? ways.reduce((a, b) => (b.back > a.back ? b : a));
+  const name = `${q.town.name} quay branch`;
+  const from = track.segments.length;
+  let c = leg;
+  for (const p of way.pieces) c = p.curvature === 0 ? c.straight(p.length, { name }) : c.curve(1 / Math.abs(p.curvature), radToDeg(p.length * p.curvature), { name });
+  // Along the quay westwards: the road by the edge off to the left, towards the sea.
+  const along = (p: Pose) => (p.x - origin.x) * Math.cos(origin.heading) + (p.z - origin.z) * Math.sin(origin.heading);
+  const fan = `${initials(q.town.name)} Q4`;
+  const p = c.straight(8, { name }).points(fan, { hand: 'left', ...YARD_TURNOUT });
+  const line0 = track.segments.slice(from, -2).map((s) => s.id);
+  const market = p.normal.straight(along(p.normal.pose) - FISH_QUAY.to, { name: `${q.town.name} market road` });
+  const joint = `${initials(q.town.name)} Q5`;
+  const far = layFacingPoints(market, joint, { hand: 'right', ...YARD_TURNOUT }, `${q.town.name} quay headshunt`);
+  const headshunt = far.line.straight(FISH_QUAY.headshunt, { name: `${q.town.name} quay headshunt` }).openEnd!.seg;
+  const { radius, length } = YARD_TURNOUT;
+  const turn = length / radius;
+  const aside = (FISH_QUAY.market - FISH_QUAY.edge - 2 * radius * (1 - Math.cos(turn))) / Math.sin(turn);
+  const curvesFrom = track.segments.length;
+  const over = p.reverse.straight(aside, { name: `${q.town.name} quay road` }).curve(radius, radToDeg(turn), { name: `${q.town.name} quay road` });
+  const back = far.leg.straight(aside, { name: `${q.town.name} quay road` }).curve(radius, -radToDeg(turn), { name: `${q.town.name} quay road` });
+  const edge = over.straight(along(over.pose) - along(back.pose), { name: `${q.town.name} quay road` });
+  track.connect(edge.openEnd!, back.openEnd!);
+  const curves = track.segments.slice(curvesFrom).map((s) => s.id).filter((id) => id !== edge.openEnd!.seg);
+
+  // The signals, where there's plain line near.
+  const plain = (at: LaidLine['at'], c: number, facing: Direction) => {
+    for (const d of [0, 20, -20, 40, -40, 60, -60, 80, -80]) {
+      try {
+        return at(c + d, facing);
+      } catch {
+        // Points there: try a little further.
+      }
+    }
+    throw new Error(`${name}: no plain line near ${c.toFixed(0)}`);
+  };
+  const s = FISH_QUAY.signals;
+  const [upEnd, downEnd] = [q.toe + FISH_QUAY.crossover, q.toe + FISH_QUAY.crossover + CROSSOVER.span];
+  const legEnd = leg.openEnd!;
+  const legLength = track.segment(legEnd.seg).length;
+  const exit = track.move({ seg: legEnd.seg, s: legLength, dir: 1 }, s.exit).position;
+  const at = line.at(q.toe + FISH_QUAY.box.x);
+  const junction: QuayJunction = {
+    points: q.points,
+    crossover: q.crossover,
+    sites: {
+      downDistant: plain(down, downEnd - s.home - YARD_TURNOUT.length - s.distant, 1),
+      downHome: down(downEnd - YARD_TURNOUT.length - s.home, 1),
+      upDistant: plain(up, upEnd + YARD_TURNOUT.length + s.home + s.distant, -1),
+      upHome: up(upEnd + YARD_TURNOUT.length + s.home, -1),
+      exit: { ...exit, dir: -exit.dir as Direction },
+    },
+    inward: FISH_QUAY.crossover + YARD_TURNOUT.length + s.home + legLength + s.exit + 10,
+    outward: s.exit + legLength + FISH_QUAY.crossover + CROSSOVER.path + 10,
+    via: `main:${placeId(quayName(q.town.name))}`,
+    box: { x: at.x - Math.sin(at.heading) * FISH_QUAY.box.z, z: at.z + Math.cos(at.heading) * FISH_QUAY.box.z, heading: at.heading + Math.PI },
+  };
+  return { town: q.town.name, toe: q.toe, points: q.points, crossover: q.crossover, fan, far: joint, line: line0, roads: { market: market.openEnd!.seg, edge: edge.openEnd!.seg }, headshunt, curves, junction };
 }
 
 // ---- The fishing harbour -------------------------------------------------------
@@ -1535,6 +1683,164 @@ function fishingHarbour(seed: number, branch: NetworkBranch | undefined, main: N
     return plan;
   }
   return null;
+}
+
+/** Every place on the track noted anywhere in some things already worked out: each once, to be changed where it's kept. */
+function positionsIn(things: unknown): TrackPosition[] {
+  const seen = new Set<object>();
+  const out: TrackPosition[] = [];
+  const look = (x: unknown): void => {
+    if (!x || typeof x !== 'object' || seen.has(x)) return;
+    seen.add(x);
+    if ('seg' in x && 's' in x) out.push(x as TrackPosition);
+    else for (const y of Object.values(x)) look(y);
+  };
+  look(things);
+  return out;
+}
+
+/**
+ * The siding down to a fishing harbour's quay, off the branch's Down line
+ * short of its station: round behind the ice works and along between the
+ * fish market and the water. A crossover beyond its points takes a train off
+ * it straight on to the Up. The branch is laid already, so its points are
+ * put into it: wherever it's plain, straight and level enough, the nearest
+ * the station there's a clear way down from. `kept`: whatever has places on the
+ * branch noted in it.
+ */
+function layHarbourSiding(track: Track, laid: Pick<ReturnType<typeof layBranch>, 'branch' | 'up' | 'down'>, harbour: Harbour, buildings: Building[], kept: unknown): FishQuay | null {
+  const { branch, up, down } = laid;
+  const S = HARBOUR_SIDING;
+  const L = YARD_TURNOUT.length;
+  const end = branch.terminus.from - BRANCH_TERMINUS.platformFrom;
+  const positions = positionsIn(kept);
+  const { home, exit } = FISH_QUAY.signals;
+  /** From one distance along the route to another on a line, if it's one straight piece, level, with no signal there. */
+  const plain = (at: LaidLine['at'], c0: number, c1: number): boolean => {
+    try {
+      const [a, b] = [at(c0 - 3, 1), at(c1 + 3, 1)];
+      const g = track.segment(a.seg).geometry;
+      if (a.seg !== b.seg || g.shape.kind !== 'straight' || g.grade !== 0 || Math.abs(g.start.y) > 0.005) return false;
+      const [lo, hi] = [Math.min(a.s, b.s), Math.max(a.s, b.s)];
+      return !positions.some((p) => p.seg === a.seg && p.s > lo && p.s < hi);
+    } catch {
+      return false;
+    }
+  };
+  const others = track.segments.flatMap((s) => {
+    const out: Vec2[] = [];
+    for (let at = 0; at <= s.length; at += 4) out.push(track.poseAt({ seg: s.id, s: at, dir: 1 }));
+    return out;
+  }).filter((p) => Math.hypot(p.x - harbour.origin.x, p.z - harbour.origin.z) < 900);
+  const clear = (from: Pose, pieces: Array<{ length: number; curvature: number }>): boolean => {
+    let at = from;
+    let run = 0;
+    for (const p of pieces) {
+      const g = geometry(at, p.length, p.curvature);
+      for (let s = 0; s <= p.length; s += 3, run += 3) {
+        const x = poseAlong(g, s);
+        if (signedDistance(x, harbour.water) < S.clear.water) return false;
+        // (Still coming away from the Down to begin with.)
+        if (run > 18 && others.some((o) => Math.hypot(o.x - x.x, o.z - x.z) < S.clear.track)) return false;
+        for (const b of buildings) {
+          const [dx, dz] = [x.x - b.x, x.z - b.z];
+          const u = Math.abs(dx * Math.cos(b.angle) + dz * Math.sin(b.angle)) - b.length / 2;
+          const v = Math.abs(-dx * Math.sin(b.angle) + dz * Math.cos(b.angle)) - b.depth / 2;
+          if (Math.max(u, v) < S.clear.building) return false;
+        }
+      }
+      at = poseAlong(g, p.length);
+    }
+    return true;
+  };
+  const span = CROSSOVER.span;
+  for (let toe = end - S.nearest; toe > end - S.furthest; toe -= 2) {
+    if (!plain(down, toe, toe + L)) continue;
+    // The crossover next it, or on the next straight that has room.
+    let cross = toe - FACING_STUB - 6;
+    while (cross > toe - 320 && !(plain(down, cross - L, cross) && plain(up, cross - span, cross - span + L) && down(cross, 1).seg === down(cross - span, 1).seg && up(cross, 1).seg === up(cross - span, 1).seg)) cross -= 2;
+    if (cross <= toe - 320) continue;
+    const from = track.poseAt(down(toe, 1));
+    const leg = poseAlong(geometry(from, L, -1 / YARD_TURNOUT.radius), L);
+    for (const x of S.from) {
+      const quay: Pose = { ...harbourToWorld(harbour, x, S.s), y: 0, heading: harbour.origin.heading };
+      for (const radius of S.radii) {
+        let way: ReturnType<typeof finish>;
+        try {
+          way = finish(leg, quay, radius);
+        } catch {
+          continue;
+        }
+        if (way.length > 1.25 * Math.hypot(quay.x - leg.x, quay.z - leg.z)) continue;
+        if (!clear(leg, [...way.pieces, { length: S.to - x, curvature: 0 }])) continue;
+        let sites: { downHome: TrackPosition; upHome: TrackPosition };
+        try {
+          // (The names of its lines change places: see `QuayJunction`.)
+          sites = { downHome: up(cross - span + L + home, -1), upHome: down(cross - L - home, 1) };
+        } catch {
+          continue;
+        }
+        return lay(toe, cross, S.to - x, way.pieces, sites);
+      }
+    }
+  }
+  return null;
+
+  function lay(toe: number, cross: number, along: number, pieces: Array<{ length: number; curvature: number }>, sites: { downHome: TrackPosition; upHome: TrackPosition }): FishQuay {
+    const name = `${harbour.name} quay branch`;
+    const pre = initials(harbour.name);
+    const [points, crossover] = [`${pre} Q1`, { up: `${pre} Q2`, down: `${pre} Q3` }];
+    // Every place there is on the pieces as they are, and those wanted: moved with each cut.
+    const wanted = {
+      quay: [down(toe, 1), down(toe + L, 1)],
+      down: [down(cross, -1), down(cross - L, -1)],
+      up: [up(cross - span, 1), up(cross - span + L, 1)],
+    };
+    const all = [...new Set([...positions, ...Object.values(wanted).flat(), sites.downHome, sites.upHome])];
+    /** Points let in between two places, the toe at the first: their open leg. */
+    const letIn = ([a, b]: TrackPosition[], id: PointsId): TrackCursor => {
+      const pose = track.poseAt(a!);
+      const [lo, hi] = [Math.min(a!.s, b!.s), Math.max(a!.s, b!.s)];
+      const cut = track.cutOut(a!.seg, lo, hi);
+      const [toeEnd, farEnd] = a!.s < b!.s ? [cut.before, cut.after] : [cut.after, cut.before];
+      for (const p of all) if (p !== a && p !== b) Object.assign(p, cut.moved(p));
+      const p = new TrackCursor(track, pose, toeEnd).points(id, { hand: 'left', ...YARD_TURNOUT });
+      p.normal.joinTo(farEnd);
+      return p.reverse;
+    };
+    const leg = letIn(wanted.quay, points);
+    const diagonal = letIn(wanted.down, crossover.down).straight(CROSSOVER.diagonal, { name: 'Crossover' }).openEnd!;
+    letIn(wanted.up, crossover.up).joinTo(diagonal);
+
+    const first = track.segments.length;
+    let c = leg;
+    for (const p of pieces) if (p.length > 0.01) c = p.curvature === 0 ? c.straight(p.length, { name }) : c.curve(1 / Math.abs(p.curvature), radToDeg(p.length * p.curvature), { name });
+    const line = track.segments.slice(first).map((s) => s.id);
+    const market = c.straight(along, { name: `${harbour.name} market road` }).openEnd!.seg;
+    const out = track.move({ seg: leg.openEnd!.seg, s: L, dir: 1 }, exit).position;
+    // The box by its points, on the far side of the line.
+    const by = track.poseAt(wanted.quay[0]!.dir === 1 ? track.move({ ...sites.upHome }, home + L).position : sites.upHome);
+    const off = HALF + FISH_QUAY.box.z;
+    return {
+      town: harbour.name,
+      toe,
+      points,
+      crossover: { down: crossover.down, up: crossover.up },
+      line,
+      roads: { market },
+      junction: {
+        points,
+        // Mirrored: what the box calls the Down end's on the line the siding doesn't leave.
+        crossover: { down: crossover.up, up: crossover.down },
+        sites: { ...sites, exit: { ...out, dir: -out.dir as Direction } },
+        offDown: true,
+        inward: home + L + (toe - cross) + L + exit + 10,
+        outward: exit + L + (toe - cross) + CROSSOVER.path + 10,
+        via: `main:${placeId(quayName(harbour.name))}`,
+        box: { x: by.x - Math.sin(by.heading) * (off + HALF), z: by.z + Math.cos(by.heading) * (off + HALF), heading: by.heading + Math.PI },
+      },
+    };
+  }
 }
 
 // ---- The river crossing ---------------------------------------------------------

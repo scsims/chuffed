@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, COVERED_VAN, ELSEWHERE, OPEN_WAGON_12T, PutOff, Railway, Timetable, WagonStock, YardGoods, yardPilots, type RailwayEvent, type SignallingEvent, type Vehicle } from '../../src/sim';
-import { allYards, generateNetwork, stockPlaces, workingDay } from '../../src/world';
+import { buildJunctionBox, buildQuayBox, buildYardBox, COVERED_VAN, ELSEWHERE, OPEN_WAGON_12T, PutOff, Railway, Timetable, WagonStock, YardGoods, yardPilots, type RailwayEvent, type SignallingEvent, type Vehicle } from '../../src/sim';
+import { allYards, generateNetwork, stockPlaces, workingDay, quayName } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -19,6 +19,7 @@ it('a goods collects the finished wagons from every yard, and keeps time', () =>
   const boxes = [
     ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
     ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
+    ...(n.fishQuays ?? []).map((q) => buildQuayBox(railway, q.junction, quayName(q.town), describe)),
   ];
   const pilots = yardPilots(railway, n.yards.slice(1).map((y) => y.layout));
   const yards = n.yards.slice(1).filter((y) => y.kind !== 'marshalling');

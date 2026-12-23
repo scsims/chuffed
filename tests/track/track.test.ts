@@ -80,6 +80,43 @@ describe('Track.move', () => {
   });
 });
 
+describe('Track.cutOut', () => {
+  it('takes a length out of a piece, and says where everything on it is now', () => {
+    const { t, a, b } = twoStraights();
+    const cut = t.cutOut(a, 30, 60);
+    expect(t.segment(a).length).toBe(30);
+    const rest = t.segment(cut.after.seg);
+    expect(rest.length).toBe(40);
+    expect(rest.geometry.start.x).toBeCloseTo(60);
+    // What it was joined to beyond is joined to the rest, both ways.
+    expect(t.next({ seg: rest.id, end: 'B' })).toEqual({ seg: b, end: 'A' });
+    expect(t.next({ seg: b, end: 'A' })).toEqual({ seg: rest.id, end: 'B' });
+    expect([t.isEndOfLine(cut.before), t.isEndOfLine(cut.after)]).toEqual([true, true]);
+    expect(cut.moved({ seg: a, s: 20, dir: -1 })).toEqual({ seg: a, s: 20, dir: -1 });
+    expect(cut.moved({ seg: a, s: 75, dir: -1 })).toEqual({ seg: rest.id, s: 15, dir: -1 });
+    expect(cut.moved({ seg: b, s: 75, dir: 1 })).toEqual({ seg: b, s: 75, dir: 1 });
+    expect(() => cut.moved({ seg: a, s: 45, dir: 1 })).toThrow();
+  });
+});
+
+describe('Track.walk', () => {
+  it("doesn't reach the next segment for a rounding when it stops short of it", () => {
+    const geometry = (x: number, length: number): SegmentGeometry => ({ start: { x, y: 0, z: 0, heading: 0 }, shape: { kind: 'straight', length }, grade: 0 });
+    for (let i = 0; i < 200; i++) {
+      const track = new Track();
+      const a = track.addSegment(geometry(0, 30));
+      const b = track.addSegment(geometry(30, 103.345 + i * 0.0137));
+      const c = track.addSegment(geometry(133, 534));
+      track.connect({ seg: a, end: 'B' }, { seg: b, end: 'A' });
+      track.connect({ seg: b, end: 'B' }, { seg: c, end: 'A' });
+      const met: number[] = [];
+      const r = track.walk(c, 1.2 + i * 0.0113, -1, 3.6576, (span) => void met.push(span.seg));
+      expect(met).toEqual([c, b]);
+      expect(r).toEqual({ endOfLine: null, distance: 3.6576 });
+    }
+  });
+});
+
 describe('points', () => {
   function turnout() {
     const t = new Track();

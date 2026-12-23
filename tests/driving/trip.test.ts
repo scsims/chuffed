@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, DutyRun, MineralSidings, Railway, Timetable, worksEngine, WorksPilot, type RailwayEvent, type TimetableEvent, type Vehicle } from '../../src/sim';
-import { allYards, generateNetwork, mineralSidingsSpec, playerDuties, workingDay, worksPilotSpec } from '../../src/world';
+import { buildJunctionBox, buildQuayBox, buildYardBox, DutyRun, MineralSidings, Railway, Timetable, worksEngine, WorksPilot, type RailwayEvent, type TimetableEvent, type Vehicle } from '../../src/sim';
+import { allYards, generateNetwork, mineralSidingsSpec, playerDuties, workingDay, worksPilotSpec, quayName } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -44,9 +44,10 @@ describe('the mineral trips', () => {
     const boxes = [
       ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
       ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
+      ...(n.fishQuays ?? []).map((q) => buildQuayBox(railway, q.junction, quayName(q.town), describe)),
       ...n.minerals.map((x) => buildJunctionBox(railway, x.layout, x.junction, { ...describe, branch: x.description })),
     ];
-    const junction = boxes[allYards(n).length + n.junctions.length + n.minerals.indexOf(m)]!.signalman;
+    const junction = boxes[boxes.length - n.minerals.length + n.minerals.indexOf(m)]!.signalman;
     const intoBranch = junction.routes.find((r) => r.staff === 'give')!;
     let run: DutyRun | null = null;
     let engine: Vehicle | null = null;

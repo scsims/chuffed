@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, InternalPilot, MineralSidings, OPEN_WAGON_12T, Railway, Timetable, worksEngine, WorksPilot, type Cargo, type TimetableEvent, type Vehicle } from '../../src/sim';
-import { allYards, generateNetwork, internalRailwaySpecs, mineralSidingsSpec, workingDay, worksPilotSpec } from '../../src/world';
+import { buildJunctionBox, buildQuayBox, buildYardBox, InternalPilot, MineralSidings, OPEN_WAGON_12T, Railway, Timetable, worksEngine, WorksPilot, type Cargo, type TimetableEvent, type Vehicle } from '../../src/sim';
+import { allYards, generateNetwork, internalRailwaySpecs, mineralSidingsSpec, workingDay, worksPilotSpec, quayName } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -77,6 +77,7 @@ describe("a steelworks's main line traffic", () => {
     const boxes = [
       ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
       ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
+      ...(n.fishQuays ?? []).map((q) => buildQuayBox(railway, q.junction, quayName(q.town), describe)),
       ...n.minerals.map((x) => buildJunctionBox(railway, x.layout, x.junction, { ...describe, branch: x.description })),
     ];
     const sidings = new MineralSidings(railway, mineralSidingsSpec(n, m, trains, trip.enters.time));

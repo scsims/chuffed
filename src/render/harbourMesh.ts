@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { HARBOUR, mulberry32, range, type Harbour } from '../world';
 import { Kit, M } from './kit';
+import { MeshBuilder, streetSurface, worldQuad, type V3 } from './cityMesh';
 import { moorCraft } from './craftMesh';
 import { GASLIGHT, glowAtNight } from './lighting';
 
@@ -23,7 +24,8 @@ const P = {
   boxes: new THREE.MeshStandardMaterial({ color: 0x6b5a42, roughness: 0.9 }),
 };
 
-export function createHarbourMesh(harbour: Harbour, seed: number): THREE.Group {
+/** `siding`: there's a line along the quay, that its lamps and boxes keep clear of. */
+export function createHarbourMesh(harbour: Harbour, seed: number, siding = false): THREE.Group {
   const H = HARBOUR;
   const group = new THREE.Group();
   group.name = 'harbour';
@@ -66,13 +68,13 @@ export function createHarbourMesh(harbour: Harbour, seed: number): THREE.Group {
 
   // ---- The fish quay: setts from the station's ground to the edge, bollards, lamps, boxes ----
   const len = H.quay.x1 - H.quay.x0;
-  kit.box(M.setts, [(H.quay.x0 + H.quay.x1) / 2, 0.03, Z((22 + H.quay.s) / 2)], [len, 0.06, H.quay.s - 22]);
+  kit.box(M.setts, [(H.quay.x0 + H.quay.x1) / 2, 0.025, Z((22 + H.quay.s) / 2)], [len, 0.05, H.quay.s - 22]);
   for (let x = H.quay.x0 + 5; x < H.quay.x1 - 2; x += 10) kit.post(M.black, [x, 0, Z(H.quay.s - 0.8)], 0.22, 0.6, 10);
-  for (let x = H.quay.x0 + 15; x < H.quay.x1; x += 45) kit.lampPost(x, Z(H.quay.s - 3));
+  for (let x = H.quay.x0 + 15; x < H.quay.x1; x += 45) kit.lampPost(x, Z(H.quay.s - (siding ? 1.2 : 3)));
   // Boxes of the catch, stacked by the market.
   for (let x = 110; x < 230; x += range(rng, 4, 9)) {
     const n = 2 + Math.floor(rng() * 5);
-    kit.box(P.boxes, [x, (n * 0.3) / 2, Z(H.quay.s - range(rng, 4, 8))], [0.9, n * 0.3, 0.6]);
+    kit.box(P.boxes, [x, (n * 0.3) / 2, Z(H.quay.s - (siding ? 5.7 + range(rng, 4, 8) / 20 : range(rng, 4, 8)))], [0.9, n * 0.3, 0.6]);
   }
 
   kit.build(group);
@@ -83,6 +85,13 @@ export function createHarbourMesh(harbour: Harbour, seed: number): THREE.Group {
   fleet.build(boats);
   const all = new THREE.Group();
   all.name = 'harbour';
-  all.add(group, boats);
+  // The quay's paving, laid to the same courses as the streets'.
+  const paving = new MeshBuilder();
+  const corners = harbour.quay.map((p): V3 => [p.x, 0.06, p.z]);
+  const [a, b, c, d] = (harbour.side > 0 ? [...corners].reverse() : corners) as [V3, V3, V3, V3];
+  worldQuad(paving, a, b, c, d, 0.92);
+  const setts = new THREE.Mesh(paving.build(), streetSurface('setts'));
+  setts.receiveShadow = true;
+  all.add(group, boats, setts);
   return all;
 }

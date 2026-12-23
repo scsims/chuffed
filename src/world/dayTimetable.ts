@@ -48,6 +48,7 @@ import { cropOn, excursionOn, serviceOn, type GameDate } from './calendar';
 import { isCoast } from './regions';
 import { allYards, type Network, type NetworkBranch, type NetworkMineral } from './network';
 import { DOCK } from './docks';
+import { FISH_QUAY, quayName, type FishQuay } from './fishQuay';
 import { COAL_REACH, type Stabling } from './stabling';
 import { roadOf, type Place } from './places';
 
@@ -87,7 +88,7 @@ import { roadOf, type Place } from './places';
  */
 
 /** A goods train's length as it's laid, m: each vehicle and half the slack each side. */
-const laidLength = (formation: ConsistItem[]) => formation.reduce((s, c) => s + c.spec.lengthOverBuffers + c.spec.couplingSlack / 2, 0);
+export const laidLength = (formation: ConsistItem[]) => formation.reduce((s, c) => s + c.spec.lengthOverBuffers + c.spec.couplingSlack / 2, 0);
 /** Made up in the depot, the train's leading end stands this far in from the exit signal, m. */
 const DEPOT_IN = 15;
 
@@ -308,6 +309,10 @@ interface SpecialHours {
   night?: boolean;
 }
 const FISH_HOURS: Record<'empties' | 'away', SpecialHours> = { empties: { hour: 6.5, within: 7 }, away: { hour: 18.5, within: 4.5, night: true } };
+/** Straight in off the main, it hasn't the time to take that stopping at the yard has, s. */
+const QUAY_IN = 120;
+/** From stopping at a quay's exit signal to being away over the crossover, s. */
+const QUAY_EXIT = 90;
 const CROP_HOUR: SpecialHours = { hour: 13.5, within: 6 };
 const MILK_HOUR: SpecialHours = { hour: 16.5, within: 3.5 };
 /** A fish train's got ready this far from any other train starting where it does, s. */
@@ -661,7 +666,9 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
           if (!others.every((o) => clear(mine, passing(o)))) continue;
           const at = (m: Map<string, number>) => m.get(`${junction.id}>`);
           if (across.some((o) => at(o) !== undefined && Math.abs(at(o)! - at(mine)!) < HEADWAY)) continue;
-          trains.push(f);
+          // The catch away from the quay itself, where there's a siding down to it: up from it in time for this path.
+          const quay = line === 'Up' ? network.fishQuays?.find((q) => q.town === end.name) : undefined;
+          trains.push(quay ? atQuay(network, f, quay, true) : f);
           break;
         }
       }
@@ -907,7 +914,9 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
       const start = line === 'Down' ? yardStart(network, place, false, READY_BEFORE) : undefined;
       const base = add('perishables', line, 0, formation, () => false, false, line === 'Up' ? place : undefined, start);
       const named = { ...base, id: `${line[0]}${letter}${base.id.slice(2)}`, name: `${line === 'Down' ? base.name.replace(/ to .*$/, ' to the east') : base.name} ${called}` };
-      const g = pathIn(named, line, hour * 3600, !!night, within * 3600);
+      const path = pathIn(named, line, hour * 3600, !!night, within * 3600);
+      const quay = letter === 'F' && network.fishQuays?.find((q) => network.towns.some((t) => t.name === q.town && place.chainage >= t.c0 && place.chainage <= t.c1));
+      const g = path && quay ? atQuay(network, path, quay) : path;
       // (Two ports' may be away at the same minute.)
       if (g) trains.push(trains.some((t) => t.id === g.id) ? { ...g, id: `${g.id}2` } : g);
     };
@@ -1390,6 +1399,42 @@ function planDockGoods(network: Network, trains: TimetabledTrain[], pattern: Pat
 }
 
 /** A train's time at a chainage it runs by, s, from the places either side; null if it doesn't. */
+/**
+ * A fish train that's to start from its port's quay, or finish there, in
+ * place of the port's yard: up from the market road in time to take its path
+ * from the siding's points, or down there from them.
+ */
+function atQuay(network: Network, t: TimetabledTrain, quay: FishQuay, loaded = t.id.startsWith('D')): TimetabledTrain {
+  const { track } = network;
+  const place = network.places.find((p) => p.name === quayName(quay.town))!;
+  const market = roadOf(place, 'Market road').at;
+  const segments = [track.points(quay.points).reverse.seg, ...quay.line, ...(quay.fan ? [track.points(quay.fan).normal.seg] : []), quay.roads.market];
+  const length = segments.reduce((sum, id) => sum + track.segment(id).length, 0);
+  const slow = { segments, speed: FISH_QUAY.speed };
+  const chainage = new Map(network.places.filter((p) => !p.branch).map((p) => [p.id, p.chainage]));
+  const [first, last] = [t.calls[0]!, t.calls.at(-1)!];
+  if (!loaded) {
+    const at = timeAt(t, chainage, quay.toe) ?? last.arrive!;
+    const calls = t.calls.slice(0, -1).filter((c) => chainage.get(c.place)! > quay.toe);
+    const name = t.name.replace(last.name.replace(/ \(into the yard\)$/, ''), place.name);
+    return { ...t, name, route: quay.junction.via, slow, calls: [...calls, { place: place.id, name: place.name, at: market, arrive: minute(at + length / slow.speed - QUAY_IN), work: [] }] };
+  }
+  // The time it's to be away over the crossover, and time to come up to the exit signal and be given the road.
+  const at = timeAt(t, chainage, quay.toe) ?? first.depart! - 30;
+  const depart = minute(at - length / slow.speed - QUAY_EXIT);
+  const out: TrackPosition = { ...market, dir: -market.dir as 1 | -1 };
+  const front = track.move(out, laidLength(t.formation)).position;
+  return {
+    ...t,
+    id: `${t.id.slice(0, 2)}${railwayTime(depart).replace('.', '')}`,
+    name: t.name.replace(/^\S+ .*? to /, `${railwayTime(depart)} ${place.name} to `),
+    slow,
+    enters: { at: out, time: t.enters.time + depart - first.depart!, place: place.id },
+    // (Off a branch, it calls or passes everywhere it did after its end.)
+    calls: [{ place: place.id, name: place.name, at: front, depart, work: [] }, ...t.calls.slice(1).filter((c) => t.route === 'branch' || chainage.get(c.place)! > quay.toe)],
+  };
+}
+
 function timeAt(t: TimetabledTrain, chainage: Map<string, number>, at: number): number | null {
   const marks: Array<[number, number]> = [];
   for (const c of t.calls) {

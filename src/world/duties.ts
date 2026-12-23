@@ -1,8 +1,9 @@
 import { internalPoints, pilotLabel, PSI, railwayTime, RECEPTION_ROADS, trackOf, type Cargo, type Duty, type DutyTask, type GameTime, type InternalRoad, type PointsId, type TimetabledTrain } from '../sim';
 import { breakdown } from './breakdown';
-import { dockWaiting, internalEngine, internalRailwaySpecs, marshallingRoads, mineralSidingsSpec, tripWaiting } from './dayTimetable';
+import { dockWaiting, internalEngine, internalRailwaySpecs, laidLength, marshallingRoads, mineralSidingsSpec, tripWaiting } from './dayTimetable';
 import { shipName } from './dockShipping';
 import { dockEngine, warehouseStock } from './dockWork';
+import { quayName } from './fishQuay';
 import { hasDocks, type Network, type NetworkMineral, type WithDocks } from './network';
 import { pilotEngines, pilotShift, pilotTasks, type Shift } from './pilotJobs';
 import { roadOf } from './places';
@@ -64,6 +65,15 @@ const REGION_AFTER = 9 * 3600;
 const REGION_WAIT = 75 * 60;
 /** Another train away from the other platform meanwhile leaves this long after it's gone, s, to run round if it wasn't done before it came in. */
 const REGION_AFTER_OTHER = 14 * 60;
+
+/** Collecting the fish off a quay: how many of its vans stand with the guard's on the road by the water; how long before it's away the engine's crew book on, s; and how far she stands short of the points there, m. */
+const QUAY_ROAD_SHARE = 0.4;
+const QUAY_BOOK_ON = 25 * 60;
+const ENGINE_OFF_FAN = 40;
+/** On a harbour's one road: the same, with only the one lot to couple to, s; how far along it her tender stands; and the vans on from there, m. */
+const HARBOUR_BOOK_ON = 15 * 60;
+const ENGINE_ON_QUAY = 45;
+const VANS_FROM_ENGINE = 30;
 
 /** Night, for the goods turns: dark from start to finish, or nearly. */
 const NIGHT = { from: 20 * 3600, to: 5 * 3600 };
@@ -233,6 +243,63 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
         ? `${engine.label} (${engine.spec.name}), coming on from the east with ${vans} empty fish vans and the guard's van for ${last.name.replace(/ \(into the yard\)$/, '')}, due ${railwayTime(last.arrive!)}, not stopping on the way. Stand on the Up main there short of the crossover: the yard's pilot takes them in from there, for the evening's catch.`
         : `${engine.label} (${engine.spec.name}), made up in the headshunt at ${first.name} with ${vans} ${load} and the guard's van. Whistle at the exit signal for the road out, away at ${railwayTime(first.depart!)}, and run fast to the east without a stop. ` +
           (what === 'milk' ? "It's for tomorrow's doorsteps, and it won't wait." : what === 'fish' ? "It's for the morning's markets inland, and it won't keep." : `It was ${what.endsWith('potatoes') ? 'lifted' : what === 'broccoli' ? 'cut' : 'picked'} this morning, for tomorrow's markets.`),
+    };
+  };
+  /** The fish from a port's quay, its vans to be collected there; or the empties down to it. */
+  const quayTurn = (t: TimetabledTrain): Duty => {
+    const base = turn(t);
+    const { track } = network;
+    const engine = t.formation.find((c) => c.spec.traction)!;
+    const vehicles = t.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender'));
+    const empties = !t.calls[0]!.name.endsWith(quayName(''));
+    const call = empties ? t.calls.at(-1)! : t.calls[0]!;
+    const quay = network.fishQuays!.find((q) => quayName(q.town) === call.name)!;
+    if (empties) {
+      return {
+        ...base,
+        summary:
+          `${engine.label} (${engine.spec.name}), coming on from the east with ${vehicles.length - 1} empty fish vans and the guard's van for ${call.name}, due ${railwayTime(call.arrive!)}, not stopping on the way. ` +
+          `The signalman there turns you off the Up main by the small arm. Go down the siding at 10 miles an hour, and stand on the Market road alongside the fish market, for the evening's catch.`,
+      };
+    }
+    const out = `Away at ${railwayTime(call.depart!)}: up the siding at 10 miles an hour to the exit signal, and whistle there for the road over to the ${quay.junction.offDown ? 'Up' : 'Down'} main. Then run fast ${quay.junction.offDown ? `over the hills to ${t.calls.at(-1)!.name}, due ${railwayTime(t.calls.at(-1)!.arrive!)}, without a stop on the way` : 'to the east without a stop'}: it's for the morning's markets inland, and it won't keep.`;
+    // The one road there: all of it's together, alongside the market.
+    if (!quay.fan || quay.roads.edge === undefined) {
+      const engineAt = track.move({ seg: quay.roads.market, s: ENGINE_ON_QUAY, dir: 1 }, 0).position;
+      return {
+        ...base,
+        night: true,
+        summary:
+          `${engine.label} (${engine.spec.name}), standing alone on the siding at ${call.name}. The day's catch is in ice and loaded: ${vehicles.length - 1} fish vans and the guard's van, along the quay by the fish market. ` +
+          `Set back on to them and couple up. ${out}`,
+        bookOn: call.depart! - HARBOUR_BOOK_ON,
+        stands: [
+          { rearOf: { seg: quay.roads.market, s: ENGINE_ON_QUAY + VANS_FROM_ENGINE + laidLength(t.formation), dir: -1 }, count: vehicles.length },
+          { rearOf: { ...engineAt, dir: -1 }, count: t.formation.length - vehicles.length },
+        ],
+        tasks: [{ text: `Couple on to the ${vehicles.length - 1} fish vans and the guard's van on the quay`, check: { type: 'coupled', labels: vehicles.map((c) => c.label) }, call: call.place }],
+        destinations: Object.fromEntries(vehicles.map((c) => [c.label, t.calls.at(-1)!.name])),
+      };
+    }
+    // Loaded as the boats came in: the guard's van and the last few on the Quay road, the rest on the Market road.
+    const last = 1 + Math.floor((vehicles.length - 1) * QUAY_ROAD_SHARE);
+    const pieces = [t.formation.slice(0, last), t.formation.slice(last, vehicles.length), t.formation.slice(vehicles.length)];
+    const labels = pieces.map((x) => x.map((c) => c.label));
+    const along = (seg: number, items: typeof t.formation) => ({ rearOf: { seg, s: (track.segment(seg).length + laidLength(items)) / 2, dir: -1 as const }, count: items.length });
+    const lead = quay.line.at(-1)!;
+    return {
+      ...base,
+      summary:
+        `${engine.label} (${engine.spec.name}), standing alone on the siding at ${call.name}. The day's catch is in ice and loaded: ${pieces[1]!.length} fish vans on the Market road, and ${pieces[0]!.length - 1} and the guard's van on the Quay road. ` +
+        `With ${quay.fan} normal (key 1), set back on to the vans on the Market road and couple up. Draw them forward clear of ${quay.fan}, reverse it (key 1), set back on to the rest and couple up. ` +
+        out,
+      bookOn: call.depart! - QUAY_BOOK_ON,
+      stands: [along(quay.roads.edge, pieces[0]!), along(quay.roads.market, pieces[1]!), { rearOf: { seg: lead, s: track.segment(lead).length - ENGINE_OFF_FAN, dir: -1 }, count: pieces[2]!.length }],
+      tasks: [
+        { text: `Couple on to the ${pieces[1]!.length} vans on the Market road`, check: { type: 'coupled', labels: labels[1]! }, call: call.place },
+        { text: `Couple on to the ${pieces[0]!.length - 1} vans and the guard's van on the Quay road`, check: { type: 'coupled', labels: labels[0]! }, call: call.place },
+      ],
+      destinations: Object.fromEntries(vehicles.map((c) => [c.label, `the ${railwayTime(call.depart!)} to the east`])),
     };
   };
   /** A fish train, the vans empty or loaded, as a turn. */
@@ -500,7 +567,15 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   const vans = day.filter((t) => /^[DU][FVK]\d/.test(t.id));
   const ownYard = (t: TimetabledTrain) => t.calls.some((c) => c.work.some((w) => w.type === 'refuge'));
   // (By the sea they're the ports' own yards': the first each way, and the first of the farms' trains of each kind.)
-  const fish = vans.filter((t) => !ownYard(t) || vans.find((o) => o.id.slice(0, 2) === t.id.slice(0, 2)) === t).map((t) => (ownYard(t) ? perishableTurn(t) : fishTurn(t)));
+  // A port's with a siding down to its quay, if there's one, sooner than another's.
+  const byQuay = (t: TimetabledTrain) => t.slow !== undefined;
+  // (One of those that waits in a yard on the way goes in over the crossover, which only the timetable's own drivers do.)
+  const waits = (t: TimetabledTrain) => byQuay(t) && refuges(t);
+  const firstOf = (t: TimetabledTrain) => {
+    const kind = vans.filter((o) => o.id.slice(0, 2) === t.id.slice(0, 2) && !waits(o));
+    return (kind.find(byQuay) ?? kind[0]) === t;
+  };
+  const fish = vans.filter((t) => (!(ownYard(t) || byQuay(t)) || firstOf(t)) && !waits(t)).map((t) => (byQuay(t) ? quayTurn(t) : ownYard(t) ? perishableTurn(t) : fishTurn(t)));
   const works = network.minerals.flatMap((m) => worksTurns(network, m));
   // The docks: the first goods of the morning down to the quays, or whichever there is; and a shift there.
   const dockDay = day.filter((t) => t.id.startsWith('UQ'));

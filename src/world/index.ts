@@ -34,6 +34,8 @@ export * from './ironBridges';
 export * from './moorings';
 export * from './dockWork';
 export * from './harbour';
+export * from './fishQuay';
+export * from './insetTrack';
 export * from './extent';
 export * from './craft';
 export * from './coast';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, DutyRun, Railway, Timetable, yardPilots, type RailwayEvent, type SignallingEvent, type TrackPosition } from '../../src/sim';
-import { allYards, depotOf, generateNetwork, playerDuties, workingDay } from '../../src/world';
+import { buildJunctionBox, buildQuayBox, buildYardBox, DutyRun, Railway, Timetable, yardPilots, type RailwayEvent, type SignallingEvent, type TrackPosition } from '../../src/sim';
+import { allYards, depotOf, generateNetwork, playerDuties, workingDay, quayName } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -47,6 +47,7 @@ describe('a goods refuging in a yard', () => {
     const boxes = [
       ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
       ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
+      ...(n.fishQuays ?? []).map((q) => buildQuayBox(railway, q.junction, quayName(q.town), describe)),
     ];
     // The goods, and the trains from just before it until it's away again: an Up goods crosses the Down main, so both lines.
     const until = refuge.depart! + 15 * 60;

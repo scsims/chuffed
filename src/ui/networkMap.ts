@@ -1,5 +1,6 @@
 import { workPoints, workSignal, type Aspect, type PointsId, type Railway, type SegmentId, type SignalBox, type SignalSpec, type SmallYard, type Vehicle, type WagonJob } from '../sim';
 import { blockSections, lineAt, lineSignals, linesOf, occupied, placeVehicle, type BlockSection, type LineSignal, type Network, type RailwayLine } from '../world';
+import { LineFrame, quayLine, quayName, type FishQuay } from '../world';
 
 /**
  * The line you're on drawn as a signal box diagram: the main, the branch,
@@ -57,6 +58,8 @@ export interface MapYard {
   docks?: boolean;
   /** A terminus with carriage roads: the frame's at its buffer stops, heading out. */
   station?: boolean;
+  /** A fish quay's: straightened out along the way down to it, from the main at one end to the headshunt at the other, the stretch between drawn short. */
+  quay?: FishQuay;
   /** Its points in the order the number keys throw them, from 1, where that isn't by their names. */
   keys?: PointsId[];
   /** Roads to be named on it. */
@@ -98,15 +101,22 @@ const YARD_TOP = Y.joins + 94;
 /** Metres between samples along the track for the yard diagram. */
 const SAMPLE = 3;
 
+/** A fish quay's, across the way down to it: the main's two lines, and the quay's two roads; and the stretch between, how long it's drawn. */
+const QUAY_VIEW = { z0: -12, z1: 12, between: 70, clearOf: 60 };
+
 interface YardPlan {
   /** A works's has no box. */
   yard: Omit<MapYard, 'box'> & { box?: SignalBox };
   view: View;
   /** Each segment's track in the frame, as runs of (x, z) inside the view. */
   paths: Array<{ seg: SegmentId; runs: Array<Array<[number, number]>> }>;
+  toFrame: ToFrame;
   points: Array<{ id: PointsId; at: [number, number] }>;
   signals: Array<{ spec: SignalSpec; at: [number, number]; post: [number, number] }>;
 }
+
+/** World (x, z) to where it's drawn in a yard's frame. */
+type ToFrame = (x: number, z: number) => [number, number];
 
 /** Something on the map you can click. */
 interface Target {
@@ -156,7 +166,7 @@ export class NetworkMap {
       this.signalling.set(line.id, { signals, sections: blockSections(signals, line.length) });
     }
     this.yards = planYards(railway, [
-      ...yards.map((yard) => ({ yard, view: yard.docks ? DOCKS_VIEW : yard.station ? STATION_VIEW : YARD_VIEW })),
+      ...yards.map((yard) => (yard.quay ? planQuay(railway, yard, yard.quay, this.lines) : { yard, view: yard.docks ? DOCKS_VIEW : yard.station ? STATION_VIEW : YARD_VIEW })),
       ...network.minerals.map((m) => ({ yard: { name: m.name, frame: m.works }, view: m.steelworks ? STEELWORKS_VIEW : !m.internal ? WORKS_VIEW : m.kind === 'powerStation' ? ASH_WORKS_VIEW : LARGE_WORKS_VIEW })),
     ]);
     this.element.addEventListener('pointermove', (e) => this.hover(e));
@@ -395,6 +405,7 @@ export class NetworkMap {
       yards.push({ text: y.kind === 'marshalling' ? `${y.name} marshalling yard` : `${y.name} yard`, x: X(c + 20) });
     }
     labelRow(ctx, yards, Y.north - 12);
+    for (const { text, x } of this.drawQuays(ctx, this.lines[0]!, X)) label(ctx, text, x, Y.south + 13);
     if (!network.docks) return;
     const dock = network.terrain.line.locate(network.docks.origin.x, network.docks.origin.z)?.c ?? 0;
     ctx.strokeStyle = COLOURS.dim;
@@ -428,7 +439,29 @@ export class NetworkMap {
     const { frame, size } = branch.yard.layout;
     const c = line.frame.locate(frame.x, frame.z)?.c ?? 0;
     drawSiding(ctx, X, c, size);
-    label(ctx, `${branch.yard.name} yard`, X(c + 20), Y.north - 12);
+    labelRow(ctx, [{ text: `${branch.yard.name} yard`, x: X(c + 20) }, ...this.drawQuays(ctx, line, X)], Y.north - 12);
+  }
+
+  /** The sidings to the fish quays off a line, each on its own side; and their names, to go by them. */
+  private drawQuays(ctx: CanvasRenderingContext2D, line: RailwayLine, X: (c: number) => number): Name[] {
+    const { track } = this.railway;
+    return (this.network.fishQuays ?? []).flatMap((q) => {
+      const { x, z } = track.endPoseOutward(track.points(q.points).reverse);
+      if (lineAt(this.lines, x, z)?.line !== line) return [];
+      const { length } = track.segment(q.roads.market);
+      const [a, b] = [0, length].map((s) => track.poseAt({ seg: q.roads.market, s, dir: 1 })).map((p) => line.frame.locate(p.x, p.z)!);
+      const toe = line.frame.locate(x, z)!.c;
+      const [near, far] = Math.abs(a!.c - toe) < Math.abs(b!.c - toe) ? [a!, b!] : [b!, a!];
+      const [from, to] = near.t > 0 ? [Y.down, Y.north] : [Y.up, Y.south];
+      ctx.strokeStyle = COLOURS.dim;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(X(toe), from);
+      ctx.lineTo(X(near.c), to);
+      ctx.lineTo(X(far.c), to);
+      ctx.stroke();
+      return [{ text: quayName(q.town), x: X((near.c + far.c) / 2) }];
+    });
   }
 
   /** The works at a mineral branch's end, its sidings drawn in full below. */
@@ -517,8 +550,8 @@ export class NetworkMap {
         ctx.lineWidth = 2;
         ctx.strokeRect(x0 - 3, y - 7, x1 - x0 + 6, 14);
       }
-      // In a yard on the north, to its left: its name's over it.
-      if (name && signalling && y === Y.north) label(ctx, name, x0 - 6 - ctx.measureText(name).width / 2, y, mine ? COLOURS.you : COLOURS.text);
+      // In a yard or on a quay, to its left: the place's name is over it or under it.
+      if (name && signalling && (y === Y.north || y === Y.south)) label(ctx, name, x0 - 6 - ctx.measureText(name).width / 2, y, mine ? COLOURS.you : COLOURS.text);
       else if (name) label(ctx, name, (x0 + x1) / 2, above ? y - 24 : y + 26, mine ? COLOURS.you : COLOURS.text);
     }
   }
@@ -528,8 +561,8 @@ export class NetworkMap {
     if (this.yards.length === 0) return;
     const { railway } = this;
     const at = railway.bodyPose(focus);
-    // (At the docks or a terminus it's theirs, however near another yard's box.)
-    const plan = this.yards.find((p) => (p.yard.docks || p.yard.station) && inView(frameOf(p.yard)(at.x, at.z), p.view)) ?? this.yards.reduce((a, b) =>
+    // (At the docks, a fish quay or a terminus it's theirs, however near another yard's box.)
+    const plan = this.yards.find((p) => (p.yard.docks || p.yard.station || p.yard.quay) && inView(p.toFrame(at.x, at.z), p.view)) ?? this.yards.filter((p) => !p.yard.quay).reduce((a, b) =>
       Math.hypot(b.yard.frame.x - at.x, b.yard.frame.z - at.z) < Math.hypot(a.yard.frame.x - at.x, a.yard.frame.z - at.z) ? b : a,
     );
     const { yard, view } = plan;
@@ -540,7 +573,7 @@ export class NetworkMap {
     const right = w - 30;
     const X = (x: number) => left + ((x - view.x0) / (view.x1 - view.x0)) * (right - left);
     // (A works's roads, and the main by the docks, reach right up to the edge of the view: below the heading.)
-    const from = box && !yard.docks && !yard.station ? top : top + 24;
+    const from = box && !yard.docks && !yard.station && !yard.quay ? top : top + 24;
     const Y = (z: number) => from + ((view.z1 - z) / (view.z1 - view.z0)) * (bottom - from);
 
     ctx.strokeStyle = '#4a4134';
@@ -551,7 +584,7 @@ export class NetworkMap {
     ctx.stroke();
     ctx.fillStyle = COLOURS.text;
     ctx.font = 'bold 12px system-ui, sans-serif';
-    ctx.fillText(yard.docks ? `${yard.name.toUpperCase()} DOCKS` : yard.station ? `${yard.name.toUpperCase()} — the station's roads` : box ? `${yard.name.toUpperCase()} YARD — ${box.name}` : `${yard.name.toUpperCase()} — its exchange sidings`, 12, top);
+    ctx.fillText(yard.docks ? `${yard.name.toUpperCase()} DOCKS` : yard.quay ? yard.name.toUpperCase() : yard.station ? `${yard.name.toUpperCase()} — the station's roads` : box ? `${yard.name.toUpperCase()} YARD — ${box.name}` : `${yard.name.toUpperCase()} — its exchange sidings`, 12, top);
     ctx.font = '11px system-ui, sans-serif';
 
     // The legs points aren't lying for, dimmed.
@@ -586,7 +619,7 @@ export class NetworkMap {
     }
 
     // Vehicles, each as a bar along its track.
-    const toFrame = frameOf(yard);
+    const { toFrame } = plan;
     /** Round each lot of wagons for the next job that stand together: left, top, right and bottom. */
     const lots = new Map<Vehicle, [number, number, number, number]>();
     for (const v of railway.vehicles) {
@@ -627,6 +660,13 @@ export class NetworkMap {
       const run = plan.paths.find((p) => p.seg === seg)?.runs.reduce((a, b) => (b.length > a.length ? b : a));
       if (!run) continue;
       const [x, z] = run[Math.floor(run.length / 2)]!;
+      if (yard.quay) {
+        // Beside it, on the side away from the other: its vans are on it.
+        const other = plan.paths.find((p) => p.seg !== seg && yard.roads!.some((r) => r.seg === p.seg))?.runs[0]?.at(-1)?.[1] ?? z - 1;
+        ctx.fillStyle = COLOURS.dim;
+        ctx.fillText(name, X(x), Y(z) + (z > other ? -13 : 13));
+        continue;
+      }
       ctx.fillStyle = COLOURS.ground;
       ctx.beginPath();
       ctx.arc(X(x), Y(z), 6.5, 0, Math.PI * 2);
@@ -653,8 +693,8 @@ export class NetworkMap {
       ctx.textAlign = 'center';
       const key = yard.keys?.indexOf(id) ?? -1;
       // (Two close together, their numbers apart.)
-      const close = key < 0 ? undefined : plan.points.find((o) => o.id !== id && yard.keys!.includes(o.id) && Math.abs(X(o.at[0]) - px) < 12 && Math.abs(Y(o.at[1]) - py) < 12);
-      const nudge = close ? Math.sign(px - X(close.at[0])) * 5 : 0;
+      const close = key < 0 && !yard.quay ? undefined : plan.points.find((o) => o.id !== id && (yard.quay || yard.keys!.includes(o.id)) && Math.abs(X(o.at[0]) - px) < 12 && Math.abs(Y(o.at[1]) - py) < 12);
+      const nudge = close ? Math.sign(px - X(close.at[0])) * (yard.quay ? 7 : 5) : 0;
       ctx.fillText(key >= 0 ? String(key + 1) : yard.keys ? '' : id.split(' ').pop()!, px + nudge, py - 11);
       ctx.textAlign = 'left';
       const how = worked ? 'box lever' : 'hand points';
@@ -716,7 +756,7 @@ function drawJob(ctx: CanvasRenderingContext2D, { text, to }: WagonJob, w: numbe
 }
 
 /** World (x, z) to a yard's frame, as it's drawn. */
-function frameOf({ frame: f, docks }: Pick<MapYard, 'frame' | 'docks'>): (x: number, z: number) => [number, number] {
+function frameOf({ frame: f, docks }: Pick<MapYard, 'frame' | 'docks'>): ToFrame {
   const c = Math.cos(f.heading);
   const s = Math.sin(f.heading);
   return (x, z) => {
@@ -725,6 +765,26 @@ function frameOf({ frame: f, docks }: Pick<MapYard, 'frame' | 'docks'>): (x: num
     const z1 = dx * s - dz * c;
     return [dx * c + dz * s, docks ? -drawnDown(-z1) : z1];
   };
+}
+
+/** A fish quay's diagram: along the way down to it, the same way round as the line it's off is drawn above. */
+function planQuay({ track }: Railway, yard: MapYard, quay: FishQuay, lines: RailwayLine[]): Plan {
+  const way = quayLine(track, quay);
+  const [a, b] = [way.points[0]!, way.points[10]!];
+  const { frame } = lineAt(lines, a.x, a.z)!.line;
+  const onward = frame.locate(b.x, b.z)!.c > frame.locate(a.x, a.z)!.c;
+  const along = new LineFrame(way.points);
+  // The stretch between its points on the main and the quay's roads, drawn short.
+  const [c0, c1] = [way.off + QUAY_VIEW.clearOf, way.quay - QUAY_VIEW.clearOf];
+  const cut = Math.max(0, c1 - c0 - QUAY_VIEW.between);
+  const drawn = (c: number) => (cut ? c - (Math.max(0, Math.min(c, c1) - c0) * cut) / (c1 - c0) : c);
+  const view = { x0: -5, x1: drawn(way.length) + 5, z0: QUAY_VIEW.z0, z1: QUAY_VIEW.z1 };
+  const toFrame: ToFrame = (x, z) => {
+    const at = along.locate(x, z);
+    if (!at) return [Infinity, Infinity];
+    return onward ? [drawn(at.c), at.t] : [view.x1 + view.x0 - drawn(at.c), -at.t];
+  };
+  return { yard: { ...yard, frame: { x: a.x, y: 0, z: a.z, heading: a.heading } }, view, toFrame, reach: way.length };
 }
 
 /** How far down the docks' diagram something so far to the right of the main is drawn. */
@@ -781,8 +841,11 @@ function drawSiding(ctx: CanvasRenderingContext2D, X: (c: number) => number, c: 
   ctx.stroke();
 }
 
+/** What a yard's diagram is made from: if it isn't as its frame has it, how it's drawn, and how far off it anything on it is. */
+type Plan = Pick<YardPlan, 'yard' | 'view'> & { toFrame?: ToFrame; reach?: number };
+
 /** Each yard's track, points and signals, in its own frame. */
-function planYards(railway: Railway, yards: Array<Pick<YardPlan, 'yard' | 'view'>>): YardPlan[] {
+function planYards(railway: Railway, yards: Plan[]): YardPlan[] {
   const { track } = railway;
   // Sample the whole railway once; each yard keeps what falls in its view.
   const samples = track.segments.map((seg) => {
@@ -791,10 +854,9 @@ function planYards(railway: Railway, yards: Array<Pick<YardPlan, 'yard' | 'view'
     for (let i = 0; i <= n; i++) pts.push(track.poseAt({ seg: seg.id, s: (seg.length * i) / n, dir: 1 }));
     return { seg: seg.id, pts };
   });
-  return yards.map(({ yard, view }) => {
-    const toFrame = frameOf(yard);
+  return yards.map(({ yard, view, toFrame = frameOf(yard), reach: within }) => {
     // A cheap test first: the view's corners lie within this of the frame's origin.
-    const reach = Math.hypot(view.x1, view.z0) + SAMPLE;
+    const reach = (within ?? Math.hypot(view.x1, view.z0)) + SAMPLE;
     const paths: YardPlan['paths'] = [];
     for (const { seg, pts } of samples) {
       const runs: Array<Array<[number, number]>> = [];
@@ -823,10 +885,11 @@ function planYards(railway: Railway, yards: Array<Pick<YardPlan, 'yard' | 'view'
       const post = toFrame(pose.x, pose.z);
       if (!inView(post, view)) continue;
       // The lamp drawn off to the left of the way it reads, where the post stands.
-      const side = 3.2;
+      // (At a quay's box, two arms on the one post: the small one further out.)
+      const side = yard.quay && signals.some((o) => o.post[0] === post[0] && o.post[1] === post[1]) ? 5.8 : 3.2;
       const at = toFrame(pose.x + Math.sin(pose.heading) * side, pose.z - Math.cos(pose.heading) * side);
       signals.push({ spec, at, post });
     }
-    return { yard, view, paths, points, signals };
+    return { yard, view, toFrame, paths, points, signals };
   });
 }

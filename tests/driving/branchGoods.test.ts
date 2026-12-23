@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, Railway, Timetable, type RailwayEvent, type Vehicle } from '../../src/sim';
-import { allYards, depotOf, generateNetwork, workingDay } from '../../src/world';
+import { buildJunctionBox, buildQuayBox, buildYardBox, Railway, Timetable, type RailwayEvent, type Vehicle } from '../../src/sim';
+import { allYards, depotOf, generateNetwork, workingDay, quayName } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -55,6 +55,7 @@ describe("the branch's goods", () => {
     const boxes = [
       ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
       ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
+      ...(n.fishQuays ?? []).map((q) => buildQuayBox(railway, q.junction, quayName(q.town), describe)),
       ...n.minerals.map((m) => buildJunctionBox(railway, m.layout, m.junction, { ...describe, branch: m.description })),
     ];
     // With the branch's other trains, and those across the country.

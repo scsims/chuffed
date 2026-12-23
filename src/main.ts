@@ -10,8 +10,10 @@ import {
   buildJunctionBox,
   SwingBridge,
   buildDockBox,
+  buildQuayBox,
   buildYardBox,
   describeRunning,
+  placeTrain,
   Guard,
   engineAtFront,
   type VehicleSpec,
@@ -84,7 +86,8 @@ import { fullscreenButton } from './ui/fullscreen';
 import { Markers, type Marker } from './ui/markers';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
-import { isCoast, specialOn, lyingOn, DayWeather, DAY_KINDS, exposure, LeafFall, leavesDown, ORDINARY, railOf, SKIES, tellWeather, windVector, Air, allYards, dateFrom, dateText, tellDate, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standStock, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, townsInPieces, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, asItTurnsOut, pilotShift, standYardWagons, withEngine, withPreparation, parkInStreets, hutCorners, worksGroundInPieces, planBoundaries, planPlatelayersHuts, vegetationInPieces, pavedGround, sampleTrack, yardDressing, yardVehicles } from './world';
+import {
+  quayName, isCoast, specialOn, lyingOn, DayWeather, DAY_KINDS, exposure, LeafFall, leavesDown, ORDINARY, railOf, SKIES, tellWeather, windVector, Air, allYards, dateFrom, dateText, tellDate, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standStock, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, townsInPieces, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, asItTurnsOut, pilotShift, standYardWagons, withEngine, withPreparation, parkInStreets, hutCorners, worksGroundInPieces, planBoundaries, planPlatelayersHuts, vegetationInPieces, pavedGround, sampleTrack, yardDressing, yardVehicles, quayTrack, insetTrack } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -107,6 +110,7 @@ import { RAIL_TOP } from './render/trackMesh';
 import { createDocksMesh } from './render/dockMesh';
 import { shoreInPieces } from './render/shoreMesh';
 import { seasideInPieces } from './render/seasideMesh';
+import { createInsetTrack } from './render/insetTrack';
 import { createCircus } from './render/circusMesh';
 import { createRacecourse, RACECOURSE_GROUND } from './render/racecourseMesh';
 import { Sailing } from './render/craftMesh';
@@ -168,6 +172,8 @@ const mineralJunctions = network.minerals.map((m) => ({
 const withDocks = hasDocks(network) ? network : null;
 /** The docks' connection with the main, and the box that works it. */
 const dockJunction = withDocks && { at: withDocks.docks.junction.box, ...buildDockBox(railway, withDocks.docks.junction, withDocks.docks.name, { describe: (v) => describeTrain(v) }) };
+/** The fishing ports' boxes, that work the sidings down to their quays. */
+const quayBoxes = (network.fishQuays ?? []).map((q) => ({ at: q.junction.box, ...buildQuayBox(railway, q.junction, quayName(q.town), { describe: (v) => describeTrain(v) }) }));
 /** The swing bridge over an estuary, if there is one, and its bridgeman. */
 const great = network.river?.great;
 const swingBridge = great ? new SwingBridge(railway, great.signals, 'Swing Bridge', { describe: (v) => describeTrain(v) }) : null;
@@ -179,6 +185,7 @@ const signalling = [
   ...junctions.map((j) => ({ box: j.box, signalman: j.signalman, at: j.layout.box })),
   ...mineralJunctions.map((j) => ({ box: j.box, signalman: j.signalman, at: j.layout.box })),
   ...(dockJunction ? [dockJunction] : []),
+  ...quayBoxes,
   ...(stationMan ? [{ box: stationMan.box, signalman: stationMan.signalman, at: network.terminus.throat!.box }] : []),
   ...(swingBridge ? [{ box: swingBridge.box, signalman: swingBridge.signalman, at: great!.signals.box }] : []),
 ];
@@ -227,12 +234,7 @@ const loco = (() => {
   // Made up in the depot's headshunt: its hand points set for the way out, under the train.
   const made = t.calls[0]?.work.find((w) => w.type === 'refuge' && w.start);
   if (made?.type === 'refuge') railway.track.setPoints(made.points, 'reverse');
-  const placed = railway.placeRake(t.enters.at, t.formation.map((c) => [c.spec, c.label]));
-  placed.forEach((v, i) => {
-    v.load = v.spec.capacity * t.formation[i]!.load;
-    v.cargo = t.formation[i]!.cargo ?? v.cargo;
-  });
-  return placed.find((v) => v.engine)!;
+  return placeTrain(railway, duty).find((v) => v.engine)!;
 })();
 const engine = loco.engine!;
 if (stationMan) stationMan.user = loco;
@@ -361,7 +363,7 @@ await breathe();
 const docksMesh = network.docks ? createDocksMesh(network.docks, seed) : null;
 await breathe();
 world.scene.add(freeze(water.group), ...(docksMesh ? [fogCull.add(freeze(docksMesh.group)), fogCull.add(freeze(docksMesh.span))] : []));
-if (network.harbour) world.scene.add(fogCull.add(freeze(createHarbourMesh(network.harbour, seed))));
+if (network.harbour) world.scene.add(fogCull.add(freeze(createHarbourMesh(network.harbour, seed, !!network.fishQuays?.length))));
 if (network.river && !great) world.scene.add(fogCull.add(freeze(createRiverBridge(network.river, network.centreline))));
 await breathe();
 /** The great bridge, its span turned for the ships, the track on it turning too. */
@@ -693,7 +695,10 @@ await breathe();
 const shoreView = network.shore ? await inPieces(shoreInPieces(network.shore, network.terrain, seed, particles), breathe) : null;
 if (shoreView) world.scene.add(fogCull.add(freeze(shoreView.group)), shoreView.birds);
 await breathe();
-if (network.shore) world.scene.add(fogCull.add(freeze(await inPieces(seasideInPieces(network.shore.fronts, seed), breathe))));
+if (network.shore) world.scene.add(fogCull.add(freeze(await inPieces(seasideInPieces(network.shore.fronts, seed, (network.fishQuays ?? []).flatMap((q) => quayTrack(track, q).flatMap((id) => Array.from({ length: Math.ceil(track.segment(id).length / 2) }, (_, i) => track.poseAt({ seg: id, s: i * 2, dir: 1 }))))), breathe))));
+// The quays' sidings, let into the paving they run through.
+const inset = createInsetTrack(track, insetTrack(network));
+if (inset) world.scene.add(freeze(inset));
 /** Those out under sail, off the harbours and the resorts. */
 const sailing = new Sailing();
 for (const c of network.harbour?.sailing ?? []) sailing.add(c, network.harbour!.waterLevel);
@@ -834,6 +839,14 @@ const networkMap = new NetworkMap(
   [
     ...yards.map((y) => ({ name: y.name, frame: y.layout.frame, box: y.box })),
     ...(withDocks ? [{ name: withDocks.docks.name, frame: { ...dockToWorld(withDocks.docks, 300, 0), y: 0, heading: withDocks.docks.origin.heading }, box: dockJunction!.box, docks: true }] : []),
+    ...(network.fishQuays ?? []).map((q, i) => ({
+      name: quayName(q.town),
+      frame: { ...q.junction.box, y: 0 },
+      box: quayBoxes[i]!.box,
+      quay: q,
+      ...(q.fan && q.far ? { keys: [q.fan, q.far] } : {}),
+      roads: q.roads.edge ? [{ name: 'Market road', seg: q.roads.market }, { name: 'Quay road', seg: q.roads.edge }] : [],
+    })),
     ...(stationMan ? [{ name: network.terminus.name, frame: { ...network.terminus.throat!.origin, y: 0 }, box: stationMan.box, station: true, keys: stationMan.points, roads: [{ name: '1', seg: stationMan.throat.roads.one }, { name: '2', seg: stationMan.throat.roads.two }] }] : []),
   ],
   (text) => note(text),
@@ -1082,11 +1095,13 @@ function atDocks(): boolean {
  * The hand points on the number keys: the nearest yard's ladder (and 4, a town yard's works siding's), or at a
  * works the exchange sidings' (1 the near end's, 2 Road 3's, 3 the far end's, 0 the works line's), or at a
  * branch's terminus its crossovers (1 the throat's, 2 the release). On a works's own railway, its points from 1;
- * at the docks theirs; and at a terminus by the sea the crossover's, the carriage roads' and the shed's, from 1.
+ * at the docks theirs; on a fish quay's sidings theirs (1 the near end's, 2 the far end's); and at a terminus by the sea the crossover's, the carriage roads' and the shed's, from 1.
  */
 function handPoints(): string[] {
   if (worksLine) return ['', ...internalPoints(worksLine.spec)];
   if (withDocks && atDocks()) return ['', ...dockPoints(withDocks)];
+  const quay = network.fishQuays?.find((q) => quayTrack(track, q).includes(loco.position.seg));
+  if (quay?.fan && quay.far) return ['', quay.fan, quay.far];
   if (stationMan?.inReach) return ['', ...stationMan.points];
   const crossovers = crossoverHands.find((x) => x.inReach)?.crossovers;
   if (crossovers) return ['', crossovers.throat.arrival, crossovers.release.arrival];

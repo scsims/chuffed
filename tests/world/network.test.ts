@@ -96,8 +96,8 @@ describe('the railway network', () => {
     expect(track.segment(down.position.seg).name).toBe('Down main');
   });
 
-  it.each(SEEDS)('runs out along the branch and back, meeting only trailing points but for the junctions (seed %i)', (seed) => {
-    const { track, junctions, branches } = generateNetwork(seed);
+  it.each(SEEDS)('runs out along the branch and back, meeting only trailing points but for the junctions and a harbour siding (seed %i)', (seed) => {
+    const { track, junctions, branches, fishQuays = [] } = generateNetwork(seed);
     const j = junctions[0]!;
     const branch = branches[0]!;
     // Out: down the main, over the junction set for the branch, to the buffers at the end of Platform 1.
@@ -106,7 +106,7 @@ describe('the railway network', () => {
     expect(out.blocked).toBe(true);
     expect(track.segment(out.position.seg).name).toBe('Platform 1');
     const outFacing = out.events.filter((e: TrackEvent) => e.type === 'points-facing').map((e) => ('points' in e ? e.points : ''));
-    expect(outFacing).toEqual([j.layout.points.facing]);
+    expect(outFacing).toEqual([j.layout.points.facing, ...fishQuays.map((q) => q.points)]);
     // Back: from the buffers at the end of Platform 2, up the branch, over the diamond on to the Up main, and in to the terminus.
     track.setPoints(j.layout.points.trailing, 'reverse');
     const back = track.move(branch.start, 100_000);
@@ -133,7 +133,8 @@ describe('the railway network', () => {
     expect(met(east as ReturnType<typeof runLine>)).toEqual([off.facing]);
     const west = runLine(track, 'Up main', 'east');
     expect(track.segment(west.position.seg).name).toBe('Platform 1');
-    expect(met(west)).toEqual([on.facing]);
+    // And in to the branch town, a fishing harbour's siding, if it has one.
+    expect(met(west)).toEqual([on.facing, ...(n.fishQuays ?? []).map((q) => q.points)]);
     for (const r of [east, west]) expect(r.events.some((e: TrackEvent) => e.type === 'points-run-through')).toBe(false);
     // A good way, by two villages, clear of the main but at its end; its stations on level ground.
     expect(x.length).toBeGreaterThan(12_000);

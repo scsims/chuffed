@@ -134,6 +134,43 @@ export class Track {
     return p;
   }
 
+  /**
+   * Take a length out of a straight piece already laid, from `from` to `to`
+   * along it, for points to go in there: the two ends left open, and where
+   * a place on the piece as it was is now. What's beyond is a new segment.
+   */
+  cutOut(id: SegmentId, from: number, to: number): { before: EndRef; after: EndRef; moved: (p: TrackPosition) => TrackPosition } {
+    const { geometry, length, name } = this.segment(id);
+    const { shape } = geometry;
+    if (shape.kind !== 'straight' || !(from > 0 && from < to && to < length)) throw new Error(`Can't cut ${from} to ${to} out of segment ${id}`);
+    const rest = this.addSegment({ ...geometry, start: poseAlong(geometry, to), shape: { ...shape, length: length - to } }, name);
+    this.segmentList[id] = { id, geometry: { ...geometry, shape: { ...shape, length: from } }, length: from, ...(name ? { name } : {}) };
+    // Whatever was joined to its far end is joined to the rest of it.
+    const [was, now]: EndRef[] = [{ seg: id, end: 'B' }, { seg: rest, end: 'B' }];
+    const joint = this.joints.get(keyOf(was!));
+    if (joint) {
+      this.joints.delete(keyOf(was!));
+      this.joints.set(keyOf(now!), joint);
+      this.joints.set(keyOf(joint), now!);
+    }
+    const p = this.pointsByEnd.get(keyOf(was!));
+    if (p) {
+      this.pointsByEnd.delete(keyOf(was!));
+      this.pointsByEnd.set(keyOf(now!), p);
+      const ends = p as { -readonly [K in keyof Points]: Points[K] };
+      for (const k of ['toe', 'normal', 'reverse'] as const) if (sameEnd(p[k], was!)) ends[k] = now!;
+    }
+    return {
+      before: was!,
+      after: { seg: rest, end: 'A' },
+      moved: (at) => {
+        if (at.seg !== id || at.s <= from) return at;
+        if (at.s < to) throw new Error(`Segment ${id} was cut out at ${at.s}`);
+        return { ...at, seg: rest, s: at.s - to };
+      },
+    };
+  }
+
   private assertFree(e: EndRef): void {
     this.segment(e.seg); // throws if unknown
     const k = keyOf(e);
@@ -290,7 +327,8 @@ export class Track {
         return { endOfLine: null, distance: walked + step };
       }
       walked += step;
-      if (walked >= maxDistance) return { endOfLine: null, distance: maxDistance };
+      // Done, if it hasn't come to the segment's end: the sum may fall short of the distance by a rounding.
+      if (step < available || walked >= maxDistance) return { endOfLine: null, distance: maxDistance };
 
       const exit: EndRef = { seg: segment.id, end: dir === 1 ? 'B' : 'A' };
       const entry = this.next(exit);

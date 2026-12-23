@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, Railway, Timetable, type RailwayEvent, type SignalBox, type Vehicle } from '../../src/sim';
-import { allYards, dayTimetable, generateNetwork } from '../../src/world';
+import { buildJunctionBox, buildQuayBox, buildYardBox, Railway, Timetable, type RailwayEvent, type SignalBox, type Vehicle } from '../../src/sim';
+import { allYards, dayTimetable, generateNetwork, quayName } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -39,6 +39,7 @@ describe('the line across the country', () => {
     const boxes = [
       ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
       ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
+      ...(n.fishQuays ?? []).map((q) => buildQuayBox(railway, q.junction, quayName(q.town), describe)),
       ...n.minerals.map((m) => buildJunctionBox(railway, m.layout, m.junction, { ...describe, branch: m.description })),
     ];
     // Those out of its town, and those coming on at the main's east end: what it meets.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, DutyRun, Railway, SwingBridge, Timetable, type RailwayEvent, type TimetableEvent, type Vehicle } from '../../src/sim';
-import { allYards, dayTimetable, generateNetwork, playerDuties } from '../../src/world';
+import { buildJunctionBox, buildQuayBox, buildYardBox, DutyRun, Railway, SwingBridge, Timetable, type RailwayEvent, type TimetableEvent, type Vehicle } from '../../src/sim';
+import { allYards, dayTimetable, generateNetwork, playerDuties, quayName } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -15,7 +15,8 @@ describe("a fishing harbour's turns", () => {
     expect(back.summary).toContain('catch');
     expect([!!out.night, !!back.night]).toEqual([false, true]);
     expect(out.train!.calls.at(-1)!.name).toBe(n.harbour.name);
-    expect(back.train!.calls[0]!.name).toBe(n.harbour.name);
+    // From the quay itself, where there's a siding down to it.
+    expect(back.train!.calls[0]!.name).toBe(n.fishQuays ? quayName(n.harbour.name) : n.harbour.name);
     for (const d of fish) expect(d.summary).toContain('8 ');
   });
 
@@ -44,6 +45,7 @@ describe("a fishing harbour's turns", () => {
     const boxes: Array<Pick<SwingBridge, 'box' | 'signalman'>> = [
       ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
       ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
+      ...(n.fishQuays ?? []).map((q) => buildQuayBox(railway, q.junction, quayName(q.town), describe)),
       ...n.minerals.map((m) => buildJunctionBox(railway, m.layout, m.junction, { ...describe, branch: m.description })),
     ];
     const others = day.filter((t) => t.route === 'branch' && t.id !== train.id && t.enters.time > start - 45 * 60 && t.enters.time < end && !t.formation.some((c) => c.label === duty.engine));

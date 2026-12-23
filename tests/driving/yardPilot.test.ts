@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, OPEN_WAGON_12T, PILOT_LIMIT, PUT_OFF_LIMIT, type PutOff, Railway, Timetable, yardPilots, type RailwayEvent, type SignallingEvent } from '../../src/sim';
-import { allYards, generateNetwork, workingDay } from '../../src/world';
+import { buildJunctionBox, buildQuayBox, buildYardBox, OPEN_WAGON_12T, PILOT_LIMIT, PUT_OFF_LIMIT, type PutOff, Railway, Timetable, yardPilots, type RailwayEvent, type SignallingEvent } from '../../src/sim';
+import { allYards, generateNetwork, workingDay, quayName } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -19,6 +19,7 @@ it('the computer goods puts off at every yard, and the pilots put the wagons awa
   const boxes = [
     ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
     ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
+    ...(n.fishQuays ?? []).map((q) => buildQuayBox(railway, q.junction, quayName(q.town), describe)),
   ];
   const yards = n.yards.slice(1);
   const pilots = yardPilots(railway, yards.map((y) => y.layout));

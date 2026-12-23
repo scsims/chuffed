@@ -1,5 +1,5 @@
-import { buildDockBox, buildJunctionBox, buildYardBox, CarriageWork, CrossoverHands, describeRunning, DutyRun, engineAtFront, InternalPilot, InternalShift, MineralSidings, OPEN_WAGON_12T, Railway, RunRound, StationMan, SwingBridge, Timetable, WagonStock, worksEngine, WorksPilot, YardGoods, YardPilot, yardPilots, PrivateSiding, type Duty, type TimetabledTrain, type Vehicle } from '../../src/sim';
-import { allYards, asItTurnsOut, dateFrom, dayTimetable, DayWeather, dockEngine, dockWaiting, DockWork, generateNetwork, hasDocks, internalEngine, internalRailwaySpecs, mineralSidingsSpec, mulberry32, pilotShift, playerDuties, standStock, standWarehouse, standYardWagons, stockPlaces, trainsFrom, worksPilotSpec, type Network, type RegionKind } from '../../src/world';
+import { buildDockBox, buildJunctionBox, buildQuayBox, buildYardBox, CarriageWork, CrossoverHands, describeRunning, DutyRun, engineAtFront, InternalPilot, InternalShift, MineralSidings, OPEN_WAGON_12T, Railway, RunRound, StationMan, SwingBridge, Timetable, WagonStock, worksEngine, WorksPilot, YardGoods, YardPilot, yardPilots, PrivateSiding, type Duty, type TimetabledTrain, type Vehicle } from '../../src/sim';
+import { allYards, asItTurnsOut, dateFrom, dayTimetable, DayWeather, dockEngine, dockWaiting, DockWork, generateNetwork, hasDocks, internalEngine, internalRailwaySpecs, mineralSidingsSpec, mulberry32, pilotShift, playerDuties, quayName, standStock, standWarehouse, standYardWagons, stockPlaces, trainsFrom, worksPilotSpec, type Network, type RegionKind } from '../../src/world';
 import { workBreakdown } from './assistance';
 import { DocksHand, WorksHand } from './hands';
 import { YardShunter } from './yardShunter';
@@ -138,6 +138,7 @@ function workTrain(network: Network, day: TimetabledTrain[], duty: Duty, seed: n
     ...network.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
     ...network.minerals.map((m) => buildJunctionBox(railway, m.layout, m.junction, { ...describe, branch: m.description })),
     ...(hasDocks(network) ? [buildDockBox(railway, network.docks.junction, network.docks.name, describe)] : []),
+    ...(network.fishQuays ?? []).map((q) => buildQuayBox(railway, q.junction, quayName(q.town), describe)),
     ...(station ? [station] : []),
     ...(great ? [new SwingBridge(railway, great.signals, 'Swing Bridge', describe)] : []),
   ];

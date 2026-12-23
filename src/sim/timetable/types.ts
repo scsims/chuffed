@@ -146,6 +146,8 @@ export interface TimetabledTrain {
   crew: 'ai' | 'player' | 'either';
   /** Its description for the signalmen, where routes part: 'branch' for a train to or from a branch; none for the main. */
   route?: string;
+  /** Track it's to go slowly on, a siding down to a quay, say; and how fast, m/s. */
+  slow?: { segments: SegmentId[]; speed: number };
 }
 
 /** Where a train stops: its calls with a stand position, and arrival or departure times. */

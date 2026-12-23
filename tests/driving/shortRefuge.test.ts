@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { buildJunctionBox, buildYardBox, Railway, Timetable, yardPilots, type SignallingEvent, type Vehicle } from '../../src/sim';
-import { allYards, generateNetwork, workingDay } from '../../src/world';
+import { buildJunctionBox, buildQuayBox, buildYardBox, Railway, Timetable, yardPilots, type SignallingEvent, type Vehicle } from '../../src/sim';
+import { allYards, generateNetwork, workingDay, quayName } from '../../src/world';
 
 const DT = 1 / 30;
 
@@ -20,6 +20,7 @@ it('a goods shortened by its call sets back into the yard, out of the way', () =
   const boxes = [
     ...allYards(n).map((y) => buildYardBox(railway, y.layout, `${y.name} Sidings`, describe)),
     ...n.junctions.map((j) => buildJunctionBox(railway, j.layout, j.name, describe)),
+    ...(n.fishQuays ?? []).map((q) => buildQuayBox(railway, q.junction, quayName(q.town), describe)),
   ];
   const pilots = yardPilots(railway, n.yards.slice(1).map((y) => y.layout));
   timetable = new Timetable(railway, { boxes: boxes.map((b) => b.box), trains: [goods], pilots });

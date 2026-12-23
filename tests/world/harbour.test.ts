@@ -86,9 +86,10 @@ describe('the fishing harbour', () => {
       const port = n.places.find((p) => p.kind === 'terminus' && p.branch === n.harbour!.name)!;
       const up = fish.find((t) => t.id.startsWith('UF'))!;
       const down = fish.find((t) => t.id.startsWith('DF'))!;
-      expect(up.calls[0]!.place).toBe(port.id);
+      // (From the quay, if there's a siding to it.)
+      expect(up.calls[0]!.place).toBe((n.places.find((p) => p.kind === 'quay') ?? port).id);
       expect(up.calls.at(-1)!.place).toBe(terminus.id);
-      expect(up.calls[0]!.depart!).toBeGreaterThanOrEqual(19.5 * 3600);
+      expect(up.calls[0]!.depart!).toBeGreaterThanOrEqual(19.4 * 3600);
       expect(up.calls[0]!.depart!).toBeLessThanOrEqual(23 * 3600);
       expect(down.calls[0]!.place).toBe(terminus.id);
       expect(down.calls.at(-1)!.place).toBe(port.id);

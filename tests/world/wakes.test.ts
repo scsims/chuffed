@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Track } from '../../src/sim';
 import { Air, dateFrom, dayTimetable, generateNetwork, generateTowns, isCoast, playerDuties, regionOf, sampleTrack, SIGHT } from '../../src/world';
 
 describe.each([1934, 7, 42])('a line from the mills to the sea (seed %i)', (seed) => {
@@ -10,7 +11,11 @@ describe.each([1934, 7, 42])('a line from the mills to the sea (seed %i)', (seed
     expect(n.length).toBeGreaterThan(34_000);
     // Coal for the mills.
     expect(n.minerals.at(-1)!.kind).toBe('colliery');
-    for (const p of sampleTrack(n.track)) expect(n.shore!.from(p.x, p.z)).toBeGreaterThan(7);
+    // A fish quay's siding goes as near the edge as a ship's side needs, and no nearer than a van's clear of; the rest keeps well back.
+    const quays = new Set((n.fishQuays ?? []).flatMap((q) => [...q.line, ...Object.values(q.roads), q.headshunt, ...(q.curves ?? [])]));
+    const nearest = (quay: boolean) => Math.min(...sampleTrack({ segments: n.track.segments.filter((s) => quays.has(s.id) === quay) } as unknown as Track).map((p) => n.shore!.from(p.x, p.z)));
+    expect(nearest(false)).toBeGreaterThan(7);
+    if (quays.size) expect(nearest(true)).toBeGreaterThan(3.5);
   });
 
   it('runs along the sea, and leaves it for good before the mills', () => {
