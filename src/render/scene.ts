@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { QUALITY } from './quality';
 import { SIGHT, type Clarity, type Extent } from '../world';
+import type { GameDate } from '../world/calendar';
 import { daylightAt, sunDirection, type Daylight } from './daylight';
 import { float, mix, normalWorldGeometry, smoothstep, uniform, vec2 } from 'three/tsl';
 import { smoothNoise } from './noise';
@@ -44,8 +45,8 @@ export interface World {
   setAir(air: Clarity): void;
   /** Lay the ground as far as it has to go, with the river and docks, and any sea (each an outline in the ground plane), cut out of it. */
   cutGround(water: Array<Array<{ x: number; z: number }>>, extent: Extent): void;
-  /** Move the sun (or the moon) and light the lamps for a time of day, hours 0–24. */
-  setTimeOfDay(hours: number): Daylight;
+  /** Move the sun (or the moon) and light the lamps for a time of day, hours 0–24, on a date (or a day with none). */
+  setTimeOfDay(hours: number, date?: GameDate | null): Daylight;
 }
 
 /** Sky and fog for dry smog and for heavy rain; drizzle falls between. The distances are a town's: out of it, both lengthen with the sight. */
@@ -234,8 +235,8 @@ export async function createWorld(container: HTMLElement, fairSky = false): Prom
     ground.geometry = groundWithHole(water, extent);
     ground.rotation.x = 0;
   };
-  const setTimeOfDay = (hours: number) => {
-    light = daylightAt(hours);
+  const setTimeOfDay = (hours: number, date: GameDate | null = null) => {
+    light = daylightAt(hours, date);
     apply();
     return light;
   };

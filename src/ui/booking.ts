@@ -1,5 +1,5 @@
 import { COMPANIES, railwayTime, type Company, type Duty, type TimetabledTrain } from '../sim';
-import { companyFor, CONDITIONS, dayLike, SEASON_NAMES, DayWeather, isCoast, specialOn, tellDay, aboutDay, aboutNetwork, dateOfSeed, dayTimetable, generateNetwork, linesOf, playerDuties, REGION_KINDS, regionNamed, regionOf, REGIONS, tellDate, type GameDate, type Network, type RegionKind } from '../world';
+import { companyFor, CONDITIONS, dayLike, SEASON_NAMES, DayWeather, isCoast, specialOn, tellDay, tellSun, aboutDay, aboutNetwork, dateOfSeed, dayTimetable, generateNetwork, linesOf, playerDuties, REGION_KINDS, regionNamed, regionOf, REGIONS, tellDate, type GameDate, type Network, type RegionKind } from '../world';
 import { drawn, stage } from './splash';
 import { SurveyMap, surveyShape } from './surveyMap';
 
@@ -153,7 +153,7 @@ export async function bookOn(first: number, region: RegionChoice, date: GameDate
       canvas.style.aspectRatio = String(1 / surveyShape(lines));
       const words = aboutNetwork(network).join('; ');
       const today = [aboutDay(date, region), specialOn(date, seed, isCoast(region)) ? `a ${specialOn(date, seed, isCoast(region))!.name}` : ''].filter(Boolean).join('; ');
-      about.textContent = `${REGIONS[region].name}: ${words}. ${tellDate(date)}: ${[tellDay(new DayWeather(date, region, seed)), today].filter(Boolean).join('; ')}.`;
+      about.textContent = `${REGIONS[region].name}: ${words}. ${tellDate(date)}: ${[tellDay(new DayWeather(date, region, seed)), tellSun(date), today].filter(Boolean).join('; ')}.`;
       list.replaceChildren(heading('Making out the day’s trains…'));
       redraw();
       await drawn();

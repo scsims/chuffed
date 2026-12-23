@@ -12,6 +12,7 @@ export * from './calendar';
 export * from './weather';
 export * from './leaves';
 export * from './seasons';
+export * from './sun';
 export * from './exposure';
 export * from './places';
 export * from './dayTimetable';

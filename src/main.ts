@@ -87,7 +87,7 @@ import { Markers, type Marker } from './ui/markers';
 import { updateNearLamps } from './render/lighting';
 import { CitySmoke } from './render/citySmoke';
 import {
-  quayName, isCoast, specialOn, lyingOn, DayWeather, DAY_KINDS, exposure, LeafFall, leavesDown, ORDINARY, railOf, SKIES, tellWeather, windVector, Air, allYards, dateFrom, dateText, tellDate, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standStock, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, townsInPieces, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, asItTurnsOut, pilotShift, standYardWagons, withEngine, withPreparation, parkInStreets, hutCorners, worksGroundInPieces, planBoundaries, planPlatelayersHuts, vegetationInPieces, pavedGround, sampleTrack, yardDressing, yardVehicles, quayTrack, insetTrack } from './world';
+  quayName, isCoast, specialOn, lyingOn, DayWeather, DAY_KINDS, exposure, LeafFall, leavesDown, ORDINARY, railOf, SKIES, tellWeather, windVector, Air, allYards, dateFrom, dateText, tellDate, tellSun, bookedPast, CANAL, canalCuts, Shipping, CrossingKeepers, Countryside, dockToWorld, dockVehicles, dockEngine, dockPoints, dockWaiting, hasDocks, regionNamed, SEA_LEVEL, groundExtent, standStock, standWarehouse, stockPlaces, DockShipping, DockWork, industryPlaces, ironBridges, townsInPieces, internalEngine, internalRailwaySpecs, LineFrame, mulberry32, mineralSidingsSpec, worksPilotSpec, trainsFrom, asItTurnsOut, pilotShift, standYardWagons, withEngine, withPreparation, parkInStreets, hutCorners, worksGroundInPieces, planBoundaries, planPlatelayersHuts, vegetationInPieces, pavedGround, sampleTrack, yardDressing, yardVehicles, quayTrack, insetTrack } from './world';
 import { createVegetation } from './render/vegetationMesh';
 import { createBridges } from './render/bridgeMesh';
 import { createIndustry } from './render/industryMesh';
@@ -988,7 +988,7 @@ function showTime() {
   clock = gameClock.hours;
   showWeather();
   if (circus) circus.visible = clock >= circusUp;
-  const light = world.setTimeOfDay(clock);
+  const light = world.setTimeOfDay(clock, date);
   setStockReflection(STOCK_REFLECTION * (0.1 + 0.9 * light.daylight));
   rain.setLight(0.13 + 0.87 * light.daylight);
 }
@@ -1485,7 +1485,7 @@ function drawTrain() {
   const s = selected;
   put(hud, `
     <h1>${duty.title}</h1>${date ? `
-    <div>${tellDate(date)}</div>` : ''}
+    <div>${tellDate(date)}: ${tellSun(date)}</div>` : ''}
     <div>Weather: ${tellWeather(weather)}</div>
     <div><b>${loco.label}</b>${staffFor ? ` · carrying the staff for ${staffFor}` : ''}</div>
     <div>Next trains: ${traffic.upcoming(2).map((t) => `${t.name}${t.late ? ` (${Math.round(t.late / 60)} min late)` : ''}`).join(' · ') || 'none till morning'}</div>

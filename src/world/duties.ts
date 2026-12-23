@@ -75,7 +75,7 @@ const HARBOUR_BOOK_ON = 15 * 60;
 const ENGINE_ON_QUAY = 45;
 const VANS_FROM_ENGINE = 30;
 
-/** Night, for the goods turns: dark from start to finish, or nearly. */
+/** Night, for the goods turns: dark from start to finish, or nearly, but for the long twilights of the summer. */
 const NIGHT = { from: 20 * 3600, to: 5 * 3600 };
 const atNight = (t: GameTime) => t >= NIGHT.from || t < NIGHT.to;
 

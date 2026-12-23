@@ -1,6 +1,9 @@
+import { sunAt } from '../world/sun';
+import type { GameDate } from '../world/calendar';
+
 /**
- * Where the sun is and how light it is at a time of day, for a spring day in
- * the north of England: up at six, down at six, never very high.
+ * How light it is at a time of day, by where the sun is on the date
+ * (`world/sun.ts`); with no date, up at six and down at six.
  */
 
 export interface Daylight {
@@ -16,11 +19,6 @@ export interface Daylight {
   glow: number;
 }
 
-const SUNRISE = 6;
-const SUNSET = 18;
-/** The sun's height at noon, radians (about 40°). */
-const NOON_HEIGHT = 0.7;
-
 const smoothstep = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -29,16 +27,15 @@ const smoothstep = (a: number, b: number, x: number) => {
 /** Wrap any hour into 0–24. */
 export const wrapHours = (h: number) => ((h % 24) + 24) % 24;
 
-export function daylightAt(hours: number): Daylight {
-  const h = wrapHours(hours);
-  const phase = (Math.PI * (h - SUNRISE)) / (SUNSET - SUNRISE);
-  const elevation = NOON_HEIGHT * Math.sin(phase);
+export function daylightAt(hours: number, date: GameDate | null = null): Daylight {
+  const { elevation, bearing } = sunAt(hours, date);
   return {
     elevation,
-    bearing: Math.PI / 2 + phase,
-    // Light lingers through twilight, until the sun is some 8° down.
-    daylight: smoothstep(-0.14, 0.25, elevation),
-    lamps: 1 - smoothstep(-0.04, 0.1, elevation),
+    bearing,
+    // It's still fairly light as the sun goes down, and light lingers through twilight, until it's some 9° below.
+    daylight: smoothstep(-0.16, 0.12, elevation),
+    // The lamps are lit as it sets.
+    lamps: 1 - smoothstep(-0.06, 0.03, elevation),
     glow: Math.max(0, 1 - Math.abs(elevation - 0.03) / 0.22),
   };
 }

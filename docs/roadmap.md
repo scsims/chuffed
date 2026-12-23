@@ -1529,6 +1529,10 @@ and the seed shuffles what's within it.
     with them.
   - Frost and snow on fields, roofs and sleepers, the rails swept clear by the
     trains: common on the hill branches, rare by the sea.
+- *Added to 24c:* dawn and dusk by the date (`src/world/sun.ts`), with the clocks
+  forward from 22 April to 7 October: in midwinter the sun's low all day and
+  the lamps are lit about four, and in midsummer it's light till past ten.
+  An address with no date in it is still light from six till six.
 
 ## Step 25 (T): Excursions
 

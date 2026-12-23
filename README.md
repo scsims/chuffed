@@ -48,6 +48,7 @@ signal box:
   blowing off in the shed, wagon doors and crane chains at the goods sheds.
 - T / Shift+T move the clock on or back an hour. Otherwise it runs in real
   time from 13:00; at dusk the lamps are lit, and the town's windows light up.
+  When that is goes by the date: about four in December, and nearly ten in June.
   Open up too hard on a bad rail and she'll slip: shut the regulator, then
   try again gently or with sand. Brake too hard and the wheels lock.
 - N take water at a column (stop with a tank filler by one)
@@ -350,7 +351,7 @@ quay.
   and the tanks fill at about 1,000 gallons a minute until they are full or
   the engine moves. The auto-fireman takes water himself when the engine
   stands at a column with the tanks below 85%.
-  Time of day (`daylight.ts`, `lighting.ts`): the sun moves round a low
+  Time of day (`daylight.ts`, `lighting.ts`, and `world/sun.ts` for the date): the sun moves round a low
   northern sky, reddens at dusk and gives way to a dim moon under a brown,
   lamp-lit smog. Nothing but the footplate fire is a real light. Gas lamps
   in the streets and yards, on the platforms and under the canopies are

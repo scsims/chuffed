@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { clockText, daylightAt, sunDirection } from '../../src/render/daylight';
+import { dateOn } from '../../src/world/calendar';
+import { sunTimes } from '../../src/world/sun';
 
 describe('daylight', () => {
   it('is light at noon and dark at midnight, with the lamps the other way round', () => {
@@ -26,6 +28,27 @@ describe('daylight', () => {
     expect(Math.abs(nx)).toBeLessThan(1e-9);
     expect(ny).toBeCloseTo(Math.sin(0.7));
     expect(nz).toBeGreaterThan(0);
+  });
+
+  it('goes by the date: dark at tea time in December, and light in June', () => {
+    const [june, august, december] = [dateOn(6, 21)!, dateOn(8, 4)!, dateOn(12, 21)!];
+    expect(daylightAt(17, december).daylight).toBeLessThan(0.06);
+    expect(daylightAt(17, december).lamps).toBe(1);
+    expect(daylightAt(12, december).daylight).toBeGreaterThan(0.9);
+    expect(daylightAt(12, december).lamps).toBe(0);
+    expect(daylightAt(18.3, august).daylight).toBe(1);
+    expect(daylightAt(18.3, august).lamps).toBe(0);
+    expect(daylightAt(21, june).lamps).toBe(0);
+    expect(daylightAt(1.2, june).lamps).toBe(1);
+  });
+
+  it('is still fairly light at sunset, with the lamps being lit', () => {
+    for (const date of [dateOn(6, 21)!, dateOn(12, 21)!]) {
+      const { sets } = sunTimes(date);
+      expect(daylightAt(sets, date).daylight).toBeGreaterThan(0.5);
+      expect(daylightAt(sets - 0.5, date).lamps).toBeLessThan(0.1);
+      expect(daylightAt(sets + 0.5, date).lamps).toBeGreaterThan(0.9);
+    }
   });
 
   it('reads the clock', () => {
