@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { driversSide, reversedBy, windowSeen } from '../../src/render/cabWindows';
+import { driversSide, pipeVacuum, reversedBy, windowSeen } from '../../src/render/cabWindows';
 import { BLACK_FIVE, CASTLE, HALL, JINTY, LARGE_PRAIRIE, MOGUL, PANNIER } from '../../src/sim';
 import type { CabSpec } from '../../src/render/vehicleMesh';
 import { clear } from '../../src/ui/markers';
@@ -37,6 +37,10 @@ describe('looking about by touch', () => {
     expect([JINTY, BLACK_FIVE].map(driversSide)).toEqual([-1, -1]);
     expect([PANNIER, LARGE_PRAIRIE, MOGUL, HALL, CASTLE].map(driversSide)).toEqual([1, 1, 1, 1, 1]);
     expect([JINTY, PANNIER, LARGE_PRAIRIE, MOGUL, HALL, CASTLE].map(reversedBy)).toEqual(['screw', 'lever', 'lever', 'lever', 'screw', 'screw']);
+  });
+
+  it('has 25 inches of vacuum with the brakes off, and none with them hard on', () => {
+    expect([0, 0.5, 1, 1.2, -0.1].map(pipeVacuum)).toEqual([25, 12.5, 0, 0, 25]);
   });
 
   it('never lays one icon on another, and keeps the first', () => {

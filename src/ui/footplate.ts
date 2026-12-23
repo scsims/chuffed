@@ -32,6 +32,8 @@ export function renderFootplate(loco: Vehicle, rail: RailCondition, auto: boolea
   const psi = e.pressureGauge / PSI;
   const redLine = e.spec.workingPressure / PSI;
   const chest = Math.max(0, (e.chestPressure - (e.pressure - e.pressureGauge)) / PSI);
+  // As far as the bars go: past the red line of the highest-pressed.
+  const full = Math.max(180, redLine * 1.08);
   const glass = e.glassLevel;
   const glassText = glass > 1 ? 'over the top nut!' : glass < 0 ? 'out of sight!' : pct(glass);
   const fireDesc = e.burning < 1 ? 'out' : e.burning < 80 ? 'thin' : e.fireMass > 300 ? 'too thick' : 'good';
@@ -51,8 +53,8 @@ export function renderFootplate(loco: Vehicle, rail: RailCondition, auto: boolea
 
   return `
     <h2>Footplate</h2>
-    <div class="gauge">Boiler ${psi.toFixed(0)} psi ${bar(psi / 180, psi > redLine - 5 ? 'hot' : '', `<i style="left:${(redLine / 180) * 100}%"></i>`)}</div>
-    <div class="gauge">Steam chest ${chest.toFixed(0)} psi ${bar(chest / 180, '')}</div>
+    <div class="gauge">Boiler ${psi.toFixed(0)} psi ${bar(psi / full, psi > redLine - 5 ? 'hot' : '', `<i style="left:${(redLine / full) * 100}%"></i>`)}</div>
+    <div class="gauge">Steam chest ${chest.toFixed(0)} psi ${bar(chest / full, '')}</div>
     <div class="gauge">Water ${glassText} ${bar(glass, glass < 0.25 || glass > 0.95 ? 'hot' : 'water')}</div>
     <div>Regulator ${pct(c.regulator)} · ${cutoff}</div>
     <div>Fire ${e.burning.toFixed(0)} kg alight + ${e.green.toFixed(0)} kg green (${fireDesc})</div>

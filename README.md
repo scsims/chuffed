@@ -130,8 +130,9 @@ or down (or use the scroll wheel on them); click the firehole doors, the
 injector valves, the sanding lever, the cylinder cocks' lever (on the
 floor by the driver) and the hand brake; click the fire or
 the coal to fire a shovelful; and hold the whistle handle down. Drag
-anywhere else to look round. The gauges and the water in the gauge glasses
-show the boiler's state.
+anywhere else to look round. The gauges (on the Great Western, the smaller
+is the brake's vacuum: 25 inches with the brakes off, falling as they go
+on) and the water in the gauge glasses show how she's doing.
 
 You share the line with a stopping passenger service: Fowler 2-6-4 tank
 engines with four crimson-lake suburban coaches, one train each way every

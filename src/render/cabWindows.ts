@@ -7,6 +7,10 @@ export type Place = { x: number; y: number; z: number };
 export const driversSide = (spec: VehicleSpec): 1 | -1 => (spec.name.startsWith('GWR') ? 1 : -1);
 /** What works the reverser: a screw, or, on Swindon's tank engines and Moguls, a lever in a notched rack. */
 export const reversedBy = (spec: VehicleSpec): 'screw' | 'lever' => (/^GWR (5700|5101|4300) /.test(spec.name) ? 'lever' : 'screw');
+/** The vacuum the Great Western worked its brakes with, inches of mercury: more than the others' 21. */
+export const SWINDON_VACUUM = 25;
+/** The vacuum in the train pipe with the brake this hard on, 0 to 1, inches. */
+export const pipeVacuum = (brake: number) => SWINDON_VACUUM * (1 - Math.min(1, Math.max(0, brake)));
 
 /** One of the cab's windows: a lookout at the front, or the opening in a side; on the left (-1) or the right (1). */
 export interface CabWindow {

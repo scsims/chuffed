@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { PSI, type Vehicle } from '../sim';
 import { JINTY_CAB, SHEET, cabSide, footplateOf, lookoutOutline, tenderFrontOf, type CabSpec, type Lookout } from './vehicleMesh';
-import { driversSide, reversedBy } from './cabWindows';
+import { driversSide, pipeVacuum, reversedBy, SWINDON_VACUUM } from './cabWindows';
 import { backheadFinish, cabFloor, cabPaint, cabRoof, enclosed, fittingShade, worn, type BackheadBox } from './cabFinish';
 
 /**
@@ -19,8 +19,10 @@ import { backheadFinish, cabFloor, cabPaint, cabRoof, enclosed, fittingShade, wo
  *
  * The Great Western's were driven from the right: theirs is the same
  * footplate the other way about, mirrored whole, with what's written on it
- * turned back to be read. They've one water glass, with test cocks to check
- * it by, and the smaller engines a lever to reverse them.
+ * turned back to be read. Their gauges and regulator are Swindon's own, with
+ * a vacuum gauge where the others' steam chest gauge is. They've one water
+ * glass, with test cocks to check it by, and the smaller engines a lever to
+ * reverse them.
  */
 
 export type ControlKind = 'drag' | 'turn' | 'click' | 'hold';
@@ -98,15 +100,16 @@ function handwheel(radius: number, m: THREE.Material, spokes = 4): THREE.Group {
   return g;
 }
 
-/** A dial's face: a cream card with a 270° scale. Angles run clockwise from straight up. */
+/** A dial's face: a cream card with a 270° scale. Angles run clockwise from straight up. Swindon's are white enamel, lettered plainly, with the company's initials. */
 const SWEEP = (3 * Math.PI) / 4;
-function dialFace(max: number, step: number, red: number | null, label: string): THREE.CanvasTexture {
+function dialFace(max: number, step: number, red: number | null, label: string, swindon: boolean): THREE.CanvasTexture {
+  const letters = swindon ? "'Gill Sans', 'Trebuchet MS', sans-serif" : 'Georgia, serif';
   const n = 256;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = n;
   const ctx = canvas.getContext('2d')!;
   const c = n / 2;
-  ctx.fillStyle = '#e9e0c8';
+  ctx.fillStyle = swindon ? '#f0efe9' : '#e9e0c8';
   ctx.beginPath();
   ctx.arc(c, c, c, 0, Math.PI * 2);
   ctx.fill();
@@ -121,7 +124,7 @@ function dialFace(max: number, step: number, red: number | null, label: string):
   }
   ctx.strokeStyle = '#1b1712';
   ctx.fillStyle = '#1b1712';
-  ctx.font = `bold ${n * 0.09}px Georgia, serif`;
+  ctx.font = `bold ${n * (swindon ? 0.1 : 0.09)}px ${letters}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (let v = 0; v <= max + 1e-6; v += step / 5) {
@@ -141,10 +144,18 @@ function dialFace(max: number, step: number, red: number | null, label: string):
   }
   // The name under the hub, clear of the figures at the foot of the scale.
   let size = n * 0.075;
-  ctx.font = `${size}px Georgia, serif`;
+  ctx.font = `${size}px ${letters}`;
   const width = ctx.measureText(label).width;
-  if (width > c * 0.8) ctx.font = `${(size *= (c * 0.8) / width)}px Georgia, serif`;
+  if (width > c * 0.8) ctx.font = `${(size *= (c * 0.8) / width)}px ${letters}`;
   ctx.fillText(label, c, c * 1.24);
+  if (swindon) {
+    ctx.font = `bold ${n * 0.075}px ${letters}`;
+    ctx.fillText('G.W.R.', c, c * 0.72);
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(c, c, c * 0.91, -SWEEP - Math.PI / 2, SWEEP - Math.PI / 2);
+    ctx.stroke();
+  }
   const t = new THREE.CanvasTexture(canvas);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
@@ -155,9 +166,11 @@ function dialFace(max: number, step: number, red: number | null, label: string):
  * dial sunk in a brass case, behind a rim. Out along the line, far from
  * the world's origin, positions are good to about a millimetre: the dial
  * stands a centimetre clear of the case's back, the needle clear of the
- * dial, or they flicker through each other as she moves.
+ * dial, or they flicker through each other as she moves. Swindon's have a
+ * heavy rim, on a flange held by screws. `still`, a second needle, red, that
+ * stands at a reading.
  */
-function gauge(max: number, step: number, red: number | null, label: string, radius = 0.1) {
+function gauge(max: number, step: number, red: number | null, label: string, radius = 0.1, { swindon = false, still }: { swindon?: boolean; still?: number } = {}) {
   const g = new THREE.Group();
   // The case (x from −0.025 to +0.025, the crew towards −x), closed at the back.
   const R = radius * 1.08;
@@ -165,15 +178,34 @@ function gauge(max: number, step: number, red: number | null, label: string, rad
   g.add(turn(new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.05, 28, 1, true), M.brightBrass)));
   const back = new THREE.Mesh(new THREE.CircleGeometry(R, 28).rotateY(Math.PI / 2), M.brightBrass);
   back.position.x = 0.025;
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(R, radius * 0.07, 8, 28).rotateY(Math.PI / 2), M.brightBrass);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(R, radius * (swindon ? 0.11 : 0.07), 8, 28).rotateY(Math.PI / 2), M.brightBrass);
   rim.position.x = -0.025;
   g.add(back, rim);
+  if (swindon) {
+    const flange = turn(new THREE.Mesh(new THREE.CylinderGeometry(R * 1.2, R * 1.2, 0.012, 32), M.brightBrass));
+    flange.position.x = 0.032;
+    g.add(flange);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.3;
+      const screw = turn(new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.006, 8), M.steel));
+      screw.position.set(0.024, Math.cos(a) * R * 1.14, Math.sin(a) * R * 1.14);
+      g.add(screw);
+    }
+  }
   const face = new THREE.Mesh(
     new THREE.CircleGeometry(radius * 1.04, 32).rotateY(-Math.PI / 2),
-    enclosed({ map: dialFace(max, step, red, label), roughness: 0.4 }),
+    enclosed({ map: dialFace(max, step, red, label, swindon), roughness: 0.4 }),
   );
   face.position.x = 0.012;
   g.add(face);
+  const reading = (v: number) => -SWEEP + (2 * SWEEP * v) / max;
+  if (still !== undefined) {
+    const mark = new THREE.Group();
+    mark.add(box(0.003, radius * 0.7, 0.006, M.red, 0, radius * 0.33, 0));
+    mark.position.x = 0.009;
+    mark.rotation.x = reading(still);
+    g.add(mark);
+  }
   const needle = new THREE.Group();
   const blade = box(0.004, radius * 0.85, 0.008, M.iron, 0, radius * 0.35, 0);
   const hub = turn(new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.08, radius * 0.08, 0.006, 12), M.iron));
@@ -183,8 +215,7 @@ function gauge(max: number, step: number, red: number | null, label: string, rad
   return {
     group: g,
     set(value: number) {
-      const v = Math.min(Math.max(value, 0), max * 1.04);
-      needle.rotation.x = -SWEEP + (2 * SWEEP * v) / max;
+      needle.rotation.x = reading(Math.min(Math.max(value, 0), max * 1.04));
     },
   };
 }
@@ -316,34 +347,40 @@ export class Cab {
     g.add(this.fireLight);
 
     // ---- Regulator: a handle pivoted on the backhead, swung to the driver's side to open ----
-    const REG_PIVOT = new THREE.Vector3(BH - 0.05, 2.76, -0.2);
-    const REG_LENGTH = 0.44;
+    // (Swindon's stands further out from the backhead, and is longer.)
+    const REG_PIVOT = new THREE.Vector3(BH - (swindon ? 0.13 : 0.05), 2.76, -0.2);
+    const REG_LENGTH = swindon ? 0.52 : 0.44;
     const REG_SWING = (70 * Math.PI) / 180;
     const regulator = new THREE.Group();
     regulator.position.copy(REG_PIVOT);
-    // A forged handle, tapering from the boss, with a wooden grip and a balance weight above.
-    const regBar = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.022, REG_LENGTH, 10).translate(0, -REG_LENGTH / 2, 0), M.polished);
-    regBar.scale.set(1, 1, 1.5);
-    const regGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.028, 0.15, 12), M.wood);
-    regGrip.rotation.z = Math.PI / 2;
-    regGrip.position.set(-0.07, -REG_LENGTH, 0);
-    const regWeight = box(0.04, 0.09, 0.07, M.steel, 0, 0.1, 0);
-    const regBoss = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.065, 0.07, 18), M.brass);
-    regBoss.rotation.z = Math.PI / 2;
-    const regNut = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.03, 6), M.steel);
-    regNut.rotation.z = Math.PI / 2;
-    regNut.position.x = -0.045;
-    regulator.add(regBar, regGrip, regWeight, regBoss, regNut);
+    let regHit: THREE.Object3D[];
+    if (swindon) regHit = swindonRegulator(g, regulator, REG_PIVOT, REG_LENGTH, REG_SWING);
+    else {
+      // A forged handle, tapering from the boss, with a wooden grip and a balance weight above.
+      const regBar = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.022, REG_LENGTH, 10).translate(0, -REG_LENGTH / 2, 0), M.polished);
+      regBar.scale.set(1, 1, 1.5);
+      const regGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.028, 0.15, 12), M.wood);
+      regGrip.rotation.z = Math.PI / 2;
+      regGrip.position.set(-0.07, -REG_LENGTH, 0);
+      const regWeight = box(0.04, 0.09, 0.07, M.steel, 0, 0.1, 0);
+      const regBoss = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.065, 0.07, 18), M.brass);
+      regBoss.rotation.z = Math.PI / 2;
+      const regNut = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.03, 6), M.steel);
+      regNut.rotation.z = Math.PI / 2;
+      regNut.position.x = -0.045;
+      regulator.add(regBar, regGrip, regWeight, regBoss, regNut);
+      regHit = [regBar, regGrip];
+      // The quadrant it swings over, with a stop at each end of its travel.
+      const quadrant = new THREE.Mesh(new THREE.TorusGeometry(REG_LENGTH * 0.82, 0.012, 6, 24, REG_SWING).rotateZ(-Math.PI / 2).rotateY(Math.PI / 2), M.brass);
+      quadrant.position.copy(REG_PIVOT).add(new THREE.Vector3(0.03, 0, 0));
+      g.add(quadrant);
+      for (const a of [0, REG_SWING]) g.add(box(0.03, 0.03, 0.03, M.iron, REG_PIVOT.x + 0.02, REG_PIVOT.y - REG_LENGTH * 0.82 * Math.cos(a), REG_PIVOT.z - REG_LENGTH * 0.82 * Math.sin(a)));
+    }
     g.add(regulator);
-    // The quadrant it swings over, with a stop at each end of its travel.
-    const quadrant = new THREE.Mesh(new THREE.TorusGeometry(REG_LENGTH * 0.82, 0.012, 6, 24, REG_SWING).rotateZ(-Math.PI / 2).rotateY(Math.PI / 2), M.brass);
-    quadrant.position.copy(REG_PIVOT).add(new THREE.Vector3(0.03, 0, 0));
-    g.add(quadrant);
-    for (const a of [0, REG_SWING]) g.add(box(0.03, 0.03, 0.03, M.iron, REG_PIVOT.x + 0.02, REG_PIVOT.y - REG_LENGTH * 0.82 * Math.cos(a), REG_PIVOT.z - REG_LENGTH * 0.82 * Math.sin(a)));
     this.controls.push({
       name: 'Regulator',
       kind: 'drag',
-      hit: [regBar, regGrip],
+      hit: regHit,
       get: () => controls.regulator,
       set: (v) => (controls.regulator = v),
       range: [0, 1],
@@ -464,17 +501,18 @@ export class Cab {
       });
     }
 
-    // ---- Gauges: boiler pressure in the middle, the steam chest on the driver's side ----
-    const boilerGauge = gauge(250, 50, engine.spec.workingPressure / PSI, 'BOILER', 0.11);
+    // ---- Gauges: boiler pressure in the middle, the steam chest on the driver's side: or, on the Great Western, the brake's vacuum ----
+    const boilerGauge = gauge(250, 50, engine.spec.workingPressure / PSI, swindon ? 'LBS. PER SQ. IN.' : 'BOILER', 0.11, { swindon });
     boilerGauge.group.position.set(BH - 0.02, 3.2, 0.02);
-    const chestGauge = gauge(250, 50, null, 'STEAM CHEST', 0.085);
+    const chestGauge = swindon ? gauge(30, 5, null, 'VACUUM', 0.095, { swindon, still: SWINDON_VACUUM }) : gauge(250, 50, null, 'STEAM CHEST', 0.085);
     chestGauge.group.position.set(BH - 0.02, 3.18, -0.3);
     g.add(legible(boilerGauge.group), legible(chestGauge.group));
-    // Their pipes down to the backhead.
-    g.add(box(0.025, 0.2, 0.025, M.brass, BH - 0.01, 3.02, 0.02), box(0.025, 0.2, 0.025, M.brass, BH - 0.01, 3.02, -0.3));
+    // Their pipes down to the backhead, from under their cases.
+    g.add(box(0.025, 0.16, 0.025, M.brass, BH - 0.01, 3, 0.02), box(0.025, 0.16, 0.025, M.brass, BH - 0.01, 3, -0.3));
     this.animate.push(() => {
       boilerGauge.set(engine.pressureGauge / PSI);
-      chestGauge.set(Math.max(0, (engine.chestPressure - (engine.pressure - engine.pressureGauge)) / PSI));
+      if (swindon) chestGauge.set(pipeVacuum(loco.trainBrake));
+      else chestGauge.set(Math.max(0, (engine.chestPressure - (engine.pressure - engine.pressureGauge)) / PSI));
     });
 
     // ---- Water gauge glasses, one each side: or one alone, the driver's, and test cocks in place of the other ----
@@ -880,6 +918,63 @@ export class Cab {
     (this.glow.material as THREE.MeshBasicMaterial).color.setRGB(1, 0.35 + 0.3 * heat, 0.08 * heat);
     this.glow.visible = open;
   }
+}
+
+/**
+ * Swindon's regulator: a long flat handle of bright steel on a spindle through
+ * a studded brass stuffing box, swung over a plain steel sector with a stop at
+ * each end. What turns goes in `turning`, the rest in `g`; returns what it's
+ * taken hold of by.
+ */
+function swindonRegulator(g: THREE.Group, turning: THREE.Group, pivot: THREE.Vector3, length: number, swing: number): THREE.Object3D[] {
+  // Broad at the spindle and drawn down to a round grip.
+  const flat = new THREE.Shape();
+  const neck = length - 0.15;
+  flat.moveTo(0.034, 0);
+  flat.lineTo(0.013, -neck);
+  flat.lineTo(-0.013, -neck);
+  flat.lineTo(-0.034, 0);
+  flat.absarc(0, 0, 0.034, Math.PI, 0, true);
+  const bar = new THREE.Mesh(new THREE.ExtrudeGeometry(flat, { depth: 0.018, bevelEnabled: false }).translate(0, 0, -0.009).rotateY(-Math.PI / 2), M.polished);
+  const grip = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.13, 6, 12), M.polished);
+  grip.position.y = -length + 0.06;
+  const nut = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.028, 6).rotateZ(Math.PI / 2), M.steel);
+  nut.position.x = -0.022;
+  turning.add(bar, grip, nut);
+  const { x, y, z } = pivot;
+  const round = (r: number, l: number, m: THREE.Material, at: number) => {
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(r, r, l, 24).rotateZ(Math.PI / 2), m);
+    c.position.set(at, y, z);
+    g.add(c);
+  };
+  // From the backhead out: the flange, the stuffing box, its gland, and the spindle.
+  round(0.095, 0.02, M.brass, BH - 0.01);
+  round(0.055, 0.05, M.brass, BH - 0.045);
+  round(0.07, 0.014, M.brightBrass, BH - 0.077);
+  round(0.018, BH - x, M.steel, (BH + x) / 2);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const stud = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.014, 6).rotateZ(Math.PI / 2), M.steel);
+    stud.position.set(BH - 0.026, y + Math.cos(a) * 0.077, z + Math.sin(a) * 0.077);
+    g.add(stud);
+  }
+  // The sector behind the handle, on a bracket at each end, and its stops standing out either side of the handle's travel.
+  // (Close in, or it'd hide the water glass.)
+  const R = length * 0.4;
+  const over = 0.22;
+  const plate = new THREE.Shape();
+  plate.absarc(0, 0, R + 0.02, -Math.PI / 2 - over, -Math.PI / 2 + swing + over, false);
+  plate.absarc(0, 0, R - 0.02, -Math.PI / 2 + swing + over, -Math.PI / 2 - over, true);
+  plate.closePath();
+  // (Drawn in x and y, then turned so that x runs to the driver's side, -z.)
+  const sector = new THREE.Mesh(new THREE.ExtrudeGeometry(plate, { depth: 0.01, bevelEnabled: false, curveSegments: 24 }).rotateY(Math.PI / 2), M.steel);
+  sector.position.set(x + 0.022, y, z);
+  g.add(sector);
+  for (const [a, stop] of [[0, -0.17], [swing, swing + 0.17]] as const) {
+    const on = (angle: number) => [y - R * Math.cos(angle), z - R * Math.sin(angle)] as const;
+    g.add(box(BH - x - 0.02, 0.022, 0.022, M.iron, (BH + x + 0.02) / 2, ...on(a)), box(0.04, 0.022, 0.022, M.steel, x + 0.006, ...on(stop)));
+  }
+  return [bar, grip];
 }
 
 /** How the reverser's set, in words. */
