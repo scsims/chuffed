@@ -18,6 +18,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The tests, dealt out among several machines: together they'd take an hour on one.
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # By how long they take: the few longest by themselves, two of them halved by their tests' names
+        # (one half's whatever the other isn't, so none's left out), and all the rest in two.
+        part:
+          - tests/driving/greatWestern.test.ts -t "Mogul"
+          - tests/driving/greatWestern.test.ts -t "^(?!.*Mogul)"
+          - tests/driving/sample.test.ts -t "(MT|UL)[0-9]"
+          - tests/driving/sample.test.ts -t "^(?!.*(MT|UL)[0-9])"
+          - tests/driving/marshalling.test.ts tests/driving/coastTraffic.test.ts tests/driving/excursion.test.ts tests/driving/internalRailway.test.ts
+          - >-
+            --shard=1/2
+            --exclude tests/driving/greatWestern.test.ts --exclude tests/driving/sample.test.ts
+            --exclude tests/driving/marshalling.test.ts --exclude tests/driving/coastTraffic.test.ts
+            --exclude tests/driving/excursion.test.ts --exclude tests/driving/internalRailway.test.ts
+          - >-
+            --shard=2/2
+            --exclude tests/driving/greatWestern.test.ts --exclude tests/driving/sample.test.ts
+            --exclude tests/driving/marshalling.test.ts --exclude tests/driving/coastTraffic.test.ts
+            --exclude tests/driving/excursion.test.ts --exclude tests/driving/internalRailway.test.ts
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test -- ${{ matrix.part }}
+
   build:
     runs-on: ubuntu-latest
     steps:
@@ -27,14 +60,13 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm test
       - run: npm run build
       - uses: actions/upload-pages-artifact@v4
         with:
           path: dist
 
   deploy:
-    needs: build
+    needs: [test, build]
     runs-on: ubuntu-latest
     environment:
       name: github-pages
