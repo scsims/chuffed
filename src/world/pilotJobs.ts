@@ -1,4 +1,4 @@
-import { gwrLabel, LARGE_PRAIRIE, MOGUL, PANNIER, type Company, BRAKE_VAN_20T, CATTLE_WAGON, CONFLAT, COVERED_VAN, engineLabel, FOWLER_4F, FOWLER_4P_TANK, JINTY, LNWR_BRAKE_VAN, MIDLAND_BRAKE_VAN, OPEN_WAGON_12T, type DutyTask, type EngineChoice, type Railway, type Vehicle, type VehicleSpec } from '../sim';
+import { wagonOf, gwrLabel, LARGE_PRAIRIE, MOGUL, PANNIER, type Company, BRAKE_VAN_20T, CATTLE_WAGON, CONFLAT, COVERED_VAN, engineLabel, FOWLER_4F, FOWLER_4P_TANK, JINTY, LNWR_BRAKE_VAN, MIDLAND_BRAKE_VAN, OPEN_WAGON_12T, type DutyTask, type EngineChoice, type Railway, type Vehicle, type VehicleSpec } from '../sim';
 import { intRange as between, mulberry32, pick, type Rng } from './random';
 import type { Network } from './network';
 
@@ -115,7 +115,8 @@ function stockYard(network: Network, rng: Rng): YardWagon[][] {
     ...network.towns.map((t) => `${t.name} Gas Works`),
     ...network.minerals.filter((m) => m.kind === 'colliery').map((m) => m.name),
   ];
-  const wagon = (kind: Kind): YardWagon => {
+  const wagon = (kind: Kind): YardWagon => wagonOf(network.company ?? 'lms', drawn(kind));
+  const drawn = (kind: Kind): YardWagon => {
     const lms = (from: number, n: number) => label(() => `LMS ${from + Math.floor(rng() * n)}`);
     const open = () => (rng() < 0.35 ? lms(320000, 9000) : label(() => `${pick(rng, owners)} ${between(rng, 2, 399)}`));
     switch (kind) {

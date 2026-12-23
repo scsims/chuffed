@@ -86,6 +86,18 @@ const PO_STYLES: Array<{ body: string; letters: string; shade: string }> = [
   { body: '#5a5550', letters: '#f1ece0', shade: '#111' }, // grey
 ];
 const LMS_GREY = '#6f6b64';
+/** The Great Western's: darker, and bluer. */
+const GWR_GREY = '#4b4f50';
+/** A railway's goods stock is in its own grey. */
+const greyOf = (owner: string) => (owner === 'GWR' ? GWR_GREY : LMS_GREY);
+/** What it's lettered with: small, or the Great Western's two big letters apart on the side. */
+function goodsInitials(ctx: CanvasRenderingContext2D, owner: string, w: number, y: number, size: number, sx: number, ink: string): void {
+  if (owner === 'GWR') {
+    // (Across, by as much as the panel's drawn out in the canvas.)
+    letter(ctx, 'G', w * 0.2, y, size * 1.7, w * 0.25, 1 / sx, ink, null, 'Arial, sans-serif');
+    letter(ctx, 'W', w * 0.8, y, size * 1.7, w * 0.25, 1 / sx, ink, null, 'Arial, sans-serif');
+  } else letter(ctx, 'L M S', w * 0.2, y, size, w * 0.25, sx, ink, null, 'Arial, sans-serif');
+}
 const GOLD = '#d8b45a';
 const GOLD_SHADE = '#7a1e16';
 
@@ -157,10 +169,10 @@ export function wagonSide(label: string, length: number, height: number, tons: n
   const sx = h / height / (w / length);
   const plank = h / 6;
   if (railway) {
-    ctx.fillStyle = LMS_GREY;
+    ctx.fillStyle = greyOf(owner);
     ctx.fillRect(0, 0, w, h);
     weather(ctx, w, h, hash(label));
-    letter(ctx, 'L M S', w * 0.2, plank * 4.5, plank * 0.85, w * 0.25, sx, '#efeae0', null, 'Arial, sans-serif');
+    goodsInitials(ctx, owner, w, plank * (owner === 'GWR' ? 2.6 : 4.5), plank * (owner === 'GWR' ? 1.3 : 0.85), sx, '#efeae0');
     letter(ctx, number, w * 0.2, plank * 5.4, plank * 0.6, w * 0.25, sx, '#efeae0', null, 'Arial, sans-serif');
     letter(ctx, `${tons} T`, w * 0.82, plank * 5.4, plank * 0.6, w * 0.2, sx, '#efeae0', null, 'Arial, sans-serif');
   } else {
@@ -179,17 +191,18 @@ export function wagonSide(label: string, length: number, height: number, tons: n
 /** The body colour behind a wagon's lettering, for its ends and floor. */
 export function wagonColour(label: string): number {
   const { owner, railway } = parseLabel(label);
-  return new THREE.Color(railway ? LMS_GREY : PO_STYLES[hash(owner) % PO_STYLES.length]!.body).getHex();
+  return new THREE.Color(railway ? greyOf(owner) : PO_STYLES[hash(owner) % PO_STYLES.length]!.body).getHex();
 }
 
 /** Lettering for a brake van's side, transparent between the letters. */
 export function vanLettering(label: string, length: number, height: number, tons: number): THREE.CanvasTexture {
-  const { number } = parseLabel(label);
+  const { number, owner } = parseLabel(label);
   const w = 1024;
   const h = 512;
   const [canvas, ctx] = canvasOf(w, h);
   const sx = h / height / (w / length);
-  letter(ctx, 'L M S', w * 0.22, h * 0.78, h * 0.09, w * 0.3, sx, '#efeae0', null, 'Arial, sans-serif');
+  if (owner === 'GWR') goodsInitials(ctx, owner, w, h * 0.42, h * 0.13, sx, '#efeae0');
+  else letter(ctx, 'L M S', w * 0.22, h * 0.78, h * 0.09, w * 0.3, sx, '#efeae0', null, 'Arial, sans-serif');
   letter(ctx, number, w * 0.78, h * 0.78, h * 0.08, w * 0.3, sx, '#efeae0', null, 'Arial, sans-serif');
   letter(ctx, `${tons} T`, w * 0.78, h * 0.88, h * 0.06, w * 0.2, sx, '#efeae0', null, 'Arial, sans-serif');
   return texture(canvas);
@@ -273,12 +286,12 @@ export function namePlate(name: string, length: number, height: number, ground =
  * side is its lower, close-boarded part, limewashed against disease.
  */
 export function goodsVanSide(label: string, length: number, height: number, tons: number, cattle = false): THREE.CanvasTexture {
-  const { number } = parseLabel(label);
+  const { number, owner } = parseLabel(label);
   const w = 1024;
   const h = 256;
   const [canvas, ctx] = canvasOf(w, h);
   const sx = h / height / (w / length);
-  ctx.fillStyle = LMS_GREY;
+  ctx.fillStyle = greyOf(owner);
   ctx.fillRect(0, 0, w, h);
   weather(ctx, w, h, hash(label));
   if (cattle) {
@@ -306,14 +319,16 @@ export function goodsVanSide(label: string, length: number, height: number, tons
     ctx.restore();
   }
   const ink = cattle ? '#1d1b19' : '#efeae0';
-  letter(ctx, 'L M S', w * 0.2, h * 0.3, h * 0.2, w * 0.25, sx, ink, null, 'Arial, sans-serif');
+  goodsInitials(ctx, owner, w, h * 0.3, h * 0.2, sx, ink);
+  // The name it was telegraphed by.
+  if (owner === 'GWR') letter(ctx, cattle ? 'MEX' : 'MINK', w * 0.82, h * 0.58, h * 0.1, w * 0.2, sx, ink, null, 'Arial, sans-serif');
   letter(ctx, number, w * 0.2, h * 0.75, h * 0.14, w * 0.25, sx, ink, null, 'Arial, sans-serif');
   letter(ctx, `${tons} T`, w * 0.82, h * 0.75, h * 0.14, w * 0.2, sx, ink, null, 'Arial, sans-serif');
   return texture(canvas);
 }
 
 /** What a passenger-rated van is, for its side's layout. */
-export type ParcelsVan = 'fish' | 'six-wheel' | 'bogie';
+export type ParcelsVan = 'fish' | 'siphon' | 'six-wheel' | 'bogie';
 
 /**
  * A passenger-rated van's side, `length` by `height` metres, from its
@@ -321,18 +336,25 @@ export type ParcelsVan = 'fish' | 'six-wheel' | 'bogie';
  * coaches, "LMS" and the number in gold. A fish van has louvres at each
  * end and its doors in the middle; a brake van has pairs of double doors
  * and the guard's door and windows, in the middle of a bogie van and at
- * one end of a six-wheeler. Lit, it shows only the guard's lamp.
+ * one end of a six-wheeler. A Great Western brake is chocolate and cream; its
+ * fish van and its Siphon, slatted from end to end, brown all over. Lit, it shows only the guard's lamp.
  */
 export function passengerVanSide(kind: ParcelsVan, label: string, length: number, height: number, lit = false): THREE.CanvasTexture {
-  const { number } = parseLabel(label);
+  const { number, owner } = parseLabel(label);
+  const swindon = owner === 'GWR';
+  const brown = swindon && (kind === 'fish' || kind === 'siphon');
   const w = 1024;
   const h = Math.round((w * height) / length);
   const [canvas, ctx] = canvasOf(w, Math.max(64, h));
   const H = canvas.height;
   const ppm = w / length;
   const paint = (c: string) => (lit ? '#000' : c);
-  ctx.fillStyle = paint('#6b1c1a');
+  ctx.fillStyle = paint(swindon ? '#4a2a1a' : '#6b1c1a');
   ctx.fillRect(0, 0, w, H);
+  if (swindon && !brown) {
+    ctx.fillStyle = paint('#d9c79a');
+    ctx.fillRect(0, H * 0.09, w, H * 0.39);
+  }
   if (!lit) weather(ctx, w, H, hash(label));
   const panel = (x0: number, x1: number, y0: number, y1: number) => {
     if (lit) return;
@@ -348,11 +370,26 @@ export function passengerVanSide(kind: ParcelsVan, label: string, length: number
     ctx.fillStyle = lit ? glow : '#24282b';
     ctx.fillRect(x * ppm, H * 0.16, width * ppm, H * 0.28);
   };
-  if (kind === 'fish') {
+  if (kind === 'siphon') {
+    // Slats all along, with gaps to let the air through, between the posts; two pairs of doors.
+    const doors = [length * 0.25, length * 0.75];
+    for (let y = 0.1; y < 0.9; y += 0.075) {
+      ctx.fillStyle = paint('#160d08');
+      ctx.fillRect(0.15 * ppm, y * H, w - 0.3 * ppm, H * 0.03);
+    }
+    ctx.fillStyle = paint('#4a2a1a');
+    for (let x = 0; x <= length; x += length / 10) ctx.fillRect(x * ppm - 5, 0, 10, H);
+    for (const x of doors) {
+      door(x - 0.72, 0.7);
+      door(x + 0.02, 0.7);
+    }
+    // A plain board to letter.
+    ctx.fillRect(w * 0.32, H * 0.58, w * 0.36, H * 0.24);
+  } else if (kind === 'fish') {
     // Louvres at each end, the doors in the middle.
     for (const x0 of [0.25, length - 2.25]) {
       for (let y = 0.1; y < 0.88; y += 0.06) {
-        ctx.fillStyle = paint('#3a0f0d');
+        ctx.fillStyle = paint(swindon ? '#22120a' : '#3a0f0d');
         ctx.fillRect(x0 * ppm, y * H, 2 * ppm, H * 0.025);
       }
     }
@@ -377,7 +414,7 @@ export function passengerVanSide(kind: ParcelsVan, label: string, length: number
   }
   if (!lit) {
     // The waist and cantrail lines, gold edged black.
-    for (const y of [0.09, 0.48]) {
+    if (!brown) for (const y of [0.09, 0.48]) {
       ctx.fillStyle = '#111';
       ctx.fillRect(0, y * H - 2, w, 5);
       ctx.fillStyle = GOLD;
@@ -385,8 +422,8 @@ export function passengerVanSide(kind: ParcelsVan, label: string, length: number
     }
     const sx = 1;
     const size = H * 0.13;
-    letter(ctx, 'L M S', w * (kind === 'fish' ? 0.32 : 0.5), H * 0.7, size, w * 0.12, sx, GOLD, GOLD_SHADE, 'Georgia, serif');
-    letter(ctx, number, w * (kind === 'fish' ? 0.68 : 0.12), H * 0.7, size * 0.8, w * 0.1, sx, GOLD, null, 'Georgia, serif');
+    letter(ctx, swindon ? 'G W R' : 'L M S', w * (kind === 'fish' ? 0.32 : kind === 'siphon' ? 0.42 : 0.5), H * 0.7, size, w * 0.12, sx, GOLD, GOLD_SHADE, 'Georgia, serif');
+    letter(ctx, number, w * (kind === 'fish' ? 0.68 : kind === 'siphon' ? 0.58 : 0.12), H * 0.7, size * 0.8, w * 0.1, sx, GOLD, null, 'Georgia, serif');
     if (kind === 'fish') letter(ctx, 'FISH', w * 0.5, H * 0.3, size * 0.7, w * 0.1, sx, GOLD, null, 'Georgia, serif');
   }
   return texture(canvas);
@@ -444,7 +481,8 @@ export function coachLettering(label: string, length: number, height: number, do
   const sx = h / height / (w / length);
   if (owner === 'GWR') letter(ctx, 'GREAT WESTERN', w / 2, h * 0.84, h * 0.11, w * 0.2, sx, GOLD, null, 'Rockwell, Georgia, serif');
   else letter(ctx, 'L M S', w / 2, h * 0.84, h * 0.12, w * 0.12, sx, GOLD, GOLD_SHADE, 'Georgia, serif');
-  for (const x of [w * 0.09, w * 0.91]) letter(ctx, number, x, h * 0.86, h * 0.09, w * 0.1, sx, GOLD, null, 'Georgia, serif');
+  const painted = owner === 'GWR' ? number.slice(-4).replace(/^0+/, '') : number;
+  for (const x of [w * 0.09, w * 0.91]) letter(ctx, painted, x, h * 0.86, h * 0.09, w * 0.1, sx, GOLD, null, 'Georgia, serif');
   // The class on every passenger door, in the lower panel.
   for (const u of doors) letter(ctx, '3', u * w, h * 0.66, h * 0.1, w * 0.03, sx, GOLD, GOLD_SHADE, 'Georgia, serif');
   return texture(canvas);

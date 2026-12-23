@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CASTLE, engineAtFront, GWR_ENGINES, gwrLabel, HALL, LONG_TON, MOGUL, PANNIER } from '../../src/sim';
-import { companyFor, dateFrom, dayTimetable, generateNetwork, playerDuties } from '../../src/world';
+import { Railway, BRAKE_VAN_20T, CASTLE, COVERED_VAN, SIPHON, TOAD, wagonOf, type ConsistItem, engineAtFront, GWR_ENGINES, gwrLabel, HALL, LONG_TON, MOGUL, PANNIER } from '../../src/sim';
+import { standStock, mineralSidingsSpec, pilotShift, companyFor, dateFrom, dayTimetable, generateNetwork, playerDuties } from '../../src/world';
 
 const LBF = 4.448;
 
@@ -50,7 +50,9 @@ describe('a line worked by the Great Western', () => {
         const was = a[i]!.formation[k]!;
         expect(c.load).toBe(was.load);
         if (c.spec.traction && !/^GWR/.test(c.label)) throw new Error(`${t.id}: ${c.label}`);
-        if (/coach|tender/.test(c.spec.kind)) expect(c.label).toMatch(/^GWR/);
+        if (/coach|tender|brake-van|passenger-van/.test(c.spec.kind)) expect(c.label, `${t.id} ${c.spec.name}`).toMatch(/^GWR/);
+        // Of a kind, whoever's it is; and whatever's there for it.
+        if (!c.spec.traction && c.spec.kind !== 'tender') expect([c.spec.kind, c.for, c.cargo]).toEqual([was.spec.kind, was.for, was.cargo]);
         if (!c.spec.traction) continue;
         expect(stands.get(was.label) ?? c.label).toBe(c.label);
         stands.set(was.label, c.label);
@@ -59,6 +61,77 @@ describe('a line worked by the Great Western', () => {
       }
     }
     expect(new Set(stands.values()).size).toBe(stands.size);
+  });
+
+  it.each([[1930, '1934-08-04'], [42, '1934-08-04'], [3, '1934-05-16'], [7, '1934-12-05'], [11, '1934-03-06']])('gives no number to two kinds of vehicle (seed %i, %s)', (seed, on) => {
+    const n = generateNetwork(seed as number, 'coast');
+    n.company = 'gwr';
+    const kinds = new Map<string, string>();
+    for (const t of dayTimetable(n, { date: dateFrom(on as string)! })) {
+      expect(new Set(t.formation.map((c) => c.label)).size, t.id).toBe(t.formation.length);
+      for (const c of t.formation) {
+        expect(kinds.get(c.label) ?? c.spec.name, `${t.id}: ${c.label}`).toBe(c.spec.name);
+        kinds.set(c.label, c.spec.name);
+      }
+    }
+  });
+
+  it('has its own vans and most of its wagons, no two of a number, and owners their own', () => {
+    /** Each wagon's name here, by its LMS one; and the other way about. */
+    const [to, from] = [new Map<string, string>(), new Map<string, string>()];
+    let [shared, own] = [0, 0];
+    const goods = (items: ConsistItem[]) => items.filter((c) => /wagon|van/.test(c.spec.kind));
+    for (const [i, t] of b.entries()) {
+      const was = goods(a[i]!.formation);
+      goods(t.formation).forEach((c, k) => {
+        const w = was[k]!.label;
+        expect(to.get(w) ?? c.label).toBe(c.label);
+        expect(from.get(c.label) ?? w).toBe(w);
+        to.set(w, c.label);
+        from.set(c.label, w);
+        if (!w.startsWith('LMS')) expect(c.label).toBe(w);
+        else if (/^LMS/.test(c.label)) shared++;
+        else own++;
+      });
+    }
+    expect(own / (own + shared)).toBeGreaterThan(0.6);
+    expect(shared).toBeGreaterThan(20);
+    // Milk goes in Siphons, behind a guard's van that isn't one.
+    const milk = b.find((t) => /milk/.test(t.name))!.formation.filter((c) => c.spec.kind === 'passenger-van');
+    expect(milk.slice(1).every((c) => c.spec === SIPHON)).toBe(true);
+    expect(milk[0]!.spec).not.toBe(SIPHON);
+  });
+
+  it('names a wagon the same wherever it is, and once only', () => {
+    const once = wagonOf('gwr', { spec: COVERED_VAN, label: 'LMS 509420' });
+    expect(wagonOf('gwr', once)).toEqual(once);
+    expect(wagonOf('lms', { spec: COVERED_VAN, label: 'LMS 509420' }).spec).toBe(COVERED_VAN);
+    expect(wagonOf('gwr', { spec: BRAKE_VAN_20T, label: 'LMS brake van 357210' })).toEqual({ spec: TOAD, label: 'GWR 17210' });
+    // What waits at the works, and in the yard for its pilot.
+    for (const m of gwr.minerals) expect(mineralSidingsSpec(gwr, m, b).waiting.at(-1)!.spec).toBe(TOAD);
+    const shift = pilotShift(gwr, 'day');
+    const wagons = shift.roads.flat();
+    expect(new Set(wagons.map((w) => w.label)).size).toBe(wagons.length);
+    expect(wagons.some((w) => w.spec === TOAD)).toBe(true);
+    const named = new Set(wagons.map((w) => w.label));
+    for (const j of shift.jobs) for (const l of j.labels) expect(named.has(l), l).toBe(true);
+  });
+
+  it.each([1930, 42, 3, 7, 11, 12, 13, 14])('has room for its stock where it stands, and none of it on another (seed %i)', (seed) => {
+    const n = generateNetwork(seed, 'coast');
+    n.company = 'gwr';
+    const railway = new Railway(n.track);
+    standStock(railway, n, { day: dayTimetable(n, { date }), date });
+    const vans = railway.vehicles.filter((v) => v.spec.kind === 'brake-van');
+    expect(vans.length).toBeGreaterThan(3);
+    for (const v of vans) expect(v.spec).toBe(TOAD);
+    // Along each road, clear of the next.
+    const roads = new Map<number, Array<{ s: number; half: number }>>();
+    for (const v of railway.vehicles) roads.set(v.position.seg, [...(roads.get(v.position.seg) ?? []), { s: v.position.s, half: v.spec.lengthOverBuffers / 2 }]);
+    for (const on of roads.values()) {
+      on.sort((p, q) => p.s - q.s);
+      on.slice(1).forEach((q, k) => expect(q.s - on[k]!.s).toBeGreaterThan(q.half + on[k]!.half - 0.2));
+    }
   });
 
   it('has turns with them, and a pannier for the yard', () => {

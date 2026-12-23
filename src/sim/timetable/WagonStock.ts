@@ -1,6 +1,6 @@
 import type { ConsistItem } from '../rolling/consists';
 import { ORE_HOPPER } from '../rolling/industrial';
-import { BOGIE_BOLSTER, CATTLE_WAGON, CONFLAT, COVERED_VAN, OPEN_WAGON_12T } from '../rolling/stock';
+import { BOGIE_BOLSTER, CONFLAT, OPEN_WAGON_12T } from '../rolling/stock';
 import type { Cargo, Vehicle, VehicleSpec } from '../rolling/Vehicle';
 import type { GameTime, TimetabledTrain } from './types';
 
@@ -49,13 +49,16 @@ export const ownerOf = (label: string): string | null => (/^(LMS|GWR)\b/.test(la
 
 const isWagon = (c: { spec: VehicleSpec }) => !c.spec.traction && c.spec.kind !== 'tender' && c.spec.kind !== 'brake-van' && c.spec.capacity > 0;
 
+/** One will do for the other: the same wagon, or another company's covered van or cattle wagon. */
+const alike = (a: VehicleSpec, b: VehicleSpec) => a === b || (a.kind === b.kind && (a.kind === 'covered-van' || a.kind === 'cattle-wagon'));
+
 /** A steady number from a label, to choose by. */
 const hash = (label: string) => [...label].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
 
 /** What a wagon goes away with from a town or city yard once it's been unloaded: an owner's goes home empty. */
 export function loadedAgain(spec: VehicleSpec, label: string, cargo: Cargo): { load: number; cargo: Cargo } {
-  if (spec === COVERED_VAN || spec === CONFLAT) return { load: 0.6, cargo: 'merchandise' };
-  if (spec === CATTLE_WAGON) return { load: 0.3, cargo };
+  if (spec.kind === 'covered-van' || spec === CONFLAT) return { load: 0.6, cargo: 'merchandise' };
+  if (spec.kind === 'cattle-wagon') return { load: 0.3, cargo };
   if (spec === OPEN_WAGON_12T && !ownerOf(label)) return hash(label) % 3 ? { load: 0.5, cargo: 'merchandise' } : { load: 0.7, cargo: 'timber' };
   return { load: 0, cargo };
 }
@@ -79,7 +82,7 @@ export class WagonStock {
       const item: ConsistItem = { spec: v.spec, label: v.label, load: v.load / v.spec.capacity, cargo: v.cargo };
       const turned = forHere(v);
       // (Cattle come to the city, and their wagons go back for more.)
-      if (turned) Object.assign(item, v.spec === CATTLE_WAGON && place === this.places.depot ? { load: 0 } : loadedAgain(v.spec, v.label, v.cargo));
+      if (turned) Object.assign(item, v.spec.kind === 'cattle-wagon' && place === this.places.depot ? { load: 0 } : loadedAgain(v.spec, v.label, v.cargo));
       here.push({ item, ready: now + (turned ? TURNED : place === ELSEWHERE ? WORKED_BACK : SENT_ON) });
     }
   }
@@ -135,7 +138,7 @@ export class WagonStock {
     const full = w.load > 0;
     const owner = ownerOf(w.label);
     const slotOwner = ownerOf(slot.label);
-    const same = w.spec === slot.spec && full === slot.load > 0;
+    const same = alike(w.spec, slot.spec) && full === slot.load > 0;
     // A trip: what its works sends or wants, and nothing else; a pit's empties in its own wagons.
     if (t.kind === 'mineral') return same && w.cargo === slot.cargo && (full || owner === slotOwner) ? 2 : 0;
     const steel = w.spec === BOGIE_BOLSTER && w.cargo === 'steel' && full;

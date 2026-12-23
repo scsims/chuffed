@@ -198,6 +198,9 @@ const PERISHABLE_VANS: Record<Perishable, VehicleSpec[]> = {
   milk: [SIX_WHEEL_VAN],
 };
 
+/** Its six-wheeled vans' numbers, but the guard's, are from here on. */
+export const PERISHABLES_FROM = 33_600;
+
 /** A train of something that won't keep, rear first: the guard's van, `vans` more, and a mixed-traffic engine. Vacuum braked throughout, to run fast. */
 export function perishablesTrain(what: Perishable, n: number, vans: number): ConsistItem[] {
   const kinds = PERISHABLE_VANS[what];
@@ -206,7 +209,7 @@ export function perishablesTrain(what: Perishable, n: number, vans: number): Con
     { spec: SIX_WHEEL_VAN, label: `LMS ${32800 + n}`, load: 0.2 },
     ...Array.from({ length: vans }, (_, i) => {
       const spec = kinds[i % kinds.length]!;
-      const from = spec === COVERED_VAN ? 517000 : spec === CATTLE_WAGON ? 15000 : spec === BOGIE_VAN ? 31600 : 33600;
+      const from = spec === COVERED_VAN ? 517000 : spec === CATTLE_WAGON ? 15000 : spec === BOGIE_VAN ? 31600 : PERISHABLES_FROM;
       return { spec, label: `LMS ${from + n * 20 + i}`, load: 0.6 };
     }),
     ...engineAtFront(engine, engineLabel(engine, 24 + n)),
@@ -304,7 +307,7 @@ const TO_DOCKS: WagonKind[] = [
 
 /** What a wagon emptied on the quays goes away with, off the ships, and how full: timber and bales in the opens; a coal owner's wagon goes home empty. */
 export function importFor(spec: VehicleSpec, label: string, k: number): { cargo: Cargo; load: number } {
-  if (spec === OPEN_WAGON_12T && !label.startsWith('LMS')) return { cargo: 'coal', load: 0 };
+  if (spec === OPEN_WAGON_12T && !/^(LMS|GWR)\b/.test(label)) return { cargo: 'coal', load: 0 };
   if (spec === OPEN_WAGON_12T) return k % 2 ? { cargo: 'timber', load: 0.75 } : { cargo: 'merchandise', load: 0.7 };
   if (spec === BOGIE_BOLSTER) return { cargo: 'timber', load: 0.6 };
   // A steelworks's hoppers come down empty for ore, and a few for limestone.

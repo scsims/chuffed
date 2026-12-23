@@ -7,6 +7,7 @@ import {
   engineLabel,
   equalOf,
   WorkedBy,
+  wagonOf,
   expressTrain,
   FOWLER_4F,
   goodsTrain,
@@ -1588,7 +1589,7 @@ function steelWagons(m: NetworkMineral, what: SteelTraffic, set: 0 | 1): TripWag
  */
 export function tripWaiting(network: Network, m: NetworkMineral, day: TimetabledTrain[] = [], trip?: TimetabledTrain): TripWagon[] {
   const { back } = TRIP_LOADS[m.kind];
-  if (m.kind !== 'steelworks') return tripWagons(m, 1000 + network.minerals.indexOf(m)).map((w) => ({ ...w, load: back }));
+  if (m.kind !== 'steelworks') return tripWagons(m, 1000 + network.minerals.indexOf(m)).map((w) => wagonOf(network.company ?? 'lms', { ...w, load: back }));
   const trips = day.filter((t) => t.route === m.description).sort((a, b) => a.enters.time - b.enters.time);
   const k = trip ? trips.findIndex((t) => t.id === trip.id) : 0;
   const before = trips.at(k - 1);
@@ -1608,7 +1609,7 @@ export function mineralSidingsSpec(network: Network, m: NetworkMineral, day: Tim
     points: m.exchange,
     road1: roadOf(works, 'Road 1').at.seg,
     road3Stand: roadOf(works, 'Road 3').at,
-    waiting: [...tripWaiting(network, m, day, day.filter((t) => t.route === m.description && t.enters.time >= from).sort((a, b) => a.enters.time - b.enters.time)[0]), { spec: BRAKE_VAN_20T, label: `LMS ${731000 + i * 7}` }],
+    waiting: [...tripWaiting(network, m, day, day.filter((t) => t.route === m.description && t.enters.time >= from).sort((a, b) => a.enters.time - b.enters.time)[0]), wagonOf(network.company ?? 'lms', { spec: BRAKE_VAN_20T, label: `LMS ${731000 + i * 7}` })],
     load: TRIP_LOADS[m.kind].back,
     cargo: TRIP_LOADS[m.kind].cargo,
     ...(m.kind === 'steelworks' ? { swaps: true } : {}),

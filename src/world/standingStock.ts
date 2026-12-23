@@ -1,4 +1,4 @@
-import { AutoFireman, engineAtFront, equalOf, labelOf, LONG_TON, OPEN_WAGON_12T, COVERED_VAN, CONFLAT, CATTLE_WAGON, MIDLAND_BRAKE_VAN, LNWR_BRAKE_VAN, BRAKE_VAN_20T, FOWLER_4F, BOGIE_BOLSTER, ROYAL_SCOT, JUBILEE, BLACK_FIVE, CRAB, LMS_BRAKE_THIRD, LMS_THIRD, BOGIE_VAN, SIX_WHEEL_VAN, FISH_VAN, type Duty, type Railway, type TimetabledTrain, type Vehicle, type VehicleSpec } from '../sim';
+import { AutoFireman, engineAtFront, equalOf, wagonOf, labelOf, LONG_TON, OPEN_WAGON_12T, COVERED_VAN, CONFLAT, CATTLE_WAGON, MIDLAND_BRAKE_VAN, LNWR_BRAKE_VAN, BRAKE_VAN_20T, FOWLER_4F, BOGIE_BOLSTER, ROYAL_SCOT, JUBILEE, BLACK_FIVE, CRAB, LMS_BRAKE_THIRD, LMS_THIRD, BOGIE_VAN, SIX_WHEEL_VAN, FISH_VAN, type Duty, type Railway, type TimetabledTrain, type Vehicle, type VehicleSpec } from '../sim';
 import { serviceOn, type GameDate } from './calendar';
 import { allYards, type Network, type NetworkYard } from './network';
 import { mulberry32 } from './random';
@@ -17,6 +17,9 @@ export function standStock(railway: Railway, network: Network, options: { day: T
   const standing: Vehicle[] = [];
   /** What the line's own company has for an LMS class. */
   const own = (spec: VehicleSpec) => equalOf(network.company ?? 'lms', spec);
+  /** Wagons and vans, put on a road as the company has them. */
+  const place = (at: Parameters<Railway['placeRake']>[0], rake: Array<[VehicleSpec, string]>) =>
+    railway.placeRake(at, rake.map(([spec, label]) => { const w = wagonOf(network.company ?? 'lms', { spec, label }); return [w.spec, w.label]; }));
   let engineCount = 0;
   /** The engines at work today, none of which can be standing here; and those that are. */
   const taken = new Set(day.flatMap((t) => t.formation.filter((c) => c.spec.traction).map((c) => c.label)));
@@ -32,7 +35,7 @@ export function standStock(railway: Railway, network: Network, options: { day: T
   /** An engine (and tender) standing with its front towards the way `rearOf` faces, behind `train` (rear first). */
   function standEngine(rearOf: { seg: number; s: number; dir: 1 | -1 }, spec: VehicleSpec, train: Array<[VehicleSpec, string]> = []): Vehicle[] {
     const items = engineAtFront(own(spec), freeLabel(spec));
-    const placed = railway.placeRake(rearOf, [...train, ...items.map((c) => [c.spec, c.label] as [VehicleSpec, string])]);
+    const placed = place(rearOf, [...train, ...items.map((c) => [c.spec, c.label] as [VehicleSpec, string])]);
     placed.forEach((v, i) => {
       const item = items[i - train.length];
       if (item) v.load = v.spec.capacity * item.load;
@@ -70,7 +73,10 @@ export function standStock(railway: Railway, network: Network, options: { day: T
     };
     const vans = yard.layout.roadSegments.length;
     const van = (): [VehicleSpec, string] => [[MIDLAND_BRAKE_VAN, LNWR_BRAKE_VAN, BRAKE_VAN_20T][Math.floor(rng() * 3)]!, `LMS brake van ${357000 + Math.floor(rng() * 900)}`];
-    railway.placeRake({ seg: road(yard, vans), s: track.segment(road(yard, vans)).length - 70, dir: 1 }, Array.from({ length: 4 + Math.floor(rng() * 6) }, van)).forEach((v) => (v.handBrakeOn = true));
+    // (The Great Western's are longer, and may want more room to the end of the road.)
+    const waiting = Array.from({ length: 4 + Math.floor(rng() * 6) }, van);
+    const room = Math.max(70, 3 + waiting.reduce((m, [spec, label]) => { const w = wagonOf(network.company ?? 'lms', { spec, label }).spec; return m + w.lengthOverBuffers + w.couplingSlack; }, 0));
+    place({ seg: road(yard, vans), s: track.segment(road(yard, vans)).length - room, dir: 1 }, waiting).forEach((v) => (v.handBrakeOn = true));
     for (let n = 3; n < vans; n++) {
       const length = Math.floor(6 + rng() * 34);
       const rake: Array<[VehicleSpec, string]> = [];
@@ -82,7 +88,7 @@ export function standStock(railway: Railway, network: Network, options: { day: T
       }
       const seg = road(yard, n);
       const laid = rake.reduce((m, [spec]) => m + spec.lengthOverBuffers + spec.couplingSlack, 0);
-      railway.placeRake({ seg, s: Math.max(5, track.segment(seg).length - 4 - laid), dir: 1 }, rake).forEach((v) => {
+      place({ seg, s: Math.max(5, track.segment(seg).length - 4 - laid), dir: 1 }, rake).forEach((v) => {
         if (v.spec.kind !== 'brake-van' && rng() < 0.6) loaded(v);
       });
     }
@@ -101,7 +107,7 @@ export function standStock(railway: Railway, network: Network, options: { day: T
       if (through && sorting!.yard === `${other.name} Sidings`) {
         const seg = sorting!.road;
         const items = through.formation.filter((c) => c.sortTo !== undefined);
-        railway.placeRake({ seg, s: track.segment(seg).length - 3, dir: -1 }, items.map((c) => [c.spec, c.label])).forEach((v, i) => {
+        place({ seg, s: track.segment(seg).length - 3, dir: -1 }, items.map((c) => [c.spec, c.label])).forEach((v, i) => {
           v.load = v.spec.capacity * items[i]!.load;
           v.cargo = items[i]!.cargo ?? v.cargo;
           if (i === 0) v.handBrakeOn = true;
@@ -109,7 +115,7 @@ export function standStock(railway: Railway, network: Network, options: { day: T
       }
       continue;
     }
-    railway.placeRake({ seg: road(other, 1), s: 80, dir: 1 }, [
+    place({ seg: road(other, 1), s: 80, dir: 1 }, [
       [OPEN_WAGON_12T, `${other.name} Colliery 18`],
       [OPEN_WAGON_12T, `${other.name} Colliery 23`],
       [OPEN_WAGON_12T, 'LMS 288140'],
@@ -123,8 +129,7 @@ export function standStock(railway: Railway, network: Network, options: { day: T
       [OPEN_WAGON_12T, 'LMS 301145'],
     ]);
     goods.slice(4, 6).forEach(loaded);
-    railway
-      .placeRake({ seg: road(other, 3), s: 40, dir: 1 }, [
+    place({ seg: road(other, 3), s: 40, dir: 1 }, [
         [CONFLAT, 'LMS 300644'],
         [CONFLAT, 'LMS 300702'],
         [BOGIE_BOLSTER, 'LMS 720155'],
@@ -144,8 +149,7 @@ export function standStock(railway: Railway, network: Network, options: { day: T
         brewery: [[COVERED_VAN, 'LMS 507114', 0.8], [COVERED_VAN, 'LMS 512065', 0.5], [OPEN_WAGON_12T, `${works.name} 3`, 1]],
       };
       const rake = rakes[works.kind]!;
-      railway
-        .placeRake({ seg, s: track.segment(seg).length - 2 - rake.reduce((s, [spec]) => s + spec.lengthOverBuffers, 0), dir: 1 }, rake.map(([spec, label]) => [spec, label]))
+      place({ seg, s: track.segment(seg).length - 2 - rake.reduce((s, [spec]) => s + spec.lengthOverBuffers, 0), dir: 1 }, rake.map(([spec, label]) => [spec, label]))
         .forEach((v, i) => {
           v.load = v.spec.capacity * rake[i]![2];
           if (works.kind === 'foundry' && v.spec === OPEN_WAGON_12T) v.cargo = i === 0 ? 'scrap' : 'stone';
@@ -153,7 +157,7 @@ export function standStock(railway: Railway, network: Network, options: { day: T
         });
     }
     if (other.kind === 'coal') {
-      railway.placeRake({ seg: road(other, 4), s: 30, dir: 1 }, [
+      place({ seg: road(other, 4), s: 30, dir: 1 }, [
         [OPEN_WAGON_12T, 'Wardle Bros. 214'],
         [OPEN_WAGON_12T, 'Ashworth Coal Co. 87'],
         [OPEN_WAGON_12T, 'Wardle Bros. 330'],
@@ -161,13 +165,13 @@ export function standStock(railway: Railway, network: Network, options: { day: T
         [OPEN_WAGON_12T, 'Kirkby Coal Co. 162'],
       ]).forEach((v, i) => (v.load = i === 2 ? 0 : 12 * LONG_TON * (0.5 + 0.1 * i)));
     } else if (other.kind === 'country') {
-      railway.placeRake({ seg: road(other, 4), s: 40, dir: 1 }, [
+      place({ seg: road(other, 4), s: 40, dir: 1 }, [
         [COVERED_VAN, 'LMS 509420'],
         [OPEN_WAGON_12T, 'Kirkby Coal Co. 58'],
         [CATTLE_WAGON, 'LMS 14211'],
       ]).forEach((v, i) => i === 1 && loaded(v));
     } else {
-      railway.placeRake({ seg: road(other, 4), s: 40, dir: 1 }, [
+      place({ seg: road(other, 4), s: 40, dir: 1 }, [
         [COVERED_VAN, 'LMS 509420'],
         [COVERED_VAN, 'LMS 511986'],
         [COVERED_VAN, 'LMS 513577'],
@@ -203,11 +207,11 @@ export function standStock(railway: Railway, network: Network, options: { day: T
     railway.placeRake({ seg, s, dir: 1 }, specs.map(own)).forEach((v) => (v.handBrakeOn = true));
   }
   // Vans for the parcels and the fish traffic, beyond the coaches.
-  if (!crowded) railway.placeRake({ seg: network.terminus.siding, s: 95, dir: 1 }, [
+  if (!crowded) place({ seg: network.terminus.siding, s: 95, dir: 1 }, [
     [BOGIE_VAN, 'LMS 31215'],
     [SIX_WHEEL_VAN, 'LMS 33870'],
   ]);
-  if (!crowded) railway.placeRake({ seg: network.terminus.bay, s: 120, dir: 1 }, [
+  if (!crowded) place({ seg: network.terminus.bay, s: 120, dir: 1 }, [
     [FISH_VAN, 'LMS 40312'],
     [FISH_VAN, 'LMS 40377'],
   ]);

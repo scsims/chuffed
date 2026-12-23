@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { float, Fn, materialColor, materialEmissive, materialReference, materialRoughness, min, mix, normalWorld, positionLocal, positionWorld, smoothstep, vec2, vec3, vec4 } from 'three/tsl';
 import { smoothNoise } from './noise';
-import { BARCLAY_0_4_0ST, FOOT, INCH, LARGE_PRAIRIE, PANNIER, parseWorksEngine, type Cargo, type Coupling, type Link, type Railway, type Vehicle, type VehicleEnd, type VehicleSpec } from '../sim';
+import { BARCLAY_0_4_0ST, FOOT, INCH, LARGE_PRAIRIE, PANNIER, TOAD, parseWorksEngine, type Cargo, type Coupling, type Link, type Railway, type Vehicle, type VehicleEnd, type VehicleSpec } from '../sim';
 import { RAIL_TOP } from './trackMesh';
 import { glowAtNight, haloSprite, lampLight, OIL } from './lighting';
 import { tenderPlate } from './cabFinish';
@@ -785,21 +785,25 @@ function ingotCar(v: Vehicle): { body: THREE.Group; load: THREE.Object3D } {
  * A goods brake van: a boarded body on a heavy frame, with an open veranda
  * at each end (the LMS standard van) or one, at the rear (the Midland's and
  * the North Western's), and on the Midland's a lookout ducket each side.
+ * The Great Western's Toad has a long one, waist-high boards along it and
+ * the roof over all.
  */
 function brakeVan(v: Vehicle): THREE.Group {
   const g = new THREE.Group();
   const frame = v.spec.lengthOverBuffers - 2 * BUFFER_LENGTH;
-  const single = v.spec.name.startsWith('ex-');
+  const toad = v.spec.name === TOAD.name;
+  const single = toad || v.spec.name.startsWith('ex-');
+  const paintwork = toad ? GWR_VAN : MATERIALS.van;
   const duckets = v.spec.name.includes('MR');
   g.add(box(frame, 0.3, 2.2, MATERIALS.ironwork, 0, 0.95, 0));
   // Boarded vertically: the van's boxes are textured in metres.
   const boarded = (l: number, h: number, w: number, x: number, y: number, z: number) => {
-    const mesh = new THREE.Mesh(scaleBoxUVs(new THREE.BoxGeometry(l, h, w), [1, 1], false), MATERIALS.van);
+    const mesh = new THREE.Mesh(scaleBoxUVs(new THREE.BoxGeometry(l, h, w), [1, 1], false), paintwork);
     mesh.position.set(x, y, z);
     return mesh;
   };
   g.add(boarded(frame, 0.08, 2.4, 0, 1.15, 0));
-  const veranda = 3 * FOOT;
+  const veranda = (toad ? 8.5 : 3) * FOOT;
   const body = frame - (single ? 1 : 2) * veranda;
   // With one veranda, at the rear, the body runs to the front end.
   const centre = single ? veranda / 2 : 0;
@@ -811,6 +815,18 @@ function brakeVan(v: Vehicle): THREE.Group {
     g.add(boarded(0.08, 1.0, 2.3, end * (frame / 2 - 0.05), 1.7, 0));
   }
   if (single) for (const side of [-1, 1]) g.add(box(0.08, 2.0, 0.08, MATERIALS.ironwork, -frame / 2 + 0.1, 2.2, side * 1.1));
+  if (toad) {
+    // The veranda's sides, but for a way up each side by the cabin; posts, white grab rails, and steps the length of the van.
+    for (const side of [-1, 1]) {
+      g.add(boarded(veranda - 0.75, 1.0, 0.07, -frame / 2 + (veranda - 0.75) / 2, 1.7, side * 1.13));
+      g.add(box(0.08, 2.0, 0.08, MATERIALS.ironwork, -frame / 2 + veranda - 0.75, 2.2, side * 1.1));
+      for (const x of [-frame / 2 + veranda - 0.68, -frame / 2 + veranda - 0.06]) g.add(box(0.035, 1.1, 0.035, LIME, x, 2.0, side * 1.2));
+      g.add(box(frame - 0.6, 0.05, 0.28, MATERIALS.ironwork, 0, 0.55, side * 1.18));
+    }
+    // The guard's brake, a wheel on its column.
+    g.add(box(0.07, 1.0, 0.07, MATERIALS.ironwork, -frame / 2 + 0.75, 1.7, 0));
+    g.add(new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.022, 6, 20).rotateX(Math.PI / 2), MATERIALS.ironwork).translateX(-frame / 2 + 0.75).translateY(2.22));
+  }
   if (duckets) for (const side of [-1, 1]) g.add(boarded(0.9, 1.0, 0.25, centre + body * 0.15, 2.55, side * 1.25));
   // The stove's chimney through the roof.
   g.add(cylinderX(0.06, 0.4, MATERIALS.black, centre - body * 0.2, 3.45, 0.5, 10).rotateZ(Math.PI / 2));
@@ -834,6 +850,9 @@ function vanRoof(g: THREE.Group, length: number, width: number, eaves: number, m
 /** Limewash, on the inside of a cattle wagon. */
 const LIME = mat(0xb8b3a4, 0.95);
 const VAN_ENDS = withNormals(mat(0x6f6b64, 0.85), planksNormal('vertical'), 1);
+/** The Great Western's darker grey. */
+const GWR_VAN = withNormals(mat(0x4b4f50, 0.85), planksNormal('vertical'), 1);
+const vanEnds = (v: Vehicle) => (parseLabel(v.label).owner === 'GWR' ? GWR_VAN : VAN_ENDS);
 const vanSides = new Map<string, THREE.MeshStandardMaterial>();
 /** A goods van's side, painted from its label over the planked relief. */
 function goodsSideMaterial(v: Vehicle, length: number, height: number, cattle: boolean): THREE.MeshStandardMaterial {
@@ -855,7 +874,8 @@ function coveredVan(v: Vehicle): THREE.Group {
   const floorY = 1.1;
   const height = 2.05;
   const side = goodsSideMaterial(v, headstocks, height, false);
-  const body = new THREE.Mesh(scaleBoxUVs(new THREE.BoxGeometry(headstocks, height, 2.4), [1, 1], false), [VAN_ENDS, VAN_ENDS, MATERIALS.roof, MATERIALS.ironwork, side, side]);
+  const ends = vanEnds(v);
+  const body = new THREE.Mesh(scaleBoxUVs(new THREE.BoxGeometry(headstocks, height, 2.4), [1, 1], false), [ends, ends, MATERIALS.roof, MATERIALS.ironwork, side, side]);
   // The sides' map spans the whole face; the ends tile in metres.
   const uv = body.geometry.attributes.uv!;
   for (let i = 16; i < 24; i++) {
@@ -882,19 +902,20 @@ function cattleWagon(v: Vehicle): THREE.Group {
   const floorY = 1.1;
   const lower = 1.0;
   const height = 2.1;
+  const ends = vanEnds(v);
   const side = goodsSideMaterial(v, headstocks, lower, true);
   for (const z of [-1.18, 1.18]) {
     const wall = new THREE.Mesh(new THREE.BoxGeometry(headstocks, lower, 0.08), [MATERIALS.van, MATERIALS.van, MATERIALS.van, MATERIALS.van, side, side]);
     wall.position.set(0, floorY + lower / 2, z);
     g.add(wall);
     // Rails above, and stanchions between them.
-    for (const y of [lower + 0.35, lower + 0.7, height - 0.08]) g.add(box(headstocks, 0.11, 0.07, VAN_ENDS, 0, floorY + y, z));
+    for (const y of [lower + 0.35, lower + 0.7, height - 0.08]) g.add(box(headstocks, 0.11, 0.07, ends, 0, floorY + y, z));
     for (let x = -headstocks / 2 + 0.05; x <= headstocks / 2; x += headstocks / 6) g.add(box(0.1, height - lower, 0.09, MATERIALS.ironwork, x, floorY + lower + (height - lower) / 2, z));
   }
-  for (const end of [-1, 1]) g.add(new THREE.Mesh(scaleBoxUVs(new THREE.BoxGeometry(0.08, height, 2.4), [1, 1], false), VAN_ENDS).translateX(end * (headstocks / 2)).translateY(floorY + height / 2));
+  for (const end of [-1, 1]) g.add(new THREE.Mesh(scaleBoxUVs(new THREE.BoxGeometry(0.08, height, 2.4), [1, 1], false), ends).translateX(end * (headstocks / 2)).translateY(floorY + height / 2));
   // Inside: a limewashed floor, and the partition making two pens.
   g.add(box(headstocks - 0.1, 0.05, 2.3, LIME, 0, floorY + 0.03, 0));
-  g.add(box(0.06, height - 0.2, 2.3, VAN_ENDS, headstocks * 0.12, floorY + height / 2, 0));
+  g.add(box(0.06, height - 0.2, 2.3, ends, headstocks * 0.12, floorY + height / 2, 0));
   vanRoof(g, headstocks, 2.4, floorY + height);
   buffers(g, v.halfLength, false);
   return g;
@@ -971,7 +992,7 @@ function bogieBolster(v: Vehicle): { body: THREE.Group; load: THREE.Object3D } {
 }
 
 /** What a passenger-rated van is drawn as. */
-const parcelsKind = (spec: VehicleSpec): ParcelsVan => (spec.name.includes('fish') ? 'fish' : spec.axleOffsets.length === 3 ? 'six-wheel' : 'bogie');
+const parcelsKind = (spec: VehicleSpec): ParcelsVan => (spec.name.includes('fish') ? 'fish' : spec.name.includes('Siphon') ? 'siphon' : spec.axleOffsets.length === 3 ? 'six-wheel' : 'bogie');
 const parcelsSides = new Map<string, THREE.MeshStandardMaterial>();
 
 /**
@@ -982,6 +1003,8 @@ const parcelsSides = new Map<string, THREE.MeshStandardMaterial>();
 function passengerVan(v: Vehicle): THREE.Group {
   const g = new THREE.Group();
   const kind = parcelsKind(v.spec);
+  const guards = kind === 'bogie' || kind === 'six-wheel';
+  const end = v.spec.name.startsWith('GWR') ? GWR_COACH_END : COACH_END;
   const frame = v.spec.lengthOverBuffers - 2 * BUFFER_LENGTH;
   const length = frame - 0.3;
   const height = kind === 'fish' ? 2.3 : 2.5;
@@ -1003,18 +1026,18 @@ function passengerVan(v: Vehicle): THREE.Group {
   if (!side) {
     side = register(new THREE.MeshStandardMaterial({ map: passengerVanSide(kind, v.label, length, height), roughness: 0.5 }));
     // The guard's lamp, lit at dusk.
-    if (kind !== 'fish') glowAtNight(side, 0xffc890, 0.35, passengerVanSide(kind, v.label, length, height, true));
+    if (guards) glowAtNight(side, 0xffc890, 0.35, passengerVanSide(kind, v.label, length, height, true));
     parcelsSides.set(key, side);
   }
-  const body = new THREE.Mesh(new THREE.BoxGeometry(length, height, width), [COACH_END, COACH_END, COACH_END, COACH_END, side, side]);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(length, height, width), [end, end, end, end, side, side]);
   body.position.y = floor + height / 2;
   g.add(body);
-  if (kind !== 'fish') {
+  if (guards) {
     // The guard's duckets, in the middle each side.
-    for (const s of [-1, 1]) g.add(box(0.75, 1.0, 0.2, COACH_END, 0.55, floor + height * 0.62, s * (width / 2 + 0.1)));
+    for (const s of [-1, 1]) g.add(box(0.75, 1.0, 0.2, end, 0.55, floor + height * 0.62, s * (width / 2 + 0.1)));
   } else {
     // Louvred ventilators on the ends.
-    for (const end of [-1, 1]) g.add(box(0.05, 0.6, 1.4, MATERIALS.ironwork, end * (length / 2 + 0.03), floor + height - 0.45, 0));
+    for (const e of [-1, 1]) g.add(box(0.05, 0.6, 1.4, MATERIALS.ironwork, e * (length / 2 + 0.03), floor + height - 0.45, 0));
   }
   const roof = cylinderX(width / 2 + 0.05, length + 0.1, MATERIALS.roof, 0, floor + height, 0, 24);
   roof.scale.set(0.24, 1, 1);

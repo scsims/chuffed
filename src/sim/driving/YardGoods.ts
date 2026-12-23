@@ -1,5 +1,4 @@
 import type { Railway } from '../rolling/Railway';
-import { CATTLE_WAGON } from '../rolling/stock';
 import type { Cargo, Vehicle } from '../rolling/Vehicle';
 import type { SegmentId } from '../track/Track';
 import { loadedAgain } from '../timetable/WagonStock';
@@ -59,7 +58,7 @@ export class YardGoods {
       let s = this.stood.get(v);
       if (!s) {
         // Come empty, it's for cattle; or it's only waiting to go home.
-        s = { stage: v.load > 0 ? 'unload' : v.spec === CATTLE_WAGON ? 'load' : 'done', away: loadedAgain(v.spec, v.label, v.cargo) };
+        s = { stage: v.load > 0 ? 'unload' : v.spec.kind === 'cattle-wagon' ? 'load' : 'done', away: loadedAgain(v.spec, v.label, v.cargo) };
         this.stood.set(v, s);
       }
       if (s.stage === 'done' || !gangs || Math.abs(v.velocity) > 0.02 || this.railway.coupledSet(v).some((o) => o.engine)) continue;

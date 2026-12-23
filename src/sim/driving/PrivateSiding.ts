@@ -1,6 +1,7 @@
 import type { Railway } from '../rolling/Railway';
-import { CONFLAT, COVERED_VAN } from '../rolling/stock';
+import { CONFLAT } from '../rolling/stock';
 import type { Cargo, Vehicle } from '../rolling/Vehicle';
+import { ownerOf } from '../timetable/WagonStock';
 import type { SegmentId } from '../track/Track';
 
 /** What the works on a private siding does. */
@@ -115,7 +116,7 @@ export class PrivateSiding {
   private awayWith(v: Vehicle): Sent['away'] {
     this.count++;
     // An owner's own wagon goes home empty for more coal, and so do half the foundry's opens.
-    const loaded = v.spec === COVERED_VAN || v.spec === CONFLAT || (this.trade === 'foundry' && v.label.startsWith('LMS') && this.count % 2 === 0);
+    const loaded = v.spec.kind === 'covered-van' || v.spec === CONFLAT || (this.trade === 'foundry' && !ownerOf(v.label) && this.count % 2 === 0);
     return loaded ? { cargo: 'merchandise', load: 0.55 } : { cargo: v.cargo, load: 0 };
   }
 }

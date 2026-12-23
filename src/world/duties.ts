@@ -1,4 +1,4 @@
-import { FISH_VAN, homePilot, internalPoints, pilotLabel, PSI, railwayTime, RECEPTION_ROADS, trackOf, type Cargo, type Duty, type DutyTask, type GameTime, type InternalRoad, type PointsId, type TimetabledTrain } from '../sim';
+import { isFishVan, homePilot, internalPoints, pilotLabel, PSI, railwayTime, RECEPTION_ROADS, trackOf, type Cargo, type Duty, type DutyTask, type GameTime, type InternalRoad, type PointsId, type TimetabledTrain } from '../sim';
 import { breakdown } from './breakdown';
 import { dockWaiting, internalEngine, internalRailwaySpecs, laidLength, marshallingRoads, mineralSidingsSpec, tripWaiting } from './dayTimetable';
 import { shipName } from './dockShipping';
@@ -306,7 +306,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   const fishTurn = (t: TimetabledTrain): Duty => {
     const base = turn(t);
     const engine = t.formation.find((c) => c.spec.traction)!;
-    const vans = t.formation.filter((c) => c.spec === FISH_VAN).length;
+    const vans = t.formation.filter((c) => isFishVan(c.spec)).length;
     const first = t.calls[0]!;
     const last = t.calls.at(-1)!;
     const junction = t.calls.find((c) => c.pass !== undefined && network.junctions.some((j) => j.name === c.name && !j.branch));

@@ -1659,8 +1659,11 @@ the same railway and the same day's trains, worked by another company.
   for the work an LMS class does, with names and brass numbers; chocolate and
   cream coaches. A day's trains are made up as they always are, and then
   handed over (`WorkedBy`), so nothing changes on the LMS.
-- **29b. Vans and wagons**: the Toad brake van, the Mink, the fish and milk
-  vans, and the parcels vans in brown.
+- **29b. Vans and wagons**: the Toad brake van with its long veranda, the
+  Mink and the Mex in dark grey with big letters, brown fish vans and
+  slatted Siphons for the milk, and passenger brakes in chocolate and cream.
+  Ordinary wagons were shared among the companies, so one in three is still
+  the LMS's. One rule (`wagonOf`) names a wagon the same wherever it is.
 - **29c. The footplate**: driven from the right, as Swindon's were; its own
   gauges and regulator; and the bell and siren of automatic train control.
 - **29d. Signals**: lower-quadrant arms, whose clear is down; and its boxes.

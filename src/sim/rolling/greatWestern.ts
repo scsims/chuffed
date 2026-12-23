@@ -1,6 +1,6 @@
 import { FOOT, GALLON, INCH, LONG_TON, PSI } from '../units';
-import { engineLabel, tenderLabel, type ConsistItem } from './consists';
-import { BLACK_FIVE, CRAB, FOWLER_4F, FOWLER_4P_TANK, JINTY, JUBILEE, LMS_BRAKE_THIRD, LMS_THIRD, ROYAL_SCOT, steamFor, tender } from './stock';
+import { engineLabel, PERISHABLES_FROM, tenderLabel, type ConsistItem } from './consists';
+import { BLACK_FIVE, BOGIE_VAN, BRAKE_VAN_20T, CATTLE_WAGON, COVERED_VAN, CRAB, FISH_VAN, FOWLER_4F, FOWLER_4P_TANK, JINTY, JUBILEE, LMS_BRAKE_THIRD, LMS_THIRD, LNWR_BRAKE_VAN, MIDLAND_BRAKE_VAN, OPEN_WAGON_12T, ROYAL_SCOT, SIX_WHEEL_VAN, steamFor, tender } from './stock';
 import type { VehicleSpec } from './Vehicle';
 
 /**
@@ -166,6 +166,57 @@ export const GWR_THIRD: VehicleSpec = { ...LMS_THIRD, name: 'GWR 57 ft non-corri
 /** And the brake third. */
 export const GWR_BRAKE_THIRD: VehicleSpec = { ...LMS_BRAKE_THIRD, name: 'GWR 57 ft non-corridor brake third' };
 
+// ---- Vans and wagons, by the names Swindon telegraphed them under ---------------
+
+/**
+ * The Toad, the Great Western's goods brake van: 24 ft over the headstocks
+ * on a 16 ft wheelbase, a cabin at one end and at the other a long open
+ * veranda under the same roof, where the guard's brake wheel is. 20 tons.
+ */
+export const TOAD: VehicleSpec = { ...BRAKE_VAN_20T, name: 'GWR 20T Toad brake van', lengthOverBuffers: ft(24) + 2 * ft(1, 6), axleOffsets: [ft(8), -ft(8)] };
+/** The Mink: the 12-ton covered goods van, 17 ft 6 in long like the other companies', ventilated at the ends and vacuum fitted. */
+export const MINK: VehicleSpec = { ...COVERED_VAN, name: 'GWR 12T Mink covered van', tareMass: 7.4 * LONG_TON };
+/** The Mex: the cattle wagon, as long as anyone's. */
+export const MEX: VehicleSpec = { ...CATTLE_WAGON, name: 'GWR 10T Mex cattle wagon' };
+/** A fish van, brown as everything was that ran with passenger trains but carried none; as long as the LMS's, to stand at the same quays. */
+export const GWR_FISH_VAN: VehicleSpec = { ...FISH_VAN, name: 'GWR 10T fish van' };
+/** A six-wheeled Siphon: a brown van slatted all along its sides, for milk in churns, and whatever else wants the air. */
+export const SIPHON: VehicleSpec = { ...SIX_WHEEL_VAN, name: 'GWR six-wheel Siphon' };
+/** The passengers' luggage and parcels, with a guard: in the coaches' chocolate and cream. */
+export const GWR_SIX_WHEEL_VAN: VehicleSpec = { ...SIX_WHEEL_VAN, name: 'GWR 31 ft six-wheel passenger brake van' };
+export const GWR_BOGIE_VAN: VehicleSpec = { ...BOGIE_VAN, name: 'GWR 50 ft bogie passenger brake van' };
+
+const BRAKE_VANS: readonly VehicleSpec[] = [BRAKE_VAN_20T, MIDLAND_BRAKE_VAN, LNWR_BRAKE_VAN];
+
+/** Whether it's a van for fish, whichever company's. */
+export const isFishVan = (spec: VehicleSpec): boolean => spec === FISH_VAN || spec === GWR_FISH_VAN;
+
+/**
+ * A wagon or van made up for the LMS, as it is on a company's line: always
+ * the same for the same one, so that wherever it's named it's the same
+ * wagon, and no two get one number. The guards' vans and those of the
+ * passenger trains are the company's own. The ordinary wagons the companies
+ * shared, any one's going anywhere, so one in three is still the LMS's; as
+ * are the flats. Private owners' are theirs.
+ */
+export function wagonOf<W extends { spec: VehicleSpec; label: string }>(company: Company, w: W): W {
+  if (company === 'lms') return w;
+  const n = /^LMS (?:brake van )?(\d+)$/.exec(w.label)?.[1];
+  if (n === undefined) return w;
+  const no = Number(n);
+  const as = (spec: VehicleSpec, number: number): W => ({ ...w, spec, label: `GWR ${number}` });
+  if (BRAKE_VANS.includes(w.spec)) return as(TOAD, no >= 700_000 ? no - 674_000 : no >= 300_000 ? no - 340_000 : no - 270_000);
+  if (w.spec === FISH_VAN) return as(GWR_FISH_VAN, no - 14_000);
+  // (Those numbered from here are what a farm's or a creamery's goods go in: `perishablesTrain`. The rest have a guard.)
+  if (w.spec === SIX_WHEEL_VAN) return as(no >= PERISHABLES_FROM ? SIPHON : GWR_SIX_WHEEL_VAN, no - 20_000);
+  if (w.spec === BOGIE_VAN) return as(GWR_BOGIE_VAN, no - 20_000);
+  if (((no * 2654435761) >>> 0) % 3 === 0) return w;
+  if (w.spec === COVERED_VAN) return as(MINK, no - 390_000);
+  if (w.spec === CATTLE_WAGON) return as(MEX, no + 24_000);
+  if (w.spec === OPEN_WAGON_12T) return as(OPEN_WAGON_12T, no - 225_000);
+  return w;
+}
+
 const named = (first: number, kind: string, names: string): Array<[number, string]> => names.split(', ').map((n, i) => [first + i, `${n} ${kind}`]);
 const CASTLES = [
   ...named(4073, 'Castle', 'Caerphilly, Caldicot, Cardiff, Carmarthen, Chepstow, Pembroke, Pendennis, Powderham, Warwick, Windsor, Abbotsbury, Aberystwyth, Berkeley, Builth, Cardigan, Dartmouth, Donnington, Dorchester, Dudley, Dunraven, Dunster, Dynevor, Harlech, Highclere, Kenilworth, Kidwelly, Kilgerran'),
@@ -209,6 +260,9 @@ const EQUAL = new Map<VehicleSpec, VehicleSpec>([
   [LMS_BRAKE_THIRD, GWR_BRAKE_THIRD],
 ]);
 
+/** Coaches are numbered on from here, over what they'd be on the LMS: only the last four figures are painted on. */
+const COACHES = 140_000;
+
 /** What a company has for the work an LMS class does; the class itself, on the LMS or where there's nothing for it. */
 export const equalOf = (company: Company, spec: VehicleSpec): VehicleSpec => (company === 'gwr' ? (EQUAL.get(spec) ?? spec) : spec);
 
@@ -218,8 +272,7 @@ export const labelOf = (spec: VehicleSpec, n: number): string => (GWR_ENGINES.in
 /**
  * Trains made up for the LMS, as another company would work them: an engine
  * and tender of its own in place of each, the same one wherever the same one
- * was, and its own coaches. The goods and parcels vans go as they are: the
- * companies' wagons ran anywhere.
+ * was, its own coaches and vans, and most of its wagons (`wagonOf`).
  */
 export class WorkedBy {
   /** Each engine's label here, by the LMS one it stands in for; and those in use. */
@@ -251,7 +304,9 @@ export class WorkedBy {
         return own ? { ...c, spec: own, label: tenderLabel(this.engine(engine.spec, engine.label)) } : c;
       }
       const spec = equalOf(this.company, c.spec);
-      return spec === c.spec ? c : { ...c, spec, label: `GWR ${1000 + (Number(/\d+$/.exec(c.label)?.[0] ?? 0) % 9000)}` };
+      if (spec === c.spec) return wagonOf(this.company, c);
+      // (Clear of every wagon's number and, above all, every engine's: one that seems to be out already can't come on.)
+      return { ...c, spec, label: `GWR ${COACHES + Number(/\d+$/.exec(c.label)?.[0] ?? 0)}` };
     });
   }
 }
