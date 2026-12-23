@@ -64,9 +64,11 @@ export class CabCamera {
     return this.mode !== 'outside';
   }
 
-  /** Which side of the cab you're on: the driver's on the left (-z), the fireman's on the right. */
+  /** The side she's driven from: left (-1) or right (1). */
+  driversSide: 1 | -1 = -1;
+  /** Which side of the cab you're on: left (-z) or right. */
   get side(): number {
-    return this.mode === 'driver' ? -1 : 1;
+    return this.mode === 'driver' ? this.driversSide : -this.driversSide;
   }
 
   setMode(mode: ViewMode, camera: THREE.PerspectiveCamera): void {
@@ -74,7 +76,7 @@ export class CabCamera {
     if (this.mode === 'outside') this.outsideFov = camera.fov;
     this.mode = mode;
     // Glancing across at the backhead, as you would on taking over.
-    this.yaw = mode === 'driver' ? -0.3 : mode === 'fireman' ? 0.3 : 0;
+    this.yaw = mode === 'outside' ? 0 : this.side * 0.3;
     this.pitch = -0.18;
     this.leaning = this.glass = false;
     this.fov = CAB_FOV;
@@ -184,6 +186,7 @@ export class CabInput {
     private readonly tapped: (e: PointerEvent, window: CabWindow | null) => void,
   ) {
     view.footplate = cab.footplate;
+    view.driversSide = cab.driversSide;
     for (const c of cab.controls) {
       for (const h of c.hit) {
         this.hitRoots.push(h);

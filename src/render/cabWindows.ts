@@ -1,8 +1,14 @@
+import type { VehicleSpec } from '../sim';
 import type { CabSpec } from './vehicleMesh';
 
 export type Place = { x: number; y: number; z: number };
 
-/** One of the cab's windows: a lookout at the front, or the opening in a side; on the driver's (-1) or the fireman's (1). */
+/** The side an engine's driven from: the left (-1), or on the Great Western the right (1). */
+export const driversSide = (spec: VehicleSpec): 1 | -1 => (spec.name.startsWith('GWR') ? 1 : -1);
+/** What works the reverser: a screw, or, on Swindon's tank engines and Moguls, a lever in a notched rack. */
+export const reversedBy = (spec: VehicleSpec): 'screw' | 'lever' => (/^GWR (5700|5101|4300) /.test(spec.name) ? 'lever' : 'screw');
+
+/** One of the cab's windows: a lookout at the front, or the opening in a side; on the left (-1) or the right (1). */
 export interface CabWindow {
   at: 'lookout' | 'side';
   side: 1 | -1;

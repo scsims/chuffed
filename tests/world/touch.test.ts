@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { windowSeen } from '../../src/render/cabWindows';
+import { driversSide, reversedBy, windowSeen } from '../../src/render/cabWindows';
+import { BLACK_FIVE, CASTLE, HALL, JINTY, LARGE_PRAIRIE, MOGUL, PANNIER } from '../../src/sim';
 import type { CabSpec } from '../../src/render/vehicleMesh';
 import { clear } from '../../src/ui/markers';
 
@@ -30,6 +31,12 @@ describe('looking about by touch', () => {
     expect(towards(c.front, 2.4, 0)).toBeNull();
     expect(windowSeen(c, eye, { x: 0, y: 1, z: 0 })).toBeNull();
     expect(towards(c.back + 1, 1.6, c.halfWidth)).toBeNull();
+  });
+
+  it('drives from the left, and on the Great Western from the right, its smaller engines with a lever to reverse', () => {
+    expect([JINTY, BLACK_FIVE].map(driversSide)).toEqual([-1, -1]);
+    expect([PANNIER, LARGE_PRAIRIE, MOGUL, HALL, CASTLE].map(driversSide)).toEqual([1, 1, 1, 1, 1]);
+    expect([JINTY, PANNIER, LARGE_PRAIRIE, MOGUL, HALL, CASTLE].map(reversedBy)).toEqual(['screw', 'lever', 'lever', 'lever', 'screw', 'screw']);
   });
 
   it('never lays one icon on another, and keeps the first', () => {

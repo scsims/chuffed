@@ -106,7 +106,7 @@ room for each ship to turn out of it; the road bridges between there and
 the sea, away to the west, have swing spans too.
 
 You can also climb aboard. The buttons at the bottom of the screen (or V)
-put you on the footplate at the driver's side (left, as on the LMS) or the
+put you on the footplate at the driver's side (left on the LMS, right on the Great Western) or the
 fireman's side; Z or "Lean out" puts your head out over the cab side for
 the view along the engine, and U opens or shuts the panel (Shift+U
 clears the screen). The strip along the top has the next signal, the next stop and the gradient;

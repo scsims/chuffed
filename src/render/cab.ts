@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { PSI, type Vehicle } from '../sim';
 import { JINTY_CAB, SHEET, cabSide, footplateOf, lookoutOutline, tenderFrontOf, type CabSpec, type Lookout } from './vehicleMesh';
+import { driversSide, reversedBy } from './cabWindows';
 import { backheadFinish, cabFloor, cabPaint, cabRoof, enclosed, fittingShade, worn, type BackheadBox } from './cabFinish';
 
 /**
@@ -15,6 +16,11 @@ import { backheadFinish, cabFloor, cabPaint, cabRoof, enclosed, fittingShade, wo
  * LMS engines were driven from the left, so the driver's fittings are on
  * the left (-z) and the fireman's on the right (+z). Positions are in the
  * engine's frame: x forward, y up from the rail top, z to the right.
+ *
+ * The Great Western's were driven from the right: theirs is the same
+ * footplate the other way about, mirrored whole, with what's written on it
+ * turned back to be read. They've one water glass, with test cocks to check
+ * it by, and the smaller engines a lever to reverse them.
  */
 
 export type ControlKind = 'drag' | 'turn' | 'click' | 'hold';
@@ -197,6 +203,8 @@ export class Cab {
   readonly controls: CabControl[] = [];
   /** The engine's cab, in its body's frame. */
   readonly footplate: CabSpec;
+  /** The side she's driven from: left (-1) or right (1). */
+  readonly driversSide: 1 | -1;
   readonly state: CabState = { brakeByHand: false, whistle: false };
   private readonly animate: Array<(dt: number) => void> = [];
   private readonly fireLight: THREE.PointLight;
@@ -217,6 +225,11 @@ export class Cab {
     const F = (this.footplate = footplateOf(loco.spec));
     g.position.set(F.front - C.front, F.floor - C.floor, 0);
     // What stands at the back of the cab, moved again for a longer or shorter cab.
+    this.driversSide = driversSide(loco.spec);
+    const swindon = this.driversSide > 0;
+    /** Something with writing on it, to be read the right way round. */
+    const legible = <T extends THREE.Object3D>(o: T): T => (swindon && (o.scale.z = -1), o);
+    if (swindon) g.scale.z = -1;
     const rear = new THREE.Group();
     rear.position.x = F.back - F.front - (C.back - C.front);
     g.add(rear);
@@ -225,6 +238,7 @@ export class Cab {
     const bunker = tender ? this.tenderGroup : rear;
     if (tender) {
       bunker.position.set(tenderFrontOf(tender.vehicle.spec) - C.back, F.floor - C.floor, 0);
+      if (swindon) bunker.scale.z = -1;
       tender.body.add(bunker);
     }
 
@@ -401,60 +415,59 @@ export class Cab {
 
     // ---- Screw reverser on its pedestal, the driver's side, with its indicator ----
     const REV = { x: -2.12, z: -1.02, y: 2.42 };
-    const columnHeight = REV.y - FLOOR - 0.12;
-    const revColumn = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, columnHeight, 14), M.iron);
-    revColumn.position.set(REV.x, FLOOR + 0.04 + columnHeight / 2, REV.z);
-    const revFoot = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.04, 16), M.iron);
-    revFoot.position.set(REV.x, FLOOR + 0.06, REV.z);
-    // The screw's housing across the top, the wheel on its end, and a catch to lock it.
-    const revHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.22, 14), M.iron);
-    revHousing.rotation.z = Math.PI / 2;
-    revHousing.position.set(REV.x + 0.03, REV.y, REV.z);
-    const revCatch = box(0.02, 0.1, 0.02, M.steel, REV.x - 0.03, REV.y + 0.09, REV.z + 0.05);
-    revCatch.rotation.x = 0.3;
-    g.add(revColumn, revFoot, revHousing, revCatch);
-    // The scale's frame.
-    g.add(box(0.012, 0.34, 0.1, M.iron, REV.x - 0.055, REV.y - 0.33, REV.z));
-    const revWheel = handwheel(0.15, M.polished, 3);
-    revWheel.position.set(REV.x - 0.1, REV.y, REV.z);
-    const revHandle = rod(0.016, 0.1, M.wood);
-    revHandle.rotation.z = Math.PI / 2;
-    revHandle.position.set(-0.05, 0.13, 0);
-    revWheel.add(revHandle);
-    g.add(revWheel);
-    // The cut-off scale: fore gear at the top, back gear below.
-    const scale = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.07, 0.3).rotateY(-Math.PI / 2),
-      enclosed({ map: reverserScale(), roughness: 0.5 }),
-    );
-    scale.position.set(REV.x - 0.068, REV.y - 0.33, REV.z);
-    const pointer = box(0.02, 0.012, 0.09, M.brass, REV.x - 0.082, 0, REV.z);
-    g.add(scale, pointer);
-    this.controls.push({
-      name: 'Reverser',
-      kind: 'turn',
-      hit: [revWheel],
-      get: () => controls.reverser,
-      set: (v) => (controls.reverser = v),
-      range: [-1, 1],
-      rate: 0.005,
-      describe: () => {
-        const r = controls.reverser;
-        const gear = Math.abs(r) < 0.02 ? 'mid gear' : `${r > 0 ? 'fore' : 'back'} gear, ${Math.abs(r * 75).toFixed(0)}% cut-off`;
-        return `Reverser: ${gear} · drag up for forward, down for back`;
-      },
-    });
-    this.animate.push(() => {
-      revWheel.rotation.x = controls.reverser * Math.PI * 12;
-      pointer.position.y = REV.y - 0.33 + controls.reverser * 0.13;
-    });
+    if (reversedBy(loco.spec) === 'lever') this.reversingLever(REV.z);
+    else {
+      const columnHeight = REV.y - FLOOR - 0.12;
+      const revColumn = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, columnHeight, 14), M.iron);
+      revColumn.position.set(REV.x, FLOOR + 0.04 + columnHeight / 2, REV.z);
+      const revFoot = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.04, 16), M.iron);
+      revFoot.position.set(REV.x, FLOOR + 0.06, REV.z);
+      // The screw's housing across the top, the wheel on its end, and a catch to lock it.
+      const revHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.22, 14), M.iron);
+      revHousing.rotation.z = Math.PI / 2;
+      revHousing.position.set(REV.x + 0.03, REV.y, REV.z);
+      const revCatch = box(0.02, 0.1, 0.02, M.steel, REV.x - 0.03, REV.y + 0.09, REV.z + 0.05);
+      revCatch.rotation.x = 0.3;
+      g.add(revColumn, revFoot, revHousing, revCatch);
+      // The scale's frame.
+      g.add(box(0.012, 0.34, 0.1, M.iron, REV.x - 0.055, REV.y - 0.33, REV.z));
+      const revWheel = handwheel(0.15, M.polished, 3);
+      revWheel.position.set(REV.x - 0.1, REV.y, REV.z);
+      const revHandle = rod(0.016, 0.1, M.wood);
+      revHandle.rotation.z = Math.PI / 2;
+      revHandle.position.set(-0.05, 0.13, 0);
+      revWheel.add(revHandle);
+      g.add(revWheel);
+      // The cut-off scale: fore gear at the top, back gear below.
+      const scale = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.07, 0.3).rotateY(-Math.PI / 2),
+        enclosed({ map: reverserScale(), roughness: 0.5 }),
+      );
+      scale.position.set(REV.x - 0.068, REV.y - 0.33, REV.z);
+      const pointer = box(0.02, 0.012, 0.09, M.brass, REV.x - 0.082, 0, REV.z);
+      g.add(legible(scale), pointer);
+      this.controls.push({
+        name: 'Reverser',
+        kind: 'turn',
+        hit: [revWheel],
+        get: () => controls.reverser,
+        set: (v) => (controls.reverser = v),
+        range: [-1, 1],
+        rate: 0.005,
+        describe: () => `Reverser: ${gearOf(controls.reverser)} · drag up for forward, down for back`,
+      });
+      this.animate.push(() => {
+        revWheel.rotation.x = controls.reverser * Math.PI * 12;
+        pointer.position.y = REV.y - 0.33 + controls.reverser * 0.13;
+      });
+    }
 
     // ---- Gauges: boiler pressure in the middle, the steam chest on the driver's side ----
     const boilerGauge = gauge(250, 50, engine.spec.workingPressure / PSI, 'BOILER', 0.11);
     boilerGauge.group.position.set(BH - 0.02, 3.2, 0.02);
     const chestGauge = gauge(250, 50, null, 'STEAM CHEST', 0.085);
     chestGauge.group.position.set(BH - 0.02, 3.18, -0.3);
-    g.add(boilerGauge.group, chestGauge.group);
+    g.add(legible(boilerGauge.group), legible(chestGauge.group));
     // Their pipes down to the backhead.
     g.add(box(0.025, 0.2, 0.025, M.brass, BH - 0.01, 3.02, 0.02), box(0.025, 0.2, 0.025, M.brass, BH - 0.01, 3.02, -0.3));
     this.animate.push(() => {
@@ -462,9 +475,18 @@ export class Cab {
       chestGauge.set(Math.max(0, (engine.chestPressure - (engine.pressure - engine.pressureGauge)) / PSI));
     });
 
-    // ---- Water gauge glasses, one each side ---------------------------------
+    // ---- Water gauge glasses, one each side: or one alone, the driver's, and test cocks in place of the other ----
     const GLASS = { bottom: 2.28, length: 0.44 };
-    for (const z of [-0.44, 0.44]) {
+    if (swindon) {
+      // One at the water's lowest, one at its working level, one above it: each blows steam or water when it's opened.
+      for (const y of [GLASS.bottom, GLASS.bottom + 0.16, GLASS.bottom + 0.32]) {
+        const cock = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.09, 10), M.brass);
+        cock.rotation.z = Math.PI / 2;
+        cock.position.set(BH - 0.045, y, 0.44);
+        g.add(cock, box(0.012, 0.012, 0.11, M.polished, BH - 0.08, y, 0.49), box(0.025, 0.05, 0.025, M.brass, BH - 0.075, y - 0.03, 0.44));
+      }
+    }
+    for (const z of swindon ? [-0.44] : [-0.44, 0.44]) {
       g.add(box(0.06, 0.07, 0.06, M.brass, BH - 0.04, GLASS.bottom - 0.04, z), box(0.06, 0.07, 0.06, M.brass, BH - 0.04, GLASS.bottom + GLASS.length + 0.04, z));
       // The cocks top and bottom, each with its handle, and the drain cock below with its pipe to the floor.
       for (const y of [GLASS.bottom - 0.04, GLASS.bottom + GLASS.length + 0.04]) {
@@ -750,6 +772,59 @@ export class Cab {
     });
   }
 
+  /** A reversing lever, standing up from the floor by the driver at `z`: forward for fore gear, back for back, held by a catch in its rack. */
+  private reversingLever(z: number): void {
+    const controls = this.loco.controls!;
+    const g = this.group;
+    const PIVOT = new THREE.Vector3(-2.2, FLOOR + 0.05, z);
+    const LENGTH = 1.08;
+    const SWING = 0.34;
+    const lever = new THREE.Group();
+    lever.position.copy(PIVOT);
+    const bar = box(0.045, LENGTH - 0.16, 0.022, M.steel, 0, (LENGTH - 0.16) / 2, 0);
+    const handle = rod(0.019, 0.22, M.polished);
+    handle.position.y = LENGTH - 0.08;
+    const end = new THREE.Mesh(new THREE.SphereGeometry(0.026, 12, 8), M.steel);
+    end.position.y = LENGTH + 0.02;
+    // The catch: a second, smaller handle behind the grip, and its rod down to the rack.
+    const trigger = box(0.014, 0.15, 0.018, M.polished, -0.05, LENGTH - 0.1, 0);
+    trigger.rotation.z = -0.16;
+    const catchRod = rod(0.007, 0.36, M.steel);
+    catchRod.position.set(-0.034, LENGTH - 0.35, 0);
+    lever.add(bar, handle, end, trigger, catchRod, box(0.075, 0.07, 0.035, M.iron, 0, LENGTH - 0.52, 0));
+    g.add(lever, box(0.5, 0.05, 0.12, M.iron, PIVOT.x, FLOOR + 0.06, z));
+    // The rack it's held in, an arc each side of the lever on two legs, notched along the top.
+    const R = LENGTH - 0.52;
+    const over = SWING + 0.07;
+    for (const dz of [-0.03, 0.03]) {
+      const arc = new THREE.Mesh(new THREE.TorusGeometry(R, 0.012, 6, 24, 2 * over).rotateZ(Math.PI / 2 - over), M.iron);
+      arc.position.set(PIVOT.x, PIVOT.y, z + dz);
+      g.add(arc);
+      for (const a of [-over, over]) {
+        const foot = rod(0.012, Math.cos(over) * R, M.iron);
+        foot.position.set(PIVOT.x + Math.sin(a) * R, PIVOT.y + (Math.cos(over) * R) / 2, z + dz);
+        g.add(foot);
+      }
+      for (let i = -6; i <= 6; i++) {
+        const a = (i / 6) * SWING;
+        const tooth = box(0.014, 0.022, 0.014, i === 0 ? M.brass : M.steel, PIVOT.x + Math.sin(a) * (R + 0.014), PIVOT.y + Math.cos(a) * (R + 0.014), z + dz);
+        tooth.rotation.z = -a;
+        g.add(tooth);
+      }
+    }
+    this.controls.push({
+      name: 'Reverser',
+      kind: 'drag',
+      hit: [bar, handle, end, trigger],
+      get: () => controls.reverser,
+      set: (v) => (controls.reverser = v),
+      range: [-1, 1],
+      grip: (v) => new THREE.Vector3(PIVOT.x + Math.sin(v * SWING) * LENGTH, PIVOT.y + Math.cos(v * SWING) * LENGTH, z),
+      describe: () => `Reversing lever: ${gearOf(controls.reverser)} · drag it forward to go forward, back to go back`,
+    });
+    this.animate.push(() => (lever.rotation.z = -controls.reverser * SWING));
+  }
+
   /** Move the handles and needles to match the engine. */
   update(dt: number): void {
     for (const a of this.animate) a(dt);
@@ -763,6 +838,9 @@ export class Cab {
     this.glow.visible = open;
   }
 }
+
+/** How the reverser's set, in words. */
+const gearOf = (r: number) => (Math.abs(r) < 0.02 ? 'mid gear' : `${r > 0 ? 'fore' : 'back'} gear, ${Math.abs(r * 75).toFixed(0)}% cut-off`);
 
 /** The reverser's cut-off scale: FORE above, BACK below, MID in the middle. */
 function reverserScale(): THREE.CanvasTexture {

@@ -457,7 +457,7 @@ function tapInCab(e: PointerEvent, seen: CabWindow | null) {
   if (cabCamera.leaning || cabCamera.glass) {
     if (worldPicker.over(e)) return;
     cabCamera.setLeaning(false);
-  } else if (seen && seen.side !== cabCamera.side) setView(seen.side < 0 ? 'driver' : 'fireman');
+  } else if (seen && seen.side !== cabCamera.side) setView(seen.side === cabCamera.driversSide ? 'driver' : 'fireman');
   else if (seen?.at === 'lookout') cabCamera.setGlass(true);
   else if (seen) cabCamera.setLeaning(true);
   drawViewButtons();
@@ -490,7 +490,7 @@ function drawViewButtons() {
 viewBar.addEventListener('click', (e) => {
   const action = (e.target as HTMLElement).closest('button')?.dataset.action;
   if (action === 'lean') toggleLean();
-  else if (action === 'cross') setView(cabCamera.side < 0 ? 'fireman' : 'driver');
+  else if (action === 'cross') setView(cabCamera.mode === 'driver' ? 'fireman' : 'driver');
   else if (action === 'back') {
     cabCamera.setLeaning(false);
     drawViewButtons();

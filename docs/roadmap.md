@@ -1668,8 +1668,11 @@ the same railway and the same day's trains, worked by another company.
   slatted Siphons for the milk, and passenger brakes in chocolate and cream.
   Ordinary wagons were shared among the companies, so one in three is still
   the LMS's. One rule (`wagonOf`) names a wagon the same wherever it is.
-- **29c. The footplate**: driven from the right, as Swindon's were; its own
-  gauges and regulator; and the bell and siren of automatic train control.
+- **29c. The footplate** (`src/render/cab.ts`): driven from the right, as
+  Swindon's were, with everything on it the other way about; one water glass,
+  with test cocks; and a lever to reverse the tanks and the Mogul. *To come:*
+  its own look to the gauges and regulator, and the bell and siren of
+  automatic train control.
 - **29d. Signals**: lower-quadrant arms, whose clear is down; and its boxes.
 - **29e. Stations and country**: its own buildings, colours, nameboards and
   pagoda shelters; and a branch worked by an autotrain.
