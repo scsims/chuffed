@@ -1,4 +1,4 @@
-import { AutoFireman, engineAtFront, engineLabel, LONG_TON, OPEN_WAGON_12T, COVERED_VAN, CONFLAT, CATTLE_WAGON, MIDLAND_BRAKE_VAN, LNWR_BRAKE_VAN, BRAKE_VAN_20T, FOWLER_4F, BOGIE_BOLSTER, ROYAL_SCOT, JUBILEE, BLACK_FIVE, CRAB, LMS_BRAKE_THIRD, LMS_THIRD, BOGIE_VAN, SIX_WHEEL_VAN, FISH_VAN, type Duty, type Railway, type TimetabledTrain, type Vehicle, type VehicleSpec } from '../sim';
+import { AutoFireman, engineAtFront, equalOf, labelOf, LONG_TON, OPEN_WAGON_12T, COVERED_VAN, CONFLAT, CATTLE_WAGON, MIDLAND_BRAKE_VAN, LNWR_BRAKE_VAN, BRAKE_VAN_20T, FOWLER_4F, BOGIE_BOLSTER, ROYAL_SCOT, JUBILEE, BLACK_FIVE, CRAB, LMS_BRAKE_THIRD, LMS_THIRD, BOGIE_VAN, SIX_WHEEL_VAN, FISH_VAN, type Duty, type Railway, type TimetabledTrain, type Vehicle, type VehicleSpec } from '../sim';
 import { serviceOn, type GameDate } from './calendar';
 import { allYards, type Network, type NetworkYard } from './network';
 import { mulberry32 } from './random';
@@ -15,20 +15,23 @@ export function standStock(railway: Railway, network: Network, options: { day: T
   const road = (yard: NetworkYard, n: number) => yard.layout.roadSegments[n - 1]!;
   const loaded = (v: Vehicle) => ((v.load = 12 * LONG_TON), v);
   const standing: Vehicle[] = [];
+  /** What the line's own company has for an LMS class. */
+  const own = (spec: VehicleSpec) => equalOf(network.company ?? 'lms', spec);
   let engineCount = 0;
   /** The engines at work today, none of which can be standing here; and those that are. */
   const taken = new Set(day.flatMap((t) => t.formation.filter((c) => c.spec.traction).map((c) => c.label)));
-  const freeLabel = (spec: VehicleSpec): string => {
+  const freeLabel = (lms: VehicleSpec): string => {
+    const spec = own(lms);
     let n = 11 + engineCount++ * 3;
     // (No class has more names than this to try.)
-    for (let k = 0; k < 600 && taken.has(engineLabel(spec, n)); k++) n++;
-    const label = engineLabel(spec, n);
+    for (let k = 0; k < 600 && taken.has(labelOf(spec, n)); k++) n++;
+    const label = labelOf(spec, n);
     taken.add(label);
     return label;
   };
   /** An engine (and tender) standing with its front towards the way `rearOf` faces, behind `train` (rear first). */
   function standEngine(rearOf: { seg: number; s: number; dir: 1 | -1 }, spec: VehicleSpec, train: Array<[VehicleSpec, string]> = []): Vehicle[] {
-    const items = engineAtFront(spec, freeLabel(spec));
+    const items = engineAtFront(own(spec), freeLabel(spec));
     const placed = railway.placeRake(rearOf, [...train, ...items.map((c) => [c.spec, c.label] as [VehicleSpec, string])]);
     placed.forEach((v, i) => {
       const item = items[i - train.length];
@@ -197,7 +200,7 @@ export function standStock(railway: Railway, network: Network, options: { day: T
     // (On a summer Saturday by the sea it's full of them, from the trains that have brought the visitors.)
     [network.terminus.siding, crowded ? 12 : 35, crowded ? [LMS_BRAKE_THIRD, ...Array.from({ length: Math.min(8, Math.floor((track.segment(network.terminus.siding).length - 20) / 18.6) - 2) }, () => LMS_THIRD), LMS_BRAKE_THIRD] : [LMS_THIRD, LMS_THIRD, LMS_BRAKE_THIRD]],
   ] as const) {
-    railway.placeRake({ seg, s, dir: 1 }, [...specs]).forEach((v) => (v.handBrakeOn = true));
+    railway.placeRake({ seg, s, dir: 1 }, specs.map(own)).forEach((v) => (v.handBrakeOn = true));
   }
   // Vans for the parcels and the fish traffic, beyond the coaches.
   if (!crowded) railway.placeRake({ seg: network.terminus.siding, s: 95, dir: 1 }, [

@@ -1,5 +1,5 @@
-import { railwayTime, type Duty, type TimetabledTrain } from '../sim';
-import { CONDITIONS, dayLike, SEASON_NAMES, DayWeather, isCoast, specialOn, tellDay, aboutDay, aboutNetwork, dateOfSeed, dayTimetable, generateNetwork, linesOf, playerDuties, REGION_KINDS, regionNamed, regionOf, REGIONS, tellDate, type GameDate, type Network, type RegionKind } from '../world';
+import { COMPANIES, railwayTime, type Company, type Duty, type TimetabledTrain } from '../sim';
+import { companyFor, CONDITIONS, dayLike, SEASON_NAMES, DayWeather, isCoast, specialOn, tellDay, aboutDay, aboutNetwork, dateOfSeed, dayTimetable, generateNetwork, linesOf, playerDuties, REGION_KINDS, regionNamed, regionOf, REGIONS, tellDate, type GameDate, type Network, type RegionKind } from '../world';
 import { drawn, stage } from './splash';
 import { SurveyMap, surveyShape } from './surveyMap';
 
@@ -21,8 +21,9 @@ export interface Offer {
   offered: Duty[];
 }
 
-export function offerOf(seed: number, region: RegionKind, date: GameDate | null = null): Offer {
+export function offerOf(seed: number, region: RegionKind, date: GameDate | null = null, company: string | null = null): Offer {
   const network = generateNetwork(seed, region);
+  network.company = companyFor(region, company);
   const day = dayTimetable(network, date ? { date } : {});
   return { seed, region, date, network, day, offered: playerDuties(network, day) };
 }
@@ -44,7 +45,7 @@ export const regionFor = (choice: RegionChoice, seed: number): RegionKind => (ch
  * `region` and `date` are what's picked at first (no date: each seed's own day); what is picked is kept to from one
  * seed to the next.
  */
-export async function bookOn(first: number, region: RegionChoice, date: GameDate | null): Promise<Offer & { id: string; engine: string | null; prepare: boolean; region: RegionKind; picked: RegionChoice; pickedDate: GameDate | null }> {
+export async function bookOn(first: number, region: RegionChoice, date: GameDate | null, company: string | null = null): Promise<Offer & { id: string; engine: string | null; prepare: boolean; region: RegionKind; picked: RegionChoice; pickedDate: GameDate | null }> {
   const sheet = byId('splash-duties');
   const list = byId('splash-duty-list');
   const book = byId<HTMLButtonElement>('splash-book');
@@ -58,6 +59,10 @@ export async function bookOn(first: number, region: RegionChoice, date: GameDate
   );
   let picked = region;
   country.value = picked;
+  // Whose engines work it, where there's more than one company's to choose from.
+  const railway = byId<HTMLSelectElement>('splash-company');
+  railway.replaceChildren(...(Object.keys(COMPANIES) as Company[]).map((c) => Object.assign(document.createElement('option'), { value: c, textContent: COMPANIES[c].name })));
+  railway.value = company && company in COMPANIES ? company : 'lms';
   // The season and its weather: a day like it's found in each seed's year. (A date in the address is kept to till another's picked.)
   const season = byId<HTMLSelectElement>('splash-day');
   const option = (value: string, textContent: string) => Object.assign(document.createElement('option'), { value, textContent });
@@ -141,6 +146,8 @@ export async function bookOn(first: number, region: RegionChoice, date: GameDate
     try {
       const region = regionFor(picked, seed);
       const network = generateNetwork(seed, region);
+      network.company = companyFor(region, railway.value);
+      railway.parentElement!.hidden = (REGIONS[region].companies ?? []).length < 2;
       const lines = linesOf(network);
       map = new SurveyMap(network, lines);
       canvas.style.aspectRatio = String(1 / surveyShape(lines));
@@ -183,6 +190,7 @@ export async function bookOn(first: number, region: RegionChoice, date: GameDate
     picked = country.value === 'any' ? 'any' : (regionNamed(country.value) ?? picked);
     void survey(seed);
   });
+  railway.addEventListener('change', () => void survey(seed));
   season.addEventListener('change', () => void survey(seed));
   byId('splash-seed-back').addEventListener('click', () => void survey(seed - 1));
   byId('splash-seed-on').addEventListener('click', () => void survey(seed + 1));

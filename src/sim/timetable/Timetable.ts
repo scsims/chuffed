@@ -557,7 +557,7 @@ export class Timetable {
     const r = this.railway;
     const seg = by.pilot.yard.engineSiding!.siding;
     const length = r.track.segment(seg).length;
-    const items = t.formation.filter((c) => c.spec.traction || c.label.startsWith('LMS tender'));
+    const items = t.formation.filter((c) => c.spec.traction || c.spec.kind === 'tender');
     const laid = items.reduce((s, c) => s + c.spec.lengthOverBuffers + c.spec.couplingSlack / 2, 0);
     if (!by.work.over) return { rearOf: { seg, s: SIDING_IN, dir: 1 }, items };
     let free = length;

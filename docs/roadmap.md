@@ -1649,6 +1649,25 @@ Mill workers and their families to the seaside in wakes week.
   signals, stations and routes: the **Great Western** first, then the LNER and
   the Southern. A region names the companies it can be worked by.
 
+## Step 29 (W + T): The Great Western
+
+Chosen on the start screen for the coast (or `company=gwr` in the address):
+the same railway and the same day's trains, worked by another company.
+
+- **29a. Engines and coaches** (`src/sim/rolling/greatWestern.ts`): the
+  pannier tank, the Large Prairie, the Mogul, the Hall and the Castle, each
+  for the work an LMS class does, with names and brass numbers; chocolate and
+  cream coaches. A day's trains are made up as they always are, and then
+  handed over (`WorkedBy`), so nothing changes on the LMS.
+- **29b. Vans and wagons**: the Toad brake van, the Mink, the fish and milk
+  vans, and the parcels vans in brown.
+- **29c. The footplate**: driven from the right, as Swindon's were; its own
+  gauges and regulator; and the bell and siren of automatic train control.
+- **29d. Signals**: lower-quadrant arms, whose clear is down; and its boxes.
+- **29e. Stations and country**: its own buildings, colours, nameboards and
+  pagoda shelters; and a branch worked by an autotrain.
+- **29f. Heavier goods and faster expresses**: the 28xx, and the King.
+
 ## Where to begin
 
 Step 1. It's small, it changes nothing the player relies on, and time

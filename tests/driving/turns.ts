@@ -1,4 +1,4 @@
-import { buildDockBox, buildJunctionBox, buildQuayBox, buildYardBox, CarriageWork, CrossoverHands, describeRunning, DutyRun, engineAtFront, InternalPilot, InternalShift, MineralSidings, OPEN_WAGON_12T, Railway, RunRound, StationMan, SwingBridge, Timetable, WagonStock, worksEngine, WorksPilot, YardGoods, YardPilot, yardPilots, PrivateSiding, type Duty, type TimetabledTrain, type Vehicle } from '../../src/sim';
+import { type Company, buildDockBox, buildJunctionBox, buildQuayBox, buildYardBox, CarriageWork, CrossoverHands, describeRunning, DutyRun, engineAtFront, InternalPilot, InternalShift, MineralSidings, OPEN_WAGON_12T, Railway, RunRound, StationMan, SwingBridge, Timetable, WagonStock, worksEngine, WorksPilot, YardGoods, YardPilot, yardPilots, PrivateSiding, type Duty, type TimetabledTrain, type Vehicle } from '../../src/sim';
 import { allYards, asItTurnsOut, dateFrom, dayTimetable, DayWeather, dockEngine, dockWaiting, DockWork, generateNetwork, hasDocks, internalEngine, internalRailwaySpecs, mineralSidingsSpec, mulberry32, pilotShift, playerDuties, quayName, standStock, standWarehouse, standYardWagons, stockPlaces, trainsFrom, worksPilotSpec, type Network, type RegionKind } from '../../src/world';
 import { workBreakdown } from './assistance';
 import { DocksHand, WorksHand } from './hands';
@@ -9,6 +9,7 @@ const DT = 1 / 30;
 /** How a turn went: what was wrong with it (nothing, it's hoped), and how late it was at worst and at the end, min. */
 export interface Worked {
   id: string;
+  engine: string;
   trouble: string[];
   finished: boolean;
   /** Jobs done, of how many. */
@@ -23,20 +24,21 @@ export interface Worked {
 }
 
 /** The turns there are on a railway on a day, as the start screen offers them. */
-export function turnsOn(seed: number, region: RegionKind, date: string): { network: Network; day: TimetabledTrain[]; duties: Duty[] } {
+export function turnsOn(seed: number, region: RegionKind, date: string, company: Company = 'lms'): { network: Network; day: TimetabledTrain[]; duties: Duty[] } {
   const network = generateNetwork(seed, region);
+  network.company = company;
   const day = dayTimetable(network, { date: dateFrom(date)! });
   return { network, day, duties: playerDuties(network, day) };
 }
 
 /** Works one of them by computer from booking on to the end, as its card says to. */
-export function workTurn(seed: number, region: RegionKind, date: string, id: string): Worked {
-  const { network, day, duties } = turnsOn(seed, region, date);
+export function workTurn(seed: number, region: RegionKind, date: string, id: string, company: Company = 'lms'): Worked {
+  const { network, day, duties } = turnsOn(seed, region, date, company);
   const duty = duties.find((d) => d.id === id);
   if (!duty) throw new Error(`no ${id} on ${date}, seed ${seed} (${region})`);
   if (duty.failed) {
     const r = workBreakdown(network, day, duty);
-    return { id, trouble: [...r.trouble, ...(r.roughShunts ? ['a rough shunt'] : [])], finished: r.finished, done: r.done.filter(Boolean).length, of: r.done.length, worst: 0, final: null, minutes: r.minutes, log: r.driver };
+    return { id, engine: duty.engine, trouble: [...r.trouble, ...(r.roughShunts ? ['a rough shunt'] : [])], finished: r.finished, done: r.done.filter(Boolean).length, of: r.done.length, worst: 0, final: null, minutes: r.minutes, log: r.driver };
   }
   return duty.train ? workTrain(network, day, duty, seed, date) : shunt(network, day, duty, seed);
 }
@@ -45,6 +47,7 @@ const result = (run: DutyRun, trouble: string[], minutes: number, log = ''): Wor
   const ticket = run.ticket();
   return {
     id: run.duty.id,
+    engine: run.duty.engine,
     trouble: [...trouble, ...(run.roughShunts ? [`${run.roughShunts} rough shunts`] : [])],
     finished: run.finished,
     done: ticket.tasksDone,
@@ -79,7 +82,7 @@ function shunt(network: Network, day: TimetabledTrain[], duty: Duty, seed: numbe
   } else if (duty.sorting) {
     const i = network.yards.findIndex((y) => `${y.name} Sidings` === duty.sorting!.yard);
     const { layout } = network.yards[i]!;
-    const pilot = yardPilots(railway, [layout]).get(layout.headshunt)!;
+    const pilot = yardPilots(railway, [layout], network.company).get(layout.headshunt)!;
     const items = day.find((t) => t.id === duty.sorting!.train)!.formation.filter((c) => c.sortTo !== undefined);
     const seg = duty.sorting.road;
     const placed = railway.placeRake({ seg, s: network.track.segment(seg).length - 3, dir: -1 }, items.map((c) => [c.spec, c.label]));
@@ -147,7 +150,7 @@ function workTrain(network: Network, day: TimetabledTrain[], duty: Duty, seed: n
   // What's for a works's siding is put in there by the yard's pilot, after the computer's train has gone on.
   const worked: Duty = { ...duty, tasks: duty.tasks.map(({ call, ...t }) => (t.check.type === 'stand' && network.yards.some((y) => y.layout.works && t.check.type === 'stand' && t.check.segments.includes(y.layout.works.siding)) ? t : { ...t, ...(call ? { call } : {}) })) };
   const start = Math.min(duty.bookOn, mine.enters.time) - 5 * 60;
-  const pilots = yardPilots(railway, network.yards.slice(1).map((y) => y.layout));
+  const pilots = yardPilots(railway, network.yards.slice(1).map((y) => y.layout), network.company);
   for (const y of network.yards) {
     const pilot = pilots.get(y.layout.headshunt);
     if (!pilot || y.kind === 'marshalling') continue;
@@ -266,7 +269,7 @@ function workTrain(network: Network, day: TimetabledTrain[], duty: Duty, seed: n
   // (Nor need the yards' pilots have got round to what's for a works's siding, if they've been busy.)
   const done = run?.finished || (putAway && !run?.nextCall && !!run?.openTasks.every((t) => !t.call || t.call === last.place));
   if (snapped) trouble.push('put straight by hand');
-  if (!run) return { id: duty.id, trouble: [...trouble, 'never came on'], finished: false, done: 0, of: duty.tasks.length, worst: 0, final: null, minutes: 0, log: '' };
+  if (!run) return { id: duty.id, engine: duty.engine, trouble: [...trouble, 'never came on'], finished: false, done: 0, of: duty.tasks.length, worst: 0, final: null, minutes: 0, log: '' };
   const log = run.ticket().lines.map((l) => `${l.place} ${l.booked} ${l.actual}`).join('; ');
   return { ...result(run, trouble, (now - start - slept) / 60, `${log}${run.openTasks.length ? ` | to do: ${run.openTasks.map((t) => t.text).join('; ')}` : ''}`), finished: done };
 }

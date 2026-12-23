@@ -1,4 +1,5 @@
 import { chance, mulberry32, pick, range, type Rng } from './random';
+import { COMPANIES, type Company } from '../sim';
 import type { RouteSpec } from './network';
 
 /**
@@ -19,6 +20,8 @@ export interface Region {
   about: string;
   /** The main line runs along by the sea. */
   coast?: true;
+  /** The companies it can be worked by, the usual one first: the LMS alone, if not said. */
+  companies?: Company[];
   /** What lies along the main line, west to east, from its terminus. */
   features(rng: Rng): RouteSpec['features'];
 }
@@ -53,6 +56,7 @@ export const REGIONS: Record<RegionKind, Region> = {
     name: 'The coast',
     about: 'A line along the sea wall and under the headlands, by seaside resorts, fishing ports and farms',
     coast: true,
+    companies: ['lms', 'gwr'],
     features: (rng) => [
       'yard',
       'station',
@@ -104,6 +108,12 @@ function along(rng: Rng): RouteSpec['features'] {
   out.push({ country: country(), town: 'large' }, ...pick(rng, [['yard', 'station', 'station'], ['yard', 'station', 'yard', 'station'], ['station', 'yard', 'station']] as const));
   return out;
 }
+
+/** The company that works a region, as asked for if it can. */
+export const companyFor = (kind: RegionKind, asked: string | null): Company => {
+  const can = REGIONS[kind].companies ?? ['lms'];
+  return can.find((c) => c === asked && c in COMPANIES) ?? can[0]!;
+};
 
 /** The regions there are to choose from, in the order they're offered. */
 export const REGION_KINDS = Object.keys(REGIONS) as RegionKind[];

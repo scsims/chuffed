@@ -45,7 +45,7 @@ export interface StockPlaces {
 }
 
 /** Whose wagon it is: the name before its number; none for the company's. */
-export const ownerOf = (label: string): string | null => (label.startsWith('LMS') ? null : label.replace(/ \d+$/, ''));
+export const ownerOf = (label: string): string | null => (/^(LMS|GWR)\b/.test(label) ? null : label.replace(/ \d+$/, ''));
 
 const isWagon = (c: { spec: VehicleSpec }) => !c.spec.traction && c.spec.kind !== 'tender' && c.spec.kind !== 'brake-van' && c.spec.capacity > 0;
 

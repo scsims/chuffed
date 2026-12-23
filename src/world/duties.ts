@@ -1,4 +1,4 @@
-import { internalPoints, pilotLabel, PSI, railwayTime, RECEPTION_ROADS, trackOf, type Cargo, type Duty, type DutyTask, type GameTime, type InternalRoad, type PointsId, type TimetabledTrain } from '../sim';
+import { FISH_VAN, homePilot, internalPoints, pilotLabel, PSI, railwayTime, RECEPTION_ROADS, trackOf, type Cargo, type Duty, type DutyTask, type GameTime, type InternalRoad, type PointsId, type TimetabledTrain } from '../sim';
 import { breakdown } from './breakdown';
 import { dockWaiting, internalEngine, internalRailwaySpecs, laidLength, marshallingRoads, mineralSidingsSpec, tripWaiting } from './dayTimetable';
 import { shipName } from './dockShipping';
@@ -109,7 +109,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   const yardPilot = (shift: Shift, bookOn: GameTime): Duty => {
     const work = pilotShift(network, shift);
     const pinned = work.roads.flat().filter((w) => w.pinned).length;
-    const engines = pilotEngines('LMS 7456', network.seed);
+    const engines = pilotEngines(homePilot(network.company), network.seed, network.company);
     return {
       id: shift === 'night' ? 'pilot-night' : 'pilot',
       title: `${yardName} ${shift === 'night' ? 'night ' : ''}pilot`,
@@ -162,7 +162,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     const last = t.calls.at(-1)!;
     const branchYard = t.kind === 'goods' && t.route === 'branch' ? network.branches.find((b) => last.place === network.places.find((p) => p.name === `${b.yard.name} Sidings`)!.id)?.yard : undefined;
     if (branchYard) {
-      const labels = t.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender')).map((c) => c.label);
+      const labels = t.formation.filter((c) => !c.spec.traction && c.spec.kind !== 'tender').map((c) => c.label);
       tasks.push({
         text: `Put the train away in ${branchYard.name} yard: its ${labels.length - 1} wagons and the van, on the headshunt or any road`,
         check: { type: 'stand', labels, segments: [...branchYard.layout.roadSegments, branchYard.layout.headshunt], detached: true },
@@ -230,7 +230,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   const perishableTurn = (t: TimetabledTrain): Duty => {
     const base = turn(t);
     const engine = t.formation.find((c) => c.spec.traction)!;
-    const vans = t.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender')).length - 1;
+    const vans = t.formation.filter((c) => !c.spec.traction && c.spec.kind !== 'tender').length - 1;
     const first = t.calls[0]!;
     const last = t.calls.at(-1)!;
     const what = t.name.replace(/^.* to the east /, '');
@@ -250,7 +250,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     const base = turn(t);
     const { track } = network;
     const engine = t.formation.find((c) => c.spec.traction)!;
-    const vehicles = t.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender'));
+    const vehicles = t.formation.filter((c) => !c.spec.traction && c.spec.kind !== 'tender');
     const empties = !t.calls[0]!.name.endsWith(quayName(''));
     const call = empties ? t.calls.at(-1)! : t.calls[0]!;
     const quay = network.fishQuays!.find((q) => quayName(q.town) === call.name)!;
@@ -306,7 +306,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
   const fishTurn = (t: TimetabledTrain): Duty => {
     const base = turn(t);
     const engine = t.formation.find((c) => c.spec.traction)!;
-    const vans = t.formation.filter((c) => c.label.startsWith('LMS 409')).length;
+    const vans = t.formation.filter((c) => c.spec === FISH_VAN).length;
     const first = t.calls[0]!;
     const last = t.calls.at(-1)!;
     const junction = t.calls.find((c) => c.pass !== undefined && network.junctions.some((j) => j.name === c.name && !j.branch));
@@ -330,7 +330,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     const works = network.places.find((p) => p.kind === 'works' && p.branch === m.name)!;
     const depot = t.calls[0]!.name;
     const back = t.calls.at(-1)!;
-    const brought = t.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender')).map((c) => c.label);
+    const brought = t.formation.filter((c) => !c.spec.traction && c.spec.kind !== 'tender').map((c) => c.label);
     const waiting = mineralSidingsSpec(network, m, day, t.enters.time).waiting.map((w) => w.label);
     const away = tripWaiting(network, m, day, t)[0]!;
     const brings = t.formation.find((c) => c.for)!.cargo;
@@ -367,8 +367,8 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     const away = back.calls[0]!.depart!;
     const home = back.calls.at(-1)!;
     const engine = out.formation.find((c) => c.spec.traction)!;
-    const tender = out.formation.some((c) => c.label.startsWith('LMS tender'));
-    const coaches = out.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender')).map((c) => c.label);
+    const tender = out.formation.some((c) => c.spec.kind === 'tender');
+    const coaches = out.formation.filter((c) => !c.spec.traction && c.spec.kind !== 'tender').map((c) => c.label);
     const i = network.branches.indexOf(branch);
     const summit = network.terrain.dales[i]?.dale.plan.name;
     const calls = [...out.calls.slice(0, -1), { ...end, depart: away, work: [{ type: 'run-round' as const, crossovers: branch.crossovers }] }, ...back.calls.slice(1)];
@@ -406,7 +406,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     const km = Math.round((2 * at(end.place) - at(out.calls[0]!.place) - at(off.place) + x.length + at(last.place) - at(join.place)) / 1000);
     const summit = network.terrain.dales[network.branches.findIndex((b) => b.name === network.places.find((p) => p.id === end.place)!.branch)]?.dale.plan.name;
     const name = `${out.name} and ${last.name}`;
-    const tender = out.formation.some((c) => c.label.startsWith('LMS tender'));
+    const tender = out.formation.some((c) => c.spec.kind === 'tender');
     return {
       ...base,
       id: out.id.replace(/^DB/, 'RX'),
@@ -429,7 +429,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     const throat = terminus.throat!;
     const base = turn(out);
     const engine = out.formation.find((c) => c.spec.traction)!;
-    const coaches = out.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender')).map((c) => c.label);
+    const coaches = out.formation.filter((c) => !c.spec.traction && c.spec.kind !== 'tender').map((c) => c.label);
     const i = out.calls.findIndex((c) => c.arrive !== undefined);
     const from = out.calls[i]!;
     const sea = out.calls.at(-1)!;
@@ -490,7 +490,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     const back = t.calls.at(-1)!;
     const depot = back.name.replace(/ \(into the yard\)$/, '');
     const engine = t.formation.find((c) => c.spec.traction)!;
-    const brought = t.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender')).map((c) => c.label);
+    const brought = t.formation.filter((c) => !c.spec.traction && c.spec.kind !== 'tender').map((c) => c.label);
     const waiting = dockWaiting(network).map((c) => c.label);
     return {
       ...base,
@@ -510,7 +510,7 @@ export function playerDuties(network: Network, day: TimetabledTrain[]): Duty[] {
     };
   };
   const engineOf = (t: TimetabledTrain) => t.formation.find((c) => c.spec.traction)!.label;
-  const tank = (t: TimetabledTrain) => !t.formation.some((c) => c.label.startsWith('LMS tender'));
+  const tank = (t: TimetabledTrain) => !t.formation.some((c) => c.spec.kind === 'tender');
   const longTurns = LONG_TURNS.flatMap((after) => {
     const ways = day.flatMap((out) => {
       if (!out.id.startsWith('DB') || out.calls[0]!.depart! < after) return [];
@@ -740,8 +740,8 @@ function marshallingPilot(network: Network, day: TimetabledTrain[]): Duty[] {
         `Run out on to it (hand points 0, then the ladder's L1–L9 on keys 1–9), draw it back over the neck clear of the ladder, and push it back in, leaving the cut at the far end on the road it's labelled for each time and drawing the rest back again. ` +
         `Roads 1 and ${RECEPTION_ROADS} are the reception roads: keep them clear.`,
       bookOn: inAt(t) + SORTING_AFTER,
-      engine: pilotLabel(i - 1),
-      engines: pilotEngines(pilotLabel(i - 1), network.seed + 31),
+      engine: pilotLabel(i - 1, network.company),
+      engines: pilotEngines(pilotLabel(i - 1, network.company), network.seed + 31, network.company),
       tasks,
       destinations,
       sorting: { yard: yardName, train: t.id, road: yard.layout.roadSegments[0]! },

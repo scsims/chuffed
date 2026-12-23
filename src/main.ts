@@ -148,11 +148,11 @@ const country = regionNamed(params.get('region')) ?? (params.get('region') === '
 const askedDate = dateFrom(params.get('date'));
 const askedKind = DAY_KINDS.find((k) => k === params.get('sky'));
 if (askedDate && askedKind) askedDate.sky = askedKind;
-const choice = params.has('duty') ? { ...offerOf(asked, regionFor(country, asked), askedDate), id: params.get('duty')!, engine: params.get('engine'), prepare: params.get('prepare') === '1', picked: country, pickedDate: askedDate } : await bookOn(asked, country, askedDate);
+const choice = params.has('duty') ? { ...offerOf(asked, regionFor(country, asked), askedDate, params.get('company')), id: params.get('duty')!, engine: params.get('engine'), prepare: params.get('prepare') === '1', picked: country, pickedDate: askedDate } : await bookOn(asked, country, askedDate, params.get('company'));
 const { seed, network, day, offered, date } = choice;
 setSeason(date);
 // So that loading the page again comes back to the same country.
-if (!params.has('duty')) history.replaceState(null, '', `?${new URLSearchParams([...[...params].filter(([k]) => k !== 'seed' && k !== 'region' && k !== 'date' && k !== 'sky'), ['region', choice.picked], ['seed', String(seed)], ...(choice.pickedDate ? [['date', dateText(choice.pickedDate)]] : []), ...(choice.pickedDate?.sky ? [['sky', choice.pickedDate.sky]] : [])])}`);
+if (!params.has('duty')) history.replaceState(null, '', `?${new URLSearchParams([...[...params].filter(([k]) => k !== 'seed' && k !== 'region' && k !== 'date' && k !== 'sky' && k !== 'company'), ['region', choice.picked], ['seed', String(seed)], ...(network.company && network.company !== 'lms' ? [['company', network.company]] : []), ...(choice.pickedDate ? [['date', dateText(choice.pickedDate)]] : []), ...(choice.pickedDate?.sky ? [['sky', choice.pickedDate.sky]] : [])])}`);
 const { track } = network;
 const railway = new Railway(track);
 /** Each yard with its signal box and signalman, west to east; the branch's last. */
@@ -731,7 +731,7 @@ const shipping = swingBridge ? new Shipping(network, railway, swingBridge, booke
  * the pilot turn; the Down goods start beyond it. The branch's has none:
  * its goods's own engine does what there is to do.)
  */
-const pilots = yardPilots(railway, network.yards.slice(1).map((y) => y.layout));
+const pilots = yardPilots(railway, network.yards.slice(1).map((y) => y.layout), network.company);
 // On the marshalling yard pilot's turn, its pilot's the player's.
 for (const y of yards) {
   if (duty.sorting?.yard !== `${y.name} Sidings`) continue;

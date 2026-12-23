@@ -201,7 +201,7 @@ const DRAWBAR_SLACK = ft(0, 0.5);
  * gallons and `coal` in tons, as the diagrams give them; `full` is its
  * weight full, in tons.
  */
-function tender(name: string, length: number, wheelbase: number, full: number, water: number, coal: number): VehicleSpec {
+export function tender(name: string, length: number, wheelbase: number, full: number, water: number, coal: number): VehicleSpec {
   const capacity = water * GALLON + coal * LONG_TON;
   const tare = full * LONG_TON - capacity;
   return {
@@ -229,7 +229,7 @@ export const ROYAL_SCOT_TENDER: VehicleSpec = tender('LMS Fowler 3,500 gal high-
 /** Stanier's 4,000-gallon tender, 9 tons of coal, its sides curving in at the top: 53 tons 13 cwt full. */
 export const STANIER_TENDER: VehicleSpec = tender('LMS Stanier 4,000 gal tender', ft(23, 3), ft(15), 53.65, 4000, 9);
 
-interface Boiler {
+export interface Boiler {
   /** Working pressure, psi. */
   psi: number;
   /** Grate area, sq ft. */
@@ -247,7 +247,7 @@ interface Boiler {
 }
 
 /** A tender engine's steam spec: its tender's water and coal are what it carries. */
-function steamFor(b: Boiler, t: VehicleSpec, coal: number): SteamSpec {
+export function steamFor(b: Boiler, t: VehicleSpec, coal: number): SteamSpec {
   const swept = (Math.PI / 4) * ft(0, b.bore) ** 2 * ft(0, b.stroke) * b.cylinders;
   return {
     workingPressure: b.psi * PSI,

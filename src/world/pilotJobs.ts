@@ -1,4 +1,4 @@
-import { BRAKE_VAN_20T, CATTLE_WAGON, CONFLAT, COVERED_VAN, engineLabel, FOWLER_4F, FOWLER_4P_TANK, JINTY, LNWR_BRAKE_VAN, MIDLAND_BRAKE_VAN, OPEN_WAGON_12T, type DutyTask, type EngineChoice, type Railway, type Vehicle, type VehicleSpec } from '../sim';
+import { gwrLabel, LARGE_PRAIRIE, MOGUL, PANNIER, type Company, BRAKE_VAN_20T, CATTLE_WAGON, CONFLAT, COVERED_VAN, engineLabel, FOWLER_4F, FOWLER_4P_TANK, JINTY, LNWR_BRAKE_VAN, MIDLAND_BRAKE_VAN, OPEN_WAGON_12T, type DutyTask, type EngineChoice, type Railway, type Vehicle, type VehicleSpec } from '../sim';
 import { intRange as between, mulberry32, pick, type Rng } from './random';
 import type { Network } from './network';
 
@@ -256,8 +256,15 @@ export function pilotTasks(shift: PilotShift, segments: number[]): DutyTask[] {
 }
 
 /** The engines a pilot's turn can be taken with, the usual one first. */
-export function pilotEngines(jinty: string, seed: number): EngineChoice[] {
+export function pilotEngines(jinty: string, seed: number, company: Company = 'lms'): EngineChoice[] {
   const n = 40 + (seed % 97);
+  if (company === 'gwr') {
+    return [
+      { id: 'jinty', name: 'Pannier tank', spec: PANNIER, label: jinty },
+      { id: '4f', name: '43xx Mogul and tender', spec: MOGUL, label: gwrLabel(MOGUL, n) },
+      { id: '4p', name: 'Large Prairie tank', spec: LARGE_PRAIRIE, label: gwrLabel(LARGE_PRAIRIE, n % 89) },
+    ];
+  }
   return [
     { id: 'jinty', name: '3F tank', spec: JINTY, label: jinty },
     { id: '4f', name: '4F goods engine and tender', spec: FOWLER_4F, label: engineLabel(FOWLER_4F, n) },

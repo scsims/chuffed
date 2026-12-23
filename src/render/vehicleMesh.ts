@@ -1,11 +1,12 @@
 import * as THREE from 'three/webgpu';
 import { float, Fn, materialColor, materialEmissive, materialReference, materialRoughness, min, mix, normalWorld, positionLocal, positionWorld, smoothstep, vec2, vec3, vec4 } from 'three/tsl';
 import { smoothNoise } from './noise';
-import { BARCLAY_0_4_0ST, FOOT, INCH, parseWorksEngine, type Cargo, type Coupling, type Link, type Railway, type Vehicle, type VehicleEnd, type VehicleSpec } from '../sim';
+import { BARCLAY_0_4_0ST, FOOT, INCH, LARGE_PRAIRIE, PANNIER, parseWorksEngine, type Cargo, type Coupling, type Link, type Railway, type Vehicle, type VehicleEnd, type VehicleSpec } from '../sim';
 import { RAIL_TOP } from './trackMesh';
 import { glowAtNight, haloSprite, lampLight, OIL } from './lighting';
 import { tenderPlate } from './cabFinish';
 import {
+  cabNumberPlate,
   coachLettering,
   containerSide,
   engineLettering,
@@ -161,6 +162,14 @@ const CRIMSON_PAINT: Paint = {
   plate: withNormals(mat(0x5a1614, 0.45, 0.15), plateNormal(), 0.8),
   boiler: withNormals(mat(0x5a1614, 0.4, 0.2), boilerNormal(), 1),
 };
+/** Brunswick green, as Swindon turned its engines out: middle chrome green over the plating and the clothing alike. */
+const GREEN_PAINT: Paint = {
+  plate: withNormals(mat(0x1f3d25, 0.45, 0.15), plateNormal(), 0.8),
+  boiler: withNormals(mat(0x1f3d25, 0.4, 0.2), boilerNormal(), 1),
+};
+const COPPER = mat(0xc98258, 0.28, 0.85);
+/** The paint each style of engine is in. */
+const PAINTS: Record<TenderEngineDesign['paint'], Paint> = { black: BLACK_PAINT, crimson: CRIMSON_PAINT, green: GREEN_PAINT };
 /** A works engine's paint, one per colour: plating and clothing with the same rivets and bands as the railway's. */
 const worksPaints = new Map<number, Paint>();
 function worksPaint(colour: number): Paint {
@@ -503,6 +512,7 @@ function outsideMotion(spec: VehicleSpec, coupled: number[]): OutsideMotion | nu
     const main = Math.min(...coupled);
     return { y: WORKS.cylinder.y, conRod: WORKS.cylinder.x - WORKS.cylinder.length / 2 - 0.62 - main, main };
   }
+  if (spec.name === LARGE_PRAIRIE.name) return { y: PRAIRIE.cylinder.y, conRod: PRAIRIE.cylinder.x - 1.05 - [...coupled].sort((a, b) => a - b)[1]! };
   return spec.kind === 'tank-engine' && isBigEngine(spec) ? { y: CYLINDER_Y, conRod: CON_ROD } : null;
 }
 
@@ -1076,7 +1086,7 @@ export function engineFittings(spec: VehicleSpec): EngineFittings {
     const tender = spec.tender ? spec.tender.lengthOverBuffers : 7;
     return {
       chimney: { x: d.chimney.x, y: d.boiler.y + d.boiler.r1 + d.chimney.height },
-      safetyValves: { x: d.safetyValves, y: d.firebox.top + 0.3 },
+      safetyValves: { x: d.safetyValves, y: d.paint === 'green' ? barrelTop(d) + 0.45 : d.firebox.top + 0.3 },
       whistle: { x: d.whistle.x, y: d.firebox.top + 0.45 },
       // On the tender, its back: no column fills it from beside the engine.
       filler: { x: -spec.lengthOverBuffers / 2 - tender + 1, y: spec.tender ? TENDER_SHAPES[tenderStyle(spec.tender)].sideTop + 0.1 : 3.0, z: 0.4 },
@@ -1092,6 +1102,26 @@ export function engineFittings(spec: VehicleSpec): EngineFittings {
       // The saddle tank's filler, on top at the front.
       filler: { x: w.tank.front - 0.35, y: w.tank.top + 0.05, z: 0 },
       cocks: drainCocks({ x: w.cylinder.x, y: w.cylinder.y, r: w.cylinder.r, outside: true }, 2),
+    };
+  }
+  if (spec.name === PANNIER.name) {
+    const p = PANNIER_TANK;
+    return {
+      chimney: { x: p.chimney, y: p.boilerY + p.boilerR + 0.72 },
+      safetyValves: { x: p.valves, y: p.boilerY + p.boilerR + 0.44 },
+      whistle: { x: PANNIER_CAB.front + 0.15, y: 3.8 },
+      filler: { x: p.tank.front - 0.9, y: p.tank.top + 0.1, z: 0.9 },
+      cocks: drainCocks({ x: 3.2, y: 0.8, r: 0.3, outside: false }, 2),
+    };
+  }
+  if (spec.name === LARGE_PRAIRIE.name) {
+    const p = PRAIRIE;
+    return {
+      chimney: { x: p.smokebox.x, y: p.boiler.y + p.boiler.r1 + 0.64 },
+      safetyValves: { x: p.valves, y: p.boiler.y + p.boiler.r0 + 0.4 },
+      whistle: { x: PRAIRIE_CAB.front + 0.15, y: 3.85 },
+      filler: { x: 1.7, y: p.tankTop + 0.1, z: 1.05 },
+      cocks: drainCocks({ x: p.cylinder.x, y: p.cylinder.y, r: p.cylinder.r, outside: true }, 2),
     };
   }
   return isBigEngine(spec)
@@ -1158,6 +1188,56 @@ function chimney(x: number, base: number, height: number, r: number): THREE.Mesh
     0,
     28,
   );
+}
+
+/** Swindon's chimney: the same, drawn in to a deep polished copper cap. */
+function copperChimney(g: THREE.Group, x: number, base: number, height: number, r: number): void {
+  g.add(
+    turned([[r * 1.55, -0.18], [r * 1.5, 0.02], [r * 1.12, 0.1], [r * 1.0, 0.18], [r * 0.94, height - 0.2]], MATERIALS.black, x, base, 0, 28),
+    turned([[r * 0.94, height - 0.2], [r * 1.0, height - 0.16], [r * 1.2, height - 0.08], [r * 1.24, height - 0.03], [r * 1.18, height], [r * 0.86, height], [r * 0.82, height - 0.15]], COPPER, x, base, 0, 28),
+  );
+}
+
+/** Its safety valves, in a tall polished brass bonnet on the barrel, with the feed pipes down each side from it. */
+function brassBonnet(g: THREE.Group, x: number, base: number, r: number): void {
+  g.add(turned([[0.27, -0.1], [0.25, 0.02], [0.18, 0.12], [0.155, 0.3], [0.17, 0.42], [0.18, 0.45], [0.13, 0.46], [0.12, 0.4]], MATERIALS.brass, x, base, 0, 24));
+  for (const side of [-1, 1]) g.add(box(0.07, 0.6, 0.05, paint.boiler, x, base - 0.31, side * (r * 0.75)).rotateX(side * 0.6));
+}
+
+/** Its number, cast in brass, on each side of the cab; and painted on the buffer beam at `front`. */
+function swindonNumber(g: THREE.Group, number: string, x: number, y: number, z: number, front: number): void {
+  const plate = register(new THREE.MeshStandardMaterial({ map: cabNumberPlate(number), roughness: 0.4, metalness: 0.5 }));
+  for (const side of [-1, 1]) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.25, 0.02), [MATERIALS.brass, MATERIALS.brass, MATERIALS.brass, MATERIALS.brass, plate, plate]);
+    m.position.set(x, y, side * (z + 0.008));
+    g.add(m);
+  }
+  const painted = register(new THREE.MeshStandardMaterial({ map: engineLettering(number, 0.62, 0.24, 0.2, null), transparent: true, roughness: 0.6 }));
+  painted.depthWrite = false;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.24).rotateY(Math.PI / 2), painted);
+  m.position.set(front + 0.03, BUFFER_HEIGHT, 0.42);
+  g.add(m);
+}
+
+/** A nameplate curved over a splasher: `R` from the wheel's centre at (x, y), its letters round the arch. */
+function archedPlate(g: THREE.Group, name: string, x: number, y: number, R: number, z: number): void {
+  const height = 0.17;
+  const length = Math.min(1.9, 0.3 + name.length * 0.085);
+  const span = length / (R + height / 2);
+  const face = new THREE.RingGeometry(R, R + height, 24, 1, Math.PI / 2 - span / 2, span);
+  const at = face.getAttribute('position');
+  const uv = face.getAttribute('uv');
+  for (let i = 0; i < at.count; i++) {
+    const [px, py] = [at.getX(i), at.getY(i)];
+    uv.setXY(i, 0.5 - (Math.atan2(py, px) - Math.PI / 2) / span, (Math.hypot(px, py) - R) / height);
+  }
+  const plate = register(new THREE.MeshStandardMaterial({ map: namePlate(name, length, height), roughness: 0.4, metalness: 0.5 }));
+  for (const side of [-1, 1]) {
+    const m = new THREE.Mesh(face, plate);
+    if (side < 0) m.rotation.y = Math.PI;
+    m.position.set(x, y, side * z);
+    g.add(m);
+  }
 }
 
 /** The dome: a flared skirt on the boiler, straight sides and a rounded cap. */
@@ -1744,6 +1824,8 @@ function passengerTank(v: Vehicle): THREE.Group {
  */
 function tankEngine(v: Vehicle): THREE.Group {
   if (isWorksEngine(v.spec)) return worksEngine(v);
+  if (v.spec.name === PANNIER.name) return pannierTank(v);
+  if (v.spec.name === LARGE_PRAIRIE.name) return largePrairie(v);
   if (isBigEngine(v.spec)) return passengerTank(v);
   const g = new THREE.Group();
   const L = v.spec.lengthOverBuffers;
@@ -1780,6 +1862,140 @@ function tankEngine(v: Vehicle): THREE.Group {
   drainPipes(g, v.spec);
   buffers(g, v.halfLength);
   return g;
+}
+
+// ---- The Great Western's tanks ------------------------------------------------------
+
+/** A tank side's lettering, and the number on the cab or bunker, as Swindon had them. */
+function swindonLivery(g: THREE.Group, v: Vehicle, tank: { x0: number; x1: number; y0: number; y1: number; z: number }, plate: { x: number; y: number; z: number }): void {
+  const [length, height] = [tank.x1 - tank.x0, tank.y1 - tank.y0];
+  decal(g, () => engineLettering('GREAT WESTERN', length, height, 0.24, null), length, height, (tank.x0 + tank.x1) / 2, (tank.y0 + tank.y1) / 2, tank.z);
+  swindonNumber(g, parseLabel(v.label).number, plate.x, plate.y, plate.z, v.halfLength - BUFFER_LENGTH);
+}
+
+const PANNIER_TANK = { boilerY: 2.3, boilerR: 0.7, chimney: 3.35, dome: 1.35, valves: 0.3, tank: { front: 3.8, bottom: 1.86, top: 3.0, inner: 0.56, outer: 1.2 } };
+const PANNIER_CAB: CabSpec = {
+  front: -1.2,
+  back: -3.0,
+  halfWidth: 1.27,
+  floor: 1.34,
+  eaves: 3.46,
+  // Over the panniers.
+  lookout: { z: 0.86, y: 3.25, pane: { half: 0.17, sill: 3.08, outer: 3.4, inner: 3.42, corner: 0.08 } },
+  rise: 0.3,
+  opening: { x0: 0.3, x1: 1.3, y0: 2.4, y1: 3.24 },
+  backSheet: 2.9,
+};
+
+/**
+ * The 57xx: its water in two panniers slung from the boiler, clear of the
+ * running plate so that a man can get at the motion between the frames; a
+ * dome, the brass bonnet behind it, and an enclosed cab.
+ */
+function pannierTank(v: Vehicle): THREE.Group {
+  return inPaint(GREEN_PAINT, () => {
+    const g = new THREE.Group();
+    const p = PANNIER_TANK;
+    const c = PANNIER_CAB;
+    const half = v.spec.lengthOverBuffers / 2 - BUFFER_LENGTH;
+    const top = p.boilerY + p.boilerR;
+    g.add(box(2 * half, 0.5, 1.2, MATERIALS.black, 0, 1.0, 0)); // frames, inside the wheels
+    runningPlate(g, -half, half, c.floor, 1.3, [[-2.15, c.floor], [3.55, c.floor]]);
+    g.add(boilerX(p.boilerR, 3.0, 1.55, p.boilerY));
+    belpaire(g, c.front, 1.4, c.floor, top + 0.06, 0.6);
+    smokebox(g, 3.4, 0.9, p.boilerY, p.boilerR + 0.04, 1.25);
+    g.add(chimney(p.chimney, top + 0.02, 0.7, 0.21));
+    g.add(dome(p.dome, top - 0.05, 0.34, 0.6));
+    brassBonnet(g, p.valves, top, p.boilerR);
+    whistle(g, c.front + 0.15, top + 0.04, 3.8);
+    // The panniers: their section, across and up, run along the boiler.
+    const t = p.tank;
+    const r = 0.2;
+    for (const side of [-1, 1]) {
+      const s = new THREE.Shape();
+      s.moveTo(t.inner, t.bottom);
+      s.lineTo(t.outer - r, t.bottom);
+      s.quadraticCurveTo(t.outer, t.bottom, t.outer, t.bottom + r);
+      s.lineTo(t.outer, t.top - r);
+      s.quadraticCurveTo(t.outer, t.top, t.outer - r, t.top);
+      s.lineTo(t.inner - 0.2, t.top);
+      s.closePath();
+      const length = t.front - c.front - 0.02;
+      const geometry = scaleShapeUVs(new THREE.ExtrudeGeometry(s, { depth: length, bevelEnabled: false, curveSegments: 6 }), PLATE_TILE);
+      // Across becomes across on this side or the other: turned about, not mirrored, so its faces still look out.
+      geometry.rotateY(side > 0 ? -Math.PI / 2 : Math.PI / 2);
+      const m = new THREE.Mesh(geometry, paint.plate);
+      m.position.x = side > 0 ? t.front : c.front + 0.02;
+      g.add(m);
+      g.add(cylinderX(0.15, 0.1, MATERIALS.black, t.front - 0.9, t.top + 0.05, side * 0.9, 14).rotateZ(Math.PI / 2));
+    }
+    handrails(g, c.front + 0.2, 3.7, t.top - 0.12, t.outer + 0.05);
+    sandboxes(g, 3.6, c.floor, 1.0);
+    g.add(cabShell(c));
+    wheelCovers(g, v.spec, c);
+    bunker(g, c.back, -half + 0.02, c.floor, 2.9, 1.24);
+    swindonLivery(g, v, { x0: c.front + 0.4, x1: t.front - 0.3, y0: t.bottom + 0.22, y1: t.top - 0.22, z: t.outer + 0.004 }, { x: (c.back - half) / 2, y: 2.35, z: 1.24 });
+    drainPipes(g, v.spec);
+    buffers(g, v.halfLength);
+    return g;
+  });
+}
+
+const PRAIRIE = {
+  plateY: 1.46,
+  boiler: { y: 2.55, r0: 0.8, r1: 0.7, x0: -0.15, x1: 3.55 },
+  smokebox: { x: 4.1, length: 1.25 },
+  valves: 1.75,
+  tankTop: 3.0,
+  cylinder: { x: 3.95, y: 1.0, r: 0.34 },
+};
+const PRAIRIE_CAB: CabSpec = {
+  front: -2.1,
+  back: -4.1,
+  halfWidth: 1.33,
+  floor: 1.46,
+  eaves: 3.5,
+  lookout: { z: 0.99, y: 3.25, pane: { half: 0.16, sill: 3.08, outer: 3.44, inner: 3.46, corner: 0.08 } },
+  rise: 0.32,
+  opening: { x0: 0.3, x1: 1.45, y0: 2.45, y1: 3.28 },
+  backSheet: 2.95,
+};
+
+/** The Large Prairie: a domeless taper boiler, long side tanks sloped at the front, outside cylinders, and a pony truck at each end. */
+function largePrairie(v: Vehicle): THREE.Group {
+  return inPaint(GREEN_PAINT, () => {
+    const g = new THREE.Group();
+    const p = PRAIRIE;
+    const b = p.boiler;
+    const c = PRAIRIE_CAB;
+    const half = v.spec.lengthOverBuffers / 2 - BUFFER_LENGTH;
+    g.add(box(2 * half, 0.55, 1.2, MATERIALS.black, 0, 1.05, 0)); // frames, inside the wheels
+    runningPlate(g, -half, half, p.plateY, 1.33, [[c.back + 0.85, p.plateY], [5.15, 1.2]], { at: 4.75, to: 1.2 });
+    g.add(taperBoiler(b.r0, b.r1, b.x0, b.x1, b.y));
+    belpaire(g, c.front, b.x0 - c.front + 0.02, p.plateY, b.y + b.r0 + 0.08, b.r0);
+    smokebox(g, p.smokebox.x, p.smokebox.length, b.y, b.r1 + 0.05, 1.4);
+    copperChimney(g, p.smokebox.x, b.y + b.r1 + 0.04, 0.6, 0.22);
+    brassBonnet(g, p.valves, b.y + (b.r0 + b.r1) / 2, (b.r0 + b.r1) / 2);
+    whistle(g, c.front + 0.15, b.y + b.r0 + 0.06, 3.85);
+    handrails(g, c.front + 0.1, 4.6, b.y + 0.4, b.r0 + 0.08);
+    for (const side of [-1, 1]) sideTank(g, c.front + 0.02, 3.15, p.plateY, p.tankTop, side * 1.05, 0.56, 0.35);
+    sandboxes(g, 3.6, p.plateY, 0.98);
+    g.add(cabShell(c));
+    wheelCovers(g, v.spec, c);
+    // The backhead, all a hollow cab shows of the boiler.
+    g.add(box(0.1, 1.5, 1.4, MATERIALS.ironwork, c.front - 0.06, p.plateY + 0.95, 0));
+    bunker(g, c.back, -half + 0.02, p.plateY, 2.95, 1.3);
+    const cyl = p.cylinder;
+    for (const side of [-1, 1]) {
+      g.add(cylinderX(cyl.r, 1.1, MATERIALS.black, cyl.x, cyl.y, side * 1.1, 20));
+      for (const end of [-1, 1]) g.add(cylinderX(cyl.r + 0.03, 0.06, MATERIALS.ironwork, cyl.x + end * 0.55, cyl.y, side * 1.1, 20));
+      for (const dy of [-0.14, 0.14]) g.add(box(1.0, 0.05, 0.06, MATERIALS.rod, cyl.x - 1.05, cyl.y + dy, side * 1.02));
+    }
+    swindonLivery(g, v, { x0: c.front + 0.3, x1: 2.3, y0: p.plateY + 0.1, y1: p.tankTop - 0.1, z: 1.335 }, { x: (c.back - half) / 2, y: 2.3, z: 1.3 });
+    drainPipes(g, v.spec);
+    buffers(g, v.halfLength);
+    return g;
+  });
 }
 
 // ---- The works's engine ------------------------------------------------------------
@@ -1919,7 +2135,7 @@ interface TenderEngineDesign {
   cab: CabSpec;
   /** Cylinders: centre along and height, bore radius; outside the frames, or inside where they don't show. */
   cylinders: { x: number; y: number; r: number; outside: boolean };
-  paint: 'black' | 'crimson';
+  paint: 'black' | 'crimson' | 'green';
   /** Lining on the cab and tender panels. */
   lining: EngineLining | null;
   /** The cast number plate on the smokebox door: on Fowler's engines, not Stanier's. */
@@ -2065,7 +2281,55 @@ const TENDER_ENGINES: Record<string, TenderEngineDesign> = {
     lining: 'crimson',
     smokeboxPlate: false,
   },
+  'GWR 4300 2-6-0': {
+    plateY: 1.5,
+    drop: { at: 4.05, to: 1.24 },
+    boiler: { y: 2.6, r0: 0.82, r1: 0.7, x0: -1.55, x1: 2.9 },
+    firebox: { top: 3.5, halfWidth: 0.82 },
+    smokebox: { x: 3.42, length: 1.2 },
+    chimney: { x: 3.45, height: 0.62, r: 0.22 },
+    safetyValves: 0.9,
+    whistle: { x: -3.6, hooter: false },
+    cab: tenderCab({ front: -3.72, back: -4.95, floor: 1.5, eaves: 3.45, rise: 0.3, opening: { x0: 0, x1: 0.62, y0: 2.45, y1: 3.28 }, cutaway: true }),
+    cylinders: { x: 2.95, y: 1.0, r: 0.35, outside: true },
+    paint: 'green',
+    lining: null,
+    smokeboxPlate: false,
+  },
+  'GWR 4900 Hall 4-6-0': {
+    plateY: 1.6,
+    drop: { at: 4.85, to: 1.24 },
+    boiler: { y: 2.7, r0: 0.86, r1: 0.76, x0: -1.55, x1: 3.45 },
+    firebox: { top: 3.65, halfWidth: 0.86 },
+    smokebox: { x: 4.12, length: 1.4 },
+    chimney: { x: 4.15, height: 0.5, r: 0.23 },
+    safetyValves: 1.1,
+    whistle: { x: -4.3, hooter: false },
+    cab: tenderCab({ front: -4.42, back: -5.85, floor: 1.6, eaves: 3.5, window: { x0: 0.78, x1: 1.22, y0: 2.6, y1: 3.2 }, opening: { x0: 0, x1: 0.55, y0: 2.5, y1: 3.3 }, cutaway: true }),
+    cylinders: { x: 3.2, y: 1.02, r: 0.35, outside: true },
+    paint: 'green',
+    lining: null,
+    smokeboxPlate: false,
+  },
+  'GWR 4073 Castle 4-6-0': {
+    plateY: 1.65,
+    drop: { at: 5.2, to: 1.28 },
+    boiler: { y: 2.76, r0: 0.88, r1: 0.8, x0: -1.25, x1: 3.75 },
+    firebox: { top: 3.72, halfWidth: 0.88 },
+    smokebox: { x: 4.4, length: 1.3 },
+    chimney: { x: 4.45, height: 0.42, r: 0.25 },
+    safetyValves: 1.35,
+    whistle: { x: -4.25, hooter: false },
+    cab: tenderCab({ front: -4.36, back: -5.95, floor: 1.62, eaves: 3.52, window: { x0: 0.88, x1: 1.36, y0: 2.6, y1: 3.22 }, opening: { x0: 0, x1: 0.6, y0: 2.5, y1: 3.32 }, cutaway: true }),
+    cylinders: { x: 3.4, y: 1.05, r: 0.32, outside: true },
+    paint: 'green',
+    lining: 'green',
+    smokeboxPlate: false,
+  },
 };
+
+/** Where the top of the barrel is, at a Swindon engine's safety valves. */
+const barrelTop = ({ boiler: b, safetyValves: x }: TenderEngineDesign): number => b.y + b.r0 + ((b.r1 - b.r0) * (x - b.x0)) / (b.x1 - b.x0);
 
 /** The design to build a tender engine to: its class's, or the 4F's for one not drawn. */
 const designOf = (spec: VehicleSpec) => TENDER_ENGINES[spec.name] ?? TENDER_ENGINES['LMS 4F 0-6-0']!;
@@ -2078,6 +2342,8 @@ const designOf = (spec: VehicleSpec) => TENDER_ENGINES[spec.name] ?? TENDER_ENGI
 export function footplateOf(spec: VehicleSpec): CabSpec {
   if (spec.kind === 'tender-engine') return designOf(spec).cab;
   if (isWorksEngine(spec)) return WORKS.cab;
+  if (spec.name === PANNIER.name) return PANNIER_CAB;
+  if (spec.name === LARGE_PRAIRIE.name) return PRAIRIE_CAB;
   return isBigEngine(spec) ? FOWLER_4P_CAB : JINTY_SHELL;
 }
 
@@ -2091,7 +2357,7 @@ function taperBoiler(r0: number, r1: number, x0: number, x1: number, y: number):
 }
 
 /** Splashers over the coupled wheels that stand above the running plate: arched covers each side, as far back as the cab. */
-function splashers(g: THREE.Group, axles: number[], radius: number, plateY: number, m: THREE.Material, cabFront: number): void {
+function splashers(g: THREE.Group, axles: number[], radius: number, plateY: number, m: THREE.Material, cabFront: number, beading: THREE.Material = MATERIALS.black): void {
   const R = radius + 0.08;
   if (radius + R <= plateY) return;
   const a0 = Math.asin(Math.max(-1, Math.min(1, (plateY - radius) / R)));
@@ -2108,7 +2374,7 @@ function splashers(g: THREE.Group, axles: number[], radius: number, plateY: numb
       mesh.position.z = side * 0.78;
       g.add(mesh);
       // The beading round its edge.
-      const bead = new THREE.Mesh(new THREE.TorusGeometry(R, 0.018, 6, 24, a1 - a0), MATERIALS.black);
+      const bead = new THREE.Mesh(new THREE.TorusGeometry(R, 0.018, 6, 24, a1 - a0), beading);
       bead.rotation.z = a0;
       bead.position.set(x, radius, side * 0.965);
       g.add(bead);
@@ -2147,7 +2413,9 @@ function hooter(g: THREE.Group, x: number, base: number): void {
  */
 function tenderEngineBody(v: Vehicle): THREE.Group {
   const d = designOf(v.spec);
-  return inPaint(d.paint === 'crimson' ? CRIMSON_PAINT : BLACK_PAINT, () => {
+  /** A Great Western engine: copper cap, brass bonnet, no dome, and its number cast in brass. */
+  const swindon = d.paint === 'green';
+  return inPaint(PAINTS[d.paint], () => {
     const g = new THREE.Group();
     const L = v.spec.lengthOverBuffers;
     const front = L / 2 - BUFFER_LENGTH;
@@ -2170,14 +2438,15 @@ function tenderEngineBody(v: Vehicle): THREE.Group {
     } else {
       runningPlate(g, back, front, d.plateY, 1.35, [[c.back + 0.45, c.floor], frontStep], d.drop);
     }
-    splashers(g, coupled, radius, d.plateY, paint.plate, c.front);
+    splashers(g, coupled, radius, d.plateY, paint.plate, c.front, swindon ? MATERIALS.brass : MATERIALS.black);
 
     // The boiler: barrel, firebox, smokebox and fittings.
     g.add(taperBoiler(b.r0, b.r1, b.x0, b.x1, b.y));
     belpaire(g, c.front, b.x0 - c.front + 0.02, Math.max(d.plateY, c.floor), d.firebox.top, d.firebox.halfWidth);
     const saddleFoot = (d.drop && d.smokebox.x > d.drop.at ? d.drop.to : d.plateY) - 0.05;
     smokebox(g, d.smokebox.x, d.smokebox.length, b.y, b.r1 + 0.06, Math.min(saddleFoot, b.y - b.r1));
-    g.add(chimney(d.chimney.x, b.y + b.r1 + 0.04, d.chimney.height, d.chimney.r));
+    if (swindon) copperChimney(g, d.chimney.x, b.y + b.r1 + 0.04, d.chimney.height, d.chimney.r);
+    else g.add(chimney(d.chimney.x, b.y + b.r1 + 0.04, d.chimney.height, d.chimney.r));
     if (d.dome) g.add(dome(d.dome.x, b.y + b.r0 - 0.05, d.dome.r, d.dome.height));
     if (d.topFeed !== undefined) {
       // The top feed's casing, and the pipes from it down each side.
@@ -2185,7 +2454,8 @@ function tenderEngineBody(v: Vehicle): THREE.Group {
       g.add(turned([[0.3, -0.12], [0.28, 0.02], [0.2, 0.12], [0.12, 0.16], [0, 0.17]], paint.boiler, d.topFeed, b.y + r - 0.04));
       for (const side of [-1, 1]) g.add(box(0.06, 0.6, 0.05, MATERIALS.rod, d.topFeed, b.y + r - 0.35, side * (r * 0.75)).rotateX(side * 0.6));
     }
-    popValves(g, d.safetyValves, d.firebox.top);
+    if (swindon) brassBonnet(g, d.safetyValves, barrelTop(d) - 0.03, barrelTop(d) - b.y);
+    else popValves(g, d.safetyValves, d.firebox.top);
     if (d.whistle.hooter) hooter(g, d.whistle.x, d.firebox.top);
     else whistle(g, d.whistle.x, c.eaves - 0.1, c.eaves + 0.25);
     handrails(g, c.front + 0.2, d.smokebox.x + d.smokebox.length / 2 - 0.15, b.y + 0.48, b.r0 + 0.1);
@@ -2236,7 +2506,8 @@ function tenderEngineBody(v: Vehicle): THREE.Group {
     const x1 = c.front - 0.08;
     const y0 = c.floor + 0.12;
     const y1 = c.opening.y0 - 0.06;
-    decal(g, () => engineLettering(number, x1 - x0, y1 - y0, 0.3, d.lining ? 0.05 : null, d.lining ?? 'red'), x1 - x0, y1 - y0, (x0 + x1) / 2, (y0 + y1) / 2, c.halfWidth + 0.004);
+    decal(g, () => engineLettering(swindon ? '' : number, x1 - x0, y1 - y0, 0.3, d.lining ? 0.05 : null, d.lining ?? 'red'), x1 - x0, y1 - y0, (x0 + x1) / 2, (y0 + y1) / 2, c.halfWidth + 0.004);
+    if (swindon) swindonNumber(g, number, (x0 + x1) / 2, (y0 + y1) / 2, c.halfWidth, front);
     if (d.smokeboxPlate) {
       const cast = register(new THREE.MeshStandardMaterial({ map: smokeboxPlate(number), roughness: 0.45, metalness: 0.4 }));
       const p = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.17, 0.46), [cast, black, black, black, black, black]);
@@ -2246,6 +2517,11 @@ function tenderEngineBody(v: Vehicle): THREE.Group {
     if (name) {
       // The nameplate over the middle coupled wheel, above the splasher.
       const mid = [...coupled].sort((a, b2) => a - b2)[Math.floor(coupled.length / 2)]!;
+      if (swindon) {
+        archedPlate(g, name, mid, radius, radius + 0.1, 0.975);
+        buffers(g, v.halfLength, true, [1]);
+        return g;
+      }
       const length = Math.min(1.9, 0.3 + name.length * 0.085);
       const plate = register(new THREE.MeshStandardMaterial({ map: namePlate(name, length, 0.17, d.paint === 'crimson' ? '#2a0807' : '#151312'), roughness: 0.4, metalness: 0.5 }));
       const top = Math.max(d.plateY, 2 * radius + 0.08);
@@ -2262,7 +2538,7 @@ function tenderEngineBody(v: Vehicle): THREE.Group {
 
 // ---- Tenders ----------------------------------------------------------------------
 
-type TenderStyle = 'fowler' | 'fowler-high' | 'stanier';
+type TenderStyle = 'fowler' | 'fowler-high' | 'stanier' | 'churchward' | 'collett';
 /**
  * Half width over the tank, the heights of its flat sides and of its top,
  * and how far the sides curve in above the flat. Stanier's are as wide and
@@ -2273,6 +2549,9 @@ const TENDER_SHAPES: Record<TenderStyle, { halfWidth: number; tankTop: number; s
   fowler: { halfWidth: 1.08, tankTop: 3.12, sideTop: 3.12, curveIn: 0 },
   'fowler-high': { halfWidth: 1.08, tankTop: 3.46, sideTop: 3.46, curveIn: 0 },
   stanier: { halfWidth: 1.31, tankTop: 3.12, sideTop: 3.56, curveIn: 0.34 },
+  // The Great Western's: Churchward's low, with a fender round the coal, and Collett's high and flush.
+  churchward: { halfWidth: 1.18, tankTop: 2.86, sideTop: 2.86, curveIn: 0 },
+  collett: { halfWidth: 1.22, tankTop: 3.2, sideTop: 3.2, curveIn: 0 },
 };
 /** Where the tank's sides are cut down at its front, level with the cab's window sills, and how far back the cut runs. */
 const TENDER_CUT = { y: 2.6, flat: 0.12, length: 0.55 };
@@ -2355,7 +2634,7 @@ function tenderTank(shape: (typeof TENDER_SHAPES)[TenderStyle], deck: number, x0
 const TENDER_SETBACK = 0.2;
 /** Where a tender's front plate is, along its body: the cab's back wall, the coal coming through it. */
 export const tenderFrontOf = (tender: VehicleSpec): number => tender.lengthOverBuffers / 2 - TENDER_SETBACK;
-const tenderStyle = (spec: VehicleSpec): TenderStyle => (spec.name.includes('Stanier') ? 'stanier' : spec.name.includes('high') ? 'fowler-high' : 'fowler');
+const tenderStyle = (spec: VehicleSpec): TenderStyle => (spec.name.includes('Churchward') ? 'churchward' : spec.name.includes('Collett') ? 'collett' : spec.name.includes('Stanier') ? 'stanier' : spec.name.includes('high') ? 'fowler-high' : 'fowler');
 
 let tenderFrontPaint: THREE.Material | undefined;
 
@@ -2370,7 +2649,7 @@ let tenderFrontPaint: THREE.Material | undefined;
  */
 function tenderBody(v: Vehicle, engine: VehicleSpec | undefined): THREE.Group {
   const d = engine ? TENDER_ENGINES[engine.name] : undefined;
-  return inPaint(d?.paint === 'crimson' ? CRIMSON_PAINT : BLACK_PAINT, () => {
+  return inPaint(PAINTS[d?.paint ?? 'black'], () => {
     const g = new THREE.Group();
     const style = tenderStyle(v.spec);
     const half = v.spec.lengthOverBuffers / 2;
@@ -2398,6 +2677,11 @@ function tenderBody(v: Vehicle, engine: VehicleSpec | undefined): THREE.Group {
       const x0 = rear;
       const x1 = tankFront - TENDER_CUT.length;
       for (const side of [-1, 1]) g.add(box(x1 - x0, 0.1, 0.08, black, (x0 + x1) / 2, tankTop + 0.03, side * (hw + 0.03)).rotateX(-side * 0.5));
+      if (style === 'churchward') {
+        // The fender: plates standing up round the coal.
+        for (const side of [-1, 1]) g.add(box(3.4, 0.3, 0.03, paint.plate, x1 - 1.7, tankTop + 0.2, side * (hw - 0.08)));
+        g.add(box(0.03, 0.3, 2 * hw - 0.16, paint.plate, x1 - 3.4, tankTop + 0.2, 0));
+      }
       if (style === 'fowler') {
         // Three coal rails above it round the coal space.
         for (const k of [1, 2, 3]) for (const side of [-1, 1]) g.add(box(2.9, 0.03, 0.03, black, x1 - 1.45, tankTop + k * 0.12, side * (hw - 0.02)));
@@ -2447,7 +2731,7 @@ function tenderBody(v: Vehicle, engine: VehicleSpec | undefined): THREE.Group {
     const x1 = tankFront - 0.2;
     const y0 = deck + 0.12;
     const y1 = TENDER_CUT.y - 0.08;
-    decal(g, () => engineLettering('LMS', x1 - x0, y1 - y0, 0.4, d?.lining ? 0.06 : null, d?.lining ?? 'red'), x1 - x0, y1 - y0, (x0 + x1) / 2, (y0 + y1) / 2, hw + 0.004);
+    decal(g, () => engineLettering(style === 'churchward' || style === 'collett' ? 'GREAT WESTERN' : 'LMS', x1 - x0, y1 - y0, style === 'churchward' || style === 'collett' ? 0.26 : 0.4, d?.lining ? 0.06 : null, d?.lining ?? 'red'), x1 - x0, y1 - y0, (x0 + x1) / 2, (y0 + y1) / 2, hw + 0.004);
     buffers(g, v.halfLength, true, [-1]);
     return g;
   });
@@ -2455,6 +2739,9 @@ function tenderBody(v: Vehicle, engine: VehicleSpec | undefined): THREE.Group {
 
 /** LMS crimson lake, with its gold and black lining. */
 const CRIMSON = '#6b1c1a';
+/** The Great Western's chocolate and cream. */
+const CHOCOLATE = '#4a2a1a';
+const CREAM = '#d9c79a';
 const COACH = { body: 17.37, height: 2.55, floor: 1.15, width: 2.75 };
 const coachSides = new Map<string, THREE.CanvasTexture>();
 
@@ -2464,8 +2751,8 @@ const coachSides = new Map<string, THREE.CanvasTexture>();
  * two quarter-lights. A brake third has the guard's van at one end: double
  * doors, a small window and the duckets the guard looks out of.
  */
-function coachSide(brake: boolean, lit = false): THREE.CanvasTexture {
-  const key = `${brake ? 'brake' : 'third'}${lit ? ':lit' : ''}`;
+function coachSide(brake: boolean, lit = false, swindon = false): THREE.CanvasTexture {
+  const key = `${brake ? 'brake' : 'third'}${lit ? ':lit' : ''}${swindon ? ':gwr' : ''}`;
   const cached = coachSides.get(key);
   if (cached) return cached;
   const w = 1024;
@@ -2478,8 +2765,13 @@ function coachSide(brake: boolean, lit = false): THREE.CanvasTexture {
   // Lit, it is the light from the compartments: windows glowing, the rest dark.
   const paint = (colour: string) => (lit ? '#000' : colour);
   const glass = lit ? '#ffd79a' : '#2a2e31';
-  ctx.fillStyle = paint(CRIMSON);
+  ctx.fillStyle = paint(swindon ? CHOCOLATE : CRIMSON);
   ctx.fillRect(0, 0, w, h);
+  if (swindon) {
+    // Cream from the waist to the cantrail.
+    ctx.fillStyle = paint(CREAM);
+    ctx.fillRect(0, h * 0.1, w, h * 0.46);
+  }
   const windowTop = h * 0.16;
   const windowBottom = h * 0.5;
   const compartments = brake ? 6 : 9;
@@ -2490,8 +2782,10 @@ function coachSide(brake: boolean, lit = false): THREE.CanvasTexture {
     const cw = compartment * ppm;
     const door = 0.66 * ppm;
     const dx = x0 + (cw - door) / 2;
-    ctx.fillStyle = paint('#5a1716');
-    ctx.fillRect(dx, h * 0.08, door, h * 0.86); // the door, a shade darker
+    if (!swindon) {
+      ctx.fillStyle = paint('#5a1716');
+      ctx.fillRect(dx, h * 0.08, door, h * 0.86); // the door, a shade darker
+    }
     ctx.strokeStyle = paint('#1a0a08');
     ctx.lineWidth = 2;
     ctx.strokeRect(dx, h * 0.08, door, h * 0.86);
@@ -2614,18 +2908,20 @@ function coach(v: Vehicle, vanEnd: VehicleEnd): THREE.Group {
   }
 
   const brake = v.spec.kind === 'brake-coach';
+  const swindon = v.spec.name.startsWith('GWR');
+  const end = swindon ? GWR_COACH_END : COACH_END;
   // A box's +z face shows the canvas with its left edge at the rear (-x),
   // its -z face with its left edge at the front. The van is drawn at the
   // canvas's right, so mirror whichever side would put it at the wrong end.
   const vanFront = vanEnd === 'front';
-  const plusZ = coachMaterial(brake, !vanFront);
-  const minusZ = coachMaterial(brake, vanFront);
+  const plusZ = coachMaterial(brake, !vanFront, swindon);
+  const minusZ = coachMaterial(brake, vanFront, swindon);
   const y = COACH.floor + COACH.height / 2;
   const body = new THREE.Mesh(new THREE.BoxGeometry(COACH.body, COACH.height, COACH.width), [
-    COACH_END,
-    COACH_END,
-    COACH_END,
-    COACH_END,
+    end,
+    end,
+    end,
+    end,
     plusZ,
     minusZ,
   ]);
@@ -2653,10 +2949,11 @@ function coach(v: Vehicle, vanEnd: VehicleEnd): THREE.Group {
 }
 
 const COACH_END = mat(0x6b1c1a, 0.75);
+const GWR_COACH_END = mat(0x3a2116, 0.75);
 const coachMaterials = new Map<string, THREE.Material>();
 /** A coach side's material, mirrored end to end if asked. */
-function coachMaterial(brake: boolean, mirror: boolean): THREE.Material {
-  const key = `${brake}:${mirror}`;
+function coachMaterial(brake: boolean, mirror: boolean, swindon: boolean): THREE.Material {
+  const key = `${brake}:${mirror}:${swindon}`;
   let m = coachMaterials.get(key);
   if (!m) {
     const mirrored = (t: THREE.Texture) => {
@@ -2668,9 +2965,9 @@ function coachMaterial(brake: boolean, mirror: boolean): THREE.Material {
       c.needsUpdate = true;
       return c;
     };
-    m = register(withNormals(new THREE.MeshStandardMaterial({ map: mirrored(coachSide(brake)), roughness: 0.5 }), mirrored(coachRelief(brake)), 1));
+    m = register(withNormals(new THREE.MeshStandardMaterial({ map: mirrored(coachSide(brake, false, swindon)), roughness: 0.5 }), mirrored(coachRelief(brake)), 1));
     // The compartment lights, on at dusk.
-    glowAtNight(m as THREE.MeshStandardMaterial, 0xffd49a, 0.4, mirrored(coachSide(brake, true)));
+    glowAtNight(m as THREE.MeshStandardMaterial, 0xffd49a, 0.4, mirrored(coachSide(brake, true, swindon)));
     coachMaterials.set(key, m);
   }
   return m;

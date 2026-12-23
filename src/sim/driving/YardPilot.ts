@@ -1,6 +1,7 @@
 import { AutoFireman } from '../steam/AutoFireman';
 import type { Railway } from '../rolling/Railway';
 import type { Vehicle } from '../rolling/Vehicle';
+import { equalOf, gwrLabel, PANNIER, type Company } from '../rolling/greatWestern';
 import { JINTY } from '../rolling/stock';
 import type { SegmentId, TrackPosition } from '../track/Track';
 import { RECEPTION_ROADS } from '../track/layouts/smallYard';
@@ -181,15 +182,16 @@ export class YardPilot {
     readonly railway: Railway,
     readonly yard: PilotYard,
     label: string,
+    spec = JINTY,
   ) {
     const track = railway.track;
     const seg = track.segment(yard.headshunt);
     const atA = track.isEndOfLine({ seg: yard.headshunt, end: 'A' });
-    const half = JINTY.lengthOverBuffers / 2;
+    const half = spec.lengthOverBuffers / 2;
     // Facing the yard, away from the buffers.
     const s = atA ? HOME_SHORT + half : seg.length - HOME_SHORT - half;
     this.home = { seg: yard.headshunt, s: atA ? HOME_SHORT : seg.length - HOME_SHORT, dir: atA ? 1 : -1 };
-    this.engine = railway.addVehicle(JINTY, { seg: yard.headshunt, s, dir: atA ? 1 : -1 }, label);
+    this.engine = railway.addVehicle(spec, { seg: yard.headshunt, s, dir: atA ? 1 : -1 }, label);
     this.reception = yard.roadSegments.length > 4 ? RECEPTION_ROADS : 0;
     this.toe = { seg: yard.headshunt, s: atA ? seg.length : 0, dir: atA ? -1 : 1 };
     this.engine.autoFireman = new AutoFireman();
@@ -1057,9 +1059,11 @@ export class YardPilot {
 }
 
 /** The `i`th yard's pilot's number: an LMS 3F tank's. */
-export const pilotLabel = (i: number) => `LMS ${7260 + ((i * 53) % 420)}`;
+export const pilotLabel = (i: number, company: Company = 'lms') => (company === 'gwr' ? gwrLabel(PANNIER, i + 1) : `LMS ${7260 + ((i * 53) % 420)}`);
+/** The home yard's pilot's, that's the player's. */
+export const homePilot = (company: Company = 'lms') => (company === 'gwr' ? gwrLabel(PANNIER, 0) : 'LMS 7456');
 
-/** A pilot for each yard, by its headshunt, numbered as LMS 3F tanks. */
-export function yardPilots(railway: Railway, yards: PilotYard[]): Map<SegmentId, YardPilot> {
-  return new Map(yards.map((y, i) => [y.headshunt, new YardPilot(railway, y, pilotLabel(i))]));
+/** A pilot for each yard, by its headshunt, numbered as the company's shunting tanks. */
+export function yardPilots(railway: Railway, yards: PilotYard[], company: Company = 'lms'): Map<SegmentId, YardPilot> {
+  return new Map(yards.map((y, i) => [y.headshunt, new YardPilot(railway, y, pilotLabel(i, company), equalOf(company, JINTY))]));
 }

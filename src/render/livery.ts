@@ -34,15 +34,15 @@ export interface Label {
 
 export function parseLabel(label: string): Label {
   // A label made up for stock nobody named ("LMS 20T brake van #12"): the railway's, numbered at random.
-  if (label.includes('#')) return { owner: 'LMS', number: String((hash(label) % 90000) + 200000), railway: true };
+  if (label.includes('#')) return { owner: label.startsWith('GWR') ? 'GWR' : 'LMS', number: String((hash(label) % 90000) + 200000), railway: true };
   // A named engine: "LMS 5552 Silver Jubilee".
-  const named = /^LMS (\d+) (.*[^\d\s].*)$/.exec(label);
-  if (named) return { owner: 'LMS', number: named[1]!, railway: true, name: named[2]!.trim() };
+  const named = /^(LMS|GWR) (\d+) (.*[^\d\s].*)$/.exec(label);
+  if (named) return { owner: named[1]!, number: named[2]!, railway: true, name: named[3]!.trim() };
   const m = /^(.*?)\s*(\d+)\s*$/.exec(label);
   const owner = (m ? m[1]! : label).trim();
   const number = m ? m[2]! : String(hash(label) % 90000 + 10000);
-  const railway = /^LMS\b/.test(owner) || owner === '';
-  return { owner: railway ? 'LMS' : owner, number, railway };
+  const railway = /^(LMS|GWR)\b/.test(owner) || owner === '';
+  return { owner: railway ? (owner.startsWith('GWR') ? 'GWR' : 'LMS') : owner, number, railway };
 }
 
 /** A stable small hash of a string. */
@@ -216,6 +216,12 @@ export function engineLettering(text: string, length: number, height: number, si
       ctx.stroke();
     };
     if (liningStyle === 'red') line('#a3271c', 0.025, 0);
+    else if (liningStyle === 'green') {
+      // The Great Western's: a black band edged in orange.
+      line('#c8702a', 0.012, -0.022);
+      line('#0d0f0c', 0.03, 0);
+      line('#c8702a', 0.012, 0.022);
+    }
     else {
       // Crimson lake's lining: a black band edged in yellow.
       line('#d8b45a', 0.012, -0.02);
@@ -225,12 +231,23 @@ export function engineLettering(text: string, length: number, height: number, si
   }
   // Spaced out, as the LMS painted them.
   const spaced = /^[A-Z]+$/.test(text) ? text.split('').join(' ') : text;
-  letter(ctx, spaced, w / 2, h / 2, size * ppm, w * 0.9, 1, GOLD, GOLD_SHADE, 'Arial, sans-serif');
+  letter(ctx, spaced, w / 2, h / 2, size * ppm, w * 0.9, 1, GOLD, GOLD_SHADE, text === 'GREAT WESTERN' ? 'Rockwell, Georgia, serif' : 'Arial, sans-serif');
   return texture(canvas);
 }
 
-/** How an engine is lined out: in red on black, or yellow and black on crimson lake. */
-export type EngineLining = 'red' | 'crimson';
+/** A Great Western engine's number, cast in brass on the cab side: raised figures and rim on black. */
+export function cabNumberPlate(number: string): THREE.CanvasTexture {
+  const [canvas, ctx] = canvasOf(256, 104);
+  ctx.fillStyle = '#c39a43';
+  ctx.fillRect(0, 0, 256, 104);
+  ctx.fillStyle = '#12110f';
+  ctx.fillRect(9, 9, 238, 86);
+  letter(ctx, number, 128, 56, 78, 220, 1, '#e0c068', '#4a3a18', 'Rockwell, Georgia, serif');
+  return texture(canvas);
+}
+
+/** How an engine is lined out: in red on black, yellow and black on crimson lake, or orange and black on green. */
+export type EngineLining = 'red' | 'crimson' | 'green';
 
 /**
  * A cast nameplate, `length` by `height` metres: raised brass letters and
@@ -420,12 +437,13 @@ export function smokeboxPlate(number: string): THREE.CanvasTexture {
  * class on each door (`doors`: their centres, as fractions from the left).
  */
 export function coachLettering(label: string, length: number, height: number, doors: number[]): THREE.CanvasTexture {
-  const { number } = parseLabel(label);
+  const { number, owner } = parseLabel(label);
   const w = 1024;
   const h = 160;
   const [canvas, ctx] = canvasOf(w, h);
   const sx = h / height / (w / length);
-  letter(ctx, 'L M S', w / 2, h * 0.84, h * 0.12, w * 0.12, sx, GOLD, GOLD_SHADE, 'Georgia, serif');
+  if (owner === 'GWR') letter(ctx, 'GREAT WESTERN', w / 2, h * 0.84, h * 0.11, w * 0.2, sx, GOLD, null, 'Rockwell, Georgia, serif');
+  else letter(ctx, 'L M S', w / 2, h * 0.84, h * 0.12, w * 0.12, sx, GOLD, GOLD_SHADE, 'Georgia, serif');
   for (const x of [w * 0.09, w * 0.91]) letter(ctx, number, x, h * 0.86, h * 0.09, w * 0.1, sx, GOLD, null, 'Georgia, serif');
   // The class on every passenger door, in the lower panel.
   for (const u of doors) letter(ctx, '3', u * w, h * 0.66, h * 0.1, w * 0.03, sx, GOLD, GOLD_SHADE, 'Georgia, serif');

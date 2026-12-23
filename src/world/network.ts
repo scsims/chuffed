@@ -39,6 +39,7 @@ import {
   type TrackPosition,
   type WaterColumn,
   type TerminusCrossovers,
+  type Company,
 } from '../sim';
 import type { Building, City, Park, Vec2 } from './city';
 import { planRacecourse, type Racecourse } from './racecourse';
@@ -339,6 +340,8 @@ export interface Terminus {
 export interface Network {
   seed: number;
   region: RegionKind;
+  /** Whose engines and coaches work it: the LMS's, if not said. */
+  company?: Company;
   track: Track;
   /** The hills north of the line, and its cuttings and tunnels through them. */
   terrain: Terrain;

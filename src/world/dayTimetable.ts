@@ -5,6 +5,8 @@ import {
   type YardTraffic,
   engineAtFront,
   engineLabel,
+  equalOf,
+  WorkedBy,
   expressTrain,
   FOWLER_4F,
   goodsTrain,
@@ -980,6 +982,12 @@ export function workingDay(network: Network, options: DayOptions = {}): WorkingD
   if (!options.date) perishables();
   trains.sort((a, b) => a.enters.time - b.enters.time);
   const diagrams = planDiagrams(trains, network);
+  if (network.company && network.company !== 'lms') {
+    // All made up as the LMS would, and now worked by whoever's line it is.
+    const worked = new WorkedBy(network.company);
+    for (const t of trains) t.formation = worked.train(t.formation);
+    for (const d of diagrams) [d.engine, d.spec] = [worked.engine(d.spec, d.engine), equalOf(network.company, d.spec)];
+  }
   return { pattern, trains, diagrams };
 }
 
@@ -1287,7 +1295,7 @@ const DOCK_HOPPERS = 5;
 /** What stands on the north quay as a day begins, loaded off the ships for the first of them to take: van first, then up towards the main. */
 export function dockWaiting(network: Network): ConsistItem[] {
   const depot = depotOf(network).place;
-  const items = goodsTrain(700, [{ place: depot.id, count: 11, traffic: 'docks' }]).filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender'));
+  const items = goodsTrain(700, [{ place: depot.id, count: 11, traffic: 'docks' }]).filter((c) => !c.spec.traction && c.spec.kind !== 'tender');
   // Where there's a steelworks, some of them its own hoppers, with ore.
   const steel = network.minerals.find((m) => m.kind === 'steelworks')?.name.split(' ')[0];
   return items.map((c, k) => {

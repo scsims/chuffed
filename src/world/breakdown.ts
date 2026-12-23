@@ -1,4 +1,4 @@
-import { type Duty, type GameTime, type TimetabledTrain } from '../sim';
+import { homePilot, type Duty, type GameTime, type TimetabledTrain } from '../sim';
 import type { Network } from './network';
 import { pilotEngines } from './pilotJobs';
 import { mulberry32 } from './random';
@@ -56,14 +56,14 @@ export function breakdown(network: Network, day: TimetabledTrain[], depotTimes: 
   const train = fit[Math.floor(rng() * fit.length)]!;
   const bookOn = failedAt(train)! + CALLED_AFTER;
   const engine = train.formation.find((c) => c.spec.traction)!;
-  const coaches = train.formation.filter((c) => !c.spec.traction && !c.label.startsWith('LMS tender'));
+  const coaches = train.formation.filter((c) => !c.spec.traction && c.spec.kind !== 'tender');
   const last = train.formation[0]!;
   // Behind it on the Down main as far as the yard or beyond it: not the branch's, which leave it before there.
   const past = new Set(network.places.filter((p) => !p.branch && p.chainage >= place.chainage).map((p) => p.id));
   const replaces = day
     .filter((t) => t === train || (t.enters.time > bookOn - HELD.before && t.enters.time < bookOn + HELD.after && !t.id.startsWith('U') && t.calls.some((c) => past.has(c.place))))
     .map((t) => t.id);
-  const engines = pilotEngines('LMS 7456', network.seed + 57);
+  const engines = pilotEngines(homePilot(network.company), network.seed + 57, network.company);
   const name = train.name;
   return {
     id: 'breakdown',

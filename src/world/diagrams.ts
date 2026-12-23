@@ -31,7 +31,7 @@ const AWAY = 50 * 60;
 const DAY = 24 * 3600;
 
 /** The engine and its tender, at the front of a formation. */
-const engineEnd = (c: ConsistItem) => !!c.spec.traction || c.label.startsWith('LMS tender');
+const engineEnd = (c: ConsistItem) => !!c.spec.traction || c.spec.kind === 'tender';
 
 
 export function planDiagrams(trains: TimetabledTrain[], network: Network): Diagram[] {

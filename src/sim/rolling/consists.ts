@@ -86,7 +86,7 @@ export function engineLabel(spec: VehicleSpec, n: number): string {
 }
 
 /** The tender's label, from its engine's: "LMS tender 5552". */
-export const tenderLabel = (engineLabel: string): string => `LMS tender ${/\d+/.exec(engineLabel)?.[0] ?? ''}`.trim();
+export const tenderLabel = (engineLabel: string): string => `${/^GWR\b/.test(engineLabel) ? 'GWR' : 'LMS'} tender ${/\d+/.exec(engineLabel)?.[0] ?? ''}`.trim();
 
 /**
  * An engine, and its tender behind it if it has one, as the front of a
