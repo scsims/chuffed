@@ -24,6 +24,7 @@ import {
   workSignal,
   DETONATORS_APART,
   FogWorking,
+  TrainControl,
   JINTY,
   standingAtHome,
   MPH,
@@ -57,6 +58,7 @@ import {
 } from './sim';
 import { createWorld } from './render/scene';
 import { trackInPieces } from './render/trackMesh';
+import { createRamps } from './render/ramps';
 import { DockShipViews, ShipViews } from './render/shipMesh';
 import { CraneViews } from './render/craneMesh';
 import { CouplingViews, createVehicleView, engineFittings, disposeVehicleView, setStockEnvironment, setStockReflection, updateVehicleView, type VehicleView } from './render/vehicleMesh';
@@ -400,7 +402,9 @@ const tenderVehicle = (() => {
 // The cab's worked in: always kept up to date.
 for (const v of [loco, tenderVehicle]) if (v) views.get(v)!.live = true;
 await breathe();
-const cab = new Cab(loco, locoRoot.children[0]!, (text) => note(text), tenderVehicle && { vehicle: tenderVehicle, body: views.get(tenderVehicle)!.root.children[0]! });
+/** The Great Western's engines have automatic train control: a bell or a siren in the cab for each distant signal. */
+let trainControl: TrainControl | null = null;
+const cab = new Cab(loco, locoRoot.children[0]!, (text) => note(text), tenderVehicle && { vehicle: tenderVehicle, body: views.get(tenderVehicle)!.root.children[0]! }, network.company === 'gwr' ? { sounding: () => trainControl?.sounding != null, acknowledge: () => acknowledge() } : undefined);
 shadeTunnels(litMaterials(cab.group));
 shadeTunnels(litMaterials(cab.tenderGroup));
 /**
@@ -959,6 +963,38 @@ function workFog() {
     if (railway.coupledSet(loco).includes(over)) note(`<b>Detonators:</b> ${signal.name} at caution`);
   }
 }
+if (network.company === 'gwr') {
+  trainControl = new TrainControl(railway, boxes, loco);
+  world.scene.add(createRamps(trainControl.ramps, track));
+}
+/** The siren's button, for a thumb or the mouse, from any view. */
+const sirenButton = document.getElementById('siren') as HTMLButtonElement;
+sirenButton.addEventListener('click', () => {
+  sirenButton.blur();
+  acknowledge();
+});
+/** Lift the handle: the siren stops, and the brakes come off. */
+function acknowledge() {
+  sound.lever(inCab, 0.3);
+  trainControl?.acknowledge();
+}
+/** Whether the bell's been explained. */
+let bellTold = false;
+function workTrainControl(h: number) {
+  if (!trainControl) return;
+  trainControl.update(h);
+  for (const { type, ramp } of trainControl.drainEvents()) {
+    const which = `${ramp.box.name} ${ramp.signal.name}`;
+    if (type === 'bell') {
+      sound.trainBell(inCab);
+      if (!bellTold) note(`<b>Bell:</b> ${which} is clear`);
+      bellTold = true;
+      continue;
+    }
+    gameClock.setRate(1);
+    note(`<b>Siren:</b> ${which} at caution. ${TOUCH ? 'Tap the button' : 'Enter'} to acknowledge it, or the brakes go on. Be ready to stop at the home`);
+  }
+}
 /** Make everything as the weather is at this hour. */
 function showWeather() {
   weather = askedSky !== null ? SKIES[askedSky]!.weather : (dayWeather?.at(clock) ?? ORDINARY);
@@ -1033,6 +1069,8 @@ let blownFor: number | undefined;
 const sound = new Soundscape(TOUCH ? 0.12 : 0.04);
 const railJoints = new RailJoints(ironBridges(network, city));
 const couplingSounds = new CouplingSounds();
+/** The middle of the cab, where what's worked in it is heard from. */
+const inCab = { x: 0, y: 0, z: 0 };
 const cabSounds = new CabSounds(loco, sound, tenderVehicle ?? loco);
 /** Which way each set of points lies, to hear the near ones go over. */
 const lying = new Map(track.allPoints.map((p) => [p.id, p.setting]));
@@ -1341,6 +1379,12 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'KeyG':
       if (!e.repeat) loco.sanding = !loco.sanding;
+      break;
+    case 'Enter':
+      if (trainControl?.sounding) {
+        e.preventDefault();
+        acknowledge();
+      }
       break;
     case 'Period':
       if (!e.repeat) engine.cylinderCocks = !engine.cylinderCocks;
@@ -1679,6 +1723,7 @@ world.renderer.setAnimationLoop(() => {
 
     railway.step(h);
     workFog();
+    workTrainControl(h);
     updateWatering(h);
     for (const e of railway.drainEvents()) {
       if (e.type === 'buffer-impact') dutyRun.impact(e.a, e.b, e.speed);
@@ -1797,7 +1842,11 @@ world.renderer.setAnimationLoop(() => {
   hearPoints(world.camera.position);
   const cabAt = (cab.footplate.front + cab.footplate.back) / 2;
   const { heading } = railway.bodyPose(loco);
-  cabSounds.update(dt, { x: engineAt.x + cabAt * Math.cos(heading), y: engineAt.y, z: engineAt.z + cabAt * Math.sin(heading) });
+  Object.assign(inCab, { x: engineAt.x + cabAt * Math.cos(heading), y: engineAt.y, z: engineAt.z + cabAt * Math.sin(heading) });
+  cabSounds.update(dt, inCab);
+  const warned = trainControl?.sounding != null;
+  sound.siren(inCab, warned);
+  if (sirenButton.hidden === warned) sirenButton.hidden = !warned;
   sound.update(engineAt, {
     safety: engine.safetyValvesLifted,
     blower: engine.fireman.blower,

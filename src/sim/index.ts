@@ -53,6 +53,7 @@ export * from './timetable/Timetable';
 export * from './timetable/WagonStock';
 export * from './duty/types';
 export * from './signalling/FogWorking';
+export * from './signalling/TrainControl';
 export * from './duty/DutyRun';
 export * from './duty/placeTrain';
 export * from './duty/lineAhead';

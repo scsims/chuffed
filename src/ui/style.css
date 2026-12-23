@@ -575,6 +575,26 @@ body.levers #levers {
   background: #93291d;
 }
 
+/* The train control's siren, to be stopped: over everything, while it sounds. */
+#siren {
+  position: absolute;
+  top: 24%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  min-height: 48px;
+  padding: 8px 22px;
+  background: #93291d;
+  color: #fff8e6;
+  border: 1px solid #e2c988;
+  font: 16px Georgia, 'Times New Roman', serif;
+  cursor: pointer;
+}
+
+#siren[hidden] {
+  display: none;
+}
+
 /* The views' buttons over to the left, where there isn't room for both. */
 @media (max-width: 1000px) {
   body.levers #views {

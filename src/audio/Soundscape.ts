@@ -119,6 +119,8 @@ const HAS_HOOTER: ReadonlySet<IndustryKind> = new Set(['mill', 'foundry', 'colli
 
 /** A whistle carries: it's heard at full strength much further off. */
 const WHISTLE_REFERENCE = 60;
+/** The train control's siren: the note it climbs from and to, Hz, and how loud. */
+const SIREN = { from: 170, to: 390, level: 0.16 } as const;
 /** The note of each engine's whistle, Hz: the small engine's shriller. (Each engine's own is in its spec, `traction.whistle`.) */
 export const WHISTLE_NOTES = { small: 790, big: 640 } as const;
 
@@ -129,6 +131,8 @@ export class Soundscape {
   private loops = new Map<string, Loop>();
   /** Which continuous sound a level belongs to. */
   private readonly loopOf = new WeakMap<AudioParam, Loop>();
+  /** The train control's siren, while it's wanted. */
+  private horn: { level: GainNode; throat: BiquadFilterNode; pan: StereoPannerNode; reeds: Array<{ osc: OscillatorNode; g: GainNode; multiple: number }>; lastOn: number } | null = null;
   private whistles = new Map<string, { sound: WhistleSound; lastOpen: number }>();
   private voices: Voice[] = [];
   private readonly voiceOf = new WeakMap<AudioNode, Voice>();
@@ -349,6 +353,84 @@ export class Soundscape {
     if (open) w.lastOpen = ctx.currentTime;
     const { gain, pan, distance } = this.placement(at, WHISTLE_REFERENCE);
     w.sound.update(open, pressure, gain, pan, distance);
+  }
+
+  /** The train control's siren in a cab, for this frame: air drawn through a horn, its note climbing as it gets going and sinking as it's stopped. */
+  siren(at: Vec3, on: boolean): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (!this.horn) {
+      if (!on) return;
+      const level = ctx.createGain();
+      level.gain.value = 0;
+      const throat = ctx.createBiquadFilter();
+      throat.type = 'lowpass';
+      throat.frequency.value = 1500;
+      throat.Q.value = 1.5;
+      const pan = ctx.createStereoPanner();
+      throat.connect(level).connect(pan).connect(this.master);
+      const reeds = ([[1, 0.5], [2.01, 0.2]] as const).map(([multiple, loud]) => {
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.value = SIREN.from * multiple;
+        const g = ctx.createGain();
+        g.gain.value = loud;
+        osc.connect(g).connect(throat);
+        osc.start();
+        return { osc, g, multiple };
+      });
+      this.horn = { level, throat, pan, reeds, lastOn: now };
+    }
+    const { level, throat, pan, reeds } = this.horn;
+    if (on) this.horn.lastOn = now;
+    else if (now - this.horn.lastOn > 1.5) {
+      for (const { osc, g } of reeds) {
+        osc.stop();
+        osc.disconnect();
+        g.disconnect();
+      }
+      for (const n of [throat, level, pan]) n.disconnect();
+      this.horn = null;
+      return;
+    }
+    const placed = this.placement(at, IN_THE_CAB);
+    this.glide(level.gain, on ? SIREN.level * placed.gain : 0, on ? 0.15 : 0.12);
+    this.glide(pan.pan, placed.pan, 0.1);
+    for (const { osc, multiple } of reeds) this.glide(osc.frequency, (on ? SIREN.to : SIREN.from) * multiple, on ? 0.45 : 0.3);
+  }
+
+  /** The train control's bell in a cab: an electric bell, its hammer trembling on the gong, for a second and a half. */
+  trainBell(at: Vec3): void {
+    const out = this.output(at, 0.02, 0, IN_THE_CAB);
+    if (!out) return;
+    const ctx = this.ctx!;
+    const { input, when } = out;
+    // Each stroke's sharp, and dies away into the next; the last rings on.
+    const RATE = 500;
+    const [ringing, whole] = [1.5, 2.3];
+    const loud = new Float32Array(Math.round(whole * RATE));
+    for (let i = 1; i < loud.length - 1; i++) {
+      const t = i / RATE;
+      const stroke = Math.min(t, ringing) * 15;
+      const since = t < ringing ? (stroke % 1) / 15 : t - ringing + (stroke % 1) / 15;
+      loud[i] = 0.13 * Math.min(1, since / 0.004) * Math.exp(-since / 0.16) * Math.min(1, (whole - t) / 0.2);
+    }
+    const env = ctx.createGain();
+    env.gain.value = 0;
+    env.gain.setValueCurveAtTime(loud, when, whole);
+    env.connect(input);
+    for (const [f, peak] of [[1480, 0.5], [2950, 0.35], [4430, 0.18]] as const) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = f;
+      const g = ctx.createGain();
+      g.gain.value = peak;
+      osc.connect(g).connect(env);
+      osc.start(when);
+      osc.stop(when + whole + 0.02);
+    }
+    this.runsTill(input, when + whole);
   }
 
   /** Take out what's finished: called every frame. */

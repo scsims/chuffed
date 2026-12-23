@@ -476,7 +476,7 @@ export class Railway {
           }
         }
       }
-      const demand = run.reduce((d, x) => Math.max(d, x.controls?.brake ?? 0), 0);
+      const demand = run.reduce((d, x) => Math.max(d, x.engineBrake), 0);
       for (const x of run) {
         const tau = demand > x.trainBrake ? VACUUM.apply : VACUUM.release;
         x.trainBrake += (demand - x.trainBrake) * Math.min(1, dt / tau);
@@ -669,7 +669,7 @@ export class Railway {
     const direction = relative !== 0 ? Math.sign(relative) : Math.sign(effort);
     const railForce = sliding * direction;
     // The steam brake acts on the spinning wheels, not the rail.
-    const brake = traction.brakeForce * c.brake * direction;
+    const brake = traction.brakeForce * v.engineBrake * direction;
     v.wheelSpeed += ((effort - railForce - brake) / wheelMass) * h;
     v.wheelTravel += v.wheelSpeed * h;
 
@@ -727,7 +727,7 @@ export class Railway {
     const rolling = v.spec.rollingResistance * v.mass * GRAVITY;
     let brake = v.handBrakeOn ? v.spec.handBrakeForce : 0;
     // A slipping engine's steam brake is working on its spinning wheels instead.
-    if (v.spec.traction && v.controls && !v.slipping) brake += v.spec.traction.brakeForce * v.controls.brake;
+    if (v.spec.traction && v.controls && !v.slipping) brake += v.spec.traction.brakeForce * v.engineBrake;
     if (v.spec.vacuumBrakeForce) brake += v.spec.vacuumBrakeForce * v.trainBrake;
     if (brake <= 0) {
       this.setSkidding(v, false);

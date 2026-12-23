@@ -194,7 +194,7 @@ export class Overlay {
 
 const KEYS = `<h2 class="second">Keys</h2><div class="keys">
   <b>W S</b> regulator · <b>A D</b> reverser · <b>Space</b> steam brake · <b>.</b> cylinder cocks<br>
-  <b>Q</b> whistle (at a signal: ask for the road) · <b>G</b> sanders<br>
+  <b>Q</b> whistle (at a signal: ask for the road) · <b>G</b> sanders · <b>Enter</b> acknowledge the siren (Great Western)<br>
   <b>0–4</b> hand points · <b>↑ ↓</b> next vehicle ahead or behind · <b>Tab</b> next engine<br>
   <b>C X</b> couple (either end) or uncouple front, rear · <b>H</b> hand brake · <b>L</b> load<br>
   <b>E F R B I O</b> fire door, shovel, damper, blower, injectors · <b>Y</b> auto-fireman<br>

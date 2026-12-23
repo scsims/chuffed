@@ -216,6 +216,8 @@ export class Cab {
     private readonly note: (text: string) => void,
     /** The tender behind, and its body: the coal comes through its front, and the hand brake is on it. */
     tender?: { vehicle: Vehicle; body: THREE.Object3D },
+    /** Automatic train control, if she's fitted with it. */
+    warning?: { sounding(): boolean; acknowledge(): void },
   ) {
     const engine = loco.engine!;
     const controls = loco.controls!;
@@ -620,6 +622,8 @@ export class Cab {
     });
     this.animate.push(() => (sander.rotation.z = loco.sanding ? -0.5 : 0.25));
 
+    if (warning) this.trainControl(warning);
+
     // ---- Cylinder cocks: a lever on the floor, the driver's side --------------
     const cocks = new THREE.Group();
     cocks.position.set(-2.06, FLOOR + 0.04, -0.64);
@@ -769,6 +773,45 @@ export class Cab {
       hit: [...door.children],
       click: () => (coalDoor = !coalDoor),
       describe: () => `Coal door ${coalDoor ? 'open' : 'shut'} · click to ${coalDoor ? 'drop it shut' : 'lift it open'}`,
+    });
+  }
+
+  /** The train control's box on the cab side by the driver, ahead of the window: the bell, the siren's horn below it, and the handle that's lifted to stop it. */
+  private trainControl(warning: { sounding(): boolean; acknowledge(): void }): void {
+    const g = this.group;
+    const at = new THREE.Vector3(-1.86, 2.66, -C.halfWidth + 0.15);
+    const back = at.x - 0.08;
+    const gong = new THREE.Mesh(new THREE.SphereGeometry(0.052, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2).rotateZ(Math.PI / 2), M.brightBrass);
+    gong.position.set(back - 0.006, at.y + 0.075, at.z);
+    const horn = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.042, 0.11, 16, 1, true).rotateZ(-Math.PI / 2), M.brass);
+    horn.position.set(back - 0.05, at.y - 0.075, at.z);
+    const throat = new THREE.Mesh(new THREE.CircleGeometry(0.036, 16).rotateY(-Math.PI / 2), M.iron);
+    throat.position.set(back - 0.085, at.y - 0.075, at.z);
+    const pipe = rod(0.012, at.y - 0.14 - FLOOR, M.copper);
+    pipe.position.set(at.x + 0.03, (at.y - 0.14 + FLOOR) / 2, at.z - 0.03);
+    const case_ = box(0.16, 0.28, 0.13, M.wood, at.x, at.y, at.z);
+    g.add(case_, box(0.17, 0.02, 0.14, M.brass, at.x, at.y + 0.14, at.z), box(0.17, 0.02, 0.14, M.brass, at.x, at.y - 0.14, at.z), gong, horn, throat, pipe);
+    const handle = new THREE.Group();
+    handle.position.set(at.x, at.y, at.z + 0.08);
+    const arm = box(0.14, 0.018, 0.018, M.polished, -0.07, 0, 0);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 8), M.red);
+    knob.position.x = -0.15;
+    handle.add(arm, knob);
+    g.add(handle);
+    let lifted = 0;
+    this.controls.push({
+      name: 'Train control',
+      kind: 'click',
+      hit: [arm, knob, case_, gong, horn],
+      click: () => {
+        lifted = 1;
+        warning.acknowledge();
+      },
+      describe: () => (warning.sounding() ? 'Train control: the distant is at caution · click to stop the siren and release the brakes' : 'Train control: a bell for a distant that’s clear, a siren for one at caution'),
+    });
+    this.animate.push((dt) => {
+      lifted = Math.max(0, lifted - dt * 2.5);
+      handle.rotation.z = -0.7 * Math.min(1, lifted * 2);
     });
   }
 

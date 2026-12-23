@@ -1670,9 +1670,13 @@ the same railway and the same day's trains, worked by another company.
   the LMS's. One rule (`wagonOf`) names a wagon the same wherever it is.
 - **29c. The footplate** (`src/render/cab.ts`): driven from the right, as
   Swindon's were, with everything on it the other way about; one water glass,
-  with test cocks; and a lever to reverse the tanks and the Mogul. *To come:*
-  its own look to the gauges and regulator, and the bell and siren of
-  automatic train control.
+  with test cocks; and a lever to reverse the tanks and the Mogul. Automatic
+  train control (`src/sim/signalling/TrainControl.ts`): a ramp between the
+  rails just short of each distant rings a bell in the cab if the arm's off;
+  at caution a siren sounds, and the brakes go on unless it's acknowledged.
+  The real ramps were mostly further out; these are close by because the
+  signalmen often only clear a distant as the train comes up to it. *To
+  come:* its own look to the gauges and regulator.
 - **29d. Signals**: lower-quadrant arms, whose clear is down; and its boxes.
 - **29e. Stations and country**: its own buildings, colours, nameboards and
   pagoda shelters; and a branch worked by an autotrain.

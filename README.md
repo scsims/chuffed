@@ -57,6 +57,11 @@ signal box:
   and clank home, the reverser and hand brake click round, the firehole doors
   clang. Couplings rattle out tight one after another as a train sets off,
   wheels clatter over the rail joints, and iron bridges boom under them.
+- Enter acknowledges the siren, on a Great Western engine. They have
+  automatic train control: at each distant signal a bell rings in the cab if
+  it's clear, and a siren sounds if it's at caution. Unless you acknowledge
+  the siren (or click its handle in the cab, or the button on the screen)
+  the brakes go on by themselves.
 - Drag to orbit, scroll to zoom
 
 On the fireman's side (the footplate panel, top right):

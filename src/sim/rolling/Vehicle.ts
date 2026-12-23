@@ -136,7 +136,13 @@ export class Vehicle {
   sand: number;
   /** How hard the vacuum brake is applied on this vehicle, 0–1: follows the driver's brake along the train pipe. */
   trainBrake = 0;
+  /** How hard the train control's putting the brakes on, over the driver's head, 0–1 (engines only). */
+  warningBrake = 0;
   readonly controls: LocoControls | null;
+  /** The brake as it's applied on an engine: by the driver, or harder, for them. */
+  get engineBrake(): number {
+    return Math.max(this.controls?.brake ?? 0, this.warningBrake);
+  }
   /** The engine's fire, boiler and cylinders, if it is a locomotive. */
   readonly engine: SteamLocomotive | null;
   /** When set, the fire and water are looked after automatically. */
